@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { isDiagonalRoad, pointOnRoad, roadFrame } from "../core/geometry.js";
 import { avenueCrossings } from "../core/district-behavior.js";
+import { FLYOVER_WALL, flyoverWallHeightAt } from "../core/city-flyover.js";
+import { PLAYER_VEHICLE } from "../core/vehicle-spec.js";
 
 export const ROAD_TOP_OFFSET_M = 0.115;
 export const ROAD_BOTTOM_OFFSET_M = 0.055;
@@ -49,6 +51,8 @@ export function resolveElevationFn(worldOrFn, options = {}) {
   const candidate =
     (typeof options?.elevationAt === "function" && options.elevationAt) ||
     (typeof worldOrFn === "function" && worldOrFn) ||
+    (typeof worldOrFn?.terrainElevationAt === "function" &&
+      ((x, z) => worldOrFn.terrainElevationAt(x, z))) ||
     (typeof worldOrFn?.elevationAt === "function" &&
       ((x, z) => worldOrFn.elevationAt(x, z))) ||
     (typeof worldOrFn?.groundElevationAt === "function" &&
@@ -338,6 +342,22 @@ function buildTValues(halfW, strips) {
     tValues[j] = j === count ? halfW : -halfW + (width * j) / count;
   }
   return tValues;
+}
+
+function flyoverGrid(road, basis, sValues, tValues, flyover) {
+  if (road !== flyover?.road) return { sValues, tValues };
+  const sections = new Set(sValues);
+  const start = flyover.min - basis.sOrigin, end = flyover.max - basis.sOrigin;
+  for (let s = start; s < end; s += 1.5) sections.add(s);
+  sections.add(end);
+  const lanes = new Set(tValues);
+  const edge = flyover.halfDeck + flyover.edgeM, width = tValues.at(-1);
+  for (const w of [flyover.halfDeck, edge]) if (w < width) {
+    lanes.add(-w);
+    lanes.add(w);
+  }
+  const ordered = values => Float64Array.from([...values].sort((a, b) => a - b));
+  return { sValues: ordered(sections), tValues: ordered(lanes) };
 }
 
 function createIndexBuffer(indices, vertexCount) {
@@ -949,6 +969,7 @@ export function buildTerrainRoadParts(
   const cityStreetFinish = options.cityStreetFinish ?? true;
   const retainingThresholdM =
     options.retainingThresholdM ?? RETAINING_MIN_ELEV_M;
+  const flyover = options.flyover;
 
   const pavementParts = [];
   const roadParts = [];
@@ -979,29 +1000,28 @@ export function buildTerrainRoadParts(
       : pavementHalfW * 2 >= 15
         ? 4
         : 3;
-    const tValues = buildTValues(pavementHalfW, lateralStrips);
+    const grid = flyoverGrid(road, basis, sGrid.sValues, buildTValues(pavementHalfW, lateralStrips), flyover);
 
     const minBaseSkirtY = -0.08 + Math.min(0, sGrid.minElev);
     const pavementSlab = buildRibbonSlabGeometry({
       basis,
-      sValues: sGrid.sValues,
-      tValues,
+      ...grid,
       topOffset: PAVEMENT_TOP_OFFSET_M,
       bottomFn: (e) =>
-        e >= retainingThresholdM + 0.1
+        !flyover && e >= retainingThresholdM + 0.1
           ? e - 0.24
           : Math.min(minBaseSkirtY, e - 0.16),
       elev,
       tileMetres: PAVEMENT_TILE_METRES,
     });
     pavementParts.push(pavementSlab.geometry);
-    pavementSegments += sGrid.sValues.length - 1;
+    pavementSegments += grid.sValues.length - 1;
     totalTriangles += pavementSlab.triangles;
 
     // Emit retaining embankment side aprons + flyover piers when rising >= 1.15 m
-    if (sGrid.maxElev >= retainingThresholdM) {
+    if (!flyover && sGrid.maxElev >= retainingThresholdM) {
       const nS = sGrid.sValues.length;
-      const nT = tValues.length;
+      const nT = grid.tValues.length;
       let seg = 0;
       while (seg < nS - 1) {
         const segMax = (idx) =>
@@ -1070,6 +1090,25 @@ export function buildTerrainRoadParts(
     }
   }
 
+  for (const wall of options.flyoverWalls ?? []) {
+    const ux = flyover.frame.ux, uz = flyover.frame.uz;
+    const length = wall.length;
+    const basis = { x1: wall.x - ux * length / 2, z1: wall.z - uz * length / 2,
+      ux, uz, vx: uz, vz: -ux };
+    const count = Math.ceil(length / 1.5);
+    const slab = buildRibbonSlabGeometry({
+      basis,
+      sValues: Float64Array.from({ length: count + 1 }, (_, i) => length * i / count),
+      tValues: [-wall.width / 2, wall.width / 2],
+      topOffset: PLAYER_VEHICLE.roadHeightM,
+      bottomFn: () => RETAINING_BASE_Y_M,
+      elev: x => flyoverWallHeightAt(flyover, x),
+      tileMetres: PAVEMENT_TILE_METRES,
+    });
+    retainingParts.push(slab.geometry);
+    totalTriangles += slab.triangles;
+  }
+
   // 2. Build adaptive 3D asphalt road slabs (with cross-camber strips on avenues)
   for (const road of roads) {
     const basis = extractRoadBasis(road);
@@ -1084,19 +1123,18 @@ export function buildTerrainRoadParts(
         : road.width >= 5.5
           ? 2
           : 1;
-    const tValues = buildTValues(halfW, lateralStrips);
+    const grid = flyoverGrid(road, basis, sGrid.sValues, buildTValues(halfW, lateralStrips), flyover);
 
     const roadSlab = buildRibbonSlabGeometry({
       basis,
-      sValues: sGrid.sValues,
-      tValues,
+      ...grid,
       topOffset: ROAD_TOP_OFFSET_M,
       bottomFn: (e) => ROAD_BOTTOM_OFFSET_M + e,
       elev,
       tileMetres: ROAD_TILE_METRES,
     });
     roadParts.push(roadSlab.geometry);
-    roadSegments += sGrid.sValues.length - 1;
+    roadSegments += grid.sValues.length - 1;
     totalTriangles += roadSlab.triangles;
 
     const bounds = computeSurfaceBounds(basis, sMin, sMax, halfW);
@@ -1106,8 +1144,7 @@ export function buildTerrainRoadParts(
       halfW,
       sMin,
       sMax,
-      sValues: sGrid.sValues,
-      tValues,
+      ...grid,
       eGrid: roadSlab.eGrid,
       ...bounds,
     });
@@ -1290,6 +1327,8 @@ export function buildElevatedRoadMeshes(world, options = {}) {
 
   const built = buildTerrainRoadParts(roads, drivingRoads, elev, {
     ...options,
+    flyover: world?.terrain?.flyover,
+    flyoverWalls: world?.statics?.filter(body => body.kind === FLYOVER_WALL),
     metro,
     environment,
     cityStreetFinish,

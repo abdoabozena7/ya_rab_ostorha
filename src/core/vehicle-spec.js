@@ -144,6 +144,18 @@ export function getVehicleMounts(body = {}) {
 export function mountToWorld(body, position) {
   const c = Math.cos(body.heading ?? 0);
   const s = Math.sin(body.heading ?? 0);
+  if (body.ground) {
+    const { heightM, pitchRad, rollRad } = body.ground;
+    const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
+    const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+    const x = position.x * cr - position.y * sr;
+    const raised = position.x * sr + position.y * cr;
+    const y = raised * cp - position.z * sp;
+    const z = raised * sp + position.z * cp;
+    return { x: body.x + x * c + z * s,
+      y: playerVehicleDimensions(body).roadHeightM + (body.y ?? 0) + heightM + y,
+      z: body.z - x * s + z * c };
+  }
   return {
     x: body.x + position.x * c + position.z * s,
     y: playerVehicleDimensions(body).roadHeightM + (body.y ?? 0) + position.y,

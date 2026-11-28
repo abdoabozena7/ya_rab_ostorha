@@ -91,7 +91,8 @@ import {
   recordActorImpactReaction,
   stepActorImpactReaction,
 } from "./wheel-interaction-physics.js";
-import { createCityTerrain, sampleCitySurface, terrainElevationAt } from "./city-surfaces.js";
+import { createCityTerrain, sampleVehicleGround, sampleVehicleSurface, terrainElevationAt } from "./city-surfaces.js";
+import { CITY_FLYOVER_PROFILE, FLYOVER_WALL, flyoverWalls } from "./city-flyover.js";
 import { canEndSurvival, isCityHunt, isSurvival, survivalGhostPair } from "./pursuit-survival.js";
 import { createPackLearner, starterPackPolicy, validatePackPolicy } from "./pack-driving.js";
 import {
@@ -170,6 +171,7 @@ const copyPose = (a) => ({
   length: a.length,
   width: a.width,
   radius: a.radius,
+  ...(a.ground ? { ground: a.ground, y: a.y ?? 0 } : {}),
 });
 function freezePath(path) {
   if (!Object.isFrozen(path)) {
@@ -336,7 +338,7 @@ export class World {
           !["legacy", "city-realism-v1"].includes(options.vehicleDynamics))
         throw new Error("Unsupported City vehicle dynamics profile");
       if (options.terrainProfile !== undefined &&
-          !["flat", "cairo-surfaces-v1"].includes(options.terrainProfile))
+          !["flat", "cairo-surfaces-v1", CITY_FLYOVER_PROFILE].includes(options.terrainProfile))
         throw new Error("Unsupported City terrain profile");
       if (options.interactionProfile !== undefined &&
           !["none", WHEEL_SCRUB_MODE].includes(options.interactionProfile))
@@ -346,9 +348,9 @@ export class World {
       // Negative control: false drives the rigid centre line instead of the Unified Driver.
       if (options.unifiedDriver === false) this.config.unifiedDriver = false;
       if (this.config.vehicleDynamics === "city-realism-v1" && options.terrainProfile !== "flat")
-        this.config.terrainProfile = "cairo-surfaces-v1";
+        this.config.terrainProfile = options.terrainProfile ?? "cairo-surfaces-v1";
       if (this.config.vehicleDynamics === "city-realism-v1" &&
-          this.config.terrainProfile === "cairo-surfaces-v1" &&
+          this.config.terrainProfile &&
           options.interactionProfile !== "none")
         this.config.interactionProfile = WHEEL_SCRUB_MODE;
     }
@@ -438,12 +440,14 @@ export class World {
         : environment === "vehicle"
           ? [{ ...VEHICLE_TEST_BARRIER }]
           : []);
-    this.terrain = grand && this.config.terrainProfile === "cairo-surfaces-v1"
-      ? createCityTerrain(this.roads, { seed: this.config.seed })
+    this.terrain = grand && this.config.terrainProfile
+      ? createCityTerrain(this.roads, { seed: this.config.seed,
+        physicalFlyover: this.config.terrainProfile === CITY_FLYOVER_PROFILE })
       : null;
     this.terrainElevationAt = this.terrain
       ? (x, z) => terrainElevationAt(this.terrain, x, z)
       : null;
+    if (this.terrain?.flyover) this.statics.push(...flyoverWalls(this.terrain.flyover));
     registerCityProps(this);
     this.staticIndex = new SpatialIndex(this.statics);
     this.curbs = grand && this.config.interactionProfile === WHEEL_SCRUB_MODE
@@ -499,6 +503,7 @@ export class World {
       z: environment === "city" ? -40 : -25,
       heading: 0,
     });
+    if (this.terrain?.flyover) this.player.ground = sampleVehicleGround(this.terrain, this.player);
     this.actors.push(this.player);
     if (this.pursuit) {
       populatePursuit(this);
@@ -857,6 +862,7 @@ export class World {
     });
     if (microbus) player.vehicleModel = model;
     else delete player.vehicleModel;
+    if (this.terrain?.flyover) player.ground = sampleVehicleGround(this.terrain, player);
     if (player.spec.realisticDynamics) player.chaseSlipRad = 0;
     else delete player.chaseSlipRad;
     clearVehicleMotion(player);
@@ -1283,7 +1289,7 @@ export class World {
     if (predictive) this.districtSpeedState = composed.nextState;
     let safe = this.safeSpeed(actor, composed, usePlannedPath);
     if (actor === this.player && this.mode === "manual" &&
-        this.statics.some(site => site.propImpact && site.id === safe.blockedBy))
+        this.statics.some(site => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL)))
       safe = composed;
     const command = attributeDistrictApplied({ requested, behavior, composed, safe });
     actor.districtSources = command.districtSources;
@@ -1927,7 +1933,7 @@ export class World {
           }
         }
         if (this.terrain && actor === this.player) {
-          const surface = sampleCitySurface(this.terrain, actor.x, actor.z, actor.heading, this._surfaceScratch);
+          const surface = sampleVehicleSurface(this.terrain, actor, this._surfaceScratch);
           command = { ...command, surface };
         }
         appliedCommand = command;
@@ -2283,8 +2289,9 @@ export class World {
           latchedId != null && contact?.hitId !== latchedId &&
           (!latchedObstacle || !overlaps(next, latchedObstacle, .002));
         const playerSurface = this.terrain
-          ? sampleCitySurface(this.terrain, next.x, next.z, next.heading, this._surfaceScratch)
+          ? sampleVehicleSurface(this.terrain, next, this._surfaceScratch)
           : null;
+        if (this.terrain?.flyover) next.ground = playerSurface.ground;
         const needNitroStep = Boolean(
           manualActionForNitro ||
           actor.nitroCharge < 1 ||
@@ -2530,6 +2537,7 @@ export class World {
         distance: a.distance,
         reason: a.reason,
         cursor: a.cursor ?? 0,
+        ...(a.ground ? { ground: { ...a.ground } } : {}),
         ...(this.pursuit && a.pursuitRole ? { pursuitRole: a.pursuitRole, policeTactic: a.policeTactic } : {}),
         ...(a.vehicle ? { vehicle: structuredClone(a.vehicle) } : {}),
         ...(this.district && a.districtSources ? { districtSources: structuredClone(a.districtSources) } : {}),

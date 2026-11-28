@@ -12,6 +12,9 @@ import {
 } from "../src/core/city-surfaces.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 import { advanceVehicleState, createVehicleState } from "../src/core/vehicle-state.js";
+import { CITY_FLYOVER_PROFILE, FLYOVER_WALL } from "../src/core/city-flyover.js";
+import { overlaps } from "../src/core/geometry.js";
+import { World } from "../src/core/world.js";
 
 const REALISM_SPEC = Object.freeze({
   wheelbase: PLAYER_VEHICLE.wheelbaseM,
@@ -48,6 +51,52 @@ function assertAllFinite(value) {
     for (const v of Object.values(value)) assertAllFinite(v);
   }
 }
+
+test("the physical Ramses entrance leaves the lane open, but its offset concrete nose stops the car", () => {
+  const approach = (z, terrainProfile = CITY_FLYOVER_PROFILE) => {
+    const world = new World({ cityVersion: 5, terrainProfile, traffic: 0, pedestrians: 0 }, "metro");
+    const { player } = world;
+    Object.assign(player, { x: 31, z, heading: Math.PI / 2, speed: 7.2 });
+    world.command({ type: "manual", gear: 1, steer: 0, throttle: .65, brake: 0 });
+    for (let i = 0; i < 80 && !player.vehicle.contact; i++) world.step();
+    return world;
+  };
+  const clean = approach(240.6);
+  assert.ok(clean.player.x > 40 && clean.player.ground.heightM > .15);
+  assert.equal(clean.player.vehicle.damage.impactCount, 0);
+  const solid = approach(243.48);
+  const impact = solid.player.vehicle.damage.lastImpact;
+  const wall = solid.statics.find(body => body.id === solid.player.vehicle.contact?.hitId);
+  assert.equal(wall?.kind, FLYOVER_WALL);
+  assert.ok(impact.energyJ > 1000 && solid.player.speed < .2);
+  assert.ok(solid.player.x + solid.player.length / 2 <= 38 + 1e-5 && !overlaps(solid.player, wall));
+  assert.ok(solid.sensors.rays.some(ray => ray.hitId === wall.id));
+  const legacy = approach(243.48, "cairo-surfaces-v1");
+  assert.ok(legacy.player.x > 39 && !legacy.player.ground);
+  assert.ok(!legacy.statics.some(body => body.kind === FLYOVER_WALL));
+});
+
+test("four-wheel ramp support reacts to the grade and the flyover remains versioned on replay", () => {
+  const world = new World({ cityVersion: 5, terrainProfile: CITY_FLYOVER_PROFILE, traffic: 0, pedestrians: 0 }, "metro");
+  const { player } = world;
+  world.command({ type: "manual", gear: 1, steer: 0, throttle: .65, brake: 0 });
+  for (let i = 0; i < 48; i++) world.step();
+  const replay = World.fromReplay(world.replay());
+  assert.deepEqual(replay.snapshot(), world.snapshot());
+  Object.assign(player, { x: 44, z: 240.6, heading: Math.PI / 2, speed: 5 });
+  let up = -Infinity, down = Infinity, peak = 0, maxStep = 0;
+  for (let i = 0; i < 420 && player.x < 87; i++) {
+    world.step();
+    if (i) maxStep = Math.max(maxStep, Math.abs(player.ground.heightM - player.previous.ground.heightM));
+    const grade = player.vehicle.surface.gradeSin;
+    if (grade > .1) assert.ok(player.vehicle.wheelLoadsN.rearLeft > player.vehicle.wheelLoadsN.frontLeft);
+    up = Math.max(up, grade);
+    down = Math.min(down, grade);
+    peak = Math.max(peak, player.ground.heightM);
+  }
+  assert.ok(player.x >= 87 && Math.abs(player.ground.heightM) < .02 && player.vehicle.damage.impactCount === 0);
+  assert.ok(up > .16 && down < -.16 && peak > 2.85 && maxStep < .09);
+});
 
 test("createCityTerrain builds deterministic smooth Grand Cairo hills, surface zones, and O(1) spatial queries", () => {
   assert.equal(Object.isFrozen(SURFACE_SPECS), true);

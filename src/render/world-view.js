@@ -21,6 +21,7 @@ import { createCinematicRoadTextures, createStreetSurfacesView } from "./street-
 import { createMetroMaterialDetail } from "./metro-material-detail.js";
 import { buildTerrainRoadParts } from "./elevated-roads.js";
 import { terrainGradientAt } from "../core/city-surfaces.js";
+import { FLYOVER_WALL } from "../core/city-flyover.js";
 import { getActorImpactReaction } from "../core/wheel-interaction-physics.js";
 import { applyPedestrianImpact } from "./pedestrian-impact.js";
 import { getPatrolVisualDamage } from "../core/pursuit-world.js";
@@ -1039,7 +1040,9 @@ export class WorldView {
         roads,
         this.world.drivingRoads ?? roads,
         this.world.terrainElevationAt,
-        { metro: this.metro, environment: this.world.environment, cityStreetFinish: this.cityStreetFinish },
+        { metro: this.metro, environment: this.world.environment, cityStreetFinish: this.cityStreetFinish,
+          flyover: this.world.terrain?.flyover,
+          flyoverWalls: this.world.terrain?.flyover ? this.world.statics.filter(body => body.kind === FLYOVER_WALL) : [] },
       );
       if (retainingParts.length) {
         const retaining = mergedSurface(this.scene, retainingParts, 0x9c988c);
@@ -1225,7 +1228,8 @@ export class WorldView {
     this.world.statics.forEach((site, i) => {
       if (this.cityProps && site.propImpact) return;
       const parked = this.pursuitView && site.kind === "parked-vehicle";
-      if (site.kind === "place-sign" || site.kind === "barrier" || (!parked && site.kind === "parked-vehicle")
+      if (site.kind === "place-sign" || site.kind === "barrier" || site.kind === FLYOVER_WALL ||
+          (!parked && site.kind === "parked-vehicle")
           || (site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment))) return;
       if (this.metro && parked) {
         this.metroParked.push({ origSite: site, site: { ...site, kind: site.vehicleKind, phase: (i * .23) % 1 } });
@@ -1676,13 +1680,19 @@ export class WorldView {
       : actor;
     const ix = THREE.MathUtils.lerp(prev.x, actor.x, t);
     const iz = THREE.MathUtils.lerp(prev.z, actor.z, t);
-    const elev = world.terrainElevationAt ? world.terrainElevationAt(ix, iz) : 0;
+    const { ground } = actor, oldGround = prev.ground ?? ground;
+    const elev = ground ? THREE.MathUtils.lerp(oldGround.heightM, ground.heightM, t)
+      : world.terrainElevationAt?.(ix, iz) ?? 0;
     const iy = .12 + elev + (world.pursuit?.phase === "running" || actor.curbSupportId || prev.curbSupportId
       ? THREE.MathUtils.lerp(prev.y ?? 0, actor.y ?? 0, t)
       : 0);
     const iHeading = (prev.heading ?? 0) + angleDelta(actor.heading ?? 0, prev.heading ?? 0) * t;
     record.root.position.set(ix, iy, iz);
-    if (world.terrain) {
+    if (ground) {
+      record.root.rotation.order = "YXZ";
+      record.root.rotation.set(THREE.MathUtils.lerp(oldGround.pitchRad, ground.pitchRad, t), iHeading,
+        THREE.MathUtils.lerp(oldGround.rollRad, ground.rollRad, t));
+    } else if (world.terrain) {
       const grad = terrainGradientAt(world.terrain, ix, iz, this._gradScratch);
       const sH = Math.sin(iHeading), cH = Math.cos(iHeading);
       const gradeAlong = grad.dhdx * sH + grad.dhdz * cH;
@@ -1696,14 +1706,16 @@ export class WorldView {
     this.updatePlayerLighting(ix, iy, iz, iHeading);
     this.pursuitView?.appearance(record.root, world);
     const terrain = actor.vehicle?.suspension?.terrainOffsetsM;
-    if (terrain || record.curbWheels) {
+    const twist = ground ? THREE.MathUtils.lerp(oldGround.twistM, ground.twistM, t) : 0;
+    if (terrain || twist || record.curbWheels) {
       record.curbWheels ??= Object.entries(CURB_WHEEL_PIVOTS).map(([key, name]) => {
         const pivot = record.vehicleRig.root.getObjectByName(name);
         return { key, pivot, baseY: pivot.position.y };
       });
       for (const { key, pivot, baseY } of record.curbWheels)
-        pivot.position.y = baseY + (terrain?.[key] ?? 0);
-      if (!terrain) record.curbWheels = null;
+        pivot.position.y = baseY + (terrain?.[key] ?? 0) +
+          (key === "frontLeft" || key === "rearRight" ? twist : -twist);
+      if (!terrain && !twist) record.curbWheels = null;
     }
     record.vehicleRig.update(actor, world.sensors, t);
     const focused = this.focusedPersonId && world.actors.find(a => a.id === this.focusedPersonId && a.type === "pedestrian");

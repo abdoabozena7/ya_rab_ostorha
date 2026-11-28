@@ -1,5 +1,5 @@
 import { PEOPLE_MODELS, STEP, VEHICLE, clamp } from "./config.js";
-import { sampleCitySurface } from "./city-surfaces.js";
+import { sampleCitySurface, sampleVehicleGround, sampleVehicleSurface } from "./city-surfaces.js";
 import { recordCityPropImpact } from "./city-props.js";
 import { arcadePatrolLimit, initializeDistrictActor, isPackPursuit, isRushPack, rushRoadLimit, usesRushPace } from "./district-behavior.js";
 import { planDistrictRoute } from "./district-navigation.js";
@@ -1620,6 +1620,7 @@ function returnEgoFromCityCurb(world, state) {
     ego.gtaYawRate = 0;
     ego.y = ego.supportHeightM = 0;
     ego.curbSupportId = null;
+    if (world.terrain?.flyover) ego.ground = sampleVehicleGround(world.terrain, ego);
     ego.previous = copyPose(ego);
     if (ego.vehicle?.suspension) ego.vehicle.suspension.terrainOffsetsM = null;
   };
@@ -1703,6 +1704,7 @@ function copyPose(a) {
   return {
     id: a.id, type: a.type, x: a.x, z: a.z, y: a.y ?? 0, heading: a.heading,
     speed: a.speed ?? 0, length: a.length, width: a.width, radius: a.radius,
+    ...(a.ground ? { ground: a.ground } : {}),
   };
 }
 
@@ -3101,7 +3103,8 @@ function motionPlan(world, actor, action, streetHooks) {
       id: actor.id, kind: actor.kind, y: actor.y, supportHeightM: actor.supportHeightM,
     }) : null;
     if (world.terrain && (actor === world.player || gta)) {
-      const surface = sampleCitySurface(world.terrain, actor.x, actor.z, actor.heading);
+      const surface = actor === world.player ? sampleVehicleSurface(world.terrain, actor)
+        : sampleCitySurface(world.terrain, actor.x, actor.z, actor.heading);
       command = { ...command, surface };
     }
     const nitroPose = actor === world.player && !pedSuppressedNitro
@@ -3583,7 +3586,7 @@ export function stepPursuit(world, action, streetHooks = null) {
       if (s.street || s.packLab) s.appliedCommand = { steer: applied.steer, targetSpeed: applied.targetSpeed,
         reason: applied.reason ?? null, blockedBy: applied.blockedBy ?? null,
         ...(applied.decelerationMps2 === undefined ? {} : { decelerationMps2: applied.decelerationMps2 }) };
-      const playerSurface = world.terrain
+      let playerSurface = world.terrain && !world.terrain.flyover
         ? sampleCitySurface(world.terrain, next.x, next.z, next.heading)
         : null;
       const nitroAllowed = Boolean(s.street && s.variant && s.variant !== "legacy") ||
@@ -3616,6 +3619,10 @@ export function stepPursuit(world, action, streetHooks = null) {
             terrainOffsets = acceptCurbPose(s.gta.curb, world.roads, next);
           }
         }
+      }
+      if (world.terrain?.flyover) {
+        playerSurface = sampleVehicleSurface(world.terrain, next);
+        next.ground = playerSurface.ground;
       }
       next.vehicle = advanceVehicleState(a, next, applied, STEP, {
           tick: world.tick + 1,

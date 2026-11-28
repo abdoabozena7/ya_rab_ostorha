@@ -35,7 +35,8 @@ try {
   await wait(() => window.sim?.defaultChaseReady && window.sim.view.actorDiagnostics().ready);
   await page.evaluate(negative => {
     const sim = window.sim;
-    sim.reset({ ...sim.world.config, densityProfile: undefined, traffic: 68, pedestrians: 190 });
+    sim.reset({ ...sim.world.config, terrainProfile: "cairo-surfaces-v1",
+      densityProfile: undefined, traffic: 68, pedestrians: 190 });
     sim.pause(true);
     const { world, view } = sim;
     window.chaseWitness = {

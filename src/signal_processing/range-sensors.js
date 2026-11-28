@@ -5,6 +5,8 @@ import {
   mountToWorld,
   PLAYER_VEHICLE,
 } from "../core/vehicle-spec.js";
+import { FLYOVER_WALL, flyoverWallHeightAt } from "../core/city-flyover.js";
+import { terrainElevationAt } from "../core/city-surfaces.js";
 
 export const SENSOR_ANGLES_DEG = Object.freeze(
   getVehicleMounts().ranges.map((mount) => mount.angleDeg),
@@ -91,6 +93,7 @@ export function measureVehicleSensors(world, car) {
       Math.hypot(body.x - car.x, body.z - car.z) <= SENSOR_MAX_M + mountReach + radius
     );
   });
+  const deck = world.terrain?.flyover;
   const rays = proximityMounts.map((mount) => {
     const origin = { ...mount.position };
     const angle = (car.heading ?? 0) + (mount.angleDeg * Math.PI) / 180;
@@ -100,6 +103,7 @@ export function measureVehicleSensors(world, car) {
     for (const body of obstacles) {
       const bottom = PLAYER_VEHICLE.roadHeightM + (body.y ?? 0);
       if (
+        !deck &&
         Number.isFinite(body.height) &&
         (origin.y < bottom || origin.y > bottom + body.height)
       )
@@ -108,6 +112,13 @@ export function measureVehicleSensors(world, car) {
         body.type === "pedestrian"
           ? circleHit(origin, ray, body)
           : boxHit(origin, ray, body);
+      if (deck && hit <= nearest && Number.isFinite(body.height)) {
+        const wall = body.kind === FLYOVER_WALL;
+        const base = wall ? PLAYER_VEHICLE.roadHeightM :
+          bottom + (body.ground?.heightM ?? terrainElevationAt(world.terrain, body.x, body.z));
+        const height = wall ? flyoverWallHeightAt(deck, origin.x + ray.x * hit) : body.height;
+        if (origin.y < base || origin.y > base + height) continue;
+      }
       if (hit <= nearest && (hitId === null || hit < nearest)) {
         nearest = hit;
         hitId = body.id ?? null;

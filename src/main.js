@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { World } from "./core/world.js";
 import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID } from "./core/vehicle-spec.js";
+import { CITY_FLYOVER_PROFILE } from "./core/city-flyover.js";
 import {
   GRAND_CITY_POPULATION_LIMITS,
   METRO_POPULATION_LIMITS,
@@ -125,7 +126,8 @@ const cinematicPost = createCinematicPost(renderer, {
 });
 const metroReflections = createMetroPlanarReflections(renderer);
 let lastImpactWorld = null, lastImpactCount = 0, cameraImpactPulse = 0;
-const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY }, "metro") };
+const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY,
+  terrainProfile: CITY_FLYOVER_PROFILE }, "metro") };
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
 const views = new Map();
 const scenePauses = new WeakMap();
@@ -580,7 +582,8 @@ function reset(options) {
     ? (world.player.vehicleModel ?? JETOUR_T2_ID)
     : null;
   const replacement = new World(environment === "metro"
-    ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile, ...options } : options, environment);
+    ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile,
+      terrainProfile: world.config.terrainProfile, ...options } : options, environment);
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   }

@@ -5,6 +5,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { makeDiagonalRoad, roadPointAt } from "../src/core/geometry.js";
 import { createUnifiedCity } from "../src/core/unified-city.js";
 import { createVehicleState } from "../src/core/vehicle-state.js";
+import { CITY_FLYOVER_PROFILE, FLYOVER_WALL } from "../src/core/city-flyover.js";
+import { World } from "../src/core/world.js";
 import {
   MARKING_TOP_OFFSET_M,
   PAVEMENT_TOP_OFFSET_M,
@@ -18,6 +20,23 @@ import {
   mountVehiclePanel,
 } from "../src/ui/vehicle-panel.js";
 import { mountPursuitPanel } from "../src/ui/pursuit-panel.js";
+
+test("the visible Ramses retaining face sits on its collider and the raised lane matches wheel support", () => {
+  const world = new World({ cityVersion: 5, terrainProfile: CITY_FLYOVER_PROFILE, traffic: 0, pedestrians: 0 }, "metro");
+  const built = buildElevatedRoadMeshes(world);
+  const cast = (origin, direction, mesh) => new THREE.Raycaster(new THREE.Vector3(...origin),
+    new THREE.Vector3(...direction)).intersectObject(mesh)[0];
+  const x = 58.2, road = world.terrain.flyover.road;
+  const wall = world.statics.find(body => body.kind === FLYOVER_WALL && body.z > road.fixed &&
+    Math.abs(body.x - x) < body.length / 2);
+  const face = cast([x, 1.65, 252], [0, 0, -1], built.retainingMesh);
+  assert.ok(face && Math.abs(face.point.z - (wall.z + wall.width / 2)) < .003);
+  const crest = cast([x, 7, road.fixed + 2.6], [0, -1, 0], built.roadMesh);
+  const ground = cast([x, 7, road.fixed + 7.5], [0, -1, 0], built.pavementMesh);
+  assert.ok(crest.point.y > 2.95 && ground.point.y < .15);
+  assert.ok(Math.abs(crest.point.y - (world.terrainElevationAt(x, road.fixed + 2.6) + ROAD_TOP_OFFSET_M)) < .025);
+  built.dispose();
+});
 
 function makeHillWorld(elevationAt) {
   const orthoZ = {

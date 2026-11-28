@@ -1,4 +1,7 @@
 import { clamp } from "./config.js";
+import { addFlyoverHeight, createRamsesFlyover } from "./city-flyover.js";
+import { playerVehicleDimensions } from "./vehicle-spec.js";
+import { computeWheelWorldPositions } from "./wheel-interaction-physics.js";
 
 const HALF_PI = Math.PI / 2;
 const CELL_SIZE_M = 32;
@@ -988,7 +991,9 @@ function zoneBlendWeight(zone, x, z) {
 }
 
 export function createCityTerrain(roads = [], options = {}) {
-  const hillDefs = Array.isArray(options.hills) ? options.hills : DEFAULT_HILLS;
+  const flyover = options.physicalFlyover ? createRamsesFlyover(roads) : null;
+  const hillDefs = Array.isArray(options.hills) ? options.hills :
+    flyover ? DEFAULT_HILLS.filter(hill => hill.id !== flyover.id) : DEFAULT_HILLS;
   const puddleDefs = Array.isArray(options.waterPuddles)
     ? options.waterPuddles
     : DEFAULT_WATER_PUDDLES;
@@ -1053,6 +1058,7 @@ export function createCityTerrain(roads = [], options = {}) {
     grid,
     maxElevationM,
     maxElevation: maxElevationM,
+    ...(flyover ? { flyover } : {}),
   };
   seedSurfaceGridCache(terrainObj, grid);
   return terrainObj;
@@ -1061,7 +1067,7 @@ export function createCityTerrain(roads = [], options = {}) {
 export function terrainElevationAt(terrain, x, z) {
   if (!terrain || !Number.isFinite(x) || !Number.isFinite(z)) return 0;
   const hills = terrain.hills;
-  if (!hills || hills.length === 0) return 0;
+  if (!hills?.length) return addFlyoverHeight(terrain.flyover, x, z);
 
   let elevationM = 0;
   for (let i = 0; i < hills.length; i++) {
@@ -1079,6 +1085,7 @@ export function terrainElevationAt(terrain, x, z) {
       elevationM += hill.heightM * om * om * om;
     }
   }
+  elevationM += addFlyoverHeight(terrain.flyover, x, z);
   return elevationM > 0 ? elevationM : 0;
 }
 
@@ -1090,7 +1097,10 @@ export function terrainGradientAt(terrain, x, z, out = null) {
 
   if (!terrain || !Number.isFinite(x) || !Number.isFinite(z)) return result;
   const hills = terrain.hills;
-  if (!hills || hills.length === 0) return result;
+  if (!hills?.length) {
+    addFlyoverHeight(terrain.flyover, x, z, result);
+    return result;
+  }
 
   let elevationM = 0;
   let dhdx = 0;
@@ -1121,6 +1131,7 @@ export function terrainGradientAt(terrain, x, z, out = null) {
   result.elevationM = elevationM > 0 ? elevationM : 0;
   result.dhdx = dhdx;
   result.dhdz = dhdz;
+  addFlyoverHeight(terrain.flyover, x, z, result);
   return result;
 }
 
@@ -1175,6 +1186,11 @@ export function sampleCitySurface(terrain, x, z, heading = 0, out = null) {
     }
   }
   if (elevationM < 0) elevationM = 0;
+  if (terrain.flyover) {
+    const ground = { elevationM, dhdx, dhdz };
+    addFlyoverHeight(terrain.flyover, x, z, ground);
+    ({ elevationM, dhdx, dhdz } = ground);
+  }
 
   const h = Number.isFinite(heading) ? heading : 0;
   let gradeSin = 0;
@@ -1283,6 +1299,36 @@ export function sampleCitySurface(terrain, x, z, heading = 0, out = null) {
   result.sandDepthM = maxSandDepth;
   result.zoneId = zoneId;
   return result;
+}
+
+export function sampleVehicleGround(terrain, pose) {
+  const { frontLeft, frontRight, rearLeft, rearRight } = computeWheelWorldPositions(pose);
+  const fl = terrainElevationAt(terrain, frontLeft.x, frontLeft.z);
+  const fr = terrainElevationAt(terrain, frontRight.x, frontRight.z);
+  const rl = terrainElevationAt(terrain, rearLeft.x, rearLeft.z);
+  const rr = terrainElevationAt(terrain, rearRight.x, rearRight.z);
+  const { wheelbaseM, trackM, axleCenterZM = 0 } = playerVehicleDimensions(pose);
+  const scale = pose.giantScale ?? 1;
+  const along = (fl + fr - rl - rr) / (2 * wheelbaseM * scale);
+  const across = (fr + rr - fl - rl) / (2 * trackM * scale);
+  return {
+    heightM: (fl + fr + rl + rr) / 4 - along * axleCenterZM * scale,
+    pitchRad: -Math.atan(along), rollRad: Math.atan(across),
+    twistM: (fl - fr - rl + rr) / 4,
+  };
+}
+
+export function sampleVehicleSurface(terrain, pose, out) {
+  const surface = sampleCitySurface(terrain, pose.x, pose.z, pose.heading, out);
+  if (terrain.flyover) {
+    const ground = sampleVehicleGround(terrain, pose);
+    surface.ground = ground;
+    surface.elevationM = ground.heightM;
+    surface.gradeSin = -Math.sin(ground.pitchRad);
+    surface.camberSin = Math.sin(ground.rollRad);
+    surface.gradePct = surface.gradeSin * 100;
+  }
+  return surface;
 }
 
 const syntheticGridCache = new WeakMap();

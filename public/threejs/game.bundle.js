@@ -30882,6 +30882,20 @@
   function mountToWorld(body2, position2) {
     const c = Math.cos(body2.heading ?? 0);
     const s = Math.sin(body2.heading ?? 0);
+    if (body2.ground) {
+      const { heightM, pitchRad, rollRad } = body2.ground;
+      const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
+      const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+      const x = position2.x * cr - position2.y * sr;
+      const raised = position2.x * sr + position2.y * cr;
+      const y = raised * cp - position2.z * sp;
+      const z = raised * sp + position2.z * cp;
+      return {
+        x: body2.x + x * c + z * s,
+        y: playerVehicleDimensions(body2).roadHeightM + (body2.y ?? 0) + heightM + y,
+        z: body2.z - x * s + z * c
+      };
+    }
     return {
       x: body2.x + position2.x * c + position2.z * s,
       y: playerVehicleDimensions(body2).roadHeightM + (body2.y ?? 0) + position2.y,
@@ -40978,6 +40992,75 @@
     return proposal;
   }
 
+  // src/core/city-flyover.js
+  var CITY_FLYOVER_PROFILE = "cairo-flyover-v2";
+  var FLYOVER_WALL = "flyover-wall";
+  function createRamsesFlyover(roads) {
+    const road4 = roads.find((candidate) => candidate.id === "clot-bey-avenue");
+    if (road4?.axis !== "x") throw new Error("The physical Ramses flyover needs the east-west Clot Bey Avenue");
+    return {
+      id: "ramses-flyover",
+      road: road4,
+      frame: roadFrame(road4),
+      min: 38,
+      max: 83,
+      rampM: 19.5,
+      riseM: 2.9,
+      halfDeck: road4.width / 2 - 0.35,
+      edgeM: 0.25,
+      guardM: 0.78
+    };
+  }
+  var smooth = (u) => u * u * (3 - 2 * u);
+  function flyoverRiseAt(deck, along2) {
+    const run = Math.min(along2 - deck.min, deck.max - along2);
+    return run <= 0 ? 0 : run >= deck.rampM ? deck.riseM : deck.riseM * smooth(run / deck.rampM);
+  }
+  function addFlyoverHeight(deck, x, z, gradient = null) {
+    if (!deck) return 0;
+    const { road: road4, frame: frame2 } = deck;
+    const along2 = x, cross2 = z - road4.fixed;
+    if (along2 <= deck.min || along2 >= deck.max) return 0;
+    const edge = (Math.abs(cross2) - deck.halfDeck) / deck.edgeM;
+    if (edge >= 1) return 0;
+    const rise = flyoverRiseAt(deck, along2);
+    const weight = edge <= 0 ? 1 : 1 - smooth(edge);
+    const height = rise * weight;
+    if (gradient) {
+      const inward = Math.min(along2 - deck.min, deck.max - along2) / deck.rampM;
+      const alongSlope = inward < 1 ? deck.riseM * 6 * inward * (1 - inward) / deck.rampM * Math.sign(deck.min + deck.max - 2 * along2) * weight : 0;
+      const crossSlope = edge > 0 ? -rise * 6 * edge * (1 - edge) * Math.sign(cross2) / deck.edgeM : 0;
+      gradient.elevationM += height;
+      gradient.dhdx += alongSlope * frame2.ux - crossSlope * frame2.uz;
+      gradient.dhdz += alongSlope * frame2.uz + crossSlope * frame2.ux;
+    }
+    return height;
+  }
+  function flyoverWalls(deck) {
+    if (!deck) return [];
+    const count2 = Math.ceil((deck.max - deck.min) / 7.5);
+    const length = (deck.max - deck.min) / count2;
+    return [-1, 1].flatMap((side) => Array.from({ length: count2 }, (_, i) => {
+      const along2 = deck.min + (i + 0.5) * length;
+      const crest = Math.min(along2 + length / 2, Math.max(along2 - length / 2, (deck.min + deck.max) / 2));
+      const height = deck.guardM + flyoverRiseAt(deck, crest);
+      return {
+        ...roadPointAt(deck.road, along2, side * (deck.halfDeck + 0.13)),
+        id: `${deck.id}-wall-${side < 0 ? "south" : "north"}-${i}`,
+        type: "static",
+        kind: FLYOVER_WALL,
+        heading: deck.frame.heading,
+        width: 0.44,
+        length,
+        height,
+        y: 0
+      };
+    }));
+  }
+  function flyoverWallHeightAt(deck, x) {
+    return flyoverRiseAt(deck, x) + deck.guardM;
+  }
+
   // src/core/city-surfaces.js
   var HALF_PI3 = Math.PI / 2;
   var CELL_SIZE_M = 32;
@@ -41912,7 +41995,8 @@
     return smoothstep01((1 - dNorm) / 0.24);
   }
   function createCityTerrain(roads = [], options2 = {}) {
-    const hillDefs = Array.isArray(options2.hills) ? options2.hills : DEFAULT_HILLS;
+    const flyover = options2.physicalFlyover ? createRamsesFlyover(roads) : null;
+    const hillDefs = Array.isArray(options2.hills) ? options2.hills : flyover ? DEFAULT_HILLS.filter((hill) => hill.id !== flyover.id) : DEFAULT_HILLS;
     const puddleDefs = Array.isArray(options2.waterPuddles) ? options2.waterPuddles : DEFAULT_WATER_PUDDLES;
     const sandDefs = Array.isArray(options2.sandZones) ? options2.sandZones : DEFAULT_SAND_ZONES;
     const cobbleDefs = Array.isArray(options2.cobbleZones) ? options2.cobbleZones : DEFAULT_COBBLE_ZONES;
@@ -41968,7 +42052,8 @@
       zones,
       grid: grid3,
       maxElevationM,
-      maxElevation: maxElevationM
+      maxElevation: maxElevationM,
+      ...flyover ? { flyover } : {}
     };
     seedSurfaceGridCache(terrainObj, grid3);
     return terrainObj;
@@ -41976,7 +42061,7 @@
   function terrainElevationAt(terrain, x, z) {
     if (!terrain || !Number.isFinite(x) || !Number.isFinite(z)) return 0;
     const hills = terrain.hills;
-    if (!hills || hills.length === 0) return 0;
+    if (!hills?.length) return addFlyoverHeight(terrain.flyover, x, z);
     let elevationM = 0;
     for (let i = 0; i < hills.length; i++) {
       const hill = hills[i];
@@ -41992,6 +42077,7 @@
         elevationM += hill.heightM * om * om * om;
       }
     }
+    elevationM += addFlyoverHeight(terrain.flyover, x, z);
     return elevationM > 0 ? elevationM : 0;
   }
   function terrainGradientAt(terrain, x, z, out = null) {
@@ -42001,7 +42087,10 @@
     result.dhdz = 0;
     if (!terrain || !Number.isFinite(x) || !Number.isFinite(z)) return result;
     const hills = terrain.hills;
-    if (!hills || hills.length === 0) return result;
+    if (!hills?.length) {
+      addFlyoverHeight(terrain.flyover, x, z, result);
+      return result;
+    }
     let elevationM = 0;
     let dhdx = 0;
     let dhdz = 0;
@@ -42028,6 +42117,7 @@
     result.elevationM = elevationM > 0 ? elevationM : 0;
     result.dhdx = dhdx;
     result.dhdz = dhdz;
+    addFlyoverHeight(terrain.flyover, x, z, result);
     return result;
   }
   function sampleCitySurface(terrain, x, z, heading2 = 0, out = null) {
@@ -42078,6 +42168,11 @@
       }
     }
     if (elevationM < 0) elevationM = 0;
+    if (terrain.flyover) {
+      const ground = { elevationM, dhdx, dhdz };
+      addFlyoverHeight(terrain.flyover, x, z, ground);
+      ({ elevationM, dhdx, dhdz } = ground);
+    }
     const h = Number.isFinite(heading2) ? heading2 : 0;
     let gradeSin = 0;
     let camberSin = 0;
@@ -42180,6 +42275,35 @@
     result.sandDepthM = maxSandDepth;
     result.zoneId = zoneId;
     return result;
+  }
+  function sampleVehicleGround(terrain, pose6) {
+    const { frontLeft, frontRight, rearLeft, rearRight } = computeWheelWorldPositions(pose6);
+    const fl = terrainElevationAt(terrain, frontLeft.x, frontLeft.z);
+    const fr = terrainElevationAt(terrain, frontRight.x, frontRight.z);
+    const rl = terrainElevationAt(terrain, rearLeft.x, rearLeft.z);
+    const rr = terrainElevationAt(terrain, rearRight.x, rearRight.z);
+    const { wheelbaseM, trackM, axleCenterZM = 0 } = playerVehicleDimensions(pose6);
+    const scale = pose6.giantScale ?? 1;
+    const along2 = (fl + fr - rl - rr) / (2 * wheelbaseM * scale);
+    const across = (fr + rr - fl - rl) / (2 * trackM * scale);
+    return {
+      heightM: (fl + fr + rl + rr) / 4 - along2 * axleCenterZM * scale,
+      pitchRad: -Math.atan(along2),
+      rollRad: Math.atan(across),
+      twistM: (fl - fr - rl + rr) / 4
+    };
+  }
+  function sampleVehicleSurface(terrain, pose6, out) {
+    const surface2 = sampleCitySurface(terrain, pose6.x, pose6.z, pose6.heading, out);
+    if (terrain.flyover) {
+      const ground = sampleVehicleGround(terrain, pose6);
+      surface2.ground = ground;
+      surface2.elevationM = ground.heightM;
+      surface2.gradeSin = -Math.sin(ground.pitchRad);
+      surface2.camberSin = Math.sin(ground.rollRad);
+      surface2.gradePct = surface2.gradeSin * 100;
+    }
+    return surface2;
   }
   var syntheticGridCache = /* @__PURE__ */ new WeakMap();
   function compileSyntheticLookupZone(raw, index, kind, prevId = void 0, prevSeed = void 0) {
@@ -49642,6 +49766,7 @@
       ego.gtaYawRate = 0;
       ego.y = ego.supportHeightM = 0;
       ego.curbSupportId = null;
+      if (world2.terrain?.flyover) ego.ground = sampleVehicleGround(world2.terrain, ego);
       ego.previous = copyPose(ego);
       if (ego.vehicle?.suspension) ego.vehicle.suspension.terrainOffsetsM = null;
     };
@@ -49725,7 +49850,8 @@
       speed: a.speed ?? 0,
       length: a.length,
       width: a.width,
-      radius: a.radius
+      radius: a.radius,
+      ...a.ground ? { ground: a.ground } : {}
     };
   }
   function heightOnSupport(state, a) {
@@ -51022,7 +51148,7 @@
         supportHeightM: actor.supportHeightM
       }) : null;
       if (world2.terrain && (actor === world2.player || gta)) {
-        const surface2 = sampleCitySurface(world2.terrain, actor.x, actor.z, actor.heading);
+        const surface2 = actor === world2.player ? sampleVehicleSurface(world2.terrain, actor) : sampleCitySurface(world2.terrain, actor.x, actor.z, actor.heading);
         command = { ...command, surface: surface2 };
       }
       const nitroPose = actor === world2.player && !pedSuppressedNitro ? buildNitroBoostPose(actor, command, copyVehicleMotion) : null;
@@ -51498,7 +51624,7 @@
           blockedBy: applied.blockedBy ?? null,
           ...applied.decelerationMps2 === void 0 ? {} : { decelerationMps2: applied.decelerationMps2 }
         };
-        const playerSurface = world2.terrain ? sampleCitySurface(world2.terrain, next.x, next.z, next.heading) : null;
+        let playerSurface = world2.terrain && !world2.terrain.flyover ? sampleCitySurface(world2.terrain, next.x, next.z, next.heading) : null;
         const nitroAllowed = Boolean(s.street && s.variant && s.variant !== "legacy") || Object.prototype.hasOwnProperty.call(requested, "nitro");
         if (nitroAllowed) {
           const baseSuppressed = Boolean(a.nitroSuppressedByPedestrian);
@@ -51528,6 +51654,10 @@
               terrainOffsets = acceptCurbPose(s.gta.curb, world2.roads, next);
             }
           }
+        }
+        if (world2.terrain?.flyover) {
+          playerSurface = sampleVehicleSurface(world2.terrain, next);
+          next.ground = playerSurface.ground;
         }
         next.vehicle = advanceVehicleState(a, next, applied, STEP, {
           tick: world2.tick + 1,
@@ -57171,6 +57301,7 @@
       const radius = body2.type === "pedestrian" ? body2.radius : Math.hypot(body2.width, body2.length) / 2;
       return Number.isFinite(radius) && radius > 0 && Number.isFinite(body2.x) && Number.isFinite(body2.z) && Math.hypot(body2.x - car2.x, body2.z - car2.z) <= SENSOR_MAX_M + mountReach + radius;
     });
+    const deck = world2.terrain?.flyover;
     const rays = proximityMounts.map((mount) => {
       const origin = { ...mount.position };
       const angle = (car2.heading ?? 0) + mount.angleDeg * Math.PI / 180;
@@ -57179,9 +57310,15 @@
       let hitId = null;
       for (const body2 of obstacles) {
         const bottom = PLAYER_VEHICLE.roadHeightM + (body2.y ?? 0);
-        if (Number.isFinite(body2.height) && (origin.y < bottom || origin.y > bottom + body2.height))
+        if (!deck && Number.isFinite(body2.height) && (origin.y < bottom || origin.y > bottom + body2.height))
           continue;
         const hit = body2.type === "pedestrian" ? circleHit2(origin, ray, body2) : boxHit2(origin, ray, body2);
+        if (deck && hit <= nearest && Number.isFinite(body2.height)) {
+          const wall2 = body2.kind === FLYOVER_WALL;
+          const base = wall2 ? PLAYER_VEHICLE.roadHeightM : bottom + (body2.ground?.heightM ?? terrainElevationAt(world2.terrain, body2.x, body2.z));
+          const height = wall2 ? flyoverWallHeightAt(deck, origin.x + ray.x * hit) : body2.height;
+          if (origin.y < base || origin.y > base + height) continue;
+        }
         if (hit <= nearest && (hitId === null || hit < nearest)) {
           nearest = hit;
           hitId = body2.id ?? null;
@@ -57286,7 +57423,8 @@
     speed: a.speed,
     length: a.length,
     width: a.width,
-    radius: a.radius
+    radius: a.radius,
+    ...a.ground ? { ground: a.ground, y: a.y ?? 0 } : {}
   });
   function freezePath(path) {
     if (!Object.isFrozen(path)) {
@@ -57434,7 +57572,7 @@
         this.config.cityPropProfile = options2.cityPropProfile ?? CITY_PROP_PROFILE;
         if (options2.vehicleDynamics !== void 0 && !["legacy", "city-realism-v1"].includes(options2.vehicleDynamics))
           throw new Error("Unsupported City vehicle dynamics profile");
-        if (options2.terrainProfile !== void 0 && !["flat", "cairo-surfaces-v1"].includes(options2.terrainProfile))
+        if (options2.terrainProfile !== void 0 && !["flat", "cairo-surfaces-v1", CITY_FLYOVER_PROFILE].includes(options2.terrainProfile))
           throw new Error("Unsupported City terrain profile");
         if (options2.interactionProfile !== void 0 && !["none", WHEEL_SCRUB_MODE].includes(options2.interactionProfile))
           throw new Error("Unsupported City interaction profile");
@@ -57442,8 +57580,8 @@
           this.config.vehicleDynamics = "city-realism-v1";
         if (options2.unifiedDriver === false) this.config.unifiedDriver = false;
         if (this.config.vehicleDynamics === "city-realism-v1" && options2.terrainProfile !== "flat")
-          this.config.terrainProfile = "cairo-surfaces-v1";
-        if (this.config.vehicleDynamics === "city-realism-v1" && this.config.terrainProfile === "cairo-surfaces-v1" && options2.interactionProfile !== "none")
+          this.config.terrainProfile = options2.terrainProfile ?? "cairo-surfaces-v1";
+        if (this.config.vehicleDynamics === "city-realism-v1" && this.config.terrainProfile && options2.interactionProfile !== "none")
           this.config.interactionProfile = WHEEL_SCRUB_MODE;
       }
       this.environment = environment2;
@@ -57515,8 +57653,12 @@
       this.actors = [];
       this.junctionOwners = /* @__PURE__ */ new Map();
       this.statics = this.pursuit?.statics ?? this.district?.statics ?? visualScene?.statics ?? (environment2 === "city" ? cityFootprints(this.roads) : environment2 === "vehicle" ? [{ ...VEHICLE_TEST_BARRIER }] : []);
-      this.terrain = grand && this.config.terrainProfile === "cairo-surfaces-v1" ? createCityTerrain(this.roads, { seed: this.config.seed }) : null;
+      this.terrain = grand && this.config.terrainProfile ? createCityTerrain(this.roads, {
+        seed: this.config.seed,
+        physicalFlyover: this.config.terrainProfile === CITY_FLYOVER_PROFILE
+      }) : null;
       this.terrainElevationAt = this.terrain ? (x, z) => terrainElevationAt(this.terrain, x, z) : null;
+      if (this.terrain?.flyover) this.statics.push(...flyoverWalls(this.terrain.flyover));
       registerCityProps(this);
       this.staticIndex = new SpatialIndex(this.statics);
       this.curbs = grand && this.config.interactionProfile === WHEEL_SCRUB_MODE ? surveyMetroCurb(this, METRO_CITY_CURBS) : null;
@@ -57558,6 +57700,7 @@
         z: environment2 === "city" ? -40 : -25,
         heading: 0
       });
+      if (this.terrain?.flyover) this.player.ground = sampleVehicleGround(this.terrain, this.player);
       this.actors.push(this.player);
       if (this.pursuit) {
         populatePursuit(this);
@@ -57883,6 +58026,7 @@
       });
       if (microbus) player.vehicleModel = model;
       else delete player.vehicleModel;
+      if (this.terrain?.flyover) player.ground = sampleVehicleGround(this.terrain, player);
       if (player.spec.realisticDynamics) player.chaseSlipRad = 0;
       else delete player.chaseSlipRad;
       clearVehicleMotion(player);
@@ -58286,7 +58430,7 @@
       }) : behavior;
       if (predictive) this.districtSpeedState = composed.nextState;
       let safe = this.safeSpeed(actor, composed, usePlannedPath);
-      if (actor === this.player && this.mode === "manual" && this.statics.some((site) => site.propImpact && site.id === safe.blockedBy))
+      if (actor === this.player && this.mode === "manual" && this.statics.some((site) => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL)))
         safe = composed;
       const command = attributeDistrictApplied({ requested, behavior, composed, safe });
       actor.districtSources = command.districtSources;
@@ -58850,7 +58994,7 @@
               }
             }
             if (this.terrain && actor === this.player) {
-              const surface2 = sampleCitySurface(this.terrain, actor.x, actor.z, actor.heading, this._surfaceScratch);
+              const surface2 = sampleVehicleSurface(this.terrain, actor, this._surfaceScratch);
               command = { ...command, surface: surface2 };
             }
             appliedCommand = command;
@@ -59121,7 +59265,8 @@
           const latchedId = actor.vehicle?.contact?.hitId;
           const latchedObstacle = latchedId ? nearby.find((a) => a.id === latchedId) : null;
           const contactSeparated = actor.spec?.contactResponse === "inelastic-slide-v1" && latchedId != null && contact?.hitId !== latchedId && (!latchedObstacle || !overlaps(next, latchedObstacle, 2e-3));
-          const playerSurface = this.terrain ? sampleCitySurface(this.terrain, next.x, next.z, next.heading, this._surfaceScratch) : null;
+          const playerSurface = this.terrain ? sampleVehicleSurface(this.terrain, next, this._surfaceScratch) : null;
+          if (this.terrain?.flyover) next.ground = playerSurface.ground;
           const needNitroStep = Boolean(
             manualActionForNitro || actor.nitroCharge < 1 || actor.nitroActive || actor.nitroIntensity > 0
           );
@@ -59355,6 +59500,7 @@
           distance: a.distance,
           reason: a.reason,
           cursor: a.cursor ?? 0,
+          ...a.ground ? { ground: { ...a.ground } } : {},
           ...this.pursuit && a.pursuitRole ? { pursuitRole: a.pursuitRole, policeTactic: a.policeTactic } : {},
           ...a.vehicle ? { vehicle: structuredClone(a.vehicle) } : {},
           ...this.district && a.districtSources ? { districtSources: structuredClone(a.districtSources) } : {},
@@ -64947,8 +65093,8 @@
       for (let x = 0; x < size; x++) {
         const u = (x + 0.5) / size * 2 - 1;
         const falloff = Math.max(0, 1 - Math.hypot(u, v3));
-        const smooth2 = falloff * falloff * (3 - 2 * falloff);
-        const alpha = Math.round(smooth2 * falloff * 255);
+        const smooth3 = falloff * falloff * (3 - 2 * falloff);
+        const alpha = Math.round(smooth3 * falloff * 255);
         const idx = (y * size + x) * 4;
         data[idx] = 255;
         data[idx + 1] = 255;
@@ -68956,7 +69102,7 @@
   // src/render/pedestrian-rig.js
   var finite5 = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
   var cycle = (value) => (value % 1 + 1) % 1;
-  var smooth = (value) => {
+  var smooth2 = (value) => {
     const t = clamp2(value, 0, 1);
     return t * t * (3 - 2 * t);
   };
@@ -69054,8 +69200,8 @@
       const timeS = Math.max(0, fixedTimeS - (previous ? (1 - blend) * STEP : 0));
       const speedMps = Math.max(0, finite5(actor.speed));
       const renderedSpeed = previous ? Math.max(0, finite5(previous.speed, speedMps) * (1 - blend) + speedMps * blend) : speedMps;
-      const targetMotion = smooth(renderedSpeed / 0.35);
-      const targetRun = smooth((renderedSpeed - body2.walkSpeedMps - 0.1) / Math.max(0.35, body2.jogSpeedMps - body2.walkSpeedMps - 0.1));
+      const targetMotion = smooth2(renderedSpeed / 0.35);
+      const targetRun = smooth2((renderedSpeed - body2.walkSpeedMps - 0.1) / Math.max(0.35, body2.jogSpeedMps - body2.walkSpeedMps - 0.1));
       const nonFiniteBlend = !Number.isFinite(motionWeight) || !Number.isFinite(runBlend);
       const rewound = fixedTimeS < lastFixedTimeS - 1e-9 || distanceM < lastDistanceM - 1e-9;
       if (first || rewound || actorIdChanged || nonFiniteBlend) {
@@ -78264,7 +78410,7 @@
     return elevationM > 0 ? elevationM : 0;
   }
   function resolveElevationFn(worldOrFn, options2 = {}) {
-    const candidate = typeof options2?.elevationAt === "function" && options2.elevationAt || typeof worldOrFn === "function" && worldOrFn || typeof worldOrFn?.elevationAt === "function" && ((x, z) => worldOrFn.elevationAt(x, z)) || typeof worldOrFn?.groundElevationAt === "function" && ((x, z) => worldOrFn.groundElevationAt(x, z)) || typeof worldOrFn?.terrainElevation === "function" && ((x, z) => worldOrFn.terrainElevation(x, z)) || typeof worldOrFn?.terrain?.elevationAt === "function" && ((x, z) => worldOrFn.terrain.elevationAt(x, z)) || typeof worldOrFn?.citySurfaces?.elevationAt === "function" && ((x, z) => worldOrFn.citySurfaces.elevationAt(x, z)) || typeof worldOrFn?.city?.elevationAt === "function" && ((x, z) => worldOrFn.city.elevationAt(x, z)) || null;
+    const candidate = typeof options2?.elevationAt === "function" && options2.elevationAt || typeof worldOrFn === "function" && worldOrFn || typeof worldOrFn?.terrainElevationAt === "function" && ((x, z) => worldOrFn.terrainElevationAt(x, z)) || typeof worldOrFn?.elevationAt === "function" && ((x, z) => worldOrFn.elevationAt(x, z)) || typeof worldOrFn?.groundElevationAt === "function" && ((x, z) => worldOrFn.groundElevationAt(x, z)) || typeof worldOrFn?.terrainElevation === "function" && ((x, z) => worldOrFn.terrainElevation(x, z)) || typeof worldOrFn?.terrain?.elevationAt === "function" && ((x, z) => worldOrFn.terrain.elevationAt(x, z)) || typeof worldOrFn?.citySurfaces?.elevationAt === "function" && ((x, z) => worldOrFn.citySurfaces.elevationAt(x, z)) || typeof worldOrFn?.city?.elevationAt === "function" && ((x, z) => worldOrFn.city.elevationAt(x, z)) || null;
     if (candidate) {
       return (x, z) => {
         const v3 = candidate(x, z);
@@ -78503,6 +78649,21 @@
       tValues[j] = j === count2 ? halfW : -halfW + width * j / count2;
     }
     return tValues;
+  }
+  function flyoverGrid(road4, basis, sValues, tValues, flyover) {
+    if (road4 !== flyover?.road) return { sValues, tValues };
+    const sections = new Set(sValues);
+    const start = flyover.min - basis.sOrigin, end = flyover.max - basis.sOrigin;
+    for (let s = start; s < end; s += 1.5) sections.add(s);
+    sections.add(end);
+    const lanes = new Set(tValues);
+    const edge = flyover.halfDeck + flyover.edgeM, width = tValues.at(-1);
+    for (const w of [flyover.halfDeck, edge]) if (w < width) {
+      lanes.add(-w);
+      lanes.add(w);
+    }
+    const ordered2 = (values) => Float64Array.from([...values].sort((a, b) => a - b));
+    return { sValues: ordered2(sections), tValues: ordered2(lanes) };
   }
   function createIndexBuffer(indices, vertexCount) {
     const ArrayCtor = vertexCount > 65535 ? Uint32Array : Uint16Array;
@@ -79035,6 +79196,7 @@
     const environment2 = options2.environment ?? (metro ? "metro" : "city");
     const cityStreetFinish = options2.cityStreetFinish ?? true;
     const retainingThresholdM = options2.retainingThresholdM ?? RETAINING_MIN_ELEV_M;
+    const flyover = options2.flyover;
     const pavementParts = [];
     const roadParts = [];
     const markingParts = [];
@@ -79057,23 +79219,22 @@
         options2
       );
       const lateralStrips = !sGrid.anyTerrain ? 1 : pavementHalfW * 2 >= 15 ? 4 : 3;
-      const tValues = buildTValues(pavementHalfW, lateralStrips);
+      const grid3 = flyoverGrid(road4, basis, sGrid.sValues, buildTValues(pavementHalfW, lateralStrips), flyover);
       const minBaseSkirtY = -0.08 + Math.min(0, sGrid.minElev);
       const pavementSlab = buildRibbonSlabGeometry({
         basis,
-        sValues: sGrid.sValues,
-        tValues,
+        ...grid3,
         topOffset: PAVEMENT_TOP_OFFSET_M,
-        bottomFn: (e) => e >= retainingThresholdM + 0.1 ? e - 0.24 : Math.min(minBaseSkirtY, e - 0.16),
+        bottomFn: (e) => !flyover && e >= retainingThresholdM + 0.1 ? e - 0.24 : Math.min(minBaseSkirtY, e - 0.16),
         elev,
         tileMetres: PAVEMENT_TILE_METRES
       });
       pavementParts.push(pavementSlab.geometry);
-      pavementSegments += sGrid.sValues.length - 1;
+      pavementSegments += grid3.sValues.length - 1;
       totalTriangles += pavementSlab.triangles;
-      if (sGrid.maxElev >= retainingThresholdM) {
+      if (!flyover && sGrid.maxElev >= retainingThresholdM) {
         const nS = sGrid.sValues.length;
-        const nT = tValues.length;
+        const nT = grid3.tValues.length;
         let seg = 0;
         while (seg < nS - 1) {
           const segMax = (idx) => Math.max(
@@ -79137,6 +79298,30 @@
         }
       }
     }
+    for (const wall2 of options2.flyoverWalls ?? []) {
+      const ux = flyover.frame.ux, uz = flyover.frame.uz;
+      const length = wall2.length;
+      const basis = {
+        x1: wall2.x - ux * length / 2,
+        z1: wall2.z - uz * length / 2,
+        ux,
+        uz,
+        vx: uz,
+        vz: -ux
+      };
+      const count2 = Math.ceil(length / 1.5);
+      const slab = buildRibbonSlabGeometry({
+        basis,
+        sValues: Float64Array.from({ length: count2 + 1 }, (_, i) => length * i / count2),
+        tValues: [-wall2.width / 2, wall2.width / 2],
+        topOffset: PLAYER_VEHICLE.roadHeightM,
+        bottomFn: () => RETAINING_BASE_Y_M,
+        elev: (x) => flyoverWallHeightAt(flyover, x),
+        tileMetres: PAVEMENT_TILE_METRES
+      });
+      retainingParts.push(slab.geometry);
+      totalTriangles += slab.triangles;
+    }
     for (const road4 of roads) {
       const basis = extractRoadBasis(road4);
       const halfW = road4.width / 2;
@@ -79144,18 +79329,17 @@
       const sMax = basis.length + halfW;
       const sGrid = buildAdaptiveSGrid(basis, sMin, sMax, halfW, elev, options2);
       const lateralStrips = !sGrid.anyTerrain ? 1 : road4.width >= 11 ? 3 : road4.width >= 5.5 ? 2 : 1;
-      const tValues = buildTValues(halfW, lateralStrips);
+      const grid3 = flyoverGrid(road4, basis, sGrid.sValues, buildTValues(halfW, lateralStrips), flyover);
       const roadSlab = buildRibbonSlabGeometry({
         basis,
-        sValues: sGrid.sValues,
-        tValues,
+        ...grid3,
         topOffset: ROAD_TOP_OFFSET_M,
         bottomFn: (e) => ROAD_BOTTOM_OFFSET_M + e,
         elev,
         tileMetres: ROAD_TILE_METRES
       });
       roadParts.push(roadSlab.geometry);
-      roadSegments += sGrid.sValues.length - 1;
+      roadSegments += grid3.sValues.length - 1;
       totalTriangles += roadSlab.triangles;
       const bounds2 = computeSurfaceBounds(basis, sMin, sMax, halfW);
       roadSurfaces.push({
@@ -79164,8 +79348,7 @@
         halfW,
         sMin,
         sMax,
-        sValues: sGrid.sValues,
-        tValues,
+        ...grid3,
         eGrid: roadSlab.eGrid,
         ...bounds2
       });
@@ -79462,7 +79645,7 @@
     value = Math.imul(value ^ value >>> 16, 2246822519);
     return ((value ^ value >>> 13) >>> 0) / 4294967295;
   }
-  function surfaceRoughness(smooth2, coarse) {
+  function surfaceRoughness(smooth3, coarse) {
     const size = 128, data = new Uint8Array(size * size * 4);
     const noise2 = (x, z) => detailNoise(x & 7, z & 7);
     for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) {
@@ -79475,7 +79658,7 @@
         MathUtils.lerp(noise2(ix, iz + 1), noise2(ix + 1, iz + 1), sx),
         sz
       );
-      const value = Math.round(255 * MathUtils.lerp(smooth2, coarse, 0.75 * patches + 0.25 * grain));
+      const value = Math.round(255 * MathUtils.lerp(smooth3, coarse, 0.75 * patches + 0.25 * grain));
       const offset3 = (z * size + x) * 4;
       data[offset3] = data[offset3 + 1] = data[offset3 + 2] = value;
       data[offset3 + 3] = 255;
@@ -80361,7 +80544,13 @@
           roads,
           this.world.drivingRoads ?? roads,
           this.world.terrainElevationAt,
-          { metro: this.metro, environment: this.world.environment, cityStreetFinish: this.cityStreetFinish }
+          {
+            metro: this.metro,
+            environment: this.world.environment,
+            cityStreetFinish: this.cityStreetFinish,
+            flyover: this.world.terrain?.flyover,
+            flyoverWalls: this.world.terrain?.flyover ? this.world.statics.filter((body2) => body2.kind === FLYOVER_WALL) : []
+          }
         );
         if (retainingParts.length) {
           const retaining = mergedSurface(this.scene, retainingParts, 10262668);
@@ -80555,7 +80744,7 @@
       this.world.statics.forEach((site, i) => {
         if (this.cityProps && site.propImpact) return;
         const parked = this.pursuitView && site.kind === "parked-vehicle";
-        if (site.kind === "place-sign" || site.kind === "barrier" || !parked && site.kind === "parked-vehicle" || site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment)) return;
+        if (site.kind === "place-sign" || site.kind === "barrier" || site.kind === FLYOVER_WALL || !parked && site.kind === "parked-vehicle" || site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment)) return;
         if (this.metro && parked) {
           this.metroParked.push({ origSite: site, site: { ...site, kind: site.vehicleKind, phase: i * 0.23 % 1 } });
           return;
@@ -80987,11 +81176,19 @@
       const prev = actor.previous && Math.hypot(actor.x - actor.previous.x, actor.z - actor.previous.z) < 12 ? actor.previous : actor;
       const ix = MathUtils.lerp(prev.x, actor.x, t);
       const iz = MathUtils.lerp(prev.z, actor.z, t);
-      const elev = world2.terrainElevationAt ? world2.terrainElevationAt(ix, iz) : 0;
+      const { ground } = actor, oldGround = prev.ground ?? ground;
+      const elev = ground ? MathUtils.lerp(oldGround.heightM, ground.heightM, t) : world2.terrainElevationAt?.(ix, iz) ?? 0;
       const iy = 0.12 + elev + (world2.pursuit?.phase === "running" || actor.curbSupportId || prev.curbSupportId ? MathUtils.lerp(prev.y ?? 0, actor.y ?? 0, t) : 0);
       const iHeading = (prev.heading ?? 0) + angleDelta(actor.heading ?? 0, prev.heading ?? 0) * t;
       record.root.position.set(ix, iy, iz);
-      if (world2.terrain) {
+      if (ground) {
+        record.root.rotation.order = "YXZ";
+        record.root.rotation.set(
+          MathUtils.lerp(oldGround.pitchRad, ground.pitchRad, t),
+          iHeading,
+          MathUtils.lerp(oldGround.rollRad, ground.rollRad, t)
+        );
+      } else if (world2.terrain) {
         const grad = terrainGradientAt(world2.terrain, ix, iz, this._gradScratch);
         const sH = Math.sin(iHeading), cH = Math.cos(iHeading);
         const gradeAlong = grad.dhdx * sH + grad.dhdz * cH;
@@ -81005,14 +81202,15 @@
       this.updatePlayerLighting(ix, iy, iz, iHeading);
       this.pursuitView?.appearance(record.root, world2);
       const terrain = actor.vehicle?.suspension?.terrainOffsetsM;
-      if (terrain || record.curbWheels) {
+      const twist = ground ? MathUtils.lerp(oldGround.twistM, ground.twistM, t) : 0;
+      if (terrain || twist || record.curbWheels) {
         record.curbWheels ??= Object.entries(CURB_WHEEL_PIVOTS).map(([key3, name]) => {
           const pivot = record.vehicleRig.root.getObjectByName(name);
           return { key: key3, pivot, baseY: pivot.position.y };
         });
         for (const { key: key3, pivot, baseY } of record.curbWheels)
-          pivot.position.y = baseY + (terrain?.[key3] ?? 0);
-        if (!terrain) record.curbWheels = null;
+          pivot.position.y = baseY + (terrain?.[key3] ?? 0) + (key3 === "frontLeft" || key3 === "rearRight" ? twist : -twist);
+        if (!terrain && !twist) record.curbWheels = null;
       }
       record.vehicleRig.update(actor, world2.sensors, t);
       const focused = this.focusedPersonId && world2.actors.find((a) => a.id === this.focusedPersonId && a.type === "pedestrian");
@@ -97175,12 +97373,12 @@ void main() {
     const maxDelta = elapsed * maxRate;
     const steer = clamp2(action.steer, memory.lastAction.steer - maxDelta, memory.lastAction.steer + maxDelta);
     if (Math.abs(steer - action.steer) < 1e-4) return action;
-    const smooth2 = { ...action, steer };
-    if (smooth2.brake > 0) {
-      return guardDispatchAction(world2, smooth2).reason ? action : smooth2;
+    const smooth3 = { ...action, steer };
+    if (smooth3.brake > 0) {
+      return guardDispatchAction(world2, smooth3).reason ? action : smooth3;
     }
-    if (!predictEscapeConflict(world2.player, scan, smooth2) && !guardDispatchAction(world2, smooth2).reason) {
-      return smooth2;
+    if (!predictEscapeConflict(world2.player, scan, smooth3) && !guardDispatchAction(world2, smooth3).reason) {
+      return smooth3;
     }
     return action;
   }
@@ -98552,7 +98750,11 @@ void main() {
   var lastImpactWorld = null;
   var lastImpactCount = 0;
   var cameraImpactPulse = 0;
-  var worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY }, "metro") };
+  var worlds = { metro: new World({
+    cityVersion: 5,
+    densityProfile: METRO_DENSE_CITY,
+    terrainProfile: CITY_FLYOVER_PROFILE
+  }, "metro") };
   worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   var views2 = /* @__PURE__ */ new Map();
   var scenePauses = /* @__PURE__ */ new WeakMap();
@@ -99018,7 +99220,12 @@ void main() {
   function reset(options2) {
     rememberPackPractice(world);
     const preservedVehicle = environment === "metro" ? world.player.vehicleModel ?? JETOUR_T2_ID : null;
-    const replacement = new World(environment === "metro" ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile, ...options2 } : options2, environment);
+    const replacement = new World(environment === "metro" ? {
+      cityVersion: world.config.cityVersion,
+      densityProfile: world.config.densityProfile,
+      terrainProfile: world.config.terrainProfile,
+      ...options2
+    } : options2, environment);
     if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
       replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
     }

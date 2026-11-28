@@ -1097,13 +1097,9 @@ try {
     { timeout: 25000 },
   );
   await page.evaluate(async () => {
-    const form = document.getElementById("settingsForm");
-    if (form) {
-      if (form.elements.seed) form.elements.seed.value = "gallery-metro-v5";
-      if (form.elements.traffic) form.elements.traffic.value = "68";
-      if (form.elements.pedestrians) form.elements.pedestrians.value = "190";
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    }
+    // Shot 08 matches the archived one-way climb, not the current two-ramp deck.
+    window.sim.reset({ ...window.sim.world.config, seed: "gallery-metro-v5",
+      traffic: 68, pedestrians: 190, terrainProfile: "cairo-surfaces-v1" });
     if (document.getElementById("cameraBtn")?.textContent?.trim() === "Hide camera") {
       document.getElementById("cameraBtn")?.click();
     }
