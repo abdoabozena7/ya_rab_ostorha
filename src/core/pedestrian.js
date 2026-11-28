@@ -246,6 +246,42 @@ function move(world, p, body, heading, targetSpeed, reason, nearby, district, re
   return next;
 }
 
+export function jogToward(world, person, target, steering, index) {
+  const { body } = person;
+  const remaining = distance(person, target);
+  if (world.tick >= (steering.until ?? -1)) {
+    const local = world.actorIndex.near(person, 5).concat(world.staticIndex.near(person, 27));
+    steering.nearby = local;
+    const desired = Math.atan2(target.x - person.x, target.z - person.z);
+    const probe = { x: 0, z: 0 };
+    const range = Math.min(1.25, remaining);
+    let best = Infinity;
+    steering.pace = 0;
+    steering.heading ??= person.heading;
+    for (const turn of WALK_TURNS) {
+      const heading = desired + (index % 2 ? -turn : turn);
+      const score = Math.abs(turn) + .21 * Math.abs(angleDelta(heading, steering.heading));
+      if (score >= best) continue;
+      probe.x = person.x + Math.sin(heading) * range;
+      probe.z = person.z + Math.cos(heading) * range;
+      if (walkSegmentBlocker(person, person, probe, local, .12, true)) continue;
+      steering.heading = heading;
+      steering.pace = Math.min(body.jogSpeedMps, Math.sqrt(3.2 * Math.max(0, remaining - .55)));
+      best = score;
+      if (!turn) break;
+    }
+    const near = distance(person, world.player) < 52;
+    steering.until = world.tick + (near ? 4 : 12) + (index & 3);
+  }
+  const heading = person.heading + clamp(angleDelta(steering.heading, person.heading),
+    -body.maxTurnRateRadS * STEP, body.maxTurnRateRadS * STEP);
+  const alignment = Math.max(0, Math.cos(angleDelta(steering.heading, heading)));
+  const { id, type, kind, x, y, z, speed, radius } = person;
+  const pose = { id, type, kind, x, y, z, heading: person.heading, speed, radius };
+  return move(world, pose, body, heading, steering.pace * alignment ** 3,
+    "crazy-gather", steering.nearby, true, true);
+}
+
 // District walkers already tick against a private working copy.
 export function pedestrianMotion(world, p, reuseProposal = false) {
   const district = world.environment === "egypt" || world.environment === "metro";

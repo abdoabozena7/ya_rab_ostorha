@@ -5,6 +5,7 @@ import {
 } from "./pako-aggressive-police.js";
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, sweepSafeWithCurbs } from "./pako-curb.js";
 import { PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
+import { METRO_CRAZY_MODE } from "./metro-crazy.js";
 import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "./pursuit-controls.js";
 import {
   CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE,
@@ -119,7 +120,7 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
   for (const key of Object.keys(options))
     if (!Object.hasOwn(GtaChaseConfig, key) &&
         !["ruleset", "surveillanceZones", "civilianCrossingPreview", "patrolTrafficPreview", "damageFeedback", "curbSupport",
-          "patrolChainYield", "chasePresence", "tacticalPursuit", "policeFairness", "cityPackPressure", "routeMemory"].includes(key))
+          "patrolChainYield", "chasePresence", "tacticalPursuit", "policeFairness", "cityPackPressure", "routeMemory", "crazyMode"].includes(key))
       throw new TypeError(`Unknown GTA chase config field: ${key}`);
   const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options };
   if (Object.hasOwn(config, "ruleset") && config.ruleset !== "legacy" && config.ruleset !== DISPATCH_RULESET)
@@ -161,6 +162,9 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
       !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure ||
         config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
     throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
+  if (Object.hasOwn(config, "crazyMode") &&
+      (config.crazyMode !== METRO_CRAZY_MODE || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
+    throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
   if (Object.hasOwn(config, "patrolChainYield") &&
       (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
     throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);

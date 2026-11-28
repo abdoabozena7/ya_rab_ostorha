@@ -1715,7 +1715,7 @@ export class WorldView {
     }
     return record.root;
   }
-  prepareMetro(cameras) {
+  prepareMetro(cameras, compactCrowd) {
     const { world, metroAnchors: anchors, metroLead: lead, metroAlpha: alpha } = this;
     const player = world.player;
     const playerRoot = this.roots.get(player.id)?.root;
@@ -1798,8 +1798,9 @@ export class WorldView {
         ? this.metroGroundHeight(x, z)
         : .12 + vElev + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
       const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
-      const nearM = person ? METRO_PERSON_NEAR_M : METRO_NEAR_M;
-      const releaseM = person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M;
+      const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? .75 : 1;
+      const nearM = (person ? METRO_PERSON_NEAR_M : METRO_NEAR_M) * crowdScale;
+      const releaseM = (person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M) * crowdScale;
       const chaosWreck = !person && isStreetChaosWreck(world, actor);
       const baseReach = (record ? releaseM : nearM) + (person ? .3 : actor.length * .5);
       const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
@@ -2350,8 +2351,8 @@ export class WorldView {
   aimSun(player) {
     this.updateSunShadowAnchor(player.position.x, player.position.z);
   }
-  prepareFrame({ cameras = [] } = {}) {
-    if (this.metro) return this.prepareMetro(cameras);
+  prepareFrame({ cameras = [], compactCrowd = false } = {}) {
+    if (this.metro) return this.prepareMetro(cameras, compactCrowd);
     if (this.world.environment === "egypt") this.scene.matrixWorldAutoUpdate = false;
     this.scene.updateMatrixWorld();
     this.trafficBatches?.update();

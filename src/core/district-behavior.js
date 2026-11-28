@@ -691,25 +691,28 @@ function routeThroughZone(car, zone, path, geometry = zoneGeometry(zone), approa
   };
 }
 
-function approachBlocker(world, car, route) {
-  const vehicles = world.actors.filter((actor) =>
+function approachBlocker(world, car, route, actorIndex) {
+  const vehicles = actorIndex ? null : world.actors.filter((actor) =>
     actor.id !== car.id && actor.type === "vehicle");
   for (let i = 0; i < route.entryCount; i++) {
     const point = route.entryPath.points[i];
     const pose = { type: "vehicle", length: car.length, width: car.width, ...point };
-    const blocker = vehicles.find((other) => overlaps(pose, other, 0.12));
+    const near = vehicles ?? actorIndex.near(pose, Math.hypot(car.length, car.width) / 2 + actorIndex.maxHalfDiag + .12);
+    const blocker = near.find(other => other !== car && other.type === "vehicle" && overlaps(pose, other, .12));
     if (blocker) return blocker.id;
   }
   return null;
 }
 
-function storageBlocker(world, car, route, zone) {
+function storageBlocker(world, car, route, zone, actorIndex) {
   if (!route.hasExit) return zone.id;
-  const actors = world.actors ?? [];
-  const statics = world.statics ?? [];
+  const staticIndex = actorIndex && world.staticIndex;
+  const radius = Math.hypot(car.width, car.length) / 2 + .12;
   for (let pIdx = 0; pIdx < route.exitSamples.length; pIdx++) {
     const pose = route.exitSamples[pIdx];
     if (!bodyOnRoad(pose, world.roads, 0.12)) return zone.id;
+    const actors = actorIndex ? actorIndex.near(pose, radius + actorIndex.maxHalfDiag) : world.actors ?? [];
+    const statics = staticIndex ? staticIndex.near(pose, radius + staticIndex.maxHalfDiag) : world.statics ?? [];
     for (let aIdx = 0; aIdx < actors.length; aIdx++) {
       const other = actors[aIdx];
       if (other.id !== car.id && overlaps(pose, other, 0.12)) return other.id;
@@ -1175,6 +1178,8 @@ export function updateDistrictTraffic(world) {
   if (!isDistrict(world)) return;
   const state = stateFor(world);
   if (state.lastTick === world.tick) return;
+  const crazy = world.pursuit?.crazy;
+  if (crazy && (world.tick - world.pursuit.startedTick) % 4 !== 0) return;
   if ((world.config?.cityVersion ?? 0) >= 5 &&
       world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" &&
       state.lastTick === world.tick - 1 &&
@@ -1182,6 +1187,9 @@ export function updateDistrictTraffic(world) {
     return;
   }
   state.lastTick = world.tick;
+  const actorIndex = world.config?.densityProfile
+    ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors)
+    : null;
   state.approaches = {};
   state.holds = {};
   const cars = world.actors.filter((actor) => actor.type === "vehicle");
@@ -1212,7 +1220,7 @@ export function updateDistrictTraffic(world) {
   const approachesByZone = new Map();
   for (const car of cars) {
     const closest = state.approaches[car.id];
-    const canDivert = !((world.config?.cityVersion ?? 0) >= 5 &&
+    const canDivert = !world.pursuit?.crazy && !((world.config?.cityVersion ?? 0) >= 5 &&
       world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" &&
       world._routePlanTick === world.tick && world._routePlanCount >= 2);
     if (canDivert && closest && paths.has(car.id) && divertCongestedCirculation(world, car,
@@ -1324,8 +1332,8 @@ export function updateDistrictTraffic(world) {
         const heldResource = Object.entries(state.reservations)
           .find(([, lease]) => lease.ownerId === candidate.id)?.[0];
         // A follower cannot bypass the held front ticket by reserving its lane.
-        const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route);
-        const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone);
+        const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route, actorIndex);
+        const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone, actorIndex);
         if (blocker) {
           if (entryBlocker) state.metrics.entryQueueHolds++;
           else state.metrics.exitStorageHolds++;
@@ -1373,7 +1381,7 @@ export function updateDistrictTraffic(world) {
         car !== world.player &&
         !world.pursuit?.patrols?.has?.(car) &&
         (car.x - (world.player?.x ?? 0)) ** 2 + (car.z - (world.player?.z ?? 0)) ** 2 > 110 * 110;
-      if (!farAmbientInChase &&
+      if (!farAmbientInChase && !world.pursuit?.crazy &&
           entry.waitS > 6 &&
           (car !== world.player || (world.mode === "auto" && car.district.allowReroute === true)) &&
           (!car.district.caseId || car.district.allowReroute) &&
@@ -1396,7 +1404,7 @@ export function updateDistrictTraffic(world) {
   }
   for (const car of cars) {
     const profile = car.district;
-    if (car === world.player || (profile.caseId && !profile.loadingEnabled)) continue;
+    if (car === world.player || world.pursuit?.crazy?.cars.has(car) || (profile.caseId && !profile.loadingEnabled)) continue;
     if (profile.loadingUntilTick !== null && world.tick >= profile.loadingUntilTick) {
       profile.loadingUntilTick = null;
       if (profile.loadingOnce) profile.nextLoadingDistanceM = null;
@@ -1449,7 +1457,8 @@ export function districtTrafficCommand(world, car, command) {
         "district-profile", null);
     const s = Math.sin(car.heading), c = Math.cos(car.heading);
     const usualHeadway = car.district.headwayS ?? 1.6;
-    for (const other of reversingHunt ? [] : world.actors) {
+    const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
+    for (const other of reversingHunt ? [] : leads) {
       if (other === car || other.type !== "vehicle") continue;
       if (arcadePatrol && (other === world.player || (survival && world.pursuit.patrols.has(other)))) continue;
       const target = response && other === world.player;
@@ -1474,7 +1483,7 @@ export function districtTrafficCommand(world, car, command) {
         Math.sqrt(Math.max(0, measured.speed ** 2 + 2 * 3.5 * (gap - 1.5))),
       ), "district-following", other.id);
     }
-    if (car.district.loadingUntilTick !== null &&
+    if (!world.pursuit?.crazy?.cars.has(car) && car.district.loadingUntilTick !== null &&
         world.tick < car.district.loadingUntilTick)
       cap(0, "district-loading", `loading:${car.id}`);
   }

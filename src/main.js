@@ -31,6 +31,8 @@ import { createReplayBlob, readReplayFile } from "./ui/replay-file.js";
 import { DISTRICT_CASES } from "./core/district-scenarios.js";
 import { pursuitSnapshot } from "./core/pursuit-world.js";
 import { streetChaosSnapshot } from "./core/street-chaos.js";
+import { METRO_CRAZY_MODE } from "./core/metro-crazy.js";
+import { METRO_DENSE_CITY } from "./core/unified-city.js";
 import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "./core/pursuit-gta.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "./core/pako-aggressive-police.js";
 import { CITY_SUSTAINED_PACK, isSustainedCityPack, TACTICAL_PURSUIT_MODE } from "./core/pako-tactical-police.js";
@@ -123,7 +125,7 @@ const cinematicPost = createCinematicPost(renderer, {
 });
 const metroReflections = createMetroPlanarReflections(renderer);
 let lastImpactWorld = null, lastImpactCount = 0, cameraImpactPulse = 0;
-const worlds = { metro: new World({ cityVersion: 5 }, "metro") };
+const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY }, "metro") };
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
 const views = new Map();
 const scenePauses = new WeakMap();
@@ -578,7 +580,7 @@ function reset(options) {
     ? (world.player.vehicleModel ?? JETOUR_T2_ID)
     : null;
   const replacement = new World(environment === "metro"
-    ? { cityVersion: world.config.cityVersion, ...options } : options, environment);
+    ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile, ...options } : options, environment);
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   }
@@ -1667,13 +1669,15 @@ const pursuitPanel = mountPursuitPanel({
   },
   onEvasion: enabled => { useEvasionPreview = enabled; },
   onCurbSupport: enabled => { useSurveyedCurb = enabled; },
-  onRun: async (learn, useLabPolicy) => {
+  onRun: async (learn, useLabPolicy, crazy = false) => {
     const active = world;
     if (active.environment === "metro") {
       stopCairoChaos();
       const simple = pakoPanelOpen;
       const grandChase = simple && active.config.cityVersion >= 5;
-      const level = grandChase ? grandCityChaseLevel : streetPursuitLevel;
+      if (crazy && (!grandChase || !active.config.densityProfile))
+        throw new Error("Crazy Mode requires Grand Metro City.");
+      const level = crazy ? 5 : grandChase ? grandCityChaseLevel : streetPursuitLevel;
       const microbus = active.player.vehicleModel === KING_LONG_MICROBUS_ID;
       if (microbus && !simple) throw new Error("Use Chase for the microbus. Experimental pursuit modes require the SUV.");
       const simpleRl = simple && pakoDriverMode !== "manual" && Boolean(dispatchCheckpoint);
@@ -1693,13 +1697,14 @@ const pursuitPanel = mountPursuitPanel({
           ? { config: { ruleset: "dispatch-v1", damageFeedback: DISPATCH_DAMAGE_FEEDBACK,
             ...(simple ? {
               wantedLevelMax: 5,
-              maxActivePatrols: 14,
+              maxActivePatrols: crazy ? 6 : 14,
               curbSupport: METRO_CITY_CURBS,
               chasePresence: AGGRESSIVE_CHASE_PRESENCE,
               tacticalPursuit: TACTICAL_PURSUIT_MODE,
               policeFairness: "city-fair-v1",
               ...(grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
+                ...(crazy ? { crazyMode: METRO_CRAZY_MODE } : {}),
                 ...(release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}),
               } : {}),
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
@@ -2281,6 +2286,7 @@ function updateUI() {
     if (isPursuing())
       $("tripLabel").textContent = world.pursuit.route
         ? `Pursuit · ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}`
+        : world.pursuit.crazy ? "Crazy Mode · live City streets"
         : world.pursuit.cityChase ? "Chase · live City streets"
         : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch · live City streets"
         : world.pursuit.gta ? "GTA Chase · live City streets"
@@ -2321,6 +2327,7 @@ function updateUI() {
       pako, pakoAvailable: Boolean(approvedPakoPolicy()), pakoBestS,
       pakoDriverMode, chaseCameraStyle, customCheckpoint, ppoSummary: formatPpoSummary(dispatchCheckpoint?.policy),
       cityPackPressureAvailable: world.config.cityVersion >= 5 && selectedLevel >= 3,
+      crazyAvailable: pako && Boolean(world.config.densityProfile),
       microbus: world.player.vehicleModel === KING_LONG_MICROBUS_ID,
       checkpointStatus, checkpointReady: dispatchCheckpoint !== null,
       surface: world.player?.vehicle?.surface ?? null,
@@ -2829,7 +2836,9 @@ function frame(time) {
   view.selectedPersonId = $("peopleToggleBtn").getAttribute("aria-expanded") === "true" ? selectedPersonId : null;
   const extraPreviewCam = preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
   const extraVisionCam = captureVision && wantVisionSample && cameraMode !== "chase" ? visionCamera : null;
-  view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam] });
+  const compactCrowd = Boolean(world.pursuit?.crazy && isIntegratedApu &&
+    ["auto", "performance"].includes(graphics.value.preset));
+  view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam], compactCrowd });
   const sceneOverlayNodes = getSceneOverlayNodes(view);
   const rigOverlayNodes = getRigOverlayNodes(view.playerRig);
   const withCleanSensorOverlays = (fn) => {

@@ -30532,6 +30532,53 @@
     if (district) next.blockedBy = blocker?.id ?? null;
     return next;
   }
+  function jogToward(world2, person, target2, steering, index) {
+    const { body: body2 } = person;
+    const remaining = distance(person, target2);
+    if (world2.tick >= (steering.until ?? -1)) {
+      const local2 = world2.actorIndex.near(person, 5).concat(world2.staticIndex.near(person, 27));
+      steering.nearby = local2;
+      const desired = Math.atan2(target2.x - person.x, target2.z - person.z);
+      const probe = { x: 0, z: 0 };
+      const range = Math.min(1.25, remaining);
+      let best = Infinity;
+      steering.pace = 0;
+      steering.heading ??= person.heading;
+      for (const turn of WALK_TURNS) {
+        const heading3 = desired + (index % 2 ? -turn : turn);
+        const score2 = Math.abs(turn) + 0.21 * Math.abs(angleDelta(heading3, steering.heading));
+        if (score2 >= best) continue;
+        probe.x = person.x + Math.sin(heading3) * range;
+        probe.z = person.z + Math.cos(heading3) * range;
+        if (walkSegmentBlocker(person, person, probe, local2, 0.12, true)) continue;
+        steering.heading = heading3;
+        steering.pace = Math.min(body2.jogSpeedMps, Math.sqrt(3.2 * Math.max(0, remaining - 0.55)));
+        best = score2;
+        if (!turn) break;
+      }
+      const near2 = distance(person, world2.player) < 52;
+      steering.until = world2.tick + (near2 ? 4 : 12) + (index & 3);
+    }
+    const heading2 = person.heading + clamp2(
+      angleDelta(steering.heading, person.heading),
+      -body2.maxTurnRateRadS * STEP,
+      body2.maxTurnRateRadS * STEP
+    );
+    const alignment = Math.max(0, Math.cos(angleDelta(steering.heading, heading2)));
+    const { id: id2, type, kind, x, y, z, speed, radius } = person;
+    const pose6 = { id: id2, type, kind, x, y, z, heading: person.heading, speed, radius };
+    return move(
+      world2,
+      pose6,
+      body2,
+      heading2,
+      steering.pace * alignment ** 3,
+      "crazy-gather",
+      steering.nearby,
+      true,
+      true
+    );
+  }
   function pedestrianMotion(world2, p, reuseProposal = false) {
     const district = world2.environment === "egypt" || world2.environment === "metro";
     const metro = world2.environment === "metro";
@@ -36258,6 +36305,9 @@
   var RUSH_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 36, pedestrians: 80 });
   var GRAND_CITY_POPULATION_LIMITS = Object.freeze({ traffic: 140, pedestrians: 280 });
   var GRAND_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 68, pedestrians: 190 });
+  var METRO_DENSE_CITY = "cairo-dense-v1";
+  var GRAND_CITY_DENSE_DEFAULTS = Object.freeze({ traffic: 128, pedestrians: 280 });
+  var OPENING_RADIUS_M = 75;
   var avenue = (id2, axis, fixed, min, max, width, laneOffsetM, speedLimitMps) => ({
     id: id2,
     axis,
@@ -36399,6 +36449,18 @@
     }
     return interleave([...groups.values()]);
   }
+  function reserveOpeningSpawns(candidates2, start, tryAdmit, target2) {
+    const nearby = spreadByRoad(candidates2.filter((pose6) => distance(pose6, start) <= OPENING_RADIUS_M));
+    let count2 = 0;
+    for (const pose6 of nearby) {
+      if (tryAdmit(pose6) && ++count2 === target2) break;
+    }
+    return count2;
+  }
+  function distributeOpeningSpawns(poses, count2, prefixSize) {
+    const opening = poses.splice(0, count2);
+    for (const [i, pose6] of opening.entries()) poses.splice(Math.floor(i * prefixSize / count2), 0, pose6);
+  }
   function populateTraffic(city, widerSpans, originalSpawns, target2) {
     const vehicles = [], conflictBodies = city.conflictZones.map(box2);
     const positions = [0.5, 0.28, 0.72, 0.15, 0.85];
@@ -36475,6 +36537,7 @@
     { vehicleKind: "pickup", width: 1.92, length: 4.66, height: 1.78 },
     { vehicleKind: "tuktuk", width: 1.82, length: 4.16, height: 1.72 }
   ];
+  var COMPACT_CURB_TUKTUK = { vehicleKind: "tuktuk", width: 1.5, length: 2.9, height: 1.72 };
   var GRAND_SURVEILLANCE_ZONES = [
     { id: "tahrir-plaza", minX: -305, maxX: -140, minZ: -165, maxZ: -45 },
     { id: "qasr-west", minX: -415, maxX: -245, minZ: -60, maxZ: 125 },
@@ -36887,7 +36950,7 @@
     }
     return spans;
   }
-  function grandParkedVehicles(drivingRoads, roads, statics, crosswalks, allJunctions, playerStart, protectedGoals) {
+  function grandParkedVehicles(drivingRoads, roads, statics, crosswalks, allJunctions, playerStart, protectedGoals, denseConflicts) {
     const parked = [];
     const pocketDefs = [
       {
@@ -36962,10 +37025,11 @@
       length: PLAYER_VEHICLE.lengthM
     };
     let specCounter = 0;
-    const tryPlaceOnRoad = (road4, along2, side, minSameRoadGap) => {
+    const tryPlaceOnRoad = (road4, along2, side, minSameRoadGap, denseSlot = false, maxStartDistance = Infinity) => {
       const wide = road4.width >= 12.5;
-      const spec = wide ? PARKED_SPECS[specCounter % PARKED_SPECS.length] : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
-      const absLat = wide ? road4.width / 2 - 1.14 : road4.width / 2 - 1.07;
+      const spec = denseSlot && road4.width < 11 ? COMPACT_CURB_TUKTUK : wide ? PARKED_SPECS[specCounter % PARKED_SPECS.length] : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
+      const curbInset = denseSlot ? spec.width / 2 + 0.18 : wide ? 1.14 : 1.07;
+      const absLat = road4.width / 2 - curbInset;
       const pose6 = isDiagonalRoad(road4) ? roadPoseAt(road4, along2, side, side * absLat) : (() => {
         const pt = roadPointAt(road4, along2, side * absLat);
         const heading2 = road4.axis === "z" ? side === 1 ? 0 : Math.PI : side * HALF_PI2;
@@ -36984,10 +37048,12 @@
         height: spec.height,
         roadId: road4.id
       };
-      if (distance(candidate, playerStart) < 18) return false;
+      const startDistance = distance(candidate, playerStart);
+      if (startDistance < 18 || startDistance > maxStartDistance) return false;
       if (allJunctions.some((j) => distance(candidate, j) < 25)) return false;
       if (crosswalkPoints.some((p) => distance(candidate, p) < 8.5)) return false;
       if (protectedGoals.some((g) => distance(candidate, g) < 12)) return false;
+      if (denseSlot && denseConflicts.some((conflict) => overlaps(candidate, conflict, 1))) return false;
       if (!bodyOnRoad(candidate, [road4], 0.14) || !bodyOnRoad(candidate, roads, 0.14)) return false;
       if (drivingRoads.some(
         (other) => other !== road4 && overlaps(candidate, orientedRoadBody(other, 1.2), 0.2)
@@ -37050,6 +37116,29 @@
       }
       if (parked.length >= 64) break;
     }
+    if (denseConflicts) {
+      const slots = interleave(drivingRoads.filter((road4) => !road4.flow && road4.width >= 10).map((road4, index) => {
+        const { minAlong, maxAlong } = roadFrame(road4);
+        const candidates2 = [];
+        const slotCount = Math.floor((maxAlong - minAlong - 32) / 6.5) + 1;
+        for (let slot = 0; slot < slotCount; slot++) {
+          const along2 = minAlong + 16 + (slot + index * 17) % slotCount * 6.5;
+          const side = (index + slot) % 2 === 0 ? 1 : -1;
+          candidates2.push({ road: road4, along: along2, side }, { road: road4, along: along2, side: -side });
+        }
+        return candidates2;
+      }));
+      let opening = parked.filter((pose6) => distance(pose6, playerStart) <= OPENING_RADIUS_M).length;
+      for (const { road: road4, along: along2, side } of slots) {
+        if (opening >= 14) break;
+        if (tryPlaceOnRoad(road4, along2, side, 10.5, true, OPENING_RADIUS_M)) opening++;
+      }
+      for (const { road: road4, along: along2, side } of slots) {
+        if (parked.length >= 120) break;
+        tryPlaceOnRoad(road4, along2, side, 10.5, true);
+      }
+      if (parked.length < 120) throw new Error(`Insufficient dense Metro curb capacity: ${parked.length}`);
+    }
     return {
       parked,
       pockets: pocketDefs.map(({ minAlong, maxAlong, ...rest }) => rest)
@@ -37103,21 +37192,27 @@
       avenuePoses.filter((_, i) => i % 2 === 1),
       interleave([localPoses, inherited])
     ]);
-    for (const pose6 of ordered2) {
+    const tryAdmit = (pose6) => {
       const body2 = { ...CAR, ...pose6 };
-      if (distance(pose6, city.playerStart) < 16) continue;
-      if (!bodyOnRoad(body2, city.roads, 0.12)) continue;
+      if (distance(pose6, city.playerStart) < 16) return false;
+      if (!bodyOnRoad(body2, city.roads, 0.12)) return false;
       const nearStatics = staticIndex.near(pose6, maxStaticReach + 4);
-      if (nearStatics.some((other) => overlaps(body2, other, 0.2))) continue;
-      if (conflictBodies.some((other) => overlaps(body2, other, 0.45))) continue;
+      if (nearStatics.some((other) => overlaps(body2, other, 0.2))) return false;
+      if (conflictBodies.some((other) => overlaps(body2, other, 0.45))) return false;
       if (vehicles.some(
         (other) => overlaps(body2, { ...CAR, ...other }, 0.85) || pose6.roadId === other.roadId && Math.abs(normalizeAngle(pose6.heading - other.heading)) < 0.25 && distance(pose6, other) < 12.5
       )) {
-        continue;
+        return false;
       }
       vehicles.push(pose6);
+      return true;
+    };
+    const openingCount = city.densityProfile ? reserveOpeningSpawns(ordered2, city.playerStart, tryAdmit, 19) : 0;
+    for (const pose6 of ordered2) {
+      tryAdmit(pose6);
       if (vehicles.length === target2) break;
     }
+    if (openingCount) distributeOpeningSpawns(vehicles, openingCount, GRAND_CITY_DENSE_DEFAULTS.traffic);
     return vehicles;
   }
   function walkwayPointAt(line, along2) {
@@ -37184,8 +37279,17 @@
       cityWalkCandidates.filter((p) => p.roadPreference === "market"),
       old
     ]);
-    const staticIndex = new SpatialIndex(city.statics, 36);
-    const maxStaticReach = city.statics.reduce(
+    let spawnStatics = city.statics;
+    if (city.densityProfile) {
+      spawnStatics = city.statics.map((s) => s.kind === "market-stall" ? { ...s } : s);
+      registerCityProps({
+        roads: city.roads,
+        statics: spawnStatics,
+        config: { cityPropProfile: CITY_PROP_PROFILE }
+      });
+    }
+    const staticIndex = new SpatialIndex(spawnStatics, 36);
+    const maxStaticReach = spawnStatics.reduce(
       (m, s) => Math.max(m, Math.hypot(s.width ?? 0, s.length ?? 0) / 2),
       20
     );
@@ -37221,9 +37325,10 @@
       return true;
     };
     const poolTarget = Math.max(target2, 320);
+    const openingCount = city.densityProfile ? reserveOpeningSpawns([...hotspotPool, ...nonHotspotPool], city.playerStart, tryAdmit, 22) : 0;
     let hCursor = 0;
     let cCursor = 0;
-    let hotspotCount = 0;
+    let hotspotCount = pedestrians.filter(inCrowdHotspot).length;
     while (pedestrians.length < poolTarget && (hCursor < hotspotPool.length || cCursor < nonHotspotPool.length)) {
       const wantHotspot = hCursor < hotspotPool.length && (cCursor >= nonHotspotPool.length || hotspotCount / Math.max(1, pedestrians.length + 1) < 0.475);
       if (wantHotspot) {
@@ -37251,6 +37356,7 @@
     if (pedestrians.length < 300) {
       throw new Error(`Grand Metro v5 pedestrian spawn pool (${pedestrians.length}) must be >= 300`);
     }
+    if (openingCount) distributeOpeningSpawns(pedestrians, openingCount, GRAND_CITY_DENSE_DEFAULTS.pedestrians);
     const activeSpawns = pedestrians.slice(0, target2);
     Object.defineProperty(activeSpawns, "poolSize", {
       value: pedestrians.length,
@@ -37316,7 +37422,7 @@
     if (template.caseAnchors) copy2.caseAnchors = template.caseAnchors.slice();
     return copy2;
   }
-  function buildGrandCityBlueprint() {
+  function buildGrandCityBlueprint(densityProfile) {
     const district = createEgyptDistrict();
     const added = grandAvenueNetwork();
     const inherited = district.drivingRoads.map((road4) => ({
@@ -37399,6 +37505,7 @@
       ...grandLane(roadById.get(roadId), along2, side)
     }));
     const baseStatics = [...retainedProps, ...buildings];
+    const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
     const { parked, pockets } = grandParkedVehicles(
       drivingRoads,
       roads,
@@ -37406,7 +37513,8 @@
       crosswalks,
       allJunctions,
       playerStart,
-      [...places, ...pursuitExits]
+      [...places, ...pursuitExits],
+      densityProfile ? conflictZones.map(box2) : null
     );
     const statics = [...baseStatics, ...parked];
     const hotspots = {
@@ -37480,11 +37588,11 @@
     const hotspotExtraGoals = widerGoals.filter(
       (goal) => hotspots.traffic.some((hub) => distance(goal, hub) <= hub.radiusM + 40)
     );
-    const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
     const city = {
       ...district,
       id: "unified-city-v5",
-      templateKey: "grand-city-v5",
+      templateKey: densityProfile ? `grand-city-v5:${densityProfile}` : "grand-city-v5",
+      ...densityProfile ? { densityProfile } : {},
       version: 5,
       cityVersion: 5,
       rush: true,
@@ -37628,11 +37736,14 @@
       throw new Error(`Insufficient metro spawn capacity: ${city.trafficSpawns.length}/${city.pedestrianSpawns.length}`);
     return city;
   }
-  function createUnifiedCity({ dense = false, rush = false, grand = false } = {}) {
-    const cacheKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+  function createUnifiedCity({ dense = false, rush = false, grand = false, densityProfile } = {}) {
+    if (densityProfile !== void 0 && (!grand || densityProfile !== METRO_DENSE_CITY))
+      throw new Error("Unsupported Metro density profile");
+    const legacyKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+    const cacheKey = densityProfile ? `${legacyKey}:${densityProfile}` : legacyKey;
     let template = grandTemplateCache.get(cacheKey);
     if (!template) {
-      template = grand ? buildGrandCityBlueprint() : buildLegacyUnifiedCity({ dense, rush });
+      template = grand ? buildGrandCityBlueprint(densityProfile) : buildLegacyUnifiedCity({ dense, rush });
       grandTemplateCache.set(cacheKey, template);
     }
     const cloned = cloneCityTemplate(template, cacheKey);
@@ -38988,23 +39099,26 @@
       exitSamples
     };
   }
-  function approachBlocker(world2, car2, route) {
-    const vehicles = world2.actors.filter((actor) => actor.id !== car2.id && actor.type === "vehicle");
+  function approachBlocker(world2, car2, route, actorIndex) {
+    const vehicles = actorIndex ? null : world2.actors.filter((actor) => actor.id !== car2.id && actor.type === "vehicle");
     for (let i = 0; i < route.entryCount; i++) {
       const point4 = route.entryPath.points[i];
       const pose6 = { type: "vehicle", length: car2.length, width: car2.width, ...point4 };
-      const blocker = vehicles.find((other) => overlaps(pose6, other, 0.12));
+      const near2 = vehicles ?? actorIndex.near(pose6, Math.hypot(car2.length, car2.width) / 2 + actorIndex.maxHalfDiag + 0.12);
+      const blocker = near2.find((other) => other !== car2 && other.type === "vehicle" && overlaps(pose6, other, 0.12));
       if (blocker) return blocker.id;
     }
     return null;
   }
-  function storageBlocker(world2, car2, route, zone) {
+  function storageBlocker(world2, car2, route, zone, actorIndex) {
     if (!route.hasExit) return zone.id;
-    const actors = world2.actors ?? [];
-    const statics = world2.statics ?? [];
+    const staticIndex = actorIndex && world2.staticIndex;
+    const radius = Math.hypot(car2.width, car2.length) / 2 + 0.12;
     for (let pIdx = 0; pIdx < route.exitSamples.length; pIdx++) {
       const pose6 = route.exitSamples[pIdx];
       if (!bodyOnRoad(pose6, world2.roads, 0.12)) return zone.id;
+      const actors = actorIndex ? actorIndex.near(pose6, radius + actorIndex.maxHalfDiag) : world2.actors ?? [];
+      const statics = staticIndex ? staticIndex.near(pose6, radius + staticIndex.maxHalfDiag) : world2.statics ?? [];
       for (let aIdx = 0; aIdx < actors.length; aIdx++) {
         const other = actors[aIdx];
         if (other.id !== car2.id && overlaps(pose6, other, 0.12)) return other.id;
@@ -39406,10 +39520,13 @@
     if (!isDistrict(world2)) return;
     const state = stateFor(world2);
     if (state.lastTick === world2.tick) return;
+    const crazy = world2.pursuit?.crazy;
+    if (crazy && (world2.tick - world2.pursuit.startedTick) % 4 !== 0) return;
     if ((world2.config?.cityVersion ?? 0) >= 5 && world2.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && state.lastTick === world2.tick - 1 && (world2.tick & 1) === 1) {
       return;
     }
     state.lastTick = world2.tick;
+    const actorIndex = world2.config?.densityProfile ? world2.actorIndex?.matchesItems(world2.actors) ? world2.actorIndex : new SpatialIndex(world2.actors) : null;
     state.approaches = {};
     state.holds = {};
     const cars = world2.actors.filter((actor) => actor.type === "vehicle");
@@ -39442,7 +39559,7 @@
     const approachesByZone = /* @__PURE__ */ new Map();
     for (const car2 of cars) {
       const closest = state.approaches[car2.id];
-      const canDivert = !((world2.config?.cityVersion ?? 0) >= 5 && world2.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && world2._routePlanTick === world2.tick && world2._routePlanCount >= 2);
+      const canDivert = !world2.pursuit?.crazy && !((world2.config?.cityVersion ?? 0) >= 5 && world2.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && world2._routePlanTick === world2.tick && world2._routePlanCount >= 2);
       if (canDivert && closest && paths.has(car2.id) && divertCongestedCirculation(
         world2,
         car2,
@@ -39556,8 +39673,8 @@
           const entry = queue[index], candidate = byId.get(entry.actorId);
           const route = routes.get(`${zone.id}:${candidate.id}`);
           const heldResource = Object.entries(state.reservations).find(([, lease]) => lease.ownerId === candidate.id)?.[0];
-          const entryBlocker = heldResource ? null : approachBlocker(world2, candidate, route);
-          const blocker = heldResource ?? entryBlocker ?? storageBlocker(world2, candidate, route, zone);
+          const entryBlocker = heldResource ? null : approachBlocker(world2, candidate, route, actorIndex);
+          const blocker = heldResource ?? entryBlocker ?? storageBlocker(world2, candidate, route, zone, actorIndex);
           if (blocker) {
             if (entryBlocker) state.metrics.entryQueueHolds++;
             else state.metrics.exitStorageHolds++;
@@ -39609,7 +39726,7 @@
         };
         const grandTacticalChase = (world2.config?.cityVersion ?? 0) >= 5 && world2.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1";
         const farAmbientInChase = grandTacticalChase && car2 !== world2.player && !world2.pursuit?.patrols?.has?.(car2) && (car2.x - (world2.player?.x ?? 0)) ** 2 + (car2.z - (world2.player?.z ?? 0)) ** 2 > 110 * 110;
-        if (!farAmbientInChase && entry.waitS > 6 && (car2 !== world2.player || world2.mode === "auto" && car2.district.allowReroute === true) && (!car2.district.caseId || car2.district.allowReroute) && car2.district.reroutedTicket !== entry.ticket && car2.speed < 0.08 && world2.tick >= (car2.district.nextReplanTick ?? 0)) {
+        if (!farAmbientInChase && !world2.pursuit?.crazy && entry.waitS > 6 && (car2 !== world2.player || world2.mode === "auto" && car2.district.allowReroute === true) && (!car2.district.caseId || car2.district.allowReroute) && car2.district.reroutedTicket !== entry.ticket && car2.speed < 0.08 && world2.tick >= (car2.district.nextReplanTick ?? 0)) {
           car2.district.nextReplanTick = world2.tick + Math.ceil(6 / STEP);
           const previousPath = car2.path;
           if (replanQueuedVehicle(world2, car2, zone, routes.get(`${zone.id}:${car2.id}`), entry.waitS)) {
@@ -39630,7 +39747,7 @@
     }
     for (const car2 of cars) {
       const profile = car2.district;
-      if (car2 === world2.player || profile.caseId && !profile.loadingEnabled) continue;
+      if (car2 === world2.player || world2.pursuit?.crazy?.cars.has(car2) || profile.caseId && !profile.loadingEnabled) continue;
       if (profile.loadingUntilTick !== null && world2.tick >= profile.loadingUntilTick) {
         profile.loadingUntilTick = null;
         if (profile.loadingOnce) profile.nextLoadingDistanceM = null;
@@ -39685,7 +39802,8 @@
         );
       const s = Math.sin(car2.heading), c = Math.cos(car2.heading);
       const usualHeadway = car2.district.headwayS ?? 1.6;
-      for (const other of reversingHunt ? [] : world2.actors) {
+      const leads = world2.config?.densityProfile && world2.actorIndex ? world2.actorIndex.near(car2, 42) : world2.actors;
+      for (const other of reversingHunt ? [] : leads) {
         if (other === car2 || other.type !== "vehicle") continue;
         if (arcadePatrol && (other === world2.player || survival && world2.pursuit.patrols.has(other))) continue;
         const target2 = response && other === world2.player;
@@ -39706,7 +39824,7 @@
           Math.sqrt(Math.max(0, measured2.speed ** 2 + 2 * 3.5 * (gap - 1.5)))
         ), "district-following", other.id);
       }
-      if (car2.district.loadingUntilTick !== null && world2.tick < car2.district.loadingUntilTick)
+      if (!world2.pursuit?.crazy?.cars.has(car2) && car2.district.loadingUntilTick !== null && world2.tick < car2.district.loadingUntilTick)
         cap(0, "district-loading", `loading:${car2.id}`);
     }
     const hold = reversingHunt ? null : stateFor(world2).holds[car2.id];
@@ -44861,6 +44979,255 @@
     return command;
   }
 
+  // src/core/metro-crazy.js
+  var METRO_CRAZY_MODE = "metro-crazy-v1";
+  var walkGraphs = /* @__PURE__ */ new WeakMap();
+  var resumeTicks = /* @__PURE__ */ new WeakMap();
+  var REPLAN_STRIDE = 4;
+  function roadAt(roads, pose6, aligned) {
+    let best = null, score2 = Infinity;
+    for (const road4 of roads) {
+      const along2 = roadProject(road4, pose6);
+      const offEnd = Math.max(0, road4.min - along2.along, along2.along - road4.max);
+      const yaw = aligned ? Math.abs(Math.sin(angleDelta(pose6.heading, roadFrame(road4).heading))) : 0;
+      const cost = Math.hypot(along2.absLateral, offEnd) + 10 * yaw;
+      if (cost < score2) {
+        best = road4;
+        score2 = cost;
+      }
+    }
+    return best;
+  }
+  function walkGraph(roads) {
+    const cached = walkGraphs.get(roads);
+    if (cached) return cached;
+    const points = [], byRoad = /* @__PURE__ */ new Map(), byPosition = /* @__PURE__ */ new Map();
+    function nodeAt(p) {
+      const key3 = `${Math.round(p.x * 10)},${Math.round(p.z * 10)}`;
+      if (!byPosition.has(key3)) {
+        byPosition.set(key3, points.length);
+        points.push({ ...p, edges: [] });
+      }
+      return byPosition.get(key3);
+    }
+    for (const road4 of roads) byRoad.set(road4, [
+      nodeAt(roadPointAt(road4, road4.min)),
+      nodeAt(roadPointAt(road4, road4.max))
+    ]);
+    for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
+      const hit = roadIntersection(roads[i], roads[j], 0.3);
+      if (!hit) continue;
+      const id2 = nodeAt(hit);
+      byRoad.get(roads[i]).push(id2);
+      byRoad.get(roads[j]).push(id2);
+    }
+    for (const [road4, raw] of byRoad) {
+      const ids = [...new Set(raw)].sort((a, b) => roadProject(road4, points[a]).along - roadProject(road4, points[b]).along);
+      byRoad.set(road4, ids);
+      for (let i = 1; i < ids.length; i++) {
+        const a = ids[i - 1], b = ids[i], span2 = distance(points[a], points[b]);
+        points[a].edges.push({ id: b, span: span2 });
+        points[b].edges.push({ id: a, span: span2 });
+      }
+    }
+    const graph = { points, byRoad };
+    walkGraphs.set(roads, graph);
+    return graph;
+  }
+  function walkingCosts(graph, road4, target2) {
+    const { points, byRoad } = graph;
+    const cost = new Float64Array(points.length).fill(Infinity);
+    const seen = new Uint8Array(points.length);
+    const along2 = roadProject(road4, target2).along, ids = byRoad.get(road4);
+    let hi = ids.findIndex((id2) => roadProject(road4, points[id2]).along >= along2);
+    if (hi < 0) hi = ids.length - 1;
+    for (let i = Math.max(0, hi - 1); i <= hi; i++) cost[ids[i]] = distance(points[ids[i]], target2);
+    for (let iteration = 0; iteration < points.length; iteration++) {
+      let best = -1;
+      for (let i = 0; i < points.length; i++) {
+        if (!seen[i] && Number.isFinite(cost[i]) && (best < 0 || cost[i] < cost[best])) best = i;
+      }
+      if (best < 0) break;
+      seen[best] = 1;
+      for (const { id: id2, span: span2 } of points[best].edges) cost[id2] = Math.min(cost[id2], cost[best] + span2);
+    }
+    return cost;
+  }
+  function updateTarget(world2, state) {
+    const player = world2.player;
+    state.road = roadAt(world2.drivingRoads, player, true);
+    const { road: road4 } = state, frame2 = roadFrame(road4), position2 = roadProject(road4, player);
+    const forward3 = Math.cos(angleDelta(player.heading, frame2.heading)) * (player.speed < -0.8 ? -1 : 1);
+    state.side = forward3 < 0 ? -1 : 1;
+    state.along = clamp2(
+      position2.along + state.side * (13 + Math.min(Math.abs(player.speed), 12) * 1.15),
+      road4.min + 3,
+      road4.max - 3
+    );
+    state.target = roadPointAt(road4, state.along);
+    state.costs = walkingCosts(state.graph, road4, state.target);
+  }
+  function beginCrazyPressure(world2, run) {
+    if (!run.gta?.config.crazyMode) return;
+    const state = {
+      cars: /* @__PURE__ */ new Map(),
+      people: /* @__PURE__ */ new Map(),
+      targetTick: -1,
+      graph: walkGraph(world2.drivingRoads),
+      actorCount: -1,
+      plans: 0,
+      lastPlanTick: -1
+    };
+    run.crazy = state;
+    registerActors(world2, run, state);
+  }
+  function registerActors(world2, run, state) {
+    if (state.actorCount === world2.actors.length) return;
+    const count2 = world2.actors.length;
+    for (let i = 0; i < count2; i++) {
+      const a = world2.actors[i];
+      if (a === world2.player || run.patrols.has(a)) continue;
+      if (a.type === "vehicle" && !state.cars.has(a)) {
+        state.cars.set(a, {
+          home: a.path,
+          homeCursor: a.cursor,
+          x: a.x,
+          z: a.z,
+          next: world2.tick,
+          index: i,
+          chasePath: null,
+          target: null,
+          tries: 0
+        });
+      } else if (a.type === "pedestrian" && !state.people.has(a))
+        state.people.set(a, { index: i, next: world2.tick + (i & 7), waypoint: null, motion: {} });
+    }
+    state.actorCount = count2;
+  }
+  function stepCrazyPressure(world2) {
+    const run = world2.pursuit, state = run?.crazy, tick = world2.tick;
+    if (!state) return;
+    registerActors(world2, run, state);
+    if (tick >= state.targetTick) {
+      updateTarget(world2, state);
+      state.targetTick = tick + 26;
+    }
+    if ((tick - run.startedTick) % REPLAN_STRIDE !== 0 || state.lastPlanTick === tick) return;
+    const localTurn = (tick - run.startedTick) / REPLAN_STRIDE % 2 === 0;
+    let next = null, best = Infinity;
+    for (const [a, entry2] of state.cars) {
+      if (entry2.next > tick) continue;
+      const playerDistance = (a.x - world2.player.x) ** 2 + (a.z - world2.player.z) ** 2;
+      const score2 = (localTurn ? playerDistance : entry2.index * 80) + (entry2.chasePath ? 16e3 : 0) + entry2.next;
+      if (score2 < best) {
+        next = a;
+        best = score2;
+      }
+    }
+    if (!next) return;
+    const entry = state.cars.get(next), old = entry.chasePath;
+    if (old && next.cursor + 16 < old.length && entry.target && distance(entry.target, state.target) < 12) {
+      entry.next = tick + 36;
+      return;
+    }
+    const { road: road4 } = state;
+    const lane2 = road4.flow || (entry.tries % 2 ? -1 : 1) * (entry.index % 3 === 0 ? -state.side : state.side);
+    const offset3 = entry.tries % 3 === 2 ? -12 : (entry.index % 5 - 2) * 3;
+    const along2 = clamp2(state.along + state.side * offset3, road4.min + 4, road4.max - 4);
+    const goal = { ...roadPoseAt(road4, along2, lane2), roadId: road4.id };
+    const path = planDistrictRoute(world2.district, next, goal);
+    state.lastPlanTick = tick;
+    state.plans++;
+    entry.next = tick + (path.length > 2 ? 110 : 52);
+    entry.tries++;
+    if (path.length <= 2) return;
+    for (const point4 of path) Object.freeze(point4);
+    Object.freeze(path);
+    markImmutablePath(path);
+    entry.chasePath = next.path = path;
+    entry.target = state.target;
+    next.cursor = 0;
+  }
+  function crazyVehicleCommand(world2, actor) {
+    const entry = world2.pursuit.crazy?.cars.get(actor);
+    if (!entry?.chasePath || actor.path !== entry.chasePath) return null;
+    const command = followPath(actor, entry.chasePath, actor.cursor, false, 32);
+    actor.cursor = command.cursor;
+    return { ...command, reason: "crazy-pursuit" };
+  }
+  function runnerWaypoint(world2, state, person, entry) {
+    const range = distance(person, state.target);
+    const { road: road4 } = state;
+    const across = (entry.index % 9 - 4) * Math.min(0.72, road4.width * 0.077);
+    const own = roadProject(road4, person), ego = roadProject(road4, world2.player);
+    const ahead = (own.along - ego.along) * state.side;
+    const interceptAlong = ahead > 4 && ahead < 62 && own.absLateral < road4.width / 2 + 12 ? own.along + state.side * (entry.index % 5 - 1) * 1.4 : state.along + state.side * (entry.index % 11 - 5) * 1.7;
+    const intercept = roadPointAt(road4, clamp2(interceptAlong, road4.min + 2, road4.max - 2), across);
+    const nearbyStatics = world2.staticIndex.near(person, 43);
+    if ((range < 31 || ahead > 4 && ahead < 62) && distance(person, intercept) < 27 && walkSegmentClear(person, person, intercept, nearbyStatics, 0.22, true))
+      return intercept;
+    const ownRoad = roadAt(world2.drivingRoads, person, false);
+    const { points, byRoad } = state.graph;
+    const along2 = roadProject(ownRoad, person).along;
+    const ids = byRoad.get(ownRoad);
+    let upper = ids.findIndex((id2) => roadProject(ownRoad, points[id2]).along > along2 + 1.4);
+    if (upper < 0) upper = ids.length;
+    const nearby = ids.slice(Math.max(0, upper - 2), upper + 1);
+    let next = null, best = Infinity;
+    for (const id2 of nearby) {
+      const node5 = points[id2], alongNode = roadProject(ownRoad, node5).along;
+      const d = distance(person, node5), score2 = d + state.costs[id2];
+      if (score2 >= best || !Number.isFinite(score2) || d < 1.5) continue;
+      const step = clamp2(alongNode - along2, -9, 9);
+      const sameRoad = roadPointAt(ownRoad, clamp2(along2 + step, ownRoad.min, ownRoad.max), across * 0.28);
+      const waypoint = Math.abs(step) < 2 && d > 2 ? node5 : sameRoad;
+      if (!walkSegmentClear(person, person, waypoint, nearbyStatics, 0.19, true)) continue;
+      next = waypoint;
+      best = score2;
+    }
+    if (next) return next;
+    return person.walkRoute?.find((point4) => distance(person, point4) > 1.2) ?? (person.target && !pointOnRoad(person.target, world2.roads) ? person.target : intercept);
+  }
+  function crazyPedestrianMotion(world2, person) {
+    const state = world2.pursuit.crazy;
+    const entry = state?.people.get(person);
+    if (!entry) return null;
+    if (!entry.waypoint || world2.tick >= entry.next) {
+      entry.waypoint = runnerWaypoint(world2, state, person, entry);
+      entry.next = world2.tick + 18 + (entry.index & 7);
+      entry.motion.until = -1;
+    }
+    return jogToward(world2, person, entry.waypoint, entry.motion, entry.index);
+  }
+  function endCrazyPressure(world2, run) {
+    const state = run.crazy;
+    if (!state) return;
+    for (const [a, entry] of state.cars) {
+      if (a.path !== entry.chasePath) continue;
+      if (Math.hypot(a.x - entry.x, a.z - entry.z) < 2) {
+        a.path = entry.home;
+        a.cursor = entry.homeCursor;
+      } else {
+        a.path = [];
+        a.cursor = 0;
+        resumeTicks.set(a, world2.tick + 1 + entry.index % 75);
+      }
+    }
+    run.crazy = null;
+  }
+  function crazyTrafficResumeDue(actor, tick) {
+    const due = resumeTicks.get(actor);
+    if (due === void 0) return null;
+    if (tick < due || tick % 4 !== due % 4) return false;
+    resumeTicks.delete(actor);
+    return true;
+  }
+  function crazyPressureSnapshot(run) {
+    const state = run?.crazy;
+    if (!state) return null;
+    return { cars: state.cars.size, people: state.people.size, plans: state.plans };
+  }
+
   // src/core/pursuit-controls.js
   var PURSUIT_STOP = Object.freeze({ steer: 0, throttle: 0, brake: 1, gear: 1 });
   var OBSERVED_CORRIDOR_MEMORY = "observed-corridor-memory-v1";
@@ -45082,7 +45449,8 @@
         "tacticalPursuit",
         "policeFairness",
         "cityPackPressure",
-        "routeMemory"
+        "routeMemory",
+        "crazyMode"
       ].includes(key3))
         throw new TypeError(`Unknown GTA chase config field: ${key3}`);
     const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options2 };
@@ -45110,6 +45478,8 @@
       throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
     if (Object.hasOwn(config, "routeMemory") && !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure || config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
       throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
+    if (Object.hasOwn(config, "crazyMode") && (config.crazyMode !== METRO_CRAZY_MODE || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
+      throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
     for (const key3 of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
@@ -48730,7 +49100,7 @@
   var streetCitySpecs = /* @__PURE__ */ new WeakMap();
   function beginStreetPursuit(world2, level = 1, variant = "legacy", config) {
     if (variant !== "gta" && config) {
-      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory"])
+      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode"])
         if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
     }
     const rawGtaConfig = variant === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world2.district?.surveillanceZones) ? { ...config, surveillanceZones: world2.district.surveillanceZones } : config : null;
@@ -48934,6 +49304,7 @@
       delete player.spec.contactResponse;
       clearVehicleMotion(player);
     }
+    beginCrazyPressure(world2, state);
     logEvent(world2, "start", player);
     syncPursuitStatus(world2, state);
     return state;
@@ -48950,6 +49321,7 @@
   function cleanupStreetPursuit(world2) {
     const state = world2.pursuit;
     if (state.survival && !releaseSurvival(world2)) return false;
+    endCrazyPressure(world2, state);
     for (let i = world2.actors.length - 1; i >= 0; i--)
       if (state.patrols.has(world2.actors[i]) || state.survival?.wrecks.has(world2.actors[i])) world2.actors.splice(i, 1);
     for (let i = world2.statics.length - 1; i >= 0; i--)
@@ -49747,7 +50119,7 @@
     const energyJ = 0.5 * effectiveMass * closingSpeedMps ** 2;
     return { actorId: b.id, side, closingSpeedMps, energyJ, severity: clamp2(energyJ / 42e3, 0, 1), tick, x: a.x, z: a.z };
   }
-  var pairId = (a, b) => [a.id, b.id].sort().join(":");
+  var pairId = (a, b) => a.id <= b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
   var CONTACT_CELL_M = 8;
   var staticContactGrids = /* @__PURE__ */ new WeakMap();
   var distantActorCmdCache = /* @__PURE__ */ new WeakMap();
@@ -49826,6 +50198,7 @@
   function dispatchStaticContacts(world2) {
     const { statics } = world2;
     const last = staticContactGrids.get(world2);
+    if (world2.pursuit?.crazy && last?.index === world2.staticIndex && last.entries.length === statics.length) return last;
     if (last?.entries.length === statics.length && statics.every((a, i) => {
       const p = last.entries[i];
       return a.type === "static" && p.a === a && p.x === a.x && p.z === a.z && p.heading === a.heading && p.width === a.width && p.length === a.length;
@@ -49835,7 +50208,14 @@
     const bounds2 = plans.map(sweptContactBounds), cells = /* @__PURE__ */ new Map();
     for (let i = 0; i < bounds2.length; i++) indexContactSpan(cells, contactCellSpan(bounds2[i]), i);
     const entries = statics.map(({ x, z, heading: heading2, width, length }, i) => ({ a: statics[i], x, z, heading: heading2, width, length }));
-    const next = { plans, bounds: bounds2, cells, entries };
+    const next = {
+      plans,
+      bounds: bounds2,
+      cells,
+      entries,
+      index: world2.staticIndex,
+      byId: new Map(plans.map((plan) => [plan.a.id, plan]))
+    };
     staticContactGrids.set(world2, next);
     return next;
   }
@@ -50174,7 +50554,7 @@
     ego.stop = 1;
     ego.travel = travel(ego.a, end, ego.radius);
   }
-  function updateClearance(world2, playerMotion, plans, solids = []) {
+  function updateClearance(world2, playerMotion, plans, solids = [], staticGrid = null) {
     const s = world2.pursuit, near2 = /* @__PURE__ */ new Set(), touching = /* @__PURE__ */ new Set();
     const ego = poseAt(playerMotion, 1);
     const checkList = (list) => {
@@ -50206,7 +50586,8 @@
       }
     };
     checkList(plans);
-    checkList(solids);
+    const staticsById = world2.pursuit?.crazy && staticGrid ? staticGrid.byId : null;
+    checkList(staticsById ? world2.staticIndex.near(ego, playerMotion.radius + world2.staticIndex.maxHalfDiag + 0.72).map((body2) => staticsById.get(body2.id)).filter(Boolean) : solids);
     if (s.contacts.size > 0) {
       let byId = null;
       for (const key3 of s.contacts) {
@@ -50214,10 +50595,12 @@
         if (!byId) {
           byId = /* @__PURE__ */ new Map();
           for (let i = 0; i < plans.length; i++) byId.set(plans[i].a.id, plans[i]);
-          for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
+          if (!staticsById)
+            for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
         }
         const sep = key3.indexOf(":");
-        const p = byId.get(key3.slice(0, sep)), q = byId.get(key3.slice(sep + 1));
+        const first = key3.slice(0, sep), second = key3.slice(sep + 1);
+        const p = byId.get(first) ?? staticsById?.get(first), q = byId.get(second) ?? staticsById?.get(second);
         if (!p || !q || !overlaps(poseAt(p, 1), poseAt(q, 1), 0.25)) s.contacts.delete(key3);
       }
     }
@@ -50608,7 +50991,9 @@
     }
     if (s.survival) updateSurvivalBeforeMotion(world2);
     if (!s.gta) updateEvents(world2);
-    world2.actorIndex = new SpatialIndex(world2.actors);
+    if (!s.crazy || !world2.actorIndex?.matchesItems(world2.actors))
+      world2.actorIndex = new SpatialIndex(world2.actors);
+    if (s.crazy) stepCrazyPressure(world2);
     const tacticalV5 = isTacticalPursuit(s) && (world2.config?.cityVersion ?? 0) >= 5 && (world2.actors?.length ?? 0) >= 220;
     const px2 = player.x, pz2 = player.z;
     for (let i = 0; i < world2.actors.length; i++) {
@@ -50625,7 +51010,7 @@
     }
     const plans = world2.actors.map((a, idx) => {
       const inPatrols = Boolean(s.patrols?.has?.(a));
-      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a)) {
+      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) && !(s.crazy && a.type === "pedestrian")) {
         const dx = a.x - px2, dz = a.z - pz2;
         const distSq = dx * dx + dz * dz;
         const lodDistSq = a.type === "pedestrian" ? 65 * 65 : 72 * 72;
@@ -50732,7 +51117,7 @@
     const freshImpacts = s.gta?.config.damageFeedback === DISPATCH_DAMAGE_FEEDBACK ? [] : null;
     const impact = resolveContacts(world2, plans, solids, staticGrid, freshImpacts);
     if (s.gta) slideAlongFixedProp(world2, plans);
-    updateClearance(world2, ego, plans, solids);
+    updateClearance(world2, ego, plans, solids, staticGrid);
     const m = s.metrics;
     if (isPackPursuit(s.variant) && m.pedestrianStatus !== "impact") {
       const blocker = ego.command.blockedBy && world2.actorIndex.near(player, 24).find((actor) => actor.type === "pedestrian" && actor.id === ego.command.blockedBy);
@@ -50930,6 +51315,7 @@
       level: s.level,
       caseId: s.caseId,
       phase: s.phase,
+      ...s.crazy ? { crazy: crazyPressureSnapshot(s) } : {},
       events: s.events.map((e) => ({ ...e })),
       metrics: structuredClone(s.metrics),
       action: s.action ? { ...s.action } : null,
@@ -56486,7 +56872,8 @@
         (mount) => Math.hypot(mount.position.x, mount.position.z)
       )
     );
-    const obstacles = [...world2.actors ?? [], ...world2.statics ?? []].filter((body2) => {
+    const population = world2.config?.densityProfile && world2.actorIndex && world2.staticIndex ? world2.actorIndex.near(car2, SENSOR_MAX_M + mountReach + world2.actorIndex.maxHalfDiag + 1).concat(world2.staticIndex.near(car2, SENSOR_MAX_M + mountReach + world2.staticIndex.maxHalfDiag)) : [...world2.actors ?? [], ...world2.statics ?? []];
+    const obstacles = population.filter((body2) => {
       if (body2 === car2 || car2.id !== void 0 && body2.id === car2.id) return false;
       const radius = body2.type === "pedestrian" ? body2.radius : Math.hypot(body2.width, body2.length) / 2;
       return Number.isFinite(radius) && radius > 0 && Number.isFinite(body2.x) && Number.isFinite(body2.z) && Math.hypot(body2.x - car2.x, body2.z - car2.z) <= SENSOR_MAX_M + mountReach + radius;
@@ -56738,13 +57125,17 @@
       const cityVersion = environment2 === "metro" ? options2.cityVersion ?? 2 : null;
       const rush = cityVersion >= 4;
       const grand = cityVersion === 5;
-      const popDefaults = grand ? GRAND_CITY_POPULATION_DEFAULTS : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
+      if (environment2 === "metro" && options2.densityProfile !== void 0 && (!grand || options2.densityProfile !== METRO_DENSE_CITY))
+        throw new Error("Unsupported Metro density profile");
+      const densityProfile = grand ? options2.densityProfile : void 0;
+      const popDefaults = grand ? densityProfile ? GRAND_CITY_DENSE_DEFAULTS : GRAND_CITY_POPULATION_DEFAULTS : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
       const popLimits = grand ? GRAND_CITY_POPULATION_LIMITS : rush ? RUSH_CITY_POPULATION_LIMITS : cityVersion === 3 ? METRO_POPULATION_LIMITS : null;
       this.config = settings(
         popDefaults ? { ...popDefaults, speedLimit: grand ? 52 : 48, ...options2 } : options2,
         popLimits
       );
       if (grand) {
+        if (densityProfile) this.config.densityProfile = densityProfile;
         if (options2.cityPropProfile !== void 0 && !["none", CITY_PROP_PROFILE].includes(options2.cityPropProfile))
           throw new Error("Unsupported City prop profile");
         this.config.cityPropProfile = options2.cityPropProfile ?? CITY_PROP_PROFILE;
@@ -56770,7 +57161,7 @@
         ...this.pursuit.packLab ? { pursuitVariant: this.pursuit.variant } : {}
       });
       if (environment2 === "egypt") Object.assign(this.config, districtOptions(options2));
-      const metroCity = environment2 === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand }) : null;
+      const metroCity = environment2 === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand, densityProfile }) : null;
       this.district = metroCity ? { ...metroCity, metro: true } : environment2 === "egypt" ? createEgyptDistrict() : null;
       if (metroCity?.pedestrianSpawnPool)
         Object.defineProperty(this.district, "pedestrianSpawnPool", { value: metroCity.pedestrianSpawnPool });
@@ -57638,7 +58029,7 @@
       }
     }
     followTrafficTrip(actor) {
-      if (!actor.path.length && this.tick % 120 === 0) this.assignTrafficRoute(actor);
+      if (!actor.path.length && (crazyTrafficResumeDue(actor, this.tick) ?? this.tick % 120 === 0)) this.assignTrafficRoute(actor);
       freezePath(actor.path);
       const remCap = (this.config.cityVersion ?? 0) >= 5 ? (actor.maxSpeed ?? 15) ** 2 / 4 + 6 : Infinity;
       let command = followPath(actor, actor.path, actor.cursor, false, remCap);
@@ -57707,6 +58098,10 @@
       const pzPursuit = this.player?.z ?? 0;
       stepPursuit(this, action, {
         pedestrianMotion: (actor) => {
+          if (pursuit.crazy) {
+            const motion2 = crazyPedestrianMotion(this, actor);
+            if (motion2) return motion2;
+          }
           if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, actor, true);
           if (metroV5PursuitLod) {
             const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
@@ -57744,7 +58139,7 @@
         },
         vehicleCommand: (actor, requested) => pursuit.gta && (pursuit.patrols.has(actor) || actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")) ? requested : actor.pursuitRole === "police" ? districtTrafficCommand(this, actor, requested) : this.districtDrivingCommand(
           actor,
-          requested ?? this.followTrafficTrip(actor),
+          requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor),
           ownMotion,
           nowS,
           actor !== this.player
@@ -58035,7 +58430,7 @@
                 command = { ...this.input };
               }
             } else {
-              if (!actor.path.length && actor !== this.player && !(this.districtCase && this.districtCase.id !== "ambient") && this.tick % 120 === 0)
+              if (!actor.path.length && actor !== this.player && !(this.districtCase && this.districtCase.id !== "ambient") && (crazyTrafficResumeDue(actor, this.tick) ?? this.tick % 120 === 0))
                 this.assignTrafficRoute(actor);
               if (this.district) freezePath(actor.path);
               command = followPath(actor, actor.path, actor.cursor, false, remCap);
@@ -80329,7 +80724,7 @@
       }
       return record.root;
     }
-    prepareMetro(cameras) {
+    prepareMetro(cameras, compactCrowd) {
       const { world: world2, metroAnchors: anchors, metroLead: lead, metroAlpha: alpha } = this;
       const player = world2.player;
       const playerRoot = this.roots.get(player.id)?.root;
@@ -80406,8 +80801,9 @@
         const vElev = !person && world2.terrainElevationAt ? world2.terrainElevationAt(x, z) : 0;
         const y = person ? this.metroGroundHeight(x, z) : 0.12 + vElev + (pursuit ? MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
         const heading2 = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
-        const nearM = person ? METRO_PERSON_NEAR_M : METRO_NEAR_M;
-        const releaseM = person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M;
+        const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? 0.75 : 1;
+        const nearM = (person ? METRO_PERSON_NEAR_M : METRO_NEAR_M) * crowdScale;
+        const releaseM = (person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M) * crowdScale;
         const chaosWreck = !person && isStreetChaosWreck(world2, actor);
         const baseReach = (record ? releaseM : nearM) + (person ? 0.3 : actor.length * 0.5);
         const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
@@ -80943,8 +81339,8 @@
     aimSun(player) {
       this.updateSunShadowAnchor(player.position.x, player.position.z);
     }
-    prepareFrame({ cameras = [] } = {}) {
-      if (this.metro) return this.prepareMetro(cameras);
+    prepareFrame({ cameras = [], compactCrowd = false } = {}) {
+      if (this.metro) return this.prepareMetro(cameras, compactCrowd);
       if (this.world.environment === "egypt") this.scene.matrixWorldAutoUpdate = false;
       this.scene.updateMatrixWorld();
       this.trafficBatches?.update();
@@ -87361,8 +87757,11 @@ void main() {
     fifthLevel.hidden = fifthLevel.disabled = true;
     levelLabel.append(level);
     const run = node5("button", "pursuitRunBtn", "Run pursuit");
+    const crazyRun = node5("button", "pursuitCrazyBtn", "Crazy Mode");
     const restart = node5("button", "pursuitRestartBtn", "Restart");
-    run.type = restart.type = "button";
+    run.type = crazyRun.type = restart.type = "button";
+    crazyRun.hidden = true;
+    crazyRun.title = "All moving cars pursue you; pedestrians run to intercept";
     const evasionChoice = node5("label", "", "Predictive recovery (experimental)");
     evasionChoice.className = "pursuit-style pursuit-evasion-choice";
     const evasionToggle = node5("input", "pursuitEvasion");
@@ -87384,7 +87783,7 @@ void main() {
     const driverManual = node5("button", "pakoDriverManual", "Manual");
     driverRl.type = driverManual.type = "button";
     driverToggle.append(driverRl, driverManual);
-    controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, restart);
+    controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, crazyRun, restart);
     const workflows = node5("div", "pakoWorkflows");
     workflows.className = "pursuit-controls";
     const trainAndTest = node5("button", "pako-training", "Train & test");
@@ -87534,6 +87933,7 @@ void main() {
         latest?.gta?.curbSupport?.active === true && latest.gta.curbSupport.version !== "metro-city-curbs-v2" || latest?.terrain?.active === true
       );
       run.disabled = busy || (street ? running || latest.pack === true && latest.review === true : latest.phase !== "ready");
+      crazyRun.disabled = busy || running || !latest?.crazyAvailable;
       if (!latest?.pako && latest?.cityPursuitStyle === "dispatch-ppo" && !latest.checkpointReady) run.disabled = true;
       restart.disabled = busy || street && !running || curbLocksStop;
       level.disabled = busy || street && running;
@@ -87666,9 +88066,13 @@ void main() {
       panel.dataset.response = paused2 ? "" : stage;
       panel.dataset.cooling = coolingDown ? "true" : "false";
       const pakoResult = { busted: "Captured", wrecked: "Crashed", timeout: "Timed out" };
-      text6(title, pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit" : showDispatch ? "Metro Dispatch" : showGta ? "GTA Chase" : "Pursuit");
+      text6(title, state.crazy ? "Crazy Mode" : pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit" : showDispatch ? "Metro Dispatch" : showGta ? "GTA Chase" : "Pursuit");
       text6(phase, survival?.review ? "Impact replay" : paused2 ? "Paused" : running && noPatrolDrill ? "In progress" : pako && !running && pakoResult[state.phase] ? pakoResult[state.phase] : dispatchStage || (stage ? RESPONSE_STAGES[stage] : PHASES[state.phase]));
-      text6(scene, packLab ? running ? cases.find(({ id: id2 }) => id2 === state.caseId)?.label ?? "" : "" : pako ? running ? [escapeGuidance, escapeGoalText, civilianContacts].filter(Boolean).join(" \xB7 ") : rlMode && state.checkpointReady ? state.customCheckpoint === true && !state.pakoAvailable ? `PPO test \xB7 Development checkpoint (${state.ppoSummary || "custom weights"}), not release-verified.` : `RL PPO drives (${state.ppoSummary || "\u03B5 = 0.20 \xB7 Curb & path evasion"}).${state.cityPackPressureAvailable ? " Fast patrols and rolling backup." : ""}` : "You drive \xB7 Switch to RL AI or load a PPO checkpoint." : frozenSelected && !running && ["ready", "stopped"].includes(state.phase) ? "Experimental. Runs a frozen model; escape and civilian safety are not validated." : showDispatch && !running && ["ready", "stopped"].includes(state.phase) ? "Manual chase. Lose shared surveillance and separate from the patrols to escape." : showGta && !running && state.variant !== "gta" ? "On these streets. Starts in manual mode." : cinematic || hasLiveDispatch ? running ? [responseNote(stage, state.response), escapeGoalText].filter(Boolean).join(" \xB7 ") : state.phase === "ready" ? showArcade ? "On these streets. Starts self-driving." : "On the city streets" : state.phase === "escaped" ? "You lost the patrols." : "" : state.street ? state.dispatchWaves ? "Live City \xB7 Patrols reinforce" : "On the city streets" : state.caseId === "ambient" ? "Seeded streets" : sentence(state.caseId));
+      text6(scene, packLab ? running ? cases.find(({ id: id2 }) => id2 === state.caseId)?.label ?? "" : "" : pako ? running ? [
+        state.crazy ? `${state.crazy.cars} cars pursuing \xB7 ${state.crazy.people} runners` : escapeGuidance,
+        escapeGoalText,
+        civilianContacts
+      ].filter(Boolean).join(" \xB7 ") : rlMode && state.checkpointReady ? state.customCheckpoint === true && !state.pakoAvailable ? `PPO test \xB7 Development checkpoint (${state.ppoSummary || "custom weights"}), not release-verified.` : `RL PPO drives (${state.ppoSummary || "\u03B5 = 0.20 \xB7 Curb & path evasion"}).${state.cityPackPressureAvailable ? " Fast patrols and rolling backup." : ""}` : "You drive \xB7 Switch to RL AI or load a PPO checkpoint." : frozenSelected && !running && ["ready", "stopped"].includes(state.phase) ? "Experimental. Runs a frozen model; escape and civilian safety are not validated." : showDispatch && !running && ["ready", "stopped"].includes(state.phase) ? "Manual chase. Lose shared surveillance and separate from the patrols to escape." : showGta && !running && state.variant !== "gta" ? "On these streets. Starts in manual mode." : cinematic || hasLiveDispatch ? running ? [responseNote(stage, state.response), escapeGoalText].filter(Boolean).join(" \xB7 ") : state.phase === "ready" ? showArcade ? "On these streets. Starts self-driving." : "On the city streets" : state.phase === "escaped" ? "You lost the patrols." : "" : state.street ? state.dispatchWaves ? "Live City \xB7 Patrols reinforce" : "On the city streets" : state.caseId === "ambient" ? "Seeded streets" : sentence(state.caseId));
       scene.hidden = !scene.textContent;
       const terrain = state.gta?.curbSupport ?? state.terrain;
       const cityCurbs = terrain?.version === "metro-city-curbs-v2";
@@ -87677,6 +88081,7 @@ void main() {
         scene.hidden = false;
       }
       driverToggle.hidden = !pako || running;
+      crazyRun.hidden = !state.crazyAvailable || running;
       driverRl.setAttribute("aria-pressed", String(rlMode));
       driverManual.setAttribute("aria-pressed", String(!rlMode));
       const liveSummary = collapsed && running;
@@ -87876,6 +88281,7 @@ void main() {
       if (!closed && !driverManual.disabled && !panel.hidden) onDriverMode?.("manual");
     };
     run.addEventListener("click", runClick);
+    crazyRun.addEventListener("click", () => perform(crazyRun, onRun, false, false, true));
     restart.addEventListener("click", restartClick);
     level.addEventListener("change", levelChange);
     style.addEventListener("change", () => onStyle?.(style.value));
@@ -95563,15 +95969,22 @@ void main() {
       hz = -Math.sin(player.heading) * turnSide;
     }
     const candidates2 = [];
-    for (const road4 of world2.drivingRoads ?? district.drivingRoads ?? []) {
+    const drivingRoads = world2.drivingRoads ?? district.drivingRoads ?? [];
+    const mixWidths = world2.config?.densityProfile && isSustainedCityPack(world2.pursuit);
+    const onLocalRoad = mixWidths && drivingRoads.some((road4) => {
+      const point4 = roadProject(road4, player);
+      return road4.width <= 7.5 && point4.absLateral < road4.width / 2 && point4.along > road4.min + 3 && point4.along < road4.max - 3;
+    });
+    for (const road4 of drivingRoads) {
       if (road4.parkingBay || road4.supportApron) continue;
       const frame2 = roadFrame(road4);
       for (const fraction of [0.2, 0.5, 0.8]) for (const sign2 of road4.flow ? [road4.flow] : [1, -1]) {
         const pose6 = roadPoseAt(road4, frame2.minAlong + frame2.length * fraction, sign2);
         const d = distance(player, pose6);
-        if (d < 80 || d > 480 || previous && distance(previous, pose6) < 35) continue;
+        const local2 = mixWidths && !onLocalRoad && road4.width >= player.width + 1.5 && road4.width <= 7.5;
+        if (d < (local2 ? 40 : 80) || d > 480 || previous && distance(previous, pose6) < 35) continue;
         const body2 = { ...player, ...pose6 };
-        if (!bodyOnRoad(body2, district.roads) || (district.statics ?? []).some((s) => overlaps(body2, s, 0.4))) continue;
+        if (!bodyOnRoad(body2, district.roads) || (mixWidths && world2.staticIndex ? world2.staticIndex.near(pose6, 47) : district.statics ?? []).some((s) => overlaps(body2, s, 0.4))) continue;
         const dx = pose6.x - player.x, dz = pose6.z - player.z;
         const advance = dx * hx + dz * hz;
         const headingDelta = Math.abs(angleDelta(pose6.heading, player.heading));
@@ -95581,7 +95994,7 @@ void main() {
         candidates2.push({
           ...pose6,
           roadId: road4.id,
-          score: advance * 1.6 - Math.abs(d - 190) * 1.9 - headingCost + corridorTurnScore
+          score: (local2 ? advance * 1.15 - Math.abs(d - 95) * 1.25 + 170 : advance * 1.6 - Math.abs(d - 190) * 1.9 + (onLocalRoad && road4.width >= 10 ? 28 : 0)) - headingCost + corridorTurnScore
         });
       }
     }
@@ -95589,12 +96002,12 @@ void main() {
     const observed = world2.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE || isSustainedCityPack(world2.pursuit) ? collectObstacleModel(player, scan) : null;
     let best = null, bestScore = -Infinity, routesCompared = 0;
     for (const candidate of candidates2.slice(0, 24)) {
-      if (candidate.score <= bestScore || routesCompared >= 6) break;
+      if (candidate.score <= bestScore || routesCompared >= (mixWidths ? 10 : 6)) break;
       const path = planDistrictRoute(district, player, candidate);
       if (path.length < 2 || distance(path.at(-1), candidate) > 8) continue;
       const lengthM = path.reduce((s, p, i) => s + (i ? distance(path[i - 1], p) : 0), 0);
       if (lengthM > distance(player, candidate) * 3 + 50) continue;
-      const cost = (observed ? observedRouteCost(player, path, observed) : 0) + (pocket ? failedPrefixCost(path, pocket) : 0);
+      const cost = (mixWidths ? Math.max(0, lengthM - distance(player, candidate)) * 1.3 : 0) + (observed ? observedRouteCost(player, path, observed) : 0) + (pocket ? failedPrefixCost(path, pocket) : 0);
       routesCompared++;
       const score2 = candidate.score - cost;
       if (score2 <= bestScore) continue;
@@ -95921,7 +96334,7 @@ void main() {
           z: path[i].z,
           heading: Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)
         };
-        if ((world2.statics ?? []).some((body2) => overlaps(pose6, body2, 0.3))) return null;
+        if ((world2.config?.densityProfile && world2.staticIndex ? world2.staticIndex.near(pose6, 47) : world2.statics ?? []).some((body2) => overlaps(pose6, body2, 0.3))) return null;
       }
       if (along2 < lookahead) target2 = i;
       const before = path[Math.max(nearest, i - 4)], after = path[Math.min(path.length - 1, i + 4)];
@@ -96096,7 +96509,8 @@ void main() {
     const hasCrossing = model.tracks.some(
       (tr) => tr.kind !== "static" && tr.kind !== "pedestrian" && tr.lateralSpeedMps > 1.5 && tr.forwardM > -1 && tr.forwardM < 30
     );
-    const offsets = speed > 14 ? [0, -0.07, 0.07, -0.14, 0.14, -0.24, 0.24, -0.4, 0.4, -0.6, 0.6, -0.84, 0.84] : !hasCurbSupport && !hasCrossing && speed > 4 ? [0, -0.07, 0.07, -0.14, 0.14, -0.26, 0.26, -0.42, 0.42, -0.64, 0.64, -0.86, 0.86] : [0, -0.14, 0.14, -0.28, 0.28, -0.44, 0.44, -0.64, 0.64, -0.86, 0.86];
+    const crazy = Boolean(world2.pursuit?.crazy);
+    const offsets = crazy ? [0, -0.18, 0.18, -0.43, 0.43, -0.79, 0.79] : speed > 14 ? [0, -0.07, 0.07, -0.14, 0.14, -0.24, 0.24, -0.4, 0.4, -0.6, 0.6, -0.84, 0.84] : !hasCurbSupport && !hasCrossing && speed > 4 ? [0, -0.07, 0.07, -0.14, 0.14, -0.26, 0.26, -0.42, 0.42, -0.64, 0.64, -0.86, 0.86] : [0, -0.14, 0.14, -0.28, 0.28, -0.44, 0.44, -0.64, 0.64, -0.86, 0.86];
     const steers = [];
     const addSteer = (s) => {
       const c = clamp2(s, -1, 1);
@@ -96120,7 +96534,7 @@ void main() {
       let primaryThrottle = absSteer <= 0.3 ? 1 : absSteer <= 0.6 ? 0.82 : 0.65;
       if (speed > safeTurnSpeed + 0.6) primaryThrottle = 0.22;
       if (speed > safeTurnSpeed + 1.6) primaryThrottle = 0;
-      const throttles = speed < 2.2 ? [primaryThrottle, 0.55, 0.35] : primaryThrottle > 0.55 ? [primaryThrottle, 0.48, 0] : primaryThrottle > 0 ? [primaryThrottle, 0] : [0];
+      const throttles = crazy ? [primaryThrottle, speed < 2.2 ? 0.35 : 0] : speed < 2.2 ? [primaryThrottle, 0.55, 0.35] : primaryThrottle > 0.55 ? [primaryThrottle, 0.48, 0] : primaryThrottle > 0 ? [primaryThrottle, 0] : [0];
       for (const throttle of throttles) {
         const cand = { steer, gear: 1, throttle, brake: 0 };
         const evaluated = evaluateForwardCandidate(world2, scan, model, cand, ctx);
@@ -96523,8 +96937,13 @@ void main() {
     }
     if (memory.goal && world2.pursuit?.gta) world2.pursuit.gta.escapeGoal = memory.goal;
     const model = collectObstacleModel(player, scan);
-    const planned = planPakoEvasiveAction(world2, requestedAction);
     const route = smartRouteAction(world2, model.frontSightM);
+    const planned = world2.pursuit?.crazy ? {
+      action: requestedAction,
+      reason: null,
+      maneuver: "ppo-proposal",
+      nitroSuppressedByPedestrian: model.pedCaution
+    } : planPakoEvasiveAction(world2, requestedAction);
     const closePolicePocket = !route && model.policeThreats.some(
       (threat) => Math.hypot(player.x - threat.x, player.z - threat.z) < 12
     );
@@ -97828,7 +98247,7 @@ void main() {
   var lastImpactWorld = null;
   var lastImpactCount = 0;
   var cameraImpactPulse = 0;
-  var worlds = { metro: new World({ cityVersion: 5 }, "metro") };
+  var worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY }, "metro") };
   worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   var views2 = /* @__PURE__ */ new Map();
   var scenePauses = /* @__PURE__ */ new WeakMap();
@@ -98294,7 +98713,7 @@ void main() {
   function reset(options2) {
     rememberPackPractice(world);
     const preservedVehicle = environment === "metro" ? world.player.vehicleModel ?? JETOUR_T2_ID : null;
-    const replacement = new World(environment === "metro" ? { cityVersion: world.config.cityVersion, ...options2 } : options2, environment);
+    const replacement = new World(environment === "metro" ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile, ...options2 } : options2, environment);
     if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
       replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
     }
@@ -99387,13 +99806,15 @@ void main() {
     onCurbSupport: (enabled) => {
       useSurveyedCurb = enabled;
     },
-    onRun: async (learn, useLabPolicy) => {
+    onRun: async (learn, useLabPolicy, crazy = false) => {
       const active2 = world;
       if (active2.environment === "metro") {
         stopCairoChaos();
         const simple = pakoPanelOpen;
         const grandChase = simple && active2.config.cityVersion >= 5;
-        const level = grandChase ? grandCityChaseLevel : streetPursuitLevel;
+        if (crazy && (!grandChase || !active2.config.densityProfile))
+          throw new Error("Crazy Mode requires Grand Metro City.");
+        const level = crazy ? 5 : grandChase ? grandCityChaseLevel : streetPursuitLevel;
         const microbus = active2.player.vehicleModel === KING_LONG_MICROBUS_ID;
         if (microbus && !simple) throw new Error("Use Chase for the microbus. Experimental pursuit modes require the SUV.");
         const simpleRl = simple && pakoDriverMode !== "manual" && Boolean(dispatchCheckpoint);
@@ -99416,13 +99837,14 @@ void main() {
             damageFeedback: DISPATCH_DAMAGE_FEEDBACK,
             ...simple ? {
               wantedLevelMax: 5,
-              maxActivePatrols: 14,
+              maxActivePatrols: crazy ? 6 : 14,
               curbSupport: METRO_CITY_CURBS,
               chasePresence: AGGRESSIVE_CHASE_PRESENCE,
               tacticalPursuit: TACTICAL_PURSUIT_MODE,
               policeFairness: "city-fair-v1",
               ...grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
+                ...crazy ? { crazyMode: METRO_CRAZY_MODE } : {},
                 ...release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}
               } : {},
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
@@ -99958,7 +100380,7 @@ void main() {
       $2("loadingStatus").textContent = `${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} people`;
       $2("mapLabel").textContent = isPursuing() ? `${street} pursuit` : street;
       if (isPursuing())
-        $2("tripLabel").textContent = world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits";
+        $2("tripLabel").textContent = world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits";
       else if (world.destination && !world.player.path.length && world.pursuit?.resumeTrip && !world.pursuit.tripResumed)
         $2("tripLabel").textContent = "Trip paused \xB7 choose a destination";
       $2("pursuitPanelHost").hidden = !streetPursuitOpen;
@@ -100000,6 +100422,7 @@ void main() {
         customCheckpoint,
         ppoSummary: formatPpoSummary(dispatchCheckpoint?.policy),
         cityPackPressureAvailable: world.config.cityVersion >= 5 && selectedLevel >= 3,
+        crazyAvailable: pako && Boolean(world.config.densityProfile),
         microbus: world.player.vehicleModel === KING_LONG_MICROBUS_ID,
         checkpointStatus,
         checkpointReady: dispatchCheckpoint !== null,
@@ -100477,7 +100900,8 @@ void main() {
     view.selectedPersonId = $2("peopleToggleBtn").getAttribute("aria-expanded") === "true" ? selectedPersonId : null;
     const extraPreviewCam = preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
     const extraVisionCam = captureVision && wantVisionSample && cameraMode !== "chase" ? visionCamera : null;
-    view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam] });
+    const compactCrowd = Boolean(world.pursuit?.crazy && isIntegratedApu && ["auto", "performance"].includes(graphics.value.preset));
+    view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam], compactCrowd });
     const sceneOverlayNodes = getSceneOverlayNodes(view);
     const rigOverlayNodes = getRigOverlayNodes(view.playerRig);
     const withCleanSensorOverlays = (fn) => {

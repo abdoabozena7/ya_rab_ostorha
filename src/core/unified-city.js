@@ -1,3 +1,4 @@
+import { CITY_PROP_PROFILE, registerCityProps } from "./city-props.js";
 import { VEHICLE } from "./config.js";
 import { createEgyptDistrict, districtRoadPose } from "./egypt-district.js";
 import {
@@ -30,6 +31,9 @@ export const RUSH_CITY_POPULATION_LIMITS = Object.freeze({ traffic: 96, pedestri
 export const RUSH_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 36, pedestrians: 80 });
 export const GRAND_CITY_POPULATION_LIMITS = Object.freeze({ traffic: 140, pedestrians: 280 });
 export const GRAND_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 68, pedestrians: 190 });
+export const METRO_DENSE_CITY = "cairo-dense-v1";
+export const GRAND_CITY_DENSE_DEFAULTS = Object.freeze({ traffic: 128, pedestrians: 280 });
+const OPENING_RADIUS_M = 75;
 
 const avenue = (id, axis, fixed, min, max, width, laneOffsetM, speedLimitMps) => ({
   id, axis, fixed, min, max, width, laneOffsetM, speedLimitMps, flow: 0,
@@ -149,6 +153,21 @@ function spreadByRoad(poses) {
   return interleave([...groups.values()]);
 }
 
+function reserveOpeningSpawns(candidates, start, tryAdmit, target) {
+  const nearby = spreadByRoad(candidates.filter((pose) => distance(pose, start) <= OPENING_RADIUS_M));
+  let count = 0;
+  for (const pose of nearby) {
+    if (tryAdmit(pose) && ++count === target) break;
+  }
+  return count;
+}
+
+function distributeOpeningSpawns(poses, count, prefixSize) {
+  // Keep the opening neighborhood populated without placing all the early IDs there.
+  const opening = poses.splice(0, count);
+  for (const [i, pose] of opening.entries()) poses.splice(Math.floor(i * prefixSize / count), 0, pose);
+}
+
 function populateTraffic(city, widerSpans, originalSpawns, target) {
   const vehicles = [], conflictBodies = city.conflictZones.map(box);
   const positions = [0.5, 0.28, 0.72, 0.15, 0.85];
@@ -233,6 +252,7 @@ const PARKED_SPECS = [
   { vehicleKind: "pickup", width: 1.92, length: 4.66, height: 1.78 },
   { vehicleKind: "tuktuk", width: 1.82, length: 4.16, height: 1.72 },
 ];
+const COMPACT_CURB_TUKTUK = { vehicleKind: "tuktuk", width: 1.5, length: 2.9, height: 1.72 };
 
 const GRAND_SURVEILLANCE_ZONES = [
   { id: "tahrir-plaza", minX: -305, maxX: -140, minZ: -165, maxZ: -45 },
@@ -698,6 +718,7 @@ function grandParkedVehicles(
   allJunctions,
   playerStart,
   protectedGoals,
+  denseConflicts,
 ) {
   const parked = [];
   const pocketDefs = [
@@ -776,12 +797,13 @@ function grandParkedVehicles(
   };
 
   let specCounter = 0;
-  const tryPlaceOnRoad = (road, along, side, minSameRoadGap) => {
+  const tryPlaceOnRoad = (road, along, side, minSameRoadGap, denseSlot = false, maxStartDistance = Infinity) => {
     const wide = road.width >= 12.5;
-    const spec = wide
-      ? PARKED_SPECS[specCounter % PARKED_SPECS.length]
-      : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
-    const absLat = wide ? road.width / 2 - 1.14 : road.width / 2 - 1.07;
+    const spec = denseSlot && road.width < 11 ? COMPACT_CURB_TUKTUK
+      : wide ? PARKED_SPECS[specCounter % PARKED_SPECS.length]
+        : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
+    const curbInset = denseSlot ? spec.width / 2 + 0.18 : wide ? 1.14 : 1.07;
+    const absLat = road.width / 2 - curbInset;
     const pose = isDiagonalRoad(road)
       ? roadPoseAt(road, along, side, side * absLat)
       : (() => {
@@ -806,10 +828,12 @@ function grandParkedVehicles(
       roadId: road.id,
     };
 
-    if (distance(candidate, playerStart) < 18) return false;
+    const startDistance = distance(candidate, playerStart);
+    if (startDistance < 18 || startDistance > maxStartDistance) return false;
     if (allJunctions.some((j) => distance(candidate, j) < 25)) return false;
     if (crosswalkPoints.some((p) => distance(candidate, p) < 8.5)) return false;
     if (protectedGoals.some((g) => distance(candidate, g) < 12)) return false;
+    if (denseSlot && denseConflicts.some((conflict) => overlaps(candidate, conflict, 1))) return false;
     if (!bodyOnRoad(candidate, [road], 0.14) || !bodyOnRoad(candidate, roads, 0.14)) return false;
     if (
       drivingRoads.some(
@@ -889,6 +913,34 @@ function grandParkedVehicles(
     if (parked.length >= 64) break;
   }
 
+  if (denseConflicts) {
+    // Narrow alleys cannot fit a berth and a legal lane. Where collectors can,
+    // use the actual small tuk-tuk hull rather than pinching the through lane.
+    const slots = interleave(drivingRoads.filter((road) => !road.flow && road.width >= 10)
+      .map((road, index) => {
+        const { minAlong, maxAlong } = roadFrame(road);
+        const candidates = [];
+        const slotCount = Math.floor((maxAlong - minAlong - 32) / 6.5) + 1;
+        for (let slot = 0; slot < slotCount; slot++) {
+          // Stagger the start of each survey so the citywide pass fills different blocks.
+          const along = minAlong + 16 + ((slot + index * 17) % slotCount) * 6.5;
+          const side = (index + slot) % 2 === 0 ? 1 : -1;
+          candidates.push({ road, along, side }, { road, along, side: -side });
+        }
+        return candidates;
+      }));
+    let opening = parked.filter((pose) => distance(pose, playerStart) <= OPENING_RADIUS_M).length;
+    for (const { road, along, side } of slots) {
+      if (opening >= 14) break;
+      if (tryPlaceOnRoad(road, along, side, 10.5, true, OPENING_RADIUS_M)) opening++;
+    }
+    for (const { road, along, side } of slots) {
+      if (parked.length >= 120) break;
+      tryPlaceOnRoad(road, along, side, 10.5, true);
+    }
+    if (parked.length < 120) throw new Error(`Insufficient dense Metro curb capacity: ${parked.length}`);
+  }
+
   return {
     parked,
     pockets: pocketDefs.map(({ minAlong, maxAlong, ...rest }) => rest),
@@ -950,13 +1002,13 @@ function populateGrandTraffic(city, spans, originalSpawns, target) {
     interleave([localPoses, inherited]),
   ]);
 
-  for (const pose of ordered) {
+  const tryAdmit = (pose) => {
     const body = { ...CAR, ...pose };
-    if (distance(pose, city.playerStart) < 16) continue;
-    if (!bodyOnRoad(body, city.roads, 0.12)) continue;
+    if (distance(pose, city.playerStart) < 16) return false;
+    if (!bodyOnRoad(body, city.roads, 0.12)) return false;
     const nearStatics = staticIndex.near(pose, maxStaticReach + 4);
-    if (nearStatics.some((other) => overlaps(body, other, 0.2))) continue;
-    if (conflictBodies.some((other) => overlaps(body, other, 0.45))) continue;
+    if (nearStatics.some((other) => overlaps(body, other, 0.2))) return false;
+    if (conflictBodies.some((other) => overlaps(body, other, 0.45))) return false;
     if (
       vehicles.some(
         (other) =>
@@ -966,11 +1018,18 @@ function populateGrandTraffic(city, spans, originalSpawns, target) {
             distance(pose, other) < 12.5),
       )
     ) {
-      continue;
+      return false;
     }
     vehicles.push(pose);
+    return true;
+  };
+  const openingCount = city.densityProfile
+    ? reserveOpeningSpawns(ordered, city.playerStart, tryAdmit, 19) : 0;
+  for (const pose of ordered) {
+    tryAdmit(pose);
     if (vehicles.length === target) break;
   }
+  if (openingCount) distributeOpeningSpawns(vehicles, openingCount, GRAND_CITY_DENSE_DEFAULTS.traffic);
   return vehicles;
 }
 
@@ -1047,8 +1106,18 @@ function populateGrandWalkers(city, originalSpawns, addedWalkways, crosswalks, t
     old,
   ]);
 
-  const staticIndex = new SpatialIndex(city.statics, 36);
-  const maxStaticReach = city.statics.reduce(
+  let spawnStatics = city.statics;
+  if (city.densityProfile) {
+    // Include the live sidewalk hulls in the admission check; World still owns their registration.
+    spawnStatics = city.statics.map((s) => s.kind === "market-stall" ? { ...s } : s);
+    registerCityProps({
+      roads: city.roads,
+      statics: spawnStatics,
+      config: { cityPropProfile: CITY_PROP_PROFILE },
+    });
+  }
+  const staticIndex = new SpatialIndex(spawnStatics, 36);
+  const maxStaticReach = spawnStatics.reduce(
     (m, s) => Math.max(m, Math.hypot(s.width ?? 0, s.length ?? 0) / 2),
     20,
   );
@@ -1088,9 +1157,11 @@ function populateGrandWalkers(city, originalSpawns, addedWalkways, crosswalks, t
 
   // Generate >= 320 validated diverse pedestrian spawns while maintaining ~47% hotspot share across every prefix (including 190 default and 280 max).
   const poolTarget = Math.max(target, 320);
+  const openingCount = city.densityProfile
+    ? reserveOpeningSpawns([...hotspotPool, ...nonHotspotPool], city.playerStart, tryAdmit, 22) : 0;
   let hCursor = 0;
   let cCursor = 0;
-  let hotspotCount = 0;
+  let hotspotCount = pedestrians.filter(inCrowdHotspot).length;
   while (pedestrians.length < poolTarget && (hCursor < hotspotPool.length || cCursor < nonHotspotPool.length)) {
     const wantHotspot =
       hCursor < hotspotPool.length &&
@@ -1120,6 +1191,7 @@ function populateGrandWalkers(city, originalSpawns, addedWalkways, crosswalks, t
   if (pedestrians.length < 300) {
     throw new Error(`Grand Metro v5 pedestrian spawn pool (${pedestrians.length}) must be >= 300`);
   }
+  if (openingCount) distributeOpeningSpawns(pedestrians, openingCount, GRAND_CITY_DENSE_DEFAULTS.pedestrians);
   const activeSpawns = pedestrians.slice(0, target);
   Object.defineProperty(activeSpawns, "poolSize", {
     value: pedestrians.length,
@@ -1191,7 +1263,7 @@ function cloneCityTemplate(template, cacheKey) {
   return copy;
 }
 
-function buildGrandCityBlueprint() {
+function buildGrandCityBlueprint(densityProfile) {
   const district = createEgyptDistrict();
   const added = grandAvenueNetwork();
   const inherited = district.drivingRoads.map((road) => ({
@@ -1286,6 +1358,7 @@ function buildGrandCityBlueprint() {
   }));
 
   const baseStatics = [...retainedProps, ...buildings];
+  const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
   const { parked, pockets } = grandParkedVehicles(
     drivingRoads,
     roads,
@@ -1294,6 +1367,7 @@ function buildGrandCityBlueprint() {
     allJunctions,
     playerStart,
     [...places, ...pursuitExits],
+    densityProfile ? conflictZones.map(box) : null,
   );
   const statics = [...baseStatics, ...parked];
 
@@ -1378,12 +1452,11 @@ function buildGrandCityBlueprint() {
     hotspots.traffic.some((hub) => distance(goal, hub) <= hub.radiusM + 40),
   );
 
-  const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
-
   const city = {
     ...district,
     id: "unified-city-v5",
-    templateKey: "grand-city-v5",
+    templateKey: densityProfile ? `grand-city-v5:${densityProfile}` : "grand-city-v5",
+    ...(densityProfile ? { densityProfile } : {}),
     version: 5,
     cityVersion: 5,
     rush: true,
@@ -1516,11 +1589,14 @@ function buildLegacyUnifiedCity({ dense = false, rush = false } = {}) {
   return city;
 }
 
-export function createUnifiedCity({ dense = false, rush = false, grand = false } = {}) {
-  const cacheKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+export function createUnifiedCity({ dense = false, rush = false, grand = false, densityProfile } = {}) {
+  if (densityProfile !== undefined && (!grand || densityProfile !== METRO_DENSE_CITY))
+    throw new Error("Unsupported Metro density profile");
+  const legacyKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+  const cacheKey = densityProfile ? `${legacyKey}:${densityProfile}` : legacyKey;
   let template = grandTemplateCache.get(cacheKey);
   if (!template) {
-    template = grand ? buildGrandCityBlueprint() : buildLegacyUnifiedCity({ dense, rush });
+    template = grand ? buildGrandCityBlueprint(densityProfile) : buildLegacyUnifiedCity({ dense, rush });
     grandTemplateCache.set(cacheKey, template);
   }
   const cloned = cloneCityTemplate(template, cacheKey);

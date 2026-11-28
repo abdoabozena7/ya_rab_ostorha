@@ -785,8 +785,11 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   fifthLevel.hidden = fifthLevel.disabled = true;
   levelLabel.append(level);
   const run = node("button", "pursuitRunBtn", "Run pursuit");
+  const crazyRun = node("button", "pursuitCrazyBtn", "Crazy Mode");
   const restart = node("button", "pursuitRestartBtn", "Restart");
-  run.type = restart.type = "button";
+  run.type = crazyRun.type = restart.type = "button";
+  crazyRun.hidden = true;
+  crazyRun.title = "All moving cars pursue you; pedestrians run to intercept";
   const evasionChoice = node("label", "", "Predictive recovery (experimental)");
   evasionChoice.className = "pursuit-style pursuit-evasion-choice";
   const evasionToggle = node("input", "pursuitEvasion");
@@ -808,7 +811,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   const driverManual = node("button", "pakoDriverManual", "Manual");
   driverRl.type = driverManual.type = "button";
   driverToggle.append(driverRl, driverManual);
-  controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, restart);
+  controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, crazyRun, restart);
   const workflows = node("div", "pakoWorkflows");
   workflows.className = "pursuit-controls";
   const trainAndTest = node("button", "pako-training", "Train & test");
@@ -950,6 +953,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       latest?.terrain?.active === true,
     );
     run.disabled = busy || (street ? running || (latest.pack === true && latest.review === true) : latest.phase !== "ready");
+    crazyRun.disabled = busy || running || !latest?.crazyAvailable;
     if (!latest?.pako && latest?.cityPursuitStyle === "dispatch-ppo" && !latest.checkpointReady) run.disabled = true;
     restart.disabled = busy || (street && !running) || curbLocksStop;
     level.disabled = busy || (street && running);
@@ -1105,7 +1109,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     panel.dataset.response = paused ? "" : stage;
     panel.dataset.cooling = coolingDown ? "true" : "false";
     const pakoResult = { busted: "Captured", wrecked: "Crashed", timeout: "Timed out" };
-    text(title, pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit"
+    text(title, state.crazy ? "Crazy Mode" : pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit"
       : showDispatch ? "Metro Dispatch" : showGta ? "GTA Chase" : "Pursuit");
     text(phase, survival?.review ? "Impact replay" : paused ? "Paused" : running && noPatrolDrill ? "In progress"
       : pako && !running && pakoResult[state.phase] ? pakoResult[state.phase]
@@ -1113,7 +1117,8 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     text(scene, packLab
       ? running ? cases.find(({ id }) => id === state.caseId)?.label ?? "" : ""
       : pako
-      ? running ? [escapeGuidance, escapeGoalText, civilianContacts].filter(Boolean).join(" · ")
+      ? running ? [state.crazy ? `${state.crazy.cars} cars pursuing · ${state.crazy.people} runners` : escapeGuidance,
+        escapeGoalText, civilianContacts].filter(Boolean).join(" · ")
         : rlMode && state.checkpointReady
           ? state.customCheckpoint === true && !state.pakoAvailable
             ? `PPO test · Development checkpoint (${state.ppoSummary || "custom weights"}), not release-verified.`
@@ -1140,6 +1145,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       scene.hidden = false;
     }
     driverToggle.hidden = !pako || running;
+    crazyRun.hidden = !state.crazyAvailable || running;
     driverRl.setAttribute("aria-pressed", String(rlMode));
     driverManual.setAttribute("aria-pressed", String(!rlMode));
     const liveSummary = collapsed && running;
@@ -1357,6 +1363,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     if (!closed && !driverManual.disabled && !panel.hidden) onDriverMode?.("manual");
   };
   run.addEventListener("click", runClick);
+  crazyRun.addEventListener("click", () => perform(crazyRun, onRun, false, false, true));
   restart.addEventListener("click", restartClick);
   level.addEventListener("change", levelChange);
   style.addEventListener("change", () => onStyle?.(style.value));

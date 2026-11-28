@@ -73,7 +73,11 @@ export function measureVehicleSensors(world, car) {
       (mount) => Math.hypot(mount.position.x, mount.position.z),
     ),
   );
-  const obstacles = [...(world.actors ?? []), ...(world.statics ?? [])].filter((body) => {
+  const population = world.config?.densityProfile && world.actorIndex && world.staticIndex
+    ? world.actorIndex.near(car, SENSOR_MAX_M + mountReach + world.actorIndex.maxHalfDiag + 1)
+      .concat(world.staticIndex.near(car, SENSOR_MAX_M + mountReach + world.staticIndex.maxHalfDiag))
+    : [...(world.actors ?? []), ...(world.statics ?? [])];
+  const obstacles = population.filter((body) => {
     if (body === car || (car.id !== undefined && body.id === car.id)) return false;
     const radius =
       body.type === "pedestrian"

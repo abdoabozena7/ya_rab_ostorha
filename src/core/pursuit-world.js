@@ -14,6 +14,7 @@ import {
 import { createRoadGraph, lanePath, planNavigation, LANE_OFFSET } from "./navigation.js";
 import { createPedestrianBody } from "./pedestrian-body.js";
 import { createPedestrian, isCrowdAheadPedestrian, pedestrianMotion, registerCrowdAheadRoute } from "./pedestrian.js";
+import { beginCrazyPressure, crazyPressureSnapshot, endCrazyPressure, stepCrazyPressure } from "./metro-crazy.js";
 import {
   NITRO_SPEC,
   buildNitroBoostPose,
@@ -1307,7 +1308,7 @@ const streetCitySpecs = new WeakMap();
 
 export function beginStreetPursuit(world, level = 1, variant = "legacy", config) {
   if (variant !== "gta" && config)
-    for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory"])
+    for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode"])
       if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
   const rawGtaConfig = variant === "gta"
     ? (config?.ruleset === "dispatch-v1" &&
@@ -1516,6 +1517,7 @@ export function beginStreetPursuit(world, level = 1, variant = "legacy", config)
     delete player.spec.contactResponse;
     clearVehicleMotion(player);
   }
+  beginCrazyPressure(world, state);
   logEvent(world, "start", player);
   syncPursuitStatus(world, state);
   return state;
@@ -1535,6 +1537,7 @@ function releaseStreetStatics(world) {
 function cleanupStreetPursuit(world) {
   const state = world.pursuit;
   if (state.survival && !releaseSurvival(world)) return false;
+  endCrazyPressure(world, state);
   // Ownership is by object identity, not role, id prefix, or array position.
   for (let i = world.actors.length - 1; i >= 0; i--)
     if (state.patrols.has(world.actors[i]) || state.survival?.wrecks.has(world.actors[i])) world.actors.splice(i, 1);
@@ -2399,7 +2402,7 @@ function contactImpact(ego, other, time, overlapAt, tick) {
   return { actorId: b.id, side, closingSpeedMps, energyJ, severity: clamp(energyJ / 42000, 0, 1), tick, x: a.x, z: a.z };
 }
 
-const pairId = (a, b) => [a.id, b.id].sort().join(":");
+const pairId = (a, b) => a.id <= b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
 const CONTACT_CELL_M = 8;
 const staticContactGrids = new WeakMap();
 const distantActorCmdCache = new WeakMap();
@@ -2493,6 +2496,7 @@ function staticContactPlan(a) {
 function dispatchStaticContacts(world) {
   const { statics } = world;
   const last = staticContactGrids.get(world);
+  if (world.pursuit?.crazy && last?.index === world.staticIndex && last.entries.length === statics.length) return last;
   // Check the geometry as well as identity: a World fixture can edit a solid
   // in place without replacing its array or rebuilding its sight index.
   if (last?.entries.length === statics.length && statics.every((a, i) => {
@@ -2506,7 +2510,8 @@ function dispatchStaticContacts(world) {
   for (let i = 0; i < bounds.length; i++) indexContactSpan(cells, contactCellSpan(bounds[i]), i);
   const entries = statics.map(({ x, z, heading, width, length }, i) =>
     ({ a: statics[i], x, z, heading, width, length }));
-  const next = { plans, bounds, cells, entries };
+  const next = { plans, bounds, cells, entries, index: world.staticIndex,
+    byId: new Map(plans.map(plan => [plan.a.id, plan])) };
   staticContactGrids.set(world, next);
   return next;
 }
@@ -2857,7 +2862,7 @@ function slideAlongFixedProp(world, plans) {
   ego.travel = travel(ego.a, end, ego.radius);
 }
 
-function updateClearance(world, playerMotion, plans, solids = []) {
+function updateClearance(world, playerMotion, plans, solids = [], staticGrid = null) {
   const s = world.pursuit, near = new Set(), touching = new Set();
   const ego = poseAt(playerMotion, 1);
   const checkList = list => {
@@ -2891,7 +2896,11 @@ function updateClearance(world, playerMotion, plans, solids = []) {
     }
   };
   checkList(plans);
-  checkList(solids);
+  const staticsById = world.pursuit?.crazy && staticGrid ? staticGrid.byId : null;
+  checkList(staticsById
+    ? world.staticIndex.near(ego, playerMotion.radius + world.staticIndex.maxHalfDiag + .72)
+      .map(body => staticsById.get(body.id)).filter(Boolean)
+    : solids);
   if (s.contacts.size > 0) {
     let byId = null;
     for (const key of s.contacts) {
@@ -2899,10 +2908,12 @@ function updateClearance(world, playerMotion, plans, solids = []) {
       if (!byId) {
         byId = new Map();
         for (let i = 0; i < plans.length; i++) byId.set(plans[i].a.id, plans[i]);
-        for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
+        if (!staticsById)
+          for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
       }
       const sep = key.indexOf(":");
-      const p = byId.get(key.slice(0, sep)), q = byId.get(key.slice(sep + 1));
+      const first = key.slice(0, sep), second = key.slice(sep + 1);
+      const p = byId.get(first) ?? staticsById?.get(first), q = byId.get(second) ?? staticsById?.get(second);
       if (!p || !q || !overlaps(poseAt(p, 1), poseAt(q, 1), 0.25)) s.contacts.delete(key);
     }
   }
@@ -3312,7 +3323,9 @@ export function stepPursuit(world, action, streetHooks = null) {
   }
   if (s.survival) updateSurvivalBeforeMotion(world);
   if (!s.gta) updateEvents(world);
-  world.actorIndex = new SpatialIndex(world.actors);
+  if (!s.crazy || !world.actorIndex?.matchesItems(world.actors))
+    world.actorIndex = new SpatialIndex(world.actors);
+  if (s.crazy) stepCrazyPressure(world);
   const tacticalV5 =
     isTacticalPursuit(s) &&
     (world.config?.cityVersion ?? 0) >= 5 &&
@@ -3332,7 +3345,8 @@ export function stepPursuit(world, action, streetHooks = null) {
   }
   const plans = world.actors.map((a, idx) => {
     const inPatrols = Boolean(s.patrols?.has?.(a));
-    if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a)) {
+    if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) &&
+        !(s.crazy && a.type === "pedestrian")) {
       const dx = a.x - px, dz = a.z - pz;
       const distSq = dx * dx + dz * dz;
       const lodDistSq = a.type === "pedestrian" ? 65 * 65 : 72 * 72;
@@ -3431,7 +3445,7 @@ export function stepPursuit(world, action, streetHooks = null) {
   const freshImpacts = s.gta?.config.damageFeedback === DISPATCH_DAMAGE_FEEDBACK ? [] : null;
   const impact = resolveContacts(world, plans, solids, staticGrid, freshImpacts);
   if (s.gta) slideAlongFixedProp(world, plans);
-  updateClearance(world, ego, plans, solids);
+  updateClearance(world, ego, plans, solids, staticGrid);
   const m = s.metrics;
   if (isPackPursuit(s.variant) && m.pedestrianStatus !== "impact") {
     const blocker = ego.command.blockedBy && world.actorIndex.near(player, 24).find(actor =>
@@ -3636,6 +3650,7 @@ export function pursuitSnapshot(world) {
     s.response.lastSeen?.tick === world.tick;
   return {
     level: s.level, caseId: s.caseId, phase: s.phase,
+    ...(s.crazy ? { crazy: crazyPressureSnapshot(s) } : {}),
     events: s.events.map((e) => ({ ...e })), metrics: structuredClone(s.metrics),
     action: s.action ? { ...s.action } : null,
     decision: boundedDecision(s.decision), exits: s.exits.map((e) => ({ ...e })),

@@ -49,8 +49,10 @@ import { createVisionScenario, advanceVisionActor } from "./vision-scenarios.js"
 import { createEgyptDistrict } from "./egypt-district.js";
 import {
   createUnifiedCity,
+  GRAND_CITY_DENSE_DEFAULTS,
   GRAND_CITY_POPULATION_DEFAULTS,
   GRAND_CITY_POPULATION_LIMITS,
+  METRO_DENSE_CITY,
   METRO_POPULATION_LIMITS,
   RUSH_CITY_POPULATION_DEFAULTS,
   RUSH_CITY_POPULATION_LIMITS,
@@ -70,6 +72,7 @@ import {
   beginStreetChaos, endStreetChaos, setStreetChaosDriver, stepStreetChaos, streetChaosActorNeedsCommand,
   streetChaosSnapshot, streetChaosTrafficCommand, triggerStreetChaosEvent,
 } from "./street-chaos.js";
+import { crazyPedestrianMotion, crazyTrafficResumeDue, crazyVehicleCommand } from "./metro-crazy.js";
 import { defensiveAutoCommand } from "./defensive-driver.js";
 import { CITY_CRUISE_STRATEGY } from "./driver/strategies.js";
 import { stepUnifiedDriver } from "./driver/unified-driver.js";
@@ -306,7 +309,12 @@ export class World {
     const cityVersion = environment === "metro" ? options.cityVersion ?? 2 : null;
     const rush = cityVersion >= 4;
     const grand = cityVersion === 5;
-    const popDefaults = grand ? GRAND_CITY_POPULATION_DEFAULTS : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
+    if (environment === "metro" && options.densityProfile !== undefined &&
+        (!grand || options.densityProfile !== METRO_DENSE_CITY))
+      throw new Error("Unsupported Metro density profile");
+    const densityProfile = grand ? options.densityProfile : undefined;
+    const popDefaults = grand ? densityProfile ? GRAND_CITY_DENSE_DEFAULTS : GRAND_CITY_POPULATION_DEFAULTS
+      : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
     const popLimits = grand
       ? GRAND_CITY_POPULATION_LIMITS
       : rush
@@ -319,6 +327,7 @@ export class World {
       popLimits,
     );
     if (grand) {
+      if (densityProfile) this.config.densityProfile = densityProfile;
       if (options.cityPropProfile !== undefined && !["none", CITY_PROP_PROFILE].includes(options.cityPropProfile))
         throw new Error("Unsupported City prop profile");
       this.config.cityPropProfile = options.cityPropProfile ?? CITY_PROP_PROFILE;
@@ -349,7 +358,7 @@ export class World {
       ...(this.pursuit.packLab ? { pursuitVariant: this.pursuit.variant } : {}),
     });
     if (environment === "egypt") Object.assign(this.config, districtOptions(options));
-    const metroCity = environment === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand }) : null;
+    const metroCity = environment === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand, densityProfile }) : null;
     this.district = metroCity ? { ...metroCity, metro: true } :
       environment === "egypt" ? createEgyptDistrict() : null;
     if (metroCity?.pedestrianSpawnPool)
@@ -1311,7 +1320,7 @@ export class World {
     }
   }
   followTrafficTrip(actor) {
-    if (!actor.path.length && this.tick % 120 === 0) this.assignTrafficRoute(actor);
+    if (!actor.path.length && (crazyTrafficResumeDue(actor, this.tick) ?? (this.tick % 120 === 0))) this.assignTrafficRoute(actor);
     freezePath(actor.path);
     const remCap = (this.config.cityVersion ?? 0) >= 5 ? ((actor.maxSpeed ?? 15) ** 2) / 4 + 6 : Infinity;
     let command = followPath(actor, actor.path, actor.cursor, false, remCap);
@@ -1380,6 +1389,10 @@ export class World {
     const pzPursuit = this.player?.z ?? 0;
     stepPursuit(this, action, {
       pedestrianMotion: actor => {
+        if (pursuit.crazy) {
+          const motion = crazyPedestrianMotion(this, actor);
+          if (motion) return motion;
+        }
         if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, actor, true);
         if (metroV5PursuitLod) {
           const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
@@ -1420,7 +1433,7 @@ export class World {
           (pursuit.patrols.has(actor) || (actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")))
         ? requested : actor.pursuitRole === "police"
         ? districtTrafficCommand(this, actor, requested)
-        : this.districtDrivingCommand(actor, requested ?? this.followTrafficTrip(actor),
+        : this.districtDrivingCommand(actor, requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor),
             ownMotion, nowS, actor !== this.player),
     });
     if (pursuit.phase !== "running") {
@@ -1764,7 +1777,7 @@ export class World {
             !actor.path.length &&
             actor !== this.player &&
             !(this.districtCase && this.districtCase.id !== "ambient") &&
-            this.tick % 120 === 0
+            (crazyTrafficResumeDue(actor, this.tick) ?? (this.tick % 120 === 0))
           )
             this.assignTrafficRoute(actor);
           if (this.district) freezePath(actor.path);

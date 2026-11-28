@@ -5835,6 +5835,1640 @@
     return command;
   }
 
+  // src/core/spatial-index.js
+  var SNAPSHOTS = /* @__PURE__ */ new WeakMap();
+  var SpatialIndex = class {
+    constructor(items = [], size = 12) {
+      this.size = size;
+      this.invSize = 1 / size;
+      this.itemCount = items.length;
+      if (Array.isArray(items)) {
+        const snap = items.slice();
+        const n = snap.length;
+        const st = new Array(n);
+        const sx = new Float64Array(n);
+        const sz = new Float64Array(n);
+        const sw = new Float64Array(n);
+        const sl = new Float64Array(n);
+        let maxHalfDiag = 0;
+        for (let i = 0; i < n; i++) {
+          const it = snap[i];
+          if (!it) continue;
+          st[i] = it.type;
+          sx[i] = it.x;
+          sz[i] = it.z;
+          const isPed = it.type === "pedestrian";
+          const w = isPed ? it.radius ?? 0 : it.width ?? 0;
+          const l = isPed ? 0 : it.length ?? 0;
+          sw[i] = w;
+          sl[i] = l;
+          const r = isPed ? w : Math.hypot(w * 0.5, l * 0.5);
+          if (Number.isFinite(r) && r > maxHalfDiag) maxHalfDiag = r;
+        }
+        SNAPSHOTS.set(this, { snap, st, sx, sz, sw, sl });
+        this.maxHalfDiag = maxHalfDiag;
+      } else {
+        this.maxHalfDiag = 0;
+      }
+      this.cells = /* @__PURE__ */ new Map();
+      for (let i = 0; i < items.length; i++) this.add(items[i]);
+    }
+    get snapshot() {
+      return SNAPSHOTS.get(this)?.snap ?? null;
+    }
+    matchesItems(items) {
+      const rec = SNAPSHOTS.get(this);
+      if (!Array.isArray(items) || !rec || items.length !== rec.snap.length) return false;
+      const { snap, st, sx, sz, sw, sl } = rec;
+      for (let i = 0; i < snap.length; i++) {
+        const it = items[i];
+        if (it !== snap[i]) return false;
+        if (it) {
+          if (it.type !== st[i]) return false;
+          if (!Object.is(it.x, sx[i]) || !Object.is(it.z, sz[i])) return false;
+          const isPed = it.type === "pedestrian";
+          if (!Object.is(isPed ? it.radius ?? 0 : it.width ?? 0, sw[i])) return false;
+          if (!isPed && !Object.is(it.length ?? 0, sl[i])) return false;
+        }
+      }
+      return true;
+    }
+    isAppendedSuperset(items) {
+      const rec = SNAPSHOTS.get(this);
+      if (!Array.isArray(items) || !rec || items.length < rec.snap.length) return false;
+      const { snap, st, sx, sz, sw, sl } = rec;
+      for (let i = 0; i < snap.length; i++) {
+        const it = items[i];
+        if (it !== snap[i]) return false;
+        if (it) {
+          if (it.type !== st[i]) return false;
+          if (!Object.is(it.x, sx[i]) || !Object.is(it.z, sz[i])) return false;
+          const isPed = it.type === "pedestrian";
+          if (!Object.is(isPed ? it.radius ?? 0 : it.width ?? 0, sw[i])) return false;
+          if (!isPed && !Object.is(it.length ?? 0, sl[i])) return false;
+        }
+      }
+      return true;
+    }
+    add(item) {
+      const x = Math.floor(item.x * this.invSize), z = Math.floor(item.z * this.invSize);
+      const key3 = x << 16 ^ z & 65535;
+      const cell = this.cells.get(key3);
+      if (cell) cell.push(item);
+      else this.cells.set(key3, [item]);
+    }
+    near(point2, radius) {
+      const result = [];
+      const px = point2.x, pz = point2.z, r2 = radius * radius + 1e-9;
+      const inv = this.invSize;
+      const left = Math.floor((px - radius) * inv), right = Math.floor((px + radius) * inv);
+      const back = Math.floor((pz - radius) * inv), front = Math.floor((pz + radius) * inv);
+      const cells = this.cells;
+      for (let x = left; x <= right; x++) {
+        const hi = x << 16;
+        for (let z = back; z <= front; z++) {
+          const cell = cells.get(hi ^ z & 65535);
+          if (!cell) continue;
+          for (let i = 0; i < cell.length; i++) {
+            const item = cell[i];
+            const dx = item.x - px, dz = item.z - pz;
+            if (dx * dx + dz * dz <= r2) result.push(item);
+          }
+        }
+      }
+      return result;
+    }
+  };
+
+  // src/core/district-navigation.js
+  var RADIUS_M = 3.8;
+  var MICROBUS_RADIUS_M = 1.12 * KING_LONG_MICROBUS.wheelbaseM / Math.tan(KING_LONG_MICROBUS.maxSteerRad);
+  var turnRadius = (body) => body.vehicleModel === KING_LONG_MICROBUS_ID ? MICROBUS_RADIUS_M : RADIUS_M;
+  var SAMPLE_M = 0.35;
+  var EXIT_COMPENSATION_M = 0.5;
+  var RECOVERY_M = 8;
+  var MAX_ROAD_GRAPHS = 32;
+  var roadGraphCache = /* @__PURE__ */ new Map();
+  var roadTurnGeomCache = /* @__PURE__ */ new Map();
+  var roadTurnStaticOkCache = /* @__PURE__ */ new Map();
+  var frozenRoadsSigCache = /* @__PURE__ */ new WeakMap();
+  var staticIndexCache = /* @__PURE__ */ new WeakMap();
+  var f64Buf = new Float64Array(1);
+  var i32Buf = new Int32Array(f64Buf.buffer);
+  var staticVersionSeq = 0;
+  var STATIC_CELL_M = 24;
+  var STATIC_INV_CELL = 1 / STATIC_CELL_M;
+  var STATIC_PAD_M = 4;
+  var LINK_CELL_M = 32;
+  var LINK_INV_CELL = 1 / LINK_CELL_M;
+  var LINK_PAD_M = 12;
+  var EMPTY_STATIC_ENTRY = Object.freeze({
+    index: null,
+    cells: null,
+    reach: 0,
+    len: 0,
+    first: null,
+    last: null,
+    sum1: 0,
+    sum2: 0,
+    version: 0
+  });
+  var key = (p) => `${p.x.toFixed(5)},${p.z.toFixed(5)}`;
+  var dot = (a, b) => a.x * b.x + a.z * b.z;
+  var shift = (p, direction3, amount) => ({
+    x: p.x + direction3.x * amount,
+    z: p.z + direction3.z * amount
+  });
+  var heading = (v) => Math.atan2(v.x, v.z);
+  function mixInt(h, v) {
+    return Math.imul(h ^ v, 16777619) >>> 0;
+  }
+  function mixStr(h, str) {
+    if (!str) return mixInt(h, 0);
+    let out = mixInt(h, str.length);
+    for (let i = 0; i < str.length; i++) out = mixInt(out, str.charCodeAt(i));
+    return out;
+  }
+  function mixNum(h, num) {
+    if (num === void 0) return mixInt(h, 2146435073);
+    f64Buf[0] = num;
+    return mixInt(mixInt(h, i32Buf[0]), i32Buf[1]);
+  }
+  function roadsSignature(roads) {
+    if (!roads || !roads.length) return "0:0:0";
+    if (Object.isFrozen(roads)) {
+      const hit = frozenRoadsSigCache.get(roads);
+      if (hit !== void 0) return hit;
+    }
+    let h1 = 2166136261, h2 = 2654435769;
+    let allFrozen = Object.isFrozen(roads);
+    const len = roads.length;
+    for (let i = 0; i < len; i++) {
+      const r = roads[i];
+      if (allFrozen && (!r || !Object.isFrozen(r))) allFrozen = false;
+      h1 = mixStr(h1, r.id);
+      h2 = mixStr(h2, r.axis);
+      h1 = mixNum(h1, r.fixed);
+      h2 = mixNum(h2, r.min);
+      h1 = mixNum(h1, r.max);
+      h2 = mixNum(h2, r.x1);
+      h1 = mixNum(h1, r.z1);
+      h2 = mixNum(h2, r.x2);
+      h1 = mixNum(h1, r.z2);
+      h2 = mixNum(h2, r.width);
+      h1 = mixNum(h1, r.flow ?? 0);
+      h2 = mixNum(h2, r.laneOffsetM ?? 0);
+      const flags = (r.parkingBay ? 1 : 0) | (r.supportApron ? 2 : 0);
+      h1 = mixInt(h1, flags);
+      h2 = mixInt(h2, flags ^ i);
+    }
+    const sig = `${len}:${h1}:${h2}`;
+    if (allFrozen) frozenRoadsSigCache.set(roads, sig);
+    return sig;
+  }
+  function buildStaticEntry(statics, sum1, sum2) {
+    const len = statics.length;
+    let reach = 0;
+    const cells = /* @__PURE__ */ new Map();
+    for (let i = 0; i < len; i++) {
+      const b = statics[i];
+      let halfX, halfZ, r;
+      if (b.type === "pedestrian") {
+        r = halfX = halfZ = b.radius ?? 0;
+      } else {
+        const w = b.width ?? (b.radius ?? 0) * 2;
+        const l = b.length ?? (b.radius ?? 0) * 2;
+        const c = Math.abs(Math.cos(b.heading ?? 0));
+        const s = Math.abs(Math.sin(b.heading ?? 0));
+        halfX = (w * c + l * s) * 0.5;
+        halfZ = (w * s + l * c) * 0.5;
+        r = Math.max(b.radius ?? 0, Math.hypot(w, l) * 0.5);
+      }
+      if (r > reach) reach = r;
+      const cx0 = Math.floor((b.x - halfX - STATIC_PAD_M) * STATIC_INV_CELL);
+      const cx1 = Math.floor((b.x + halfX + STATIC_PAD_M) * STATIC_INV_CELL);
+      const cz0 = Math.floor((b.z - halfZ - STATIC_PAD_M) * STATIC_INV_CELL);
+      const cz1 = Math.floor((b.z + halfZ + STATIC_PAD_M) * STATIC_INV_CELL);
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const hi = cx << 16;
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const k = hi ^ cz & 65535;
+          let bucket = cells.get(k);
+          if (bucket) bucket.push(b);
+          else cells.set(k, [b]);
+        }
+      }
+    }
+    const cellSize = Math.max(12, Math.min(40, Math.ceil(reach) || 12));
+    const entry = {
+      index: new SpatialIndex(statics, cellSize),
+      cells,
+      reach,
+      len,
+      first: statics[0],
+      last: statics[len - 1],
+      sum1,
+      sum2,
+      version: ++staticVersionSeq
+    };
+    staticIndexCache.set(statics, entry);
+    return entry;
+  }
+  function verifyStaticEntry(statics) {
+    if (!statics || !statics.length) return EMPTY_STATIC_ENTRY;
+    const len = statics.length;
+    let sum1 = len, sum2 = 0;
+    for (let i = 0; i < len; i++) {
+      const s = statics[i];
+      const v = (s.x || 0) * 1.000003 + (s.z || 0) * 2.000007 + (s.width || 0) * 3.000013 + (s.length || 0) * 5.000017 + (s.heading || 0) * 7.000019 + (s.radius || 0) * 11.000023;
+      sum1 += v;
+      sum2 += v * (i + 1);
+    }
+    const cached = staticIndexCache.get(statics);
+    if (cached && cached.len === len && cached.first === statics[0] && cached.last === statics[len - 1] && cached.sum1 === sum1 && cached.sum2 === sum2) {
+      return cached;
+    }
+    return buildStaticEntry(statics, sum1, sum2);
+  }
+  function lookupStaticEntryFast(statics) {
+    if (!statics || !statics.length) return EMPTY_STATIC_ENTRY;
+    const len = statics.length;
+    const cached = staticIndexCache.get(statics);
+    if (cached && cached.len === len && cached.first === statics[0] && cached.last === statics[len - 1]) {
+      return cached;
+    }
+    return verifyStaticEntry(statics);
+  }
+  function graphFor(district, body) {
+    const signature = roadsSignature(district.drivingRoads);
+    let cached = roadGraphCache.get(signature);
+    if (!cached) {
+      if (roadGraphCache.size >= MAX_ROAD_GRAPHS) {
+        roadGraphCache.delete(roadGraphCache.keys().next().value);
+      }
+      cached = { shapes: /* @__PURE__ */ new Map() };
+      roadGraphCache.set(signature, cached);
+    }
+    const staticEntry = verifyStaticEntry(district.statics);
+    const roadsSig = district.roads === district.drivingRoads ? signature : roadsSignature(district.roads);
+    const shapeKey = `${body.length}:${body.width}:${turnRadius(body)}:${staticEntry.version}:${roadsSig}`;
+    let graph = cached.shapes.get(shapeKey);
+    if (graph) {
+      cached.shapes.delete(shapeKey);
+      cached.shapes.set(shapeKey, graph);
+      return graph;
+    }
+    const roads = district.drivingRoads.filter((r) => !r.parkingBay && !r.supportApron && r.width >= body.width + 0.24);
+    const nodes = /* @__PURE__ */ new Map(), links = [];
+    const put = (p) => {
+      const id = key(p);
+      if (nodes.has(id)) return nodes.get(id);
+      for (const existing of nodes.values()) {
+        if (distance(existing, p) <= 0.35) return existing;
+      }
+      const node = { ...p, id, incoming: [], outgoing: [] };
+      nodes.set(id, node);
+      return node;
+    };
+    for (const road4 of roads) {
+      const cuts = /* @__PURE__ */ new Set([road4.min, road4.max]);
+      for (const other of roads) {
+        if (other === road4) continue;
+        const hit = roadIntersection(road4, other, 0.5);
+        if (!hit) continue;
+        cuts.add(Math.max(road4.min, Math.min(road4.max, hit.alongA)));
+      }
+      const along2 = [...cuts].sort((a, b) => a - b).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 0.35);
+      const at = (value) => put(roadPointAt(road4, value, 0));
+      for (let i = 1; i < along2.length; i++) {
+        const a = at(along2[i - 1]), b = at(along2[i]);
+        if (a === b) continue;
+        for (const sign of road4.flow ? [road4.flow] : [1, -1]) {
+          const from = sign === 1 ? a : b, to = sign === 1 ? b : a;
+          const length = distance(from, to);
+          const direction3 = { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
+          const normal2 = { x: -direction3.z, z: direction3.x };
+          const link = {
+            id: `${road4.id}:${sign}:${from.id}>${to.id}`,
+            road: road4,
+            sign,
+            from,
+            to,
+            length,
+            direction: direction3,
+            normal: normal2,
+            offset: road4.laneOffsetM ?? 0,
+            heading: heading(direction3),
+            turnCache: /* @__PURE__ */ new Map()
+          };
+          links.push(link);
+          from.outgoing.push(link);
+          to.incoming.push(link);
+        }
+      }
+    }
+    const linkCells = /* @__PURE__ */ new Map();
+    for (let i = 0; i < links.length; i++) {
+      const lk = links[i];
+      const halfW = lk.road.width * 0.5 + Math.abs(lk.offset) + LINK_PAD_M;
+      const minX = Math.min(lk.from.x, lk.to.x) - halfW;
+      const maxX = Math.max(lk.from.x, lk.to.x) + halfW;
+      const minZ = Math.min(lk.from.z, lk.to.z) - halfW;
+      const maxZ = Math.max(lk.from.z, lk.to.z) + halfW;
+      const cx0 = Math.floor(minX * LINK_INV_CELL);
+      const cx1 = Math.floor(maxX * LINK_INV_CELL);
+      const cz0 = Math.floor(minZ * LINK_INV_CELL);
+      const cz1 = Math.floor(maxZ * LINK_INV_CELL);
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const hi = cx << 16;
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const k = hi ^ cz & 65535;
+          let bucket = linkCells.get(k);
+          if (bucket) bucket.push(lk);
+          else linkCells.set(k, [lk]);
+        }
+      }
+    }
+    graph = { nodes, links, linkCells, singleSegments: /* @__PURE__ */ new Map(), staticVer: staticEntry.version, staticEntry, roadsSig };
+    if (cached.shapes.size >= 12) cached.shapes.delete(cached.shapes.keys().next().value);
+    cached.shapes.set(shapeKey, graph);
+    return graph;
+  }
+  function laneAt(link, along2) {
+    return shift(shift(link.from, link.direction, along2), link.normal, link.offset);
+  }
+  function append(path, point2) {
+    const from = path.at(-1);
+    if (!from) {
+      path.push({ x: point2.x, z: point2.z });
+      return;
+    }
+    const length = distance(from, point2);
+    if (length < 1e-8) return;
+    const count = Math.ceil(length / SAMPLE_M);
+    for (let i = 1; i <= count; i++) path.push({
+      x: from.x + (point2.x - from.x) * i / count,
+      z: from.z + (point2.z - from.z) * i / count
+    });
+  }
+  function turnBetween(incoming, outgoing, radius) {
+    const diagTurn = isDiagonalRoad(incoming.road) || isDiagonalRoad(outgoing.road);
+    const bend = angleDelta(outgoing.heading, incoming.heading);
+    if (Math.abs(bend) > Math.PI * (diagTurn ? 0.78 : 0.75)) return null;
+    if (Math.abs(bend) < 0.04) {
+      if (incoming.road.id !== outgoing.road.id && Math.abs(bend) >= 0.01) return null;
+      const inEnd = laneAt(incoming, incoming.length), outStart = laneAt(outgoing, 0);
+      if (distance(inEnd, outStart) <= 0.05) {
+        return { start: inEnd, end: inEnd, points: [inEnd], bend, inset: 0, outset: 0 };
+      }
+      const bridge = Math.min(2.5, incoming.length * 0.25, outgoing.length * 0.25);
+      const start2 = laneAt(incoming, incoming.length - bridge);
+      const end2 = laneAt(outgoing, bridge);
+      return { start: start2, end: end2, points: [start2, end2], bend, inset: bridge, outset: bridge };
+    }
+    const inLane = laneAt(incoming, incoming.length), outLane = laneAt(outgoing, 0);
+    const orthogonalExact = !diagTurn && incoming.road.axis !== outgoing.road.axis && Math.abs(Math.abs(bend) - Math.PI / 2) < 1e-7;
+    let intersection, start, end, center;
+    if (orthogonalExact) {
+      intersection = incoming.road.axis === "z" ? { x: inLane.x, z: outLane.z } : { x: outLane.x, z: inLane.z };
+      start = shift(intersection, incoming.direction, -radius);
+      end = shift(intersection, outgoing.direction, radius);
+      center = shift(start, outgoing.direction, radius);
+    } else {
+      const det = -incoming.direction.x * outgoing.direction.z + incoming.direction.z * outgoing.direction.x;
+      if (Math.abs(det) < 1e-6) return null;
+      const dx = outLane.x - inLane.x, dz = outLane.z - inLane.z;
+      const t = (-outgoing.direction.z * dx + outgoing.direction.x * dz) / det;
+      intersection = shift(inLane, incoming.direction, t);
+      const tangentDist = radius * Math.tan(Math.abs(bend) / 2);
+      start = shift(intersection, incoming.direction, -tangentDist);
+      end = shift(intersection, outgoing.direction, tangentDist);
+      center = shift(start, incoming.normal, -Math.sign(bend) * radius);
+    }
+    const first = Math.atan2(start.z - center.z, start.x - center.x);
+    const last = Math.atan2(end.z - center.z, end.x - center.x);
+    const arc = angleDelta(last, first);
+    const points = [];
+    const steps = Math.max(1, Math.ceil(Math.abs(arc) * radius / SAMPLE_M));
+    const insideScale = orthogonalExact ? 1 : Math.min(1, Math.abs(bend) / (Math.PI / 2));
+    const inside = -Math.sign(bend) * EXIT_COMPENSATION_M * insideScale;
+    for (let i = 0; i <= steps; i++) {
+      const a = first + arc * i / steps;
+      const t = i / steps, correction = inside * t * t * (3 - 2 * t);
+      points.push({
+        x: center.x + Math.cos(a) * radius + outgoing.normal.x * correction,
+        z: center.z + Math.sin(a) * radius + outgoing.normal.z * correction,
+        heading: incoming.heading + bend * i / steps
+      });
+    }
+    return {
+      start,
+      end: shift(end, outgoing.normal, inside),
+      points,
+      bend,
+      recovery: shift(end, outgoing.direction, RECOVERY_M),
+      inset: dot({ x: inLane.x - start.x, z: inLane.z - start.z }, incoming.direction),
+      outset: dot({ x: end.x - outLane.x, z: end.z - outLane.z }, outgoing.direction)
+    };
+  }
+  var _navPoseScratch = {
+    type: "vehicle",
+    x: 0,
+    z: 0,
+    heading: 0,
+    width: 0,
+    length: 0,
+    radius: 0
+  };
+  function clearStaticsOnly(entry, shape2, point2, yaw) {
+    if (!entry || !entry.len) return true;
+    _navPoseScratch.type = shape2.type;
+    _navPoseScratch.x = point2.x;
+    _navPoseScratch.z = point2.z;
+    _navPoseScratch.heading = yaw;
+    _navPoseScratch.width = shape2.width;
+    _navPoseScratch.length = shape2.length;
+    _navPoseScratch.radius = shape2.radius;
+    const poseReach = shape2.type === "pedestrian" ? shape2.radius ?? 0 : Math.hypot(shape2.width ?? 0, shape2.length ?? 0) * 0.5;
+    if (poseReach + 0.12 <= STATIC_PAD_M) {
+      const k = Math.floor(point2.x * STATIC_INV_CELL) << 16 ^ Math.floor(point2.z * STATIC_INV_CELL) & 65535;
+      const bucket = entry.cells.get(k);
+      if (!bucket) return true;
+      for (let i = 0; i < bucket.length; i++) {
+        if (overlaps(_navPoseScratch, bucket[i], 0.12)) return false;
+      }
+      return true;
+    }
+    const near = entry.index.near(_navPoseScratch, entry.reach + poseReach + 0.3);
+    for (let i = 0; i < near.length; i++) {
+      if (overlaps(_navPoseScratch, near[i], 0.12)) return false;
+    }
+    return true;
+  }
+  function clearRoadOnly(roads, shape2, point2, yaw) {
+    _navPoseScratch.type = shape2.type;
+    _navPoseScratch.x = point2.x;
+    _navPoseScratch.z = point2.z;
+    _navPoseScratch.heading = yaw;
+    _navPoseScratch.width = shape2.width;
+    _navPoseScratch.length = shape2.length;
+    _navPoseScratch.radius = shape2.radius;
+    return bodyOnRoad(_navPoseScratch, roads, 0.12);
+  }
+  function clearPose(district, shape2, point2, yaw) {
+    if (!clearRoadOnly(district.roads, shape2, point2, yaw)) return false;
+    const statics = district.statics;
+    if (!statics || !statics.length) return true;
+    return clearStaticsOnly(lookupStaticEntryFast(statics), shape2, point2, yaw);
+  }
+  function clearPath(district, body, path) {
+    const entry = district.statics?.length ? lookupStaticEntryFast(district.statics) : null;
+    for (let i = 1; i < path.length; i++) {
+      const yaw = Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+      if (!clearRoadOnly(district.roads, body, path[i], yaw)) return false;
+      if (entry && !clearStaticsOnly(entry, body, path[i], yaw)) return false;
+    }
+    return true;
+  }
+  function allowedTurn(district, body, incoming, outgoing, roadsSigHint = null, staticEntryHint = null) {
+    if (incoming.turnCache.has(outgoing.id)) return incoming.turnCache.get(outgoing.id);
+    const rSig = roadsSigHint ?? roadsSignature(district.roads);
+    const radius = turnRadius(body);
+    const geomKey = `${rSig}:${body.type ?? "v"}:${body.length}:${body.width}:${body.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}`;
+    let baseGeom = roadTurnGeomCache.get(geomKey);
+    if (baseGeom === void 0) {
+      const turn = turnBetween(incoming, outgoing, radius);
+      const guide = [];
+      let guideYaws = null;
+      let roadValid = false;
+      if (turn && turn.inset + 2.2 <= incoming.length && turn.outset + 2.2 <= outgoing.length) {
+        append(guide, turn.start);
+        for (const point2 of turn.points) append(guide, point2);
+        append(guide, turn.end);
+        roadValid = turn.points.every((p) => clearRoadOnly(district.roads, body, p, p.heading ?? incoming.heading));
+        if (roadValid) {
+          guideYaws = new Float64Array(guide.length);
+          for (let i = 1; i < guide.length; i++) {
+            const yaw = Math.atan2(guide[i].x - guide[i - 1].x, guide[i].z - guide[i - 1].z);
+            guideYaws[i] = yaw;
+            if (!clearRoadOnly(district.roads, body, guide[i], yaw)) {
+              roadValid = false;
+              break;
+            }
+          }
+        }
+      }
+      baseGeom = roadValid ? { turn, guide, guideYaws } : null;
+      if (roadTurnGeomCache.size >= 4096) {
+        roadTurnGeomCache.delete(roadTurnGeomCache.keys().next().value);
+      }
+      roadTurnGeomCache.set(geomKey, baseGeom);
+    }
+    if (!baseGeom) {
+      incoming.turnCache.set(outgoing.id, null);
+      return null;
+    }
+    const entry = staticEntryHint ?? (district.statics?.length ? lookupStaticEntryFast(district.statics) : null);
+    if (entry && entry.len > 0) {
+      const stKey = `${geomKey}#${entry.version}`;
+      let stOk = roadTurnStaticOkCache.get(stKey);
+      if (stOk === void 0) {
+        stOk = true;
+        const { turn, guide, guideYaws } = baseGeom;
+        for (let i = 0; i < turn.points.length; i++) {
+          const p = turn.points[i];
+          if (!clearStaticsOnly(entry, body, p, p.heading ?? incoming.heading)) {
+            stOk = false;
+            break;
+          }
+        }
+        if (stOk) {
+          for (let i = 1; i < guide.length; i++) {
+            if (!clearStaticsOnly(entry, body, guide[i], guideYaws[i])) {
+              stOk = false;
+              break;
+            }
+          }
+        }
+        if (roadTurnStaticOkCache.size >= 8192) {
+          roadTurnStaticOkCache.delete(roadTurnStaticOkCache.keys().next().value);
+        }
+        roadTurnStaticOkCache.set(stKey, stOk);
+      }
+      if (!stOk) {
+        incoming.turnCache.set(outgoing.id, null);
+        return null;
+      }
+    }
+    const resolvedTurn = {
+      ...baseGeom.turn,
+      guide: baseGeom.guide,
+      heads: /* @__PURE__ */ new Map(),
+      bridges: /* @__PURE__ */ new Map(),
+      tails: /* @__PURE__ */ new Map()
+    };
+    incoming.turnCache.set(outgoing.id, resolvedTurn);
+    return resolvedTurn;
+  }
+  function attachments(district, graph, pose5, body, isGoal) {
+    if (![pose5.x, pose5.z].every(Number.isFinite) || !clearPose(district, body, pose5, pose5.heading ?? body.heading ?? 0)) return [];
+    const k = Math.floor(pose5.x * LINK_INV_CELL) << 16 ^ Math.floor(pose5.z * LINK_INV_CELL) & 65535;
+    const candidates2 = graph.links.length > 16 ? graph.linkCells.get(k) ?? [] : graph.links;
+    const matches = [];
+    for (let i = 0; i < candidates2.length; i++) {
+      const link = candidates2[i];
+      if (isGoal && pose5.roadId && pose5.roadId !== link.road.id) continue;
+      const start = laneAt(link, 0);
+      const dx = pose5.x - start.x, dz = pose5.z - start.z;
+      const along2 = dx * link.direction.x + dz * link.direction.z;
+      const lateral2 = Math.abs(dx * link.normal.x + dz * link.normal.z);
+      const attachWidth = district.metro && !isGoal ? Math.max(0.65, link.road.width / 2 - body.width / 2) : 0.65;
+      if (along2 < -0.02 || along2 > link.length + 0.02 || lateral2 > attachWidth) continue;
+      if (Number.isFinite(pose5.heading) && Math.abs(angleDelta(pose5.heading, link.heading)) > (isGoal ? 0.2 : 0.65)) continue;
+      matches.push({ link, along: Math.max(0, Math.min(link.length, along2)), lateral: lateral2 });
+    }
+    return matches.sort((a, b) => a.lateral - b.lateral);
+  }
+  function routePath(district, graph, body, goal, links, startAlong, endAlong) {
+    const transitions = [];
+    for (let i = 1; i < links.length; i++) {
+      const turn = allowedTurn(district, body, links[i - 1], links[i], graph.roadsSig, graph.staticEntry);
+      if (!turn) return [];
+      transitions.push(turn);
+    }
+    if (transitions.length && links[0].length - startAlong < transitions[0].inset + 0.5)
+      return [];
+    if (transitions.length && endAlong < transitions.at(-1).outset + 1)
+      return [];
+    const wheelbase = body.spec?.wheelbase ?? 2.6;
+    const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
+    const rearStart = shift(body, { x: Math.sin(body.heading), z: Math.cos(body.heading) }, -wheelbase / 2 + axleCenterZ);
+    if (!transitions.length) {
+      const singleKey = `${links[0].id}:${rearStart.x}:${rearStart.z}>${goal.x}:${goal.z}`;
+      let single = graph.singleSegments.get(singleKey);
+      if (single === void 0) {
+        const raw = [];
+        append(raw, rearStart);
+        append(raw, goal);
+        single = clearPath(district, body, raw) ? raw : null;
+        if (graph.singleSegments.size >= 64) graph.singleSegments.clear();
+        graph.singleSegments.set(singleKey, single);
+      }
+      return single ? single.map((p) => ({ x: p.x, z: p.z })) : [];
+    }
+    const firstTurn = transitions[0];
+    const headKey = `${rearStart.x}:${rearStart.z}`;
+    let headPart = firstTurn.heads.get(headKey);
+    if (headPart === void 0) {
+      const raw = [];
+      append(raw, rearStart);
+      append(raw, firstTurn.start);
+      headPart = clearPath(district, body, raw) ? raw : null;
+      if (firstTurn.heads.size >= 64) firstTurn.heads.clear();
+      firstTurn.heads.set(headKey, headPart);
+    }
+    if (!headPart) return [];
+    const segments = [headPart];
+    let totalPoints = headPart.length;
+    for (let i = 0; i < transitions.length; i++) {
+      const turn = transitions[i], next = transitions[i + 1];
+      segments.push(turn.guide);
+      totalPoints += turn.guide.length - 1;
+      const cache = next ? turn.bridges : turn.tails;
+      const cacheKey = next ? `${links[i + 1].id}>${links[i + 2].id}` : `${goal.x}:${goal.z}:${goal.heading}`;
+      let part = cache.get(cacheKey);
+      if (part === void 0) {
+        const candidate = [];
+        append(candidate, turn.end);
+        if (turn.recovery) {
+          const available = next ? links[i + 1].length - next.inset - turn.outset : endAlong - turn.outset;
+          const recoveryM = Math.min(RECOVERY_M, Math.max(0, available - 1));
+          append(candidate, shift(laneAt(links[i + 1], turn.outset), links[i + 1].direction, recoveryM));
+        }
+        append(candidate, next ? next.start : goal);
+        part = clearPath(district, body, candidate) ? candidate : null;
+        if (cache.size >= 64) cache.clear();
+        cache.set(cacheKey, part);
+      }
+      if (!part) return [];
+      segments.push(part);
+      totalPoints += part.length - 1;
+    }
+    const out = new Array(totalPoints);
+    const firstPt = headPart[0];
+    out[0] = { x: firstPt.x, z: firstPt.z };
+    let writeIdx = 1;
+    for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+      const seg = segments[sIdx];
+      for (let i = 1; i < seg.length; i++) {
+        const p = seg[i];
+        out[writeIdx++] = { x: p.x, z: p.z };
+      }
+    }
+    return out;
+  }
+  function stateLess(a, b) {
+    if (a.cost !== b.cost) return a.cost < b.cost;
+    return a.link.id < b.link.id;
+  }
+  function heapPush(heap, item) {
+    let idx = heap.length;
+    heap.push(item);
+    while (idx > 0) {
+      const parent = idx - 1 >> 1;
+      if (!stateLess(item, heap[parent])) break;
+      heap[idx] = heap[parent];
+      idx = parent;
+    }
+    heap[idx] = item;
+  }
+  function heapPop(heap) {
+    const top = heap[0];
+    const last = heap.pop();
+    const n = heap.length;
+    if (n > 0) {
+      let idx = 0;
+      while (true) {
+        const left = (idx << 1) + 1;
+        if (left >= n) break;
+        const right = left + 1;
+        const bestChild = right < n && stateLess(heap[right], heap[left]) ? right : left;
+        if (!stateLess(heap[bestChild], last)) break;
+        heap[idx] = heap[bestChild];
+        idx = bestChild;
+      }
+      heap[idx] = last;
+    }
+    return top;
+  }
+  function planDistrictRoute(district, body, goal, actors = []) {
+    if (!district || !body || !goal || !Number.isFinite(body.heading) || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
+    const graph = graphFor(district, body);
+    const starts = attachments(district, graph, body, body, false);
+    const ends = attachments(district, graph, goal, body, true);
+    if (!starts.length || !ends.length) return [];
+    const endByLink = new Map(ends.map((end) => [end.link.id, end]));
+    const open = [];
+    for (let i = 0; i < starts.length; i++) {
+      heapPush(open, { link: starts[i].link, start: starts[i], parent: null, cost: 0 });
+    }
+    const best = /* @__PURE__ */ new Map();
+    const occupancy = /* @__PURE__ */ new Map();
+    const vehicles = [];
+    for (let aIdx = 0; aIdx < actors.length; aIdx++) {
+      const actor = actors[aIdx];
+      if (actor.type !== "pedestrian" && actor.id !== body.id) vehicles.push(actor);
+    }
+    while (open.length) {
+      const current = heapPop(open);
+      if (current.parent && current.cost > (best.get(current.link.id) ?? Infinity)) continue;
+      const end = endByLink.get(current.link.id);
+      if (end && (current.parent || end.along > current.start.along + 0.75)) {
+        const links = [];
+        for (let state = current; state; state = state.parent) links.push(state.link);
+        const path = routePath(district, graph, body, goal, links.reverse(), current.start.along, end.along);
+        if (path.length > 2) return path;
+      }
+      for (const next of current.link.to.outgoing) {
+        const turn = allowedTurn(district, body, current.link, next, graph.roadsSig, graph.staticEntry);
+        if (!turn || !current.parent && current.link.length - current.start.along < turn.inset + 0.5) continue;
+        let occupied = occupancy.get(next);
+        if (occupied === void 0) {
+          occupied = 0;
+          const midpoint = laneAt(next, next.length / 2);
+          const mx = midpoint.x, mz = midpoint.z;
+          for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
+            const actor = vehicles[vIdx];
+            if (Math.abs(actor.x - mx) < 9 && Math.abs(actor.z - mz) < 9 && distance(actor, midpoint) < 9) occupied++;
+          }
+          occupancy.set(next, occupied);
+        }
+        const length = current.parent ? current.link.length : current.link.length - current.start.along;
+        const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + occupied * 9;
+        if (cost >= (best.get(next.id) ?? Infinity)) continue;
+        best.set(next.id, cost);
+        heapPush(open, { link: next, start: current.start, parent: current, cost });
+      }
+    }
+    return [];
+  }
+
+  // src/core/walk-route.js
+  function pointSegment(px, pz, ax, az, dx, dz, lengthSquared) {
+    const t = Math.max(
+      0,
+      Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared)
+    );
+    return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+  }
+  function walkSegmentBlocker(person, a, b, obstacles, gap = 0.16, allowMarginExit = false) {
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z;
+    const dx = bx - ax, dz = bz - az, lengthSquared = dx * dx + dz * dz || 1;
+    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
+    const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
+    const padding = person.radius + gap;
+    const exitsMargin = (start, end, clearance, physical) => allowMarginExit && clearance >= physical - CIRCULAR_CONTACT_TOLERANCE_M && end > start + 1e-7 && clearance >= start - 1e-7;
+    for (const item of obstacles) {
+      if (item.id === person.id) continue;
+      const x = item.x, z = item.z;
+      if (item.type === "pedestrian") {
+        const clearance2 = person.radius + item.radius + gap;
+        if (x < minX - clearance2 - 1e-7 || x > maxX + clearance2 + 1e-7 || z < minZ - clearance2 - 1e-7 || z > maxZ + clearance2 + 1e-7) continue;
+        const closest = pointSegment(x, z, ax, az, dx, dz, lengthSquared);
+        if (closest < clearance2 && !exitsMargin(
+          Math.hypot(ax - x, az - z),
+          Math.hypot(bx - x, bz - z),
+          closest,
+          person.radius + item.radius
+        )) return item;
+        continue;
+      }
+      const hw = item.width / 2, hl = item.length / 2;
+      const reach = Math.abs(hw) + Math.abs(hl) + Math.max(0, padding) + 1e-7;
+      if (x < minX - reach || x > maxX + reach || z < minZ - reach || z > maxZ + reach)
+        continue;
+      const c = Math.cos(item.heading ?? 0), s = Math.sin(item.heading ?? 0);
+      const sx = (ax - x) * c - (az - z) * s, sz = (ax - x) * s + (az - z) * c;
+      const ex = (bx - x) * c - (bz - z) * s, ez = (bx - x) * s + (bz - z) * c;
+      const lx = ex - sx, lz = ez - sz;
+      let low = 0, high = 1;
+      if (Math.abs(lx) < 1e-10) {
+        if (Math.abs(sx) > hw) low = 2;
+      } else {
+        const t1 = (-hw - sx) / lx, t2 = (hw - sx) / lx;
+        low = Math.max(low, Math.min(t1, t2));
+        high = Math.min(high, Math.max(t1, t2));
+      }
+      if (Math.abs(lz) < 1e-10) {
+        if (Math.abs(sz) > hl) low = 2;
+      } else {
+        const t1 = (-hl - sz) / lz, t2 = (hl - sz) / lz;
+        low = Math.max(low, Math.min(t1, t2));
+        high = Math.min(high, Math.max(t1, t2));
+      }
+      if (low <= high) return item;
+      const rectStart = Math.hypot(Math.max(0, Math.abs(sx) - hw), Math.max(0, Math.abs(sz) - hl));
+      const rectEnd = Math.hypot(Math.max(0, Math.abs(ex) - hw), Math.max(0, Math.abs(ez) - hl));
+      const localLengthSquared = lx * lx + lz * lz || 1;
+      const clearance = Math.min(
+        rectStart,
+        rectEnd,
+        pointSegment(-hw, -hl, sx, sz, lx, lz, localLengthSquared),
+        pointSegment(-hw, hl, sx, sz, lx, lz, localLengthSquared),
+        pointSegment(hw, -hl, sx, sz, lx, lz, localLengthSquared),
+        pointSegment(hw, hl, sx, sz, lx, lz, localLengthSquared)
+      );
+      if (clearance < padding - 1e-7 && !exitsMargin(rectStart, rectEnd, clearance, person.radius))
+        return item;
+    }
+    return null;
+  }
+  function walkSegmentClear(person, a, b, obstacles, gap = 0.16, allowMarginExit = false) {
+    return walkSegmentBlocker(person, a, b, obstacles, gap, allowMarginExit) === null;
+  }
+  function planWalk(person, target, obstacles, allowMarginExit = false) {
+    if (walkSegmentClear(person, person, target, obstacles, 0.16, allowMarginExit)) return [target];
+    const nodes = [person, target];
+    for (const body of obstacles) {
+      if (body.type === "pedestrian") continue;
+      for (const point2 of corners(body, person.radius + 0.28)) {
+        const pose5 = {
+          type: person.type,
+          radius: person.radius,
+          heading: person.heading,
+          length: person.length,
+          width: person.width,
+          x: point2.x,
+          z: point2.z
+        };
+        if (!obstacles.some((a) => overlaps(pose5, a, 0.16)))
+          nodes.push(point2);
+      }
+    }
+    const costs = nodes.map(() => Infinity), parents = nodes.map(() => -1), open = /* @__PURE__ */ new Set([0]);
+    costs[0] = 0;
+    while (open.size) {
+      const current = [...open].sort(
+        (a, b) => costs[a] + distance(nodes[a], target) - costs[b] - distance(nodes[b], target) || a - b
+      )[0];
+      open.delete(current);
+      if (current === 1) {
+        const route = [];
+        for (let i = 1; i > 0; i = parents[i])
+          route.unshift({ x: nodes[i].x, z: nodes[i].z });
+        return route;
+      }
+      for (let next = 1; next < nodes.length; next++) {
+        const cost = costs[current] + distance(nodes[current], nodes[next]);
+        if (cost >= costs[next] || !walkSegmentClear(person, nodes[current], nodes[next], obstacles, 0.16, current === 0 && allowMarginExit))
+          continue;
+        costs[next] = cost;
+        parents[next] = current;
+        open.add(next);
+      }
+    }
+    return [];
+  }
+  function canLeaveWalkMargin(world, person) {
+    return Boolean(world.pursuit?.response?.dispatch && person.district?.routeConstrained && !person.district?.caseId);
+  }
+  function walkingWaypoint(world, person, nearby) {
+    const obstacles = nearby.filter(
+      (a) => a.type !== "pedestrian" && (a.speed ?? 0) < 0.8
+    );
+    const pose5 = { ...person, ...person.target };
+    if (obstacles.some((a) => overlaps(pose5, a, 0.2))) {
+      for (const offset2 of [1.5, -1.5, 3, -3, 5, -5]) {
+        const target = { ...person.target };
+        if (person.road?.axis === "diag") {
+          target.x += person.road.ux * offset2;
+          target.z += person.road.uz * offset2;
+        } else {
+          target[person.road?.axis === "z" ? "z" : "x"] += offset2;
+        }
+        pose5.x = target.x;
+        pose5.z = target.z;
+        if (!obstacles.some((a) => overlaps(pose5, a, 0.3))) {
+          person.target = target;
+          person.walkRoute = null;
+          break;
+        }
+      }
+    }
+    const goalKey = `${person.target.x},${person.target.z}`;
+    if (person.walkGoal !== goalKey || !person.walkRoute || world.tick >= (person.walkPlanTick ?? 0) + 90) {
+      const previous = person.walkRoute?.[0];
+      if (person.walkGoal !== goalKey || !previous || !walkSegmentClear(person, person, previous, obstacles, 0.12))
+        person.walkRoute = planWalk(person, person.target, obstacles);
+      person.walkGoal = goalKey;
+      person.walkPlanTick = world.tick;
+    }
+    while (person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) < 0.25)
+      person.walkRoute.shift();
+    return person.walkRoute[0] ?? person.target;
+  }
+
+  // src/core/pedestrian-body.js
+  var profiles = Object.freeze({
+    "man-polo": { height: 1.78, width: 0.3222, depth: 0.2136, mass: 76 },
+    "man-jacket": { height: 1.8, width: 0.3385, depth: 0.2304, mass: 79 },
+    "woman-shirt": { height: 1.66, width: 0.2693, depth: 0.2169, mass: 63 },
+    "woman-jacket": { height: 1.69, width: 0.2723, depth: 0.2042, mass: 66 }
+  });
+  var modes = /* @__PURE__ */ new Set(["ambient", "walk", "jog", "stop"]);
+  var finite = (value, fallback) => Number.isFinite(value) ? value : fallback;
+  function createPedestrianBody(actor = {}) {
+    const person = actor ?? {};
+    const kind = typeof person.kind === "string" ? person.kind : "";
+    const female = /^(woman|female)-/.test(kind);
+    const profile = Object.hasOwn(profiles, kind) ? profiles[kind] : profiles[female ? "woman-shirt" : "man-polo"];
+    const variation = clamp(finite(person.phase, 0.5), 0, 1) - 0.5;
+    const heightM = profile.height + variation * 0.14;
+    const widthM = heightM * profile.width;
+    const depthM = heightM * profile.depth;
+    const walkSpeedMps = clamp(finite(person.walkSpeed, 1.35), 0.6, 2.4);
+    return Object.freeze({
+      heightM,
+      widthM,
+      depthM,
+      massKg: profile.mass * (heightM / profile.height) ** 3,
+      // The circle encloses the neutral clothed body, not an extended arm pose.
+      radiusM: Math.max(0.3, Math.hypot(widthM, depthM) / 2),
+      walkSpeedMps,
+      jogSpeedMps: clamp(walkSpeedMps * 1.8, 2, 3.2),
+      maxAccelerationMps2: 2.5,
+      maxDecelerationMps2: 3.5,
+      maxTurnRateRadS: 3
+    });
+  }
+  function setPedestrianMotionMode(actor, mode) {
+    if (!actor || actor.type !== "pedestrian" || actor.script?.type === "vision-linear" || !modes.has(mode))
+      return false;
+    actor.motionMode = mode;
+    return true;
+  }
+
+  // src/core/pedestrian.js
+  var WALK_TURNS = [0, -0.5, 0.5, -1, 1, -1.6, 1.6, -2.2, 2.2, Math.PI];
+  var pose = (road4, along2, side, offset2) => roadPointAt(road4, along2, side * offset2);
+  var FAR_PED_LOD_DIST_SQ = 95 * 95;
+  var ROAD_GRID_CELL2 = 40;
+  var EMPTY_ROADS = Object.freeze([]);
+  var roadSpatialGridCache = /* @__PURE__ */ new WeakMap();
+  var distantPedNearbyCache = /* @__PURE__ */ new WeakMap();
+  var pedStaticNearbyCache = /* @__PURE__ */ new WeakMap();
+  var distantPedLodCache = /* @__PURE__ */ new WeakMap();
+  var crowdAheadRouteMap = /* @__PURE__ */ new WeakMap();
+  function localRoadsNear(roads, p) {
+    if (!Array.isArray(roads) || roads.length <= 16) return roads;
+    let grid2 = roadSpatialGridCache.get(roads);
+    if (!grid2 || grid2.len !== roads.length) {
+      const map = /* @__PURE__ */ new Map();
+      for (let i = 0; i < roads.length; i++) {
+        const r = roads[i];
+        if (!r) continue;
+        const rect = roadRect(r, -4);
+        const x0 = Math.floor(rect.minX / ROAD_GRID_CELL2);
+        const x1 = Math.floor(rect.maxX / ROAD_GRID_CELL2);
+        const z0 = Math.floor(rect.minZ / ROAD_GRID_CELL2);
+        const z1 = Math.floor(rect.maxZ / ROAD_GRID_CELL2);
+        for (let cx2 = x0; cx2 <= x1; cx2++) {
+          for (let cz2 = z0; cz2 <= z1; cz2++) {
+            const key3 = cx2 << 16 ^ cz2 & 65535;
+            let bucket = map.get(key3);
+            if (!bucket) {
+              bucket = [];
+              map.set(key3, bucket);
+            }
+            bucket.push(r);
+          }
+        }
+      }
+      grid2 = { len: roads.length, map };
+      roadSpatialGridCache.set(roads, grid2);
+    }
+    const cx = Math.floor(p.x / ROAD_GRID_CELL2);
+    const cz = Math.floor(p.z / ROAD_GRID_CELL2);
+    return grid2.map.get(cx << 16 ^ cz & 65535) ?? EMPTY_ROADS;
+  }
+  function hashPedestrianStride(id) {
+    const s = String(id ?? "");
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h & 3;
+  }
+  function createPedestrian(options2 = {}) {
+    const {
+      id = "person-0",
+      kind = PEOPLE_MODELS[0],
+      x = 0,
+      z = 0,
+      along: along2 = 0,
+      side = 1,
+      roadId = null,
+      heading: heading2 = 0,
+      walkwayId = null,
+      roadPreference = "avenue",
+      road: road4 = null,
+      speed = 0,
+      walkSpeed = 1.35,
+      phase = 0,
+      reason = "walking",
+      target = null,
+      pause = 0,
+      crossing: crossing3 = false,
+      motionMode = "ambient",
+      motionTimeS = 0
+    } = options2;
+    const person = {
+      id,
+      type: "pedestrian",
+      kind,
+      x,
+      z,
+      along: along2,
+      side,
+      roadId,
+      heading: heading2,
+      walkwayId,
+      roadPreference,
+      road: road4,
+      speed,
+      walkSpeed,
+      phase,
+      distance: 0,
+      wait: 0,
+      reason,
+      target,
+      pause,
+      crossing: crossing3,
+      motionMode
+    };
+    person.body = createPedestrianBody(person);
+    person.radius = person.body.radiusM;
+    person.motionTimeS = motionTimeS;
+    person.accelerationMps2 = 0;
+    return person;
+  }
+  function registerCrowdAheadRoute(person, waypoints, initialIndex = 1) {
+    if (!person?.body || !Array.isArray(waypoints) || waypoints.length < 2) return;
+    const idx = (initialIndex % waypoints.length + waypoints.length) % waypoints.length;
+    const wp = waypoints[idx];
+    person.target = { x: wp.x, z: wp.z };
+    person.crossing = Boolean(wp.crossing);
+    person.pause = 0;
+    if (person.walkRoute) person.walkRoute = [person.target];
+    crowdAheadRouteMap.set(person.body, { waypoints, index: idx });
+  }
+  function isCrowdAheadPedestrian(person) {
+    return Boolean(person?.body && crowdAheadRouteMap.has(person.body));
+  }
+  function advanceCrowdAheadWaypoint(person, route = person?.body ? crowdAheadRouteMap.get(person.body) : null) {
+    if (!person || !route || !Array.isArray(route.waypoints) || route.waypoints.length < 2) return false;
+    route.index = (route.index + 1) % route.waypoints.length;
+    const wp = route.waypoints[route.index];
+    person.target = { x: wp.x, z: wp.z };
+    person.crossing = Boolean(wp.crossing);
+    person.pause = 0;
+    if (person.walkRoute) person.walkRoute = [person.target];
+    return true;
+  }
+  function nextWalk(world, person) {
+    if (advanceCrowdAheadWaypoint(person)) return;
+    person.walkRoute = null;
+    const road4 = person.road;
+    person.walkDirection ??= person.phase < 0.5 ? -1 : 1;
+    const crossing3 = world.rng.next() < 0.15 + world.config.chaos * 0.3;
+    if (crossing3) {
+      person.target = pose(
+        road4,
+        person.along,
+        -person.side,
+        road4.width / 2 + 1.25
+      );
+      person.crossing = true;
+      person.pause = world.rng.range(0.4, 1.4);
+    } else {
+      const pad = Math.min(6, (road4.max - road4.min) * 0.25);
+      const min = road4.min + pad, max = road4.max - pad;
+      if (person.walkDirection > 0 && max - person.along < 5 || person.walkDirection < 0 && person.along - min < 5)
+        person.walkDirection *= -1;
+      const stride = world.rng.range(18, 42);
+      let next = clamp(person.along + stride * person.walkDirection, min, max);
+      if (Math.abs(next - person.along) < 3) {
+        person.walkDirection *= -1;
+        next = clamp(person.along + stride * person.walkDirection, min, max);
+      }
+      person.target = pose(road4, next, person.side, road4.width / 2 + 1.25);
+      person.crossing = false;
+      person.pause = world.rng.next() < 0.1 ? world.rng.range(0.4, 1.2) : 0;
+    }
+  }
+  function nearbyBodies(world, p, allowFarCache = false) {
+    const cacheKey = p.body ?? p;
+    const canCache = allowFarCache || (world.config?.cityVersion ?? 0) >= 5 && world.environment === "metro" && world.player != null && (p.x - world.player.x) ** 2 + (p.z - world.player.z) ** 2 > FAR_PED_LOD_DIST_SQ;
+    if (canCache) {
+      const cached = distantPedNearbyCache.get(cacheKey);
+      if (cached && cached.until > world.tick) return cached.nearby;
+    }
+    const nearby = world.actorIndex.near(p, 28);
+    const self2 = nearby.indexOf(p);
+    if (self2 !== -1) nearby.splice(self2, 1);
+    if (self2 === -1 && p.id) {
+      const byId = nearby.findIndex((a) => a.id === p.id);
+      if (byId !== -1) nearby.splice(byId, 1);
+    }
+    let localStatics;
+    if ((world.config?.cityVersion ?? 0) >= 5 && world.environment === "metro") {
+      let stEntry = pedStaticNearbyCache.get(cacheKey);
+      if (!stEntry || stEntry.staticIndex !== world.staticIndex || (p.x - stEntry.x) ** 2 + (p.z - stEntry.z) ** 2 > 4) {
+        stEntry = {
+          staticIndex: world.staticIndex,
+          x: p.x,
+          z: p.z,
+          statics: world.staticIndex.near(p, 34)
+        };
+        pedStaticNearbyCache.set(cacheKey, stEntry);
+      }
+      localStatics = stEntry.statics;
+    } else {
+      localStatics = world.staticIndex.near(p, 34);
+    }
+    for (let i = 0; i < localStatics.length; i++) nearby.push(localStatics[i]);
+    if (canCache) {
+      distantPedNearbyCache.set(cacheKey, { nearby, until: world.tick + 4 });
+    }
+    return nearby;
+  }
+  function move(world, p, body, heading2, targetSpeed, reason, nearby, district, reuseProposal) {
+    const speed = clamp(
+      targetSpeed,
+      Math.max(0, p.speed - body.maxDecelerationMps2 * STEP),
+      p.speed + body.maxAccelerationMps2 * STEP
+    );
+    const x = p.x + Math.sin(heading2) * speed * STEP;
+    const z = p.z + Math.cos(heading2) * speed * STEP;
+    const oldSpeed = p.speed;
+    const turnRateRadS = angleDelta(heading2, p.heading) / STEP;
+    const blocker = speed > 0 ? walkSegmentBlocker(p, p, { x, z }, nearby ?? nearbyBodies(world, p), 0.12, canLeaveWalkMargin(world, p)) : null;
+    const next = reuseProposal ? p : { ...p };
+    if (!blocker) {
+      next.x = x;
+      next.z = z;
+    }
+    next.heading = heading2;
+    next.speed = blocker ? 0 : speed;
+    next.accelerationMps2 = blocker ? -oldSpeed / STEP : (speed - oldSpeed) / STEP;
+    next.turnRateRadS = turnRateRadS;
+    next.reason = blocker ? "blocked" : reason;
+    if (district) next.blockedBy = blocker?.id ?? null;
+    return next;
+  }
+  function jogToward(world, person, target, steering, index) {
+    const { body } = person;
+    const remaining = distance(person, target);
+    if (world.tick >= (steering.until ?? -1)) {
+      const local2 = world.actorIndex.near(person, 5).concat(world.staticIndex.near(person, 27));
+      steering.nearby = local2;
+      const desired = Math.atan2(target.x - person.x, target.z - person.z);
+      const probe = { x: 0, z: 0 };
+      const range = Math.min(1.25, remaining);
+      let best = Infinity;
+      steering.pace = 0;
+      steering.heading ??= person.heading;
+      for (const turn of WALK_TURNS) {
+        const heading3 = desired + (index % 2 ? -turn : turn);
+        const score = Math.abs(turn) + 0.21 * Math.abs(angleDelta(heading3, steering.heading));
+        if (score >= best) continue;
+        probe.x = person.x + Math.sin(heading3) * range;
+        probe.z = person.z + Math.cos(heading3) * range;
+        if (walkSegmentBlocker(person, person, probe, local2, 0.12, true)) continue;
+        steering.heading = heading3;
+        steering.pace = Math.min(body.jogSpeedMps, Math.sqrt(3.2 * Math.max(0, remaining - 0.55)));
+        best = score;
+        if (!turn) break;
+      }
+      const near = distance(person, world.player) < 52;
+      steering.until = world.tick + (near ? 4 : 12) + (index & 3);
+    }
+    const heading2 = person.heading + clamp(
+      angleDelta(steering.heading, person.heading),
+      -body.maxTurnRateRadS * STEP,
+      body.maxTurnRateRadS * STEP
+    );
+    const alignment = Math.max(0, Math.cos(angleDelta(steering.heading, heading2)));
+    const { id, type, kind, x, y, z, speed, radius } = person;
+    const pose5 = { id, type, kind, x, y, z, heading: person.heading, speed, radius };
+    return move(
+      world,
+      pose5,
+      body,
+      heading2,
+      steering.pace * alignment ** 3,
+      "crazy-gather",
+      steering.nearby,
+      true,
+      true
+    );
+  }
+  function pedestrianMotion(world, p, reuseProposal = false) {
+    const district = world.environment === "egypt" || world.environment === "metro";
+    const metro = world.environment === "metro";
+    const body = p.body ??= createPedestrianBody(p);
+    const crowdRoute = crowdAheadRouteMap.get(body) ?? null;
+    if (crowdRoute && (!p.target || distance(p, p.target) < 0.65)) {
+      advanceCrowdAheadWaypoint(p, crowdRoute);
+    }
+    const metroLod = metro && (world.config?.cityVersion ?? 0) >= 5 && world.player != null;
+    const farFromPlayer = metroLod && (p.x - world.player.x) ** 2 + (p.z - world.player.z) ** 2 > FAR_PED_LOD_DIST_SQ;
+    let lod = null;
+    if (farFromPlayer) {
+      lod = distantPedLodCache.get(body);
+      if (!lod) {
+        lod = {
+          stride: hashPedestrianStride(p.id),
+          tick: -99,
+          targetHeading: p.heading ?? 0,
+          targetSpeed: 0,
+          close: [],
+          looking: false,
+          reason: "walking"
+        };
+        distantPedLodCache.set(body, lod);
+      }
+    }
+    const stop = (reason2) => move(world, p, body, p.heading, 0, reason2, lod?.close ?? null, district, reuseProposal);
+    if (p.motionMode === "stop")
+      return stop(p.speed > 0 ? "stopping" : "stopped");
+    if (p.pause > 0) {
+      if (p.speed === 0) p.pause = Math.max(0, p.pause - STEP);
+      return stop("waiting");
+    }
+    let remaining = distance(p, p.target);
+    if (!crowdRoute && district && p.district?.holdAtTarget && remaining < Math.max(
+      0.22,
+      p.speed ** 2 / (2 * body.maxDecelerationMps2) + p.speed * STEP + 0.04
+    ))
+      return stop("district-target");
+    if (remaining < 0.22) {
+      if (crowdRoute) {
+        advanceCrowdAheadWaypoint(p, crowdRoute);
+      } else {
+        if (p.crossing) p.side = -p.side;
+        p.along = p.road ? roadProject(p.road, p).along : 0;
+        world.nextWalk(p);
+        if (p.pause > 0) return stop("waiting");
+      }
+      remaining = distance(p, p.target);
+      if (remaining < 0.22) return stop("waiting");
+    }
+    if (farFromPlayer && (world.tick + lod.stride & 3) !== 0 && world.tick - lod.tick <= 3 && remaining > 1.2 && p.reason !== "blocked") {
+      if (lod.looking) return stop("looking");
+      const heading3 = p.heading + clamp(
+        angleDelta(lod.targetHeading, p.heading),
+        -body.maxTurnRateRadS * STEP,
+        body.maxTurnRateRadS * STEP
+      );
+      return move(
+        world,
+        p,
+        body,
+        heading3,
+        lod.targetSpeed,
+        lod.reason,
+        lod.close,
+        district,
+        reuseProposal
+      );
+    }
+    const curbTarget = metro && p.walkRoute?.[0] ? p.walkRoute[0] : p.target;
+    const curbDistance = Math.max(1e-3, curbTarget === p.target ? remaining : distance(p, curbTarget));
+    const approach3 = Math.min(
+      metro ? curbDistance : remaining,
+      Math.max(
+        1,
+        p.speed ** 2 / (2 * body.maxDecelerationMps2) + p.speed * STEP + p.radius + 0.1
+      )
+    );
+    const localRoads = metroLod ? localRoadsNear(world.roads, p) : world.roads;
+    if (localRoads.length > 0 && !(district && p.district?.yieldAtCurb === false) && !pointOnRoad(p, localRoads) && pointOnRoad(
+      {
+        x: p.x + (curbTarget.x - p.x) / (metro ? curbDistance : remaining) * approach3,
+        z: p.z + (curbTarget.z - p.z) / (metro ? curbDistance : remaining) * approach3
+      },
+      localRoads
+    )) {
+      const vehicleCandidates = metroLod && world.actorIndex ? world.actorIndex.near(p, 86) : world.actors;
+      const danger = vehicleCandidates.some(
+        (a) => a.type === "vehicle" && a.speed > 0.4 && distance(p, a) < Math.max(5, a.speed * 2.2) && (p.x - a.x) * Math.sin(a.heading) + (p.z - a.z) * Math.cos(a.heading) > -2
+      );
+      if (danger) {
+        if (lod) {
+          lod.tick = world.tick;
+          lod.looking = true;
+        }
+        return stop("looking");
+      }
+    }
+    const nearby = nearbyBodies(world, p, farFromPlayer);
+    const close = nearby.filter((a) => {
+      const range = a.type === "static" ? 10 : 5;
+      const dx = a.x - p.x, dz = a.z - p.z;
+      return Math.abs(dx) <= range && Math.abs(dz) <= range && Math.hypot(dx, dz) < range;
+    });
+    const hasReusableRouteHead = Array.isArray(p.walkRoute) && p.walkRoute.length > 0 && distance(p, p.walkRoute[0]) > 0.65;
+    const waypoint = crowdRoute ? p.target : district && p.district?.routeConstrained && hasReusableRouteHead || metroLod && close.length === 0 && hasReusableRouteHead ? p.walkRoute[0] : walkingWaypoint(world, p, nearby);
+    const desired = Math.atan2(waypoint.x - p.x, waypoint.z - p.z);
+    let targetHeading = desired, best = Infinity;
+    if (metroLod && close.length === 0 && hasReusableRouteHead) {
+      best = 0;
+      targetHeading = desired;
+    } else {
+      const probeLength = Math.min(0.95, distance(p, waypoint));
+      const previousHeading = p.walkHeading ?? p.heading;
+      const probe = { x: 0, z: 0 };
+      const allowMarginExit = crowdRoute ? true : canLeaveWalkMargin(world, p);
+      for (const turn2 of WALK_TURNS) {
+        const heading3 = desired + turn2;
+        probe.x = p.x + Math.sin(heading3) * probeLength;
+        probe.z = p.z + Math.cos(heading3) * probeLength;
+        const partialScore = distance(probe, waypoint) + Math.abs(turn2) * 0.08 + (turn2 > 0 ? 0.03 : 0);
+        if (partialScore >= best) continue;
+        const score = partialScore + Math.abs(angleDelta(heading3, previousHeading)) * 0.24;
+        if (score < best && !walkSegmentBlocker(p, p, probe, close, 0.12, allowMarginExit)) {
+          best = score;
+          targetHeading = heading3;
+        }
+      }
+    }
+    if (best !== Infinity) p.walkHeading = targetHeading;
+    const heading2 = p.heading + clamp(
+      angleDelta(targetHeading, p.heading),
+      -body.maxTurnRateRadS * STEP,
+      body.maxTurnRateRadS * STEP
+    );
+    const turn = Math.abs(angleDelta(targetHeading, heading2));
+    const walkingSpeed = clamp(
+      Number.isFinite(p.walkSpeed) ? p.walkSpeed : body.walkSpeedMps,
+      0,
+      3.2
+    );
+    const requestedSpeed = p.motionMode === "jog" ? Math.max(walkingSpeed, body.jogSpeedMps) : walkingSpeed;
+    const targetSpeed = best === Infinity ? 0 : requestedSpeed * Math.max(0, Math.cos(turn)) ** 3;
+    const reason = best === Infinity ? "yielding" : p.crossing ? "crossing" : "walking";
+    if (lod) {
+      lod.tick = world.tick;
+      lod.looking = false;
+      lod.targetHeading = targetHeading;
+      lod.targetSpeed = targetSpeed;
+      lod.close = close;
+      lod.reason = reason;
+    }
+    return move(
+      world,
+      p,
+      body,
+      heading2,
+      targetSpeed,
+      reason,
+      metroLod ? close : nearby,
+      district,
+      reuseProposal
+    );
+  }
+
+  // src/core/metro-crazy.js
+  var METRO_CRAZY_MODE = "metro-crazy-v1";
+  var walkGraphs = /* @__PURE__ */ new WeakMap();
+  var resumeTicks = /* @__PURE__ */ new WeakMap();
+  var REPLAN_STRIDE = 4;
+  function roadAt(roads, pose5, aligned) {
+    let best = null, score = Infinity;
+    for (const road4 of roads) {
+      const along2 = roadProject(road4, pose5);
+      const offEnd = Math.max(0, road4.min - along2.along, along2.along - road4.max);
+      const yaw = aligned ? Math.abs(Math.sin(angleDelta(pose5.heading, roadFrame(road4).heading))) : 0;
+      const cost = Math.hypot(along2.absLateral, offEnd) + 10 * yaw;
+      if (cost < score) {
+        best = road4;
+        score = cost;
+      }
+    }
+    return best;
+  }
+  function walkGraph(roads) {
+    const cached = walkGraphs.get(roads);
+    if (cached) return cached;
+    const points = [], byRoad = /* @__PURE__ */ new Map(), byPosition = /* @__PURE__ */ new Map();
+    function nodeAt(p) {
+      const key3 = `${Math.round(p.x * 10)},${Math.round(p.z * 10)}`;
+      if (!byPosition.has(key3)) {
+        byPosition.set(key3, points.length);
+        points.push({ ...p, edges: [] });
+      }
+      return byPosition.get(key3);
+    }
+    for (const road4 of roads) byRoad.set(road4, [
+      nodeAt(roadPointAt(road4, road4.min)),
+      nodeAt(roadPointAt(road4, road4.max))
+    ]);
+    for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
+      const hit = roadIntersection(roads[i], roads[j], 0.3);
+      if (!hit) continue;
+      const id = nodeAt(hit);
+      byRoad.get(roads[i]).push(id);
+      byRoad.get(roads[j]).push(id);
+    }
+    for (const [road4, raw] of byRoad) {
+      const ids = [...new Set(raw)].sort((a, b) => roadProject(road4, points[a]).along - roadProject(road4, points[b]).along);
+      byRoad.set(road4, ids);
+      for (let i = 1; i < ids.length; i++) {
+        const a = ids[i - 1], b = ids[i], span2 = distance(points[a], points[b]);
+        points[a].edges.push({ id: b, span: span2 });
+        points[b].edges.push({ id: a, span: span2 });
+      }
+    }
+    const graph = { points, byRoad };
+    walkGraphs.set(roads, graph);
+    return graph;
+  }
+  function walkingCosts(graph, road4, target) {
+    const { points, byRoad } = graph;
+    const cost = new Float64Array(points.length).fill(Infinity);
+    const seen = new Uint8Array(points.length);
+    const along2 = roadProject(road4, target).along, ids = byRoad.get(road4);
+    let hi = ids.findIndex((id) => roadProject(road4, points[id]).along >= along2);
+    if (hi < 0) hi = ids.length - 1;
+    for (let i = Math.max(0, hi - 1); i <= hi; i++) cost[ids[i]] = distance(points[ids[i]], target);
+    for (let iteration = 0; iteration < points.length; iteration++) {
+      let best = -1;
+      for (let i = 0; i < points.length; i++) {
+        if (!seen[i] && Number.isFinite(cost[i]) && (best < 0 || cost[i] < cost[best])) best = i;
+      }
+      if (best < 0) break;
+      seen[best] = 1;
+      for (const { id, span: span2 } of points[best].edges) cost[id] = Math.min(cost[id], cost[best] + span2);
+    }
+    return cost;
+  }
+  function updateTarget(world, state) {
+    const player = world.player;
+    state.road = roadAt(world.drivingRoads, player, true);
+    const { road: road4 } = state, frame = roadFrame(road4), position2 = roadProject(road4, player);
+    const forward2 = Math.cos(angleDelta(player.heading, frame.heading)) * (player.speed < -0.8 ? -1 : 1);
+    state.side = forward2 < 0 ? -1 : 1;
+    state.along = clamp(
+      position2.along + state.side * (13 + Math.min(Math.abs(player.speed), 12) * 1.15),
+      road4.min + 3,
+      road4.max - 3
+    );
+    state.target = roadPointAt(road4, state.along);
+    state.costs = walkingCosts(state.graph, road4, state.target);
+  }
+  function beginCrazyPressure(world, run) {
+    if (!run.gta?.config.crazyMode) return;
+    const state = {
+      cars: /* @__PURE__ */ new Map(),
+      people: /* @__PURE__ */ new Map(),
+      targetTick: -1,
+      graph: walkGraph(world.drivingRoads),
+      actorCount: -1,
+      plans: 0,
+      lastPlanTick: -1
+    };
+    run.crazy = state;
+    registerActors(world, run, state);
+  }
+  function registerActors(world, run, state) {
+    if (state.actorCount === world.actors.length) return;
+    const count = world.actors.length;
+    for (let i = 0; i < count; i++) {
+      const a = world.actors[i];
+      if (a === world.player || run.patrols.has(a)) continue;
+      if (a.type === "vehicle" && !state.cars.has(a)) {
+        state.cars.set(a, {
+          home: a.path,
+          homeCursor: a.cursor,
+          x: a.x,
+          z: a.z,
+          next: world.tick,
+          index: i,
+          chasePath: null,
+          target: null,
+          tries: 0
+        });
+      } else if (a.type === "pedestrian" && !state.people.has(a))
+        state.people.set(a, { index: i, next: world.tick + (i & 7), waypoint: null, motion: {} });
+    }
+    state.actorCount = count;
+  }
+  function stepCrazyPressure(world) {
+    const run = world.pursuit, state = run?.crazy, tick = world.tick;
+    if (!state) return;
+    registerActors(world, run, state);
+    if (tick >= state.targetTick) {
+      updateTarget(world, state);
+      state.targetTick = tick + 26;
+    }
+    if ((tick - run.startedTick) % REPLAN_STRIDE !== 0 || state.lastPlanTick === tick) return;
+    const localTurn = (tick - run.startedTick) / REPLAN_STRIDE % 2 === 0;
+    let next = null, best = Infinity;
+    for (const [a, entry2] of state.cars) {
+      if (entry2.next > tick) continue;
+      const playerDistance = (a.x - world.player.x) ** 2 + (a.z - world.player.z) ** 2;
+      const score = (localTurn ? playerDistance : entry2.index * 80) + (entry2.chasePath ? 16e3 : 0) + entry2.next;
+      if (score < best) {
+        next = a;
+        best = score;
+      }
+    }
+    if (!next) return;
+    const entry = state.cars.get(next), old = entry.chasePath;
+    if (old && next.cursor + 16 < old.length && entry.target && distance(entry.target, state.target) < 12) {
+      entry.next = tick + 36;
+      return;
+    }
+    const { road: road4 } = state;
+    const lane2 = road4.flow || (entry.tries % 2 ? -1 : 1) * (entry.index % 3 === 0 ? -state.side : state.side);
+    const offset2 = entry.tries % 3 === 2 ? -12 : (entry.index % 5 - 2) * 3;
+    const along2 = clamp(state.along + state.side * offset2, road4.min + 4, road4.max - 4);
+    const goal = { ...roadPoseAt(road4, along2, lane2), roadId: road4.id };
+    const path = planDistrictRoute(world.district, next, goal);
+    state.lastPlanTick = tick;
+    state.plans++;
+    entry.next = tick + (path.length > 2 ? 110 : 52);
+    entry.tries++;
+    if (path.length <= 2) return;
+    for (const point2 of path) Object.freeze(point2);
+    Object.freeze(path);
+    markImmutablePath(path);
+    entry.chasePath = next.path = path;
+    entry.target = state.target;
+    next.cursor = 0;
+  }
+  function crazyVehicleCommand(world, actor) {
+    const entry = world.pursuit.crazy?.cars.get(actor);
+    if (!entry?.chasePath || actor.path !== entry.chasePath) return null;
+    const command = followPath(actor, entry.chasePath, actor.cursor, false, 32);
+    actor.cursor = command.cursor;
+    return { ...command, reason: "crazy-pursuit" };
+  }
+  function runnerWaypoint(world, state, person, entry) {
+    const range = distance(person, state.target);
+    const { road: road4 } = state;
+    const across = (entry.index % 9 - 4) * Math.min(0.72, road4.width * 0.077);
+    const own = roadProject(road4, person), ego = roadProject(road4, world.player);
+    const ahead = (own.along - ego.along) * state.side;
+    const interceptAlong = ahead > 4 && ahead < 62 && own.absLateral < road4.width / 2 + 12 ? own.along + state.side * (entry.index % 5 - 1) * 1.4 : state.along + state.side * (entry.index % 11 - 5) * 1.7;
+    const intercept = roadPointAt(road4, clamp(interceptAlong, road4.min + 2, road4.max - 2), across);
+    const nearbyStatics = world.staticIndex.near(person, 43);
+    if ((range < 31 || ahead > 4 && ahead < 62) && distance(person, intercept) < 27 && walkSegmentClear(person, person, intercept, nearbyStatics, 0.22, true))
+      return intercept;
+    const ownRoad = roadAt(world.drivingRoads, person, false);
+    const { points, byRoad } = state.graph;
+    const along2 = roadProject(ownRoad, person).along;
+    const ids = byRoad.get(ownRoad);
+    let upper = ids.findIndex((id) => roadProject(ownRoad, points[id]).along > along2 + 1.4);
+    if (upper < 0) upper = ids.length;
+    const nearby = ids.slice(Math.max(0, upper - 2), upper + 1);
+    let next = null, best = Infinity;
+    for (const id of nearby) {
+      const node = points[id], alongNode = roadProject(ownRoad, node).along;
+      const d = distance(person, node), score = d + state.costs[id];
+      if (score >= best || !Number.isFinite(score) || d < 1.5) continue;
+      const step = clamp(alongNode - along2, -9, 9);
+      const sameRoad = roadPointAt(ownRoad, clamp(along2 + step, ownRoad.min, ownRoad.max), across * 0.28);
+      const waypoint = Math.abs(step) < 2 && d > 2 ? node : sameRoad;
+      if (!walkSegmentClear(person, person, waypoint, nearbyStatics, 0.19, true)) continue;
+      next = waypoint;
+      best = score;
+    }
+    if (next) return next;
+    return person.walkRoute?.find((point2) => distance(person, point2) > 1.2) ?? (person.target && !pointOnRoad(person.target, world.roads) ? person.target : intercept);
+  }
+  function crazyPedestrianMotion(world, person) {
+    const state = world.pursuit.crazy;
+    const entry = state?.people.get(person);
+    if (!entry) return null;
+    if (!entry.waypoint || world.tick >= entry.next) {
+      entry.waypoint = runnerWaypoint(world, state, person, entry);
+      entry.next = world.tick + 18 + (entry.index & 7);
+      entry.motion.until = -1;
+    }
+    return jogToward(world, person, entry.waypoint, entry.motion, entry.index);
+  }
+  function endCrazyPressure(world, run) {
+    const state = run.crazy;
+    if (!state) return;
+    for (const [a, entry] of state.cars) {
+      if (a.path !== entry.chasePath) continue;
+      if (Math.hypot(a.x - entry.x, a.z - entry.z) < 2) {
+        a.path = entry.home;
+        a.cursor = entry.homeCursor;
+      } else {
+        a.path = [];
+        a.cursor = 0;
+        resumeTicks.set(a, world.tick + 1 + entry.index % 75);
+      }
+    }
+    run.crazy = null;
+  }
+  function crazyTrafficResumeDue(actor, tick) {
+    const due = resumeTicks.get(actor);
+    if (due === void 0) return null;
+    if (tick < due || tick % 4 !== due % 4) return false;
+    resumeTicks.delete(actor);
+    return true;
+  }
+  function crazyPressureSnapshot(run) {
+    const state = run?.crazy;
+    if (!state) return null;
+    return { cars: state.cars.size, people: state.people.size, plans: state.plans };
+  }
+
   // src/core/pursuit-controls.js
   var PURSUIT_STOP = Object.freeze({ steer: 0, throttle: 0, brake: 1, gear: 1 });
   var OBSERVED_CORRIDOR_MEMORY = "observed-corridor-memory-v1";
@@ -6056,7 +7690,8 @@
         "tacticalPursuit",
         "policeFairness",
         "cityPackPressure",
-        "routeMemory"
+        "routeMemory",
+        "crazyMode"
       ].includes(key3))
         throw new TypeError(`Unknown GTA chase config field: ${key3}`);
     const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options2 };
@@ -6084,6 +7719,8 @@
       throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
     if (Object.hasOwn(config, "routeMemory") && !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure || config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
       throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
+    if (Object.hasOwn(config, "crazyMode") && (config.crazyMode !== METRO_CRAZY_MODE || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
+      throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
     for (const key3 of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
@@ -6894,586 +8531,6 @@
     } else if (metrics.survivalS >= gta.config.episodeMaxSeconds) s.phase = "timeout";
   }
 
-  // src/core/walk-route.js
-  function pointSegment(px, pz, ax, az, dx, dz, lengthSquared) {
-    const t = Math.max(
-      0,
-      Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared)
-    );
-    return Math.hypot(px - ax - dx * t, pz - az - dz * t);
-  }
-  function walkSegmentBlocker(person, a, b, obstacles, gap = 0.16, allowMarginExit = false) {
-    const ax = a.x, az = a.z, bx = b.x, bz = b.z;
-    const dx = bx - ax, dz = bz - az, lengthSquared = dx * dx + dz * dz || 1;
-    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
-    const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
-    const padding = person.radius + gap;
-    const exitsMargin = (start, end, clearance, physical) => allowMarginExit && clearance >= physical - CIRCULAR_CONTACT_TOLERANCE_M && end > start + 1e-7 && clearance >= start - 1e-7;
-    for (const item of obstacles) {
-      if (item.id === person.id) continue;
-      const x = item.x, z = item.z;
-      if (item.type === "pedestrian") {
-        const clearance2 = person.radius + item.radius + gap;
-        if (x < minX - clearance2 - 1e-7 || x > maxX + clearance2 + 1e-7 || z < minZ - clearance2 - 1e-7 || z > maxZ + clearance2 + 1e-7) continue;
-        const closest = pointSegment(x, z, ax, az, dx, dz, lengthSquared);
-        if (closest < clearance2 && !exitsMargin(
-          Math.hypot(ax - x, az - z),
-          Math.hypot(bx - x, bz - z),
-          closest,
-          person.radius + item.radius
-        )) return item;
-        continue;
-      }
-      const hw = item.width / 2, hl = item.length / 2;
-      const reach = Math.abs(hw) + Math.abs(hl) + Math.max(0, padding) + 1e-7;
-      if (x < minX - reach || x > maxX + reach || z < minZ - reach || z > maxZ + reach)
-        continue;
-      const c = Math.cos(item.heading ?? 0), s = Math.sin(item.heading ?? 0);
-      const sx = (ax - x) * c - (az - z) * s, sz = (ax - x) * s + (az - z) * c;
-      const ex = (bx - x) * c - (bz - z) * s, ez = (bx - x) * s + (bz - z) * c;
-      const lx = ex - sx, lz = ez - sz;
-      let low = 0, high = 1;
-      if (Math.abs(lx) < 1e-10) {
-        if (Math.abs(sx) > hw) low = 2;
-      } else {
-        const t1 = (-hw - sx) / lx, t2 = (hw - sx) / lx;
-        low = Math.max(low, Math.min(t1, t2));
-        high = Math.min(high, Math.max(t1, t2));
-      }
-      if (Math.abs(lz) < 1e-10) {
-        if (Math.abs(sz) > hl) low = 2;
-      } else {
-        const t1 = (-hl - sz) / lz, t2 = (hl - sz) / lz;
-        low = Math.max(low, Math.min(t1, t2));
-        high = Math.min(high, Math.max(t1, t2));
-      }
-      if (low <= high) return item;
-      const rectStart = Math.hypot(Math.max(0, Math.abs(sx) - hw), Math.max(0, Math.abs(sz) - hl));
-      const rectEnd = Math.hypot(Math.max(0, Math.abs(ex) - hw), Math.max(0, Math.abs(ez) - hl));
-      const localLengthSquared = lx * lx + lz * lz || 1;
-      const clearance = Math.min(
-        rectStart,
-        rectEnd,
-        pointSegment(-hw, -hl, sx, sz, lx, lz, localLengthSquared),
-        pointSegment(-hw, hl, sx, sz, lx, lz, localLengthSquared),
-        pointSegment(hw, -hl, sx, sz, lx, lz, localLengthSquared),
-        pointSegment(hw, hl, sx, sz, lx, lz, localLengthSquared)
-      );
-      if (clearance < padding - 1e-7 && !exitsMargin(rectStart, rectEnd, clearance, person.radius))
-        return item;
-    }
-    return null;
-  }
-  function walkSegmentClear(person, a, b, obstacles, gap = 0.16, allowMarginExit = false) {
-    return walkSegmentBlocker(person, a, b, obstacles, gap, allowMarginExit) === null;
-  }
-  function planWalk(person, target, obstacles, allowMarginExit = false) {
-    if (walkSegmentClear(person, person, target, obstacles, 0.16, allowMarginExit)) return [target];
-    const nodes = [person, target];
-    for (const body of obstacles) {
-      if (body.type === "pedestrian") continue;
-      for (const point2 of corners(body, person.radius + 0.28)) {
-        const pose5 = {
-          type: person.type,
-          radius: person.radius,
-          heading: person.heading,
-          length: person.length,
-          width: person.width,
-          x: point2.x,
-          z: point2.z
-        };
-        if (!obstacles.some((a) => overlaps(pose5, a, 0.16)))
-          nodes.push(point2);
-      }
-    }
-    const costs = nodes.map(() => Infinity), parents = nodes.map(() => -1), open = /* @__PURE__ */ new Set([0]);
-    costs[0] = 0;
-    while (open.size) {
-      const current = [...open].sort(
-        (a, b) => costs[a] + distance(nodes[a], target) - costs[b] - distance(nodes[b], target) || a - b
-      )[0];
-      open.delete(current);
-      if (current === 1) {
-        const route = [];
-        for (let i = 1; i > 0; i = parents[i])
-          route.unshift({ x: nodes[i].x, z: nodes[i].z });
-        return route;
-      }
-      for (let next = 1; next < nodes.length; next++) {
-        const cost = costs[current] + distance(nodes[current], nodes[next]);
-        if (cost >= costs[next] || !walkSegmentClear(person, nodes[current], nodes[next], obstacles, 0.16, current === 0 && allowMarginExit))
-          continue;
-        costs[next] = cost;
-        parents[next] = current;
-        open.add(next);
-      }
-    }
-    return [];
-  }
-  function canLeaveWalkMargin(world, person) {
-    return Boolean(world.pursuit?.response?.dispatch && person.district?.routeConstrained && !person.district?.caseId);
-  }
-  function walkingWaypoint(world, person, nearby) {
-    const obstacles = nearby.filter(
-      (a) => a.type !== "pedestrian" && (a.speed ?? 0) < 0.8
-    );
-    const pose5 = { ...person, ...person.target };
-    if (obstacles.some((a) => overlaps(pose5, a, 0.2))) {
-      for (const offset2 of [1.5, -1.5, 3, -3, 5, -5]) {
-        const target = { ...person.target };
-        if (person.road?.axis === "diag") {
-          target.x += person.road.ux * offset2;
-          target.z += person.road.uz * offset2;
-        } else {
-          target[person.road?.axis === "z" ? "z" : "x"] += offset2;
-        }
-        pose5.x = target.x;
-        pose5.z = target.z;
-        if (!obstacles.some((a) => overlaps(pose5, a, 0.3))) {
-          person.target = target;
-          person.walkRoute = null;
-          break;
-        }
-      }
-    }
-    const goalKey = `${person.target.x},${person.target.z}`;
-    if (person.walkGoal !== goalKey || !person.walkRoute || world.tick >= (person.walkPlanTick ?? 0) + 90) {
-      const previous = person.walkRoute?.[0];
-      if (person.walkGoal !== goalKey || !previous || !walkSegmentClear(person, person, previous, obstacles, 0.12))
-        person.walkRoute = planWalk(person, person.target, obstacles);
-      person.walkGoal = goalKey;
-      person.walkPlanTick = world.tick;
-    }
-    while (person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) < 0.25)
-      person.walkRoute.shift();
-    return person.walkRoute[0] ?? person.target;
-  }
-
-  // src/core/pedestrian-body.js
-  var profiles = Object.freeze({
-    "man-polo": { height: 1.78, width: 0.3222, depth: 0.2136, mass: 76 },
-    "man-jacket": { height: 1.8, width: 0.3385, depth: 0.2304, mass: 79 },
-    "woman-shirt": { height: 1.66, width: 0.2693, depth: 0.2169, mass: 63 },
-    "woman-jacket": { height: 1.69, width: 0.2723, depth: 0.2042, mass: 66 }
-  });
-  var modes = /* @__PURE__ */ new Set(["ambient", "walk", "jog", "stop"]);
-  var finite = (value, fallback) => Number.isFinite(value) ? value : fallback;
-  function createPedestrianBody(actor = {}) {
-    const person = actor ?? {};
-    const kind = typeof person.kind === "string" ? person.kind : "";
-    const female = /^(woman|female)-/.test(kind);
-    const profile = Object.hasOwn(profiles, kind) ? profiles[kind] : profiles[female ? "woman-shirt" : "man-polo"];
-    const variation = clamp(finite(person.phase, 0.5), 0, 1) - 0.5;
-    const heightM = profile.height + variation * 0.14;
-    const widthM = heightM * profile.width;
-    const depthM = heightM * profile.depth;
-    const walkSpeedMps = clamp(finite(person.walkSpeed, 1.35), 0.6, 2.4);
-    return Object.freeze({
-      heightM,
-      widthM,
-      depthM,
-      massKg: profile.mass * (heightM / profile.height) ** 3,
-      // The circle encloses the neutral clothed body, not an extended arm pose.
-      radiusM: Math.max(0.3, Math.hypot(widthM, depthM) / 2),
-      walkSpeedMps,
-      jogSpeedMps: clamp(walkSpeedMps * 1.8, 2, 3.2),
-      maxAccelerationMps2: 2.5,
-      maxDecelerationMps2: 3.5,
-      maxTurnRateRadS: 3
-    });
-  }
-  function setPedestrianMotionMode(actor, mode) {
-    if (!actor || actor.type !== "pedestrian" || actor.script?.type === "vision-linear" || !modes.has(mode))
-      return false;
-    actor.motionMode = mode;
-    return true;
-  }
-
-  // src/core/pedestrian.js
-  var WALK_TURNS = [0, -0.5, 0.5, -1, 1, -1.6, 1.6, -2.2, 2.2, Math.PI];
-  var pose = (road4, along2, side, offset2) => roadPointAt(road4, along2, side * offset2);
-  var FAR_PED_LOD_DIST_SQ = 95 * 95;
-  var ROAD_GRID_CELL2 = 40;
-  var EMPTY_ROADS = Object.freeze([]);
-  var roadSpatialGridCache = /* @__PURE__ */ new WeakMap();
-  var distantPedNearbyCache = /* @__PURE__ */ new WeakMap();
-  var pedStaticNearbyCache = /* @__PURE__ */ new WeakMap();
-  var distantPedLodCache = /* @__PURE__ */ new WeakMap();
-  var crowdAheadRouteMap = /* @__PURE__ */ new WeakMap();
-  function localRoadsNear(roads, p) {
-    if (!Array.isArray(roads) || roads.length <= 16) return roads;
-    let grid2 = roadSpatialGridCache.get(roads);
-    if (!grid2 || grid2.len !== roads.length) {
-      const map = /* @__PURE__ */ new Map();
-      for (let i = 0; i < roads.length; i++) {
-        const r = roads[i];
-        if (!r) continue;
-        const rect = roadRect(r, -4);
-        const x0 = Math.floor(rect.minX / ROAD_GRID_CELL2);
-        const x1 = Math.floor(rect.maxX / ROAD_GRID_CELL2);
-        const z0 = Math.floor(rect.minZ / ROAD_GRID_CELL2);
-        const z1 = Math.floor(rect.maxZ / ROAD_GRID_CELL2);
-        for (let cx2 = x0; cx2 <= x1; cx2++) {
-          for (let cz2 = z0; cz2 <= z1; cz2++) {
-            const key3 = cx2 << 16 ^ cz2 & 65535;
-            let bucket = map.get(key3);
-            if (!bucket) {
-              bucket = [];
-              map.set(key3, bucket);
-            }
-            bucket.push(r);
-          }
-        }
-      }
-      grid2 = { len: roads.length, map };
-      roadSpatialGridCache.set(roads, grid2);
-    }
-    const cx = Math.floor(p.x / ROAD_GRID_CELL2);
-    const cz = Math.floor(p.z / ROAD_GRID_CELL2);
-    return grid2.map.get(cx << 16 ^ cz & 65535) ?? EMPTY_ROADS;
-  }
-  function hashPedestrianStride(id) {
-    const s = String(id ?? "");
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h & 3;
-  }
-  function createPedestrian(options2 = {}) {
-    const {
-      id = "person-0",
-      kind = PEOPLE_MODELS[0],
-      x = 0,
-      z = 0,
-      along: along2 = 0,
-      side = 1,
-      roadId = null,
-      heading: heading2 = 0,
-      walkwayId = null,
-      roadPreference = "avenue",
-      road: road4 = null,
-      speed = 0,
-      walkSpeed = 1.35,
-      phase = 0,
-      reason = "walking",
-      target = null,
-      pause = 0,
-      crossing: crossing3 = false,
-      motionMode = "ambient",
-      motionTimeS = 0
-    } = options2;
-    const person = {
-      id,
-      type: "pedestrian",
-      kind,
-      x,
-      z,
-      along: along2,
-      side,
-      roadId,
-      heading: heading2,
-      walkwayId,
-      roadPreference,
-      road: road4,
-      speed,
-      walkSpeed,
-      phase,
-      distance: 0,
-      wait: 0,
-      reason,
-      target,
-      pause,
-      crossing: crossing3,
-      motionMode
-    };
-    person.body = createPedestrianBody(person);
-    person.radius = person.body.radiusM;
-    person.motionTimeS = motionTimeS;
-    person.accelerationMps2 = 0;
-    return person;
-  }
-  function registerCrowdAheadRoute(person, waypoints, initialIndex = 1) {
-    if (!person?.body || !Array.isArray(waypoints) || waypoints.length < 2) return;
-    const idx = (initialIndex % waypoints.length + waypoints.length) % waypoints.length;
-    const wp = waypoints[idx];
-    person.target = { x: wp.x, z: wp.z };
-    person.crossing = Boolean(wp.crossing);
-    person.pause = 0;
-    if (person.walkRoute) person.walkRoute = [person.target];
-    crowdAheadRouteMap.set(person.body, { waypoints, index: idx });
-  }
-  function isCrowdAheadPedestrian(person) {
-    return Boolean(person?.body && crowdAheadRouteMap.has(person.body));
-  }
-  function advanceCrowdAheadWaypoint(person, route = person?.body ? crowdAheadRouteMap.get(person.body) : null) {
-    if (!person || !route || !Array.isArray(route.waypoints) || route.waypoints.length < 2) return false;
-    route.index = (route.index + 1) % route.waypoints.length;
-    const wp = route.waypoints[route.index];
-    person.target = { x: wp.x, z: wp.z };
-    person.crossing = Boolean(wp.crossing);
-    person.pause = 0;
-    if (person.walkRoute) person.walkRoute = [person.target];
-    return true;
-  }
-  function nextWalk(world, person) {
-    if (advanceCrowdAheadWaypoint(person)) return;
-    person.walkRoute = null;
-    const road4 = person.road;
-    person.walkDirection ??= person.phase < 0.5 ? -1 : 1;
-    const crossing3 = world.rng.next() < 0.15 + world.config.chaos * 0.3;
-    if (crossing3) {
-      person.target = pose(
-        road4,
-        person.along,
-        -person.side,
-        road4.width / 2 + 1.25
-      );
-      person.crossing = true;
-      person.pause = world.rng.range(0.4, 1.4);
-    } else {
-      const pad = Math.min(6, (road4.max - road4.min) * 0.25);
-      const min = road4.min + pad, max = road4.max - pad;
-      if (person.walkDirection > 0 && max - person.along < 5 || person.walkDirection < 0 && person.along - min < 5)
-        person.walkDirection *= -1;
-      const stride = world.rng.range(18, 42);
-      let next = clamp(person.along + stride * person.walkDirection, min, max);
-      if (Math.abs(next - person.along) < 3) {
-        person.walkDirection *= -1;
-        next = clamp(person.along + stride * person.walkDirection, min, max);
-      }
-      person.target = pose(road4, next, person.side, road4.width / 2 + 1.25);
-      person.crossing = false;
-      person.pause = world.rng.next() < 0.1 ? world.rng.range(0.4, 1.2) : 0;
-    }
-  }
-  function nearbyBodies(world, p, allowFarCache = false) {
-    const cacheKey = p.body ?? p;
-    const canCache = allowFarCache || (world.config?.cityVersion ?? 0) >= 5 && world.environment === "metro" && world.player != null && (p.x - world.player.x) ** 2 + (p.z - world.player.z) ** 2 > FAR_PED_LOD_DIST_SQ;
-    if (canCache) {
-      const cached = distantPedNearbyCache.get(cacheKey);
-      if (cached && cached.until > world.tick) return cached.nearby;
-    }
-    const nearby = world.actorIndex.near(p, 28);
-    const self2 = nearby.indexOf(p);
-    if (self2 !== -1) nearby.splice(self2, 1);
-    if (self2 === -1 && p.id) {
-      const byId = nearby.findIndex((a) => a.id === p.id);
-      if (byId !== -1) nearby.splice(byId, 1);
-    }
-    let localStatics;
-    if ((world.config?.cityVersion ?? 0) >= 5 && world.environment === "metro") {
-      let stEntry = pedStaticNearbyCache.get(cacheKey);
-      if (!stEntry || stEntry.staticIndex !== world.staticIndex || (p.x - stEntry.x) ** 2 + (p.z - stEntry.z) ** 2 > 4) {
-        stEntry = {
-          staticIndex: world.staticIndex,
-          x: p.x,
-          z: p.z,
-          statics: world.staticIndex.near(p, 34)
-        };
-        pedStaticNearbyCache.set(cacheKey, stEntry);
-      }
-      localStatics = stEntry.statics;
-    } else {
-      localStatics = world.staticIndex.near(p, 34);
-    }
-    for (let i = 0; i < localStatics.length; i++) nearby.push(localStatics[i]);
-    if (canCache) {
-      distantPedNearbyCache.set(cacheKey, { nearby, until: world.tick + 4 });
-    }
-    return nearby;
-  }
-  function move(world, p, body, heading2, targetSpeed, reason, nearby, district, reuseProposal) {
-    const speed = clamp(
-      targetSpeed,
-      Math.max(0, p.speed - body.maxDecelerationMps2 * STEP),
-      p.speed + body.maxAccelerationMps2 * STEP
-    );
-    const x = p.x + Math.sin(heading2) * speed * STEP;
-    const z = p.z + Math.cos(heading2) * speed * STEP;
-    const oldSpeed = p.speed;
-    const turnRateRadS = angleDelta(heading2, p.heading) / STEP;
-    const blocker = speed > 0 ? walkSegmentBlocker(p, p, { x, z }, nearby ?? nearbyBodies(world, p), 0.12, canLeaveWalkMargin(world, p)) : null;
-    const next = reuseProposal ? p : { ...p };
-    if (!blocker) {
-      next.x = x;
-      next.z = z;
-    }
-    next.heading = heading2;
-    next.speed = blocker ? 0 : speed;
-    next.accelerationMps2 = blocker ? -oldSpeed / STEP : (speed - oldSpeed) / STEP;
-    next.turnRateRadS = turnRateRadS;
-    next.reason = blocker ? "blocked" : reason;
-    if (district) next.blockedBy = blocker?.id ?? null;
-    return next;
-  }
-  function pedestrianMotion(world, p, reuseProposal = false) {
-    const district = world.environment === "egypt" || world.environment === "metro";
-    const metro = world.environment === "metro";
-    const body = p.body ??= createPedestrianBody(p);
-    const crowdRoute = crowdAheadRouteMap.get(body) ?? null;
-    if (crowdRoute && (!p.target || distance(p, p.target) < 0.65)) {
-      advanceCrowdAheadWaypoint(p, crowdRoute);
-    }
-    const metroLod = metro && (world.config?.cityVersion ?? 0) >= 5 && world.player != null;
-    const farFromPlayer = metroLod && (p.x - world.player.x) ** 2 + (p.z - world.player.z) ** 2 > FAR_PED_LOD_DIST_SQ;
-    let lod = null;
-    if (farFromPlayer) {
-      lod = distantPedLodCache.get(body);
-      if (!lod) {
-        lod = {
-          stride: hashPedestrianStride(p.id),
-          tick: -99,
-          targetHeading: p.heading ?? 0,
-          targetSpeed: 0,
-          close: [],
-          looking: false,
-          reason: "walking"
-        };
-        distantPedLodCache.set(body, lod);
-      }
-    }
-    const stop = (reason2) => move(world, p, body, p.heading, 0, reason2, lod?.close ?? null, district, reuseProposal);
-    if (p.motionMode === "stop")
-      return stop(p.speed > 0 ? "stopping" : "stopped");
-    if (p.pause > 0) {
-      if (p.speed === 0) p.pause = Math.max(0, p.pause - STEP);
-      return stop("waiting");
-    }
-    let remaining = distance(p, p.target);
-    if (!crowdRoute && district && p.district?.holdAtTarget && remaining < Math.max(
-      0.22,
-      p.speed ** 2 / (2 * body.maxDecelerationMps2) + p.speed * STEP + 0.04
-    ))
-      return stop("district-target");
-    if (remaining < 0.22) {
-      if (crowdRoute) {
-        advanceCrowdAheadWaypoint(p, crowdRoute);
-      } else {
-        if (p.crossing) p.side = -p.side;
-        p.along = p.road ? roadProject(p.road, p).along : 0;
-        world.nextWalk(p);
-        if (p.pause > 0) return stop("waiting");
-      }
-      remaining = distance(p, p.target);
-      if (remaining < 0.22) return stop("waiting");
-    }
-    if (farFromPlayer && (world.tick + lod.stride & 3) !== 0 && world.tick - lod.tick <= 3 && remaining > 1.2 && p.reason !== "blocked") {
-      if (lod.looking) return stop("looking");
-      const heading3 = p.heading + clamp(
-        angleDelta(lod.targetHeading, p.heading),
-        -body.maxTurnRateRadS * STEP,
-        body.maxTurnRateRadS * STEP
-      );
-      return move(
-        world,
-        p,
-        body,
-        heading3,
-        lod.targetSpeed,
-        lod.reason,
-        lod.close,
-        district,
-        reuseProposal
-      );
-    }
-    const curbTarget = metro && p.walkRoute?.[0] ? p.walkRoute[0] : p.target;
-    const curbDistance = Math.max(1e-3, curbTarget === p.target ? remaining : distance(p, curbTarget));
-    const approach3 = Math.min(
-      metro ? curbDistance : remaining,
-      Math.max(
-        1,
-        p.speed ** 2 / (2 * body.maxDecelerationMps2) + p.speed * STEP + p.radius + 0.1
-      )
-    );
-    const localRoads = metroLod ? localRoadsNear(world.roads, p) : world.roads;
-    if (localRoads.length > 0 && !(district && p.district?.yieldAtCurb === false) && !pointOnRoad(p, localRoads) && pointOnRoad(
-      {
-        x: p.x + (curbTarget.x - p.x) / (metro ? curbDistance : remaining) * approach3,
-        z: p.z + (curbTarget.z - p.z) / (metro ? curbDistance : remaining) * approach3
-      },
-      localRoads
-    )) {
-      const vehicleCandidates = metroLod && world.actorIndex ? world.actorIndex.near(p, 86) : world.actors;
-      const danger = vehicleCandidates.some(
-        (a) => a.type === "vehicle" && a.speed > 0.4 && distance(p, a) < Math.max(5, a.speed * 2.2) && (p.x - a.x) * Math.sin(a.heading) + (p.z - a.z) * Math.cos(a.heading) > -2
-      );
-      if (danger) {
-        if (lod) {
-          lod.tick = world.tick;
-          lod.looking = true;
-        }
-        return stop("looking");
-      }
-    }
-    const nearby = nearbyBodies(world, p, farFromPlayer);
-    const close = nearby.filter((a) => {
-      const range = a.type === "static" ? 10 : 5;
-      const dx = a.x - p.x, dz = a.z - p.z;
-      return Math.abs(dx) <= range && Math.abs(dz) <= range && Math.hypot(dx, dz) < range;
-    });
-    const hasReusableRouteHead = Array.isArray(p.walkRoute) && p.walkRoute.length > 0 && distance(p, p.walkRoute[0]) > 0.65;
-    const waypoint = crowdRoute ? p.target : district && p.district?.routeConstrained && hasReusableRouteHead || metroLod && close.length === 0 && hasReusableRouteHead ? p.walkRoute[0] : walkingWaypoint(world, p, nearby);
-    const desired = Math.atan2(waypoint.x - p.x, waypoint.z - p.z);
-    let targetHeading = desired, best = Infinity;
-    if (metroLod && close.length === 0 && hasReusableRouteHead) {
-      best = 0;
-      targetHeading = desired;
-    } else {
-      const probeLength = Math.min(0.95, distance(p, waypoint));
-      const previousHeading = p.walkHeading ?? p.heading;
-      const probe = { x: 0, z: 0 };
-      const allowMarginExit = crowdRoute ? true : canLeaveWalkMargin(world, p);
-      for (const turn2 of WALK_TURNS) {
-        const heading3 = desired + turn2;
-        probe.x = p.x + Math.sin(heading3) * probeLength;
-        probe.z = p.z + Math.cos(heading3) * probeLength;
-        const partialScore = distance(probe, waypoint) + Math.abs(turn2) * 0.08 + (turn2 > 0 ? 0.03 : 0);
-        if (partialScore >= best) continue;
-        const score = partialScore + Math.abs(angleDelta(heading3, previousHeading)) * 0.24;
-        if (score < best && !walkSegmentBlocker(p, p, probe, close, 0.12, allowMarginExit)) {
-          best = score;
-          targetHeading = heading3;
-        }
-      }
-    }
-    if (best !== Infinity) p.walkHeading = targetHeading;
-    const heading2 = p.heading + clamp(
-      angleDelta(targetHeading, p.heading),
-      -body.maxTurnRateRadS * STEP,
-      body.maxTurnRateRadS * STEP
-    );
-    const turn = Math.abs(angleDelta(targetHeading, heading2));
-    const walkingSpeed = clamp(
-      Number.isFinite(p.walkSpeed) ? p.walkSpeed : body.walkSpeedMps,
-      0,
-      3.2
-    );
-    const requestedSpeed = p.motionMode === "jog" ? Math.max(walkingSpeed, body.jogSpeedMps) : walkingSpeed;
-    const targetSpeed = best === Infinity ? 0 : requestedSpeed * Math.max(0, Math.cos(turn)) ** 3;
-    const reason = best === Infinity ? "yielding" : p.crossing ? "crossing" : "walking";
-    if (lod) {
-      lod.tick = world.tick;
-      lod.looking = false;
-      lod.targetHeading = targetHeading;
-      lod.targetSpeed = targetSpeed;
-      lod.close = close;
-      lod.reason = reason;
-    }
-    return move(
-      world,
-      p,
-      body,
-      heading2,
-      targetSpeed,
-      reason,
-      metroLod ? close : nearby,
-      district,
-      reuseProposal
-    );
-  }
-
   // src/core/signals.js
   function signalSpeedLimit(world, car) {
     if (world.environment === "egypt" || world.environment === "metro") return Infinity;
@@ -7819,13 +8876,13 @@
 
   // src/core/navigation.js
   var LANE_OFFSET = 1.65;
-  var key = (p) => `${p.x.toFixed(4)},${p.z.toFixed(4)}`;
+  var key2 = (p) => `${p.x.toFixed(4)},${p.z.toFixed(4)}`;
   var direction = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
   function createRoadGraph(roads) {
     const nodes = /* @__PURE__ */ new Map();
     const hasDiagonal = roads.some(isDiagonalRoad);
     const put = (p) => {
-      const k = key(p);
+      const k = key2(p);
       if (nodes.has(k)) return nodes.get(k);
       if (hasDiagonal) {
         for (const existing of nodes.values()) {
@@ -8795,111 +9852,6 @@
     }
     return sites2;
   }
-
-  // src/core/spatial-index.js
-  var SNAPSHOTS = /* @__PURE__ */ new WeakMap();
-  var SpatialIndex = class {
-    constructor(items = [], size = 12) {
-      this.size = size;
-      this.invSize = 1 / size;
-      this.itemCount = items.length;
-      if (Array.isArray(items)) {
-        const snap = items.slice();
-        const n = snap.length;
-        const st = new Array(n);
-        const sx = new Float64Array(n);
-        const sz = new Float64Array(n);
-        const sw = new Float64Array(n);
-        const sl = new Float64Array(n);
-        let maxHalfDiag = 0;
-        for (let i = 0; i < n; i++) {
-          const it = snap[i];
-          if (!it) continue;
-          st[i] = it.type;
-          sx[i] = it.x;
-          sz[i] = it.z;
-          const isPed = it.type === "pedestrian";
-          const w = isPed ? it.radius ?? 0 : it.width ?? 0;
-          const l = isPed ? 0 : it.length ?? 0;
-          sw[i] = w;
-          sl[i] = l;
-          const r = isPed ? w : Math.hypot(w * 0.5, l * 0.5);
-          if (Number.isFinite(r) && r > maxHalfDiag) maxHalfDiag = r;
-        }
-        SNAPSHOTS.set(this, { snap, st, sx, sz, sw, sl });
-        this.maxHalfDiag = maxHalfDiag;
-      } else {
-        this.maxHalfDiag = 0;
-      }
-      this.cells = /* @__PURE__ */ new Map();
-      for (let i = 0; i < items.length; i++) this.add(items[i]);
-    }
-    get snapshot() {
-      return SNAPSHOTS.get(this)?.snap ?? null;
-    }
-    matchesItems(items) {
-      const rec = SNAPSHOTS.get(this);
-      if (!Array.isArray(items) || !rec || items.length !== rec.snap.length) return false;
-      const { snap, st, sx, sz, sw, sl } = rec;
-      for (let i = 0; i < snap.length; i++) {
-        const it = items[i];
-        if (it !== snap[i]) return false;
-        if (it) {
-          if (it.type !== st[i]) return false;
-          if (!Object.is(it.x, sx[i]) || !Object.is(it.z, sz[i])) return false;
-          const isPed = it.type === "pedestrian";
-          if (!Object.is(isPed ? it.radius ?? 0 : it.width ?? 0, sw[i])) return false;
-          if (!isPed && !Object.is(it.length ?? 0, sl[i])) return false;
-        }
-      }
-      return true;
-    }
-    isAppendedSuperset(items) {
-      const rec = SNAPSHOTS.get(this);
-      if (!Array.isArray(items) || !rec || items.length < rec.snap.length) return false;
-      const { snap, st, sx, sz, sw, sl } = rec;
-      for (let i = 0; i < snap.length; i++) {
-        const it = items[i];
-        if (it !== snap[i]) return false;
-        if (it) {
-          if (it.type !== st[i]) return false;
-          if (!Object.is(it.x, sx[i]) || !Object.is(it.z, sz[i])) return false;
-          const isPed = it.type === "pedestrian";
-          if (!Object.is(isPed ? it.radius ?? 0 : it.width ?? 0, sw[i])) return false;
-          if (!isPed && !Object.is(it.length ?? 0, sl[i])) return false;
-        }
-      }
-      return true;
-    }
-    add(item) {
-      const x = Math.floor(item.x * this.invSize), z = Math.floor(item.z * this.invSize);
-      const key3 = x << 16 ^ z & 65535;
-      const cell = this.cells.get(key3);
-      if (cell) cell.push(item);
-      else this.cells.set(key3, [item]);
-    }
-    near(point2, radius) {
-      const result = [];
-      const px = point2.x, pz = point2.z, r2 = radius * radius + 1e-9;
-      const inv = this.invSize;
-      const left = Math.floor((px - radius) * inv), right = Math.floor((px + radius) * inv);
-      const back = Math.floor((pz - radius) * inv), front = Math.floor((pz + radius) * inv);
-      const cells = this.cells;
-      for (let x = left; x <= right; x++) {
-        const hi = x << 16;
-        for (let z = back; z <= front; z++) {
-          const cell = cells.get(hi ^ z & 65535);
-          if (!cell) continue;
-          for (let i = 0; i < cell.length; i++) {
-            const item = cell[i];
-            const dx = item.x - px, dz = item.z - pz;
-            if (dx * dx + dz * dz <= r2) result.push(item);
-          }
-        }
-      }
-      return result;
-    }
-  };
 
   // src/core/city-props.js
   var CITY_PROP_PROFILE = "solid-city-props-v1";
@@ -10889,6 +11841,9 @@
   var RUSH_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 36, pedestrians: 80 });
   var GRAND_CITY_POPULATION_LIMITS = Object.freeze({ traffic: 140, pedestrians: 280 });
   var GRAND_CITY_POPULATION_DEFAULTS = Object.freeze({ traffic: 68, pedestrians: 190 });
+  var METRO_DENSE_CITY = "cairo-dense-v1";
+  var GRAND_CITY_DENSE_DEFAULTS = Object.freeze({ traffic: 128, pedestrians: 280 });
+  var OPENING_RADIUS_M = 75;
   var avenue = (id, axis, fixed, min, max, width, laneOffsetM, speedLimitMps) => ({
     id,
     axis,
@@ -11030,6 +11985,18 @@
     }
     return interleave([...groups.values()]);
   }
+  function reserveOpeningSpawns(candidates2, start, tryAdmit, target) {
+    const nearby = spreadByRoad(candidates2.filter((pose5) => distance(pose5, start) <= OPENING_RADIUS_M));
+    let count = 0;
+    for (const pose5 of nearby) {
+      if (tryAdmit(pose5) && ++count === target) break;
+    }
+    return count;
+  }
+  function distributeOpeningSpawns(poses, count, prefixSize) {
+    const opening = poses.splice(0, count);
+    for (const [i, pose5] of opening.entries()) poses.splice(Math.floor(i * prefixSize / count), 0, pose5);
+  }
   function populateTraffic(city, widerSpans, originalSpawns, target) {
     const vehicles = [], conflictBodies = city.conflictZones.map(box2);
     const positions = [0.5, 0.28, 0.72, 0.15, 0.85];
@@ -11106,6 +12073,7 @@
     { vehicleKind: "pickup", width: 1.92, length: 4.66, height: 1.78 },
     { vehicleKind: "tuktuk", width: 1.82, length: 4.16, height: 1.72 }
   ];
+  var COMPACT_CURB_TUKTUK = { vehicleKind: "tuktuk", width: 1.5, length: 2.9, height: 1.72 };
   var GRAND_SURVEILLANCE_ZONES = [
     { id: "tahrir-plaza", minX: -305, maxX: -140, minZ: -165, maxZ: -45 },
     { id: "qasr-west", minX: -415, maxX: -245, minZ: -60, maxZ: 125 },
@@ -11518,7 +12486,7 @@
     }
     return spans;
   }
-  function grandParkedVehicles(drivingRoads, roads, statics, crosswalks, allJunctions, playerStart, protectedGoals) {
+  function grandParkedVehicles(drivingRoads, roads, statics, crosswalks, allJunctions, playerStart, protectedGoals, denseConflicts) {
     const parked = [];
     const pocketDefs = [
       {
@@ -11593,10 +12561,11 @@
       length: PLAYER_VEHICLE.lengthM
     };
     let specCounter = 0;
-    const tryPlaceOnRoad = (road4, along2, side, minSameRoadGap) => {
+    const tryPlaceOnRoad = (road4, along2, side, minSameRoadGap, denseSlot = false, maxStartDistance = Infinity) => {
       const wide = road4.width >= 12.5;
-      const spec = wide ? PARKED_SPECS[specCounter % PARKED_SPECS.length] : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
-      const absLat = wide ? road4.width / 2 - 1.14 : road4.width / 2 - 1.07;
+      const spec = denseSlot && road4.width < 11 ? COMPACT_CURB_TUKTUK : wide ? PARKED_SPECS[specCounter % PARKED_SPECS.length] : PARKED_SPECS[specCounter % 2 === 0 ? 0 : 3];
+      const curbInset = denseSlot ? spec.width / 2 + 0.18 : wide ? 1.14 : 1.07;
+      const absLat = road4.width / 2 - curbInset;
       const pose5 = isDiagonalRoad(road4) ? roadPoseAt(road4, along2, side, side * absLat) : (() => {
         const pt = roadPointAt(road4, along2, side * absLat);
         const heading2 = road4.axis === "z" ? side === 1 ? 0 : Math.PI : side * HALF_PI2;
@@ -11615,10 +12584,12 @@
         height: spec.height,
         roadId: road4.id
       };
-      if (distance(candidate, playerStart) < 18) return false;
+      const startDistance = distance(candidate, playerStart);
+      if (startDistance < 18 || startDistance > maxStartDistance) return false;
       if (allJunctions.some((j) => distance(candidate, j) < 25)) return false;
       if (crosswalkPoints.some((p) => distance(candidate, p) < 8.5)) return false;
       if (protectedGoals.some((g) => distance(candidate, g) < 12)) return false;
+      if (denseSlot && denseConflicts.some((conflict) => overlaps(candidate, conflict, 1))) return false;
       if (!bodyOnRoad(candidate, [road4], 0.14) || !bodyOnRoad(candidate, roads, 0.14)) return false;
       if (drivingRoads.some(
         (other) => other !== road4 && overlaps(candidate, orientedRoadBody(other, 1.2), 0.2)
@@ -11681,6 +12652,29 @@
       }
       if (parked.length >= 64) break;
     }
+    if (denseConflicts) {
+      const slots = interleave(drivingRoads.filter((road4) => !road4.flow && road4.width >= 10).map((road4, index) => {
+        const { minAlong, maxAlong } = roadFrame(road4);
+        const candidates2 = [];
+        const slotCount = Math.floor((maxAlong - minAlong - 32) / 6.5) + 1;
+        for (let slot = 0; slot < slotCount; slot++) {
+          const along2 = minAlong + 16 + (slot + index * 17) % slotCount * 6.5;
+          const side = (index + slot) % 2 === 0 ? 1 : -1;
+          candidates2.push({ road: road4, along: along2, side }, { road: road4, along: along2, side: -side });
+        }
+        return candidates2;
+      }));
+      let opening = parked.filter((pose5) => distance(pose5, playerStart) <= OPENING_RADIUS_M).length;
+      for (const { road: road4, along: along2, side } of slots) {
+        if (opening >= 14) break;
+        if (tryPlaceOnRoad(road4, along2, side, 10.5, true, OPENING_RADIUS_M)) opening++;
+      }
+      for (const { road: road4, along: along2, side } of slots) {
+        if (parked.length >= 120) break;
+        tryPlaceOnRoad(road4, along2, side, 10.5, true);
+      }
+      if (parked.length < 120) throw new Error(`Insufficient dense Metro curb capacity: ${parked.length}`);
+    }
     return {
       parked,
       pockets: pocketDefs.map(({ minAlong, maxAlong, ...rest }) => rest)
@@ -11734,21 +12728,27 @@
       avenuePoses.filter((_, i) => i % 2 === 1),
       interleave([localPoses, inherited])
     ]);
-    for (const pose5 of ordered2) {
+    const tryAdmit = (pose5) => {
       const body = { ...CAR, ...pose5 };
-      if (distance(pose5, city.playerStart) < 16) continue;
-      if (!bodyOnRoad(body, city.roads, 0.12)) continue;
+      if (distance(pose5, city.playerStart) < 16) return false;
+      if (!bodyOnRoad(body, city.roads, 0.12)) return false;
       const nearStatics = staticIndex.near(pose5, maxStaticReach + 4);
-      if (nearStatics.some((other) => overlaps(body, other, 0.2))) continue;
-      if (conflictBodies.some((other) => overlaps(body, other, 0.45))) continue;
+      if (nearStatics.some((other) => overlaps(body, other, 0.2))) return false;
+      if (conflictBodies.some((other) => overlaps(body, other, 0.45))) return false;
       if (vehicles.some(
         (other) => overlaps(body, { ...CAR, ...other }, 0.85) || pose5.roadId === other.roadId && Math.abs(normalizeAngle(pose5.heading - other.heading)) < 0.25 && distance(pose5, other) < 12.5
       )) {
-        continue;
+        return false;
       }
       vehicles.push(pose5);
+      return true;
+    };
+    const openingCount = city.densityProfile ? reserveOpeningSpawns(ordered2, city.playerStart, tryAdmit, 19) : 0;
+    for (const pose5 of ordered2) {
+      tryAdmit(pose5);
       if (vehicles.length === target) break;
     }
+    if (openingCount) distributeOpeningSpawns(vehicles, openingCount, GRAND_CITY_DENSE_DEFAULTS.traffic);
     return vehicles;
   }
   function walkwayPointAt(line, along2) {
@@ -11815,8 +12815,17 @@
       cityWalkCandidates.filter((p) => p.roadPreference === "market"),
       old
     ]);
-    const staticIndex = new SpatialIndex(city.statics, 36);
-    const maxStaticReach = city.statics.reduce(
+    let spawnStatics = city.statics;
+    if (city.densityProfile) {
+      spawnStatics = city.statics.map((s) => s.kind === "market-stall" ? { ...s } : s);
+      registerCityProps({
+        roads: city.roads,
+        statics: spawnStatics,
+        config: { cityPropProfile: CITY_PROP_PROFILE }
+      });
+    }
+    const staticIndex = new SpatialIndex(spawnStatics, 36);
+    const maxStaticReach = spawnStatics.reduce(
       (m, s) => Math.max(m, Math.hypot(s.width ?? 0, s.length ?? 0) / 2),
       20
     );
@@ -11852,9 +12861,10 @@
       return true;
     };
     const poolTarget = Math.max(target, 320);
+    const openingCount = city.densityProfile ? reserveOpeningSpawns([...hotspotPool, ...nonHotspotPool], city.playerStart, tryAdmit, 22) : 0;
     let hCursor = 0;
     let cCursor = 0;
-    let hotspotCount = 0;
+    let hotspotCount = pedestrians.filter(inCrowdHotspot).length;
     while (pedestrians.length < poolTarget && (hCursor < hotspotPool.length || cCursor < nonHotspotPool.length)) {
       const wantHotspot = hCursor < hotspotPool.length && (cCursor >= nonHotspotPool.length || hotspotCount / Math.max(1, pedestrians.length + 1) < 0.475);
       if (wantHotspot) {
@@ -11882,6 +12892,7 @@
     if (pedestrians.length < 300) {
       throw new Error(`Grand Metro v5 pedestrian spawn pool (${pedestrians.length}) must be >= 300`);
     }
+    if (openingCount) distributeOpeningSpawns(pedestrians, openingCount, GRAND_CITY_DENSE_DEFAULTS.pedestrians);
     const activeSpawns = pedestrians.slice(0, target);
     Object.defineProperty(activeSpawns, "poolSize", {
       value: pedestrians.length,
@@ -11947,7 +12958,7 @@
     if (template.caseAnchors) copy2.caseAnchors = template.caseAnchors.slice();
     return copy2;
   }
-  function buildGrandCityBlueprint() {
+  function buildGrandCityBlueprint(densityProfile) {
     const district = createEgyptDistrict();
     const added = grandAvenueNetwork();
     const inherited = district.drivingRoads.map((road4) => ({
@@ -12030,6 +13041,7 @@
       ...grandLane(roadById.get(roadId), along2, side)
     }));
     const baseStatics = [...retainedProps, ...buildings];
+    const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
     const { parked, pockets } = grandParkedVehicles(
       drivingRoads,
       roads,
@@ -12037,7 +13049,8 @@
       crosswalks,
       allJunctions,
       playerStart,
-      [...places, ...pursuitExits]
+      [...places, ...pursuitExits],
+      densityProfile ? conflictZones.map(box2) : null
     );
     const statics = [...baseStatics, ...parked];
     const hotspots = {
@@ -12111,11 +13124,11 @@
     const hotspotExtraGoals = widerGoals.filter(
       (goal) => hotspots.traffic.some((hub) => distance(goal, hub) <= hub.radiusM + 40)
     );
-    const conflictZones = mergeGrandConflictZones(district.conflictZones, aprons);
     const city = {
       ...district,
       id: "unified-city-v5",
-      templateKey: "grand-city-v5",
+      templateKey: densityProfile ? `grand-city-v5:${densityProfile}` : "grand-city-v5",
+      ...densityProfile ? { densityProfile } : {},
       version: 5,
       cityVersion: 5,
       rush: true,
@@ -12259,669 +13272,19 @@
       throw new Error(`Insufficient metro spawn capacity: ${city.trafficSpawns.length}/${city.pedestrianSpawns.length}`);
     return city;
   }
-  function createUnifiedCity({ dense = false, rush = false, grand = false } = {}) {
-    const cacheKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+  function createUnifiedCity({ dense = false, rush = false, grand = false, densityProfile } = {}) {
+    if (densityProfile !== void 0 && (!grand || densityProfile !== METRO_DENSE_CITY))
+      throw new Error("Unsupported Metro density profile");
+    const legacyKey = `${Boolean(dense)}:${Boolean(rush)}:${Boolean(grand)}`;
+    const cacheKey = densityProfile ? `${legacyKey}:${densityProfile}` : legacyKey;
     let template = grandTemplateCache.get(cacheKey);
     if (!template) {
-      template = grand ? buildGrandCityBlueprint() : buildLegacyUnifiedCity({ dense, rush });
+      template = grand ? buildGrandCityBlueprint(densityProfile) : buildLegacyUnifiedCity({ dense, rush });
       grandTemplateCache.set(cacheKey, template);
     }
     const cloned = cloneCityTemplate(template, cacheKey);
     Object.defineProperty(cloned, "templateRef", { value: template, enumerable: false });
     return cloned;
-  }
-
-  // src/core/district-navigation.js
-  var RADIUS_M = 3.8;
-  var MICROBUS_RADIUS_M = 1.12 * KING_LONG_MICROBUS.wheelbaseM / Math.tan(KING_LONG_MICROBUS.maxSteerRad);
-  var turnRadius = (body) => body.vehicleModel === KING_LONG_MICROBUS_ID ? MICROBUS_RADIUS_M : RADIUS_M;
-  var SAMPLE_M = 0.35;
-  var EXIT_COMPENSATION_M = 0.5;
-  var RECOVERY_M = 8;
-  var MAX_ROAD_GRAPHS = 32;
-  var roadGraphCache = /* @__PURE__ */ new Map();
-  var roadTurnGeomCache = /* @__PURE__ */ new Map();
-  var roadTurnStaticOkCache = /* @__PURE__ */ new Map();
-  var frozenRoadsSigCache = /* @__PURE__ */ new WeakMap();
-  var staticIndexCache = /* @__PURE__ */ new WeakMap();
-  var f64Buf = new Float64Array(1);
-  var i32Buf = new Int32Array(f64Buf.buffer);
-  var staticVersionSeq = 0;
-  var STATIC_CELL_M = 24;
-  var STATIC_INV_CELL = 1 / STATIC_CELL_M;
-  var STATIC_PAD_M = 4;
-  var LINK_CELL_M = 32;
-  var LINK_INV_CELL = 1 / LINK_CELL_M;
-  var LINK_PAD_M = 12;
-  var EMPTY_STATIC_ENTRY = Object.freeze({
-    index: null,
-    cells: null,
-    reach: 0,
-    len: 0,
-    first: null,
-    last: null,
-    sum1: 0,
-    sum2: 0,
-    version: 0
-  });
-  var key2 = (p) => `${p.x.toFixed(5)},${p.z.toFixed(5)}`;
-  var dot = (a, b) => a.x * b.x + a.z * b.z;
-  var shift = (p, direction3, amount) => ({
-    x: p.x + direction3.x * amount,
-    z: p.z + direction3.z * amount
-  });
-  var heading = (v) => Math.atan2(v.x, v.z);
-  function mixInt(h, v) {
-    return Math.imul(h ^ v, 16777619) >>> 0;
-  }
-  function mixStr(h, str) {
-    if (!str) return mixInt(h, 0);
-    let out = mixInt(h, str.length);
-    for (let i = 0; i < str.length; i++) out = mixInt(out, str.charCodeAt(i));
-    return out;
-  }
-  function mixNum(h, num) {
-    if (num === void 0) return mixInt(h, 2146435073);
-    f64Buf[0] = num;
-    return mixInt(mixInt(h, i32Buf[0]), i32Buf[1]);
-  }
-  function roadsSignature(roads) {
-    if (!roads || !roads.length) return "0:0:0";
-    if (Object.isFrozen(roads)) {
-      const hit = frozenRoadsSigCache.get(roads);
-      if (hit !== void 0) return hit;
-    }
-    let h1 = 2166136261, h2 = 2654435769;
-    let allFrozen = Object.isFrozen(roads);
-    const len = roads.length;
-    for (let i = 0; i < len; i++) {
-      const r = roads[i];
-      if (allFrozen && (!r || !Object.isFrozen(r))) allFrozen = false;
-      h1 = mixStr(h1, r.id);
-      h2 = mixStr(h2, r.axis);
-      h1 = mixNum(h1, r.fixed);
-      h2 = mixNum(h2, r.min);
-      h1 = mixNum(h1, r.max);
-      h2 = mixNum(h2, r.x1);
-      h1 = mixNum(h1, r.z1);
-      h2 = mixNum(h2, r.x2);
-      h1 = mixNum(h1, r.z2);
-      h2 = mixNum(h2, r.width);
-      h1 = mixNum(h1, r.flow ?? 0);
-      h2 = mixNum(h2, r.laneOffsetM ?? 0);
-      const flags = (r.parkingBay ? 1 : 0) | (r.supportApron ? 2 : 0);
-      h1 = mixInt(h1, flags);
-      h2 = mixInt(h2, flags ^ i);
-    }
-    const sig = `${len}:${h1}:${h2}`;
-    if (allFrozen) frozenRoadsSigCache.set(roads, sig);
-    return sig;
-  }
-  function buildStaticEntry(statics, sum1, sum2) {
-    const len = statics.length;
-    let reach = 0;
-    const cells = /* @__PURE__ */ new Map();
-    for (let i = 0; i < len; i++) {
-      const b = statics[i];
-      let halfX, halfZ, r;
-      if (b.type === "pedestrian") {
-        r = halfX = halfZ = b.radius ?? 0;
-      } else {
-        const w = b.width ?? (b.radius ?? 0) * 2;
-        const l = b.length ?? (b.radius ?? 0) * 2;
-        const c = Math.abs(Math.cos(b.heading ?? 0));
-        const s = Math.abs(Math.sin(b.heading ?? 0));
-        halfX = (w * c + l * s) * 0.5;
-        halfZ = (w * s + l * c) * 0.5;
-        r = Math.max(b.radius ?? 0, Math.hypot(w, l) * 0.5);
-      }
-      if (r > reach) reach = r;
-      const cx0 = Math.floor((b.x - halfX - STATIC_PAD_M) * STATIC_INV_CELL);
-      const cx1 = Math.floor((b.x + halfX + STATIC_PAD_M) * STATIC_INV_CELL);
-      const cz0 = Math.floor((b.z - halfZ - STATIC_PAD_M) * STATIC_INV_CELL);
-      const cz1 = Math.floor((b.z + halfZ + STATIC_PAD_M) * STATIC_INV_CELL);
-      for (let cx = cx0; cx <= cx1; cx++) {
-        const hi = cx << 16;
-        for (let cz = cz0; cz <= cz1; cz++) {
-          const k = hi ^ cz & 65535;
-          let bucket = cells.get(k);
-          if (bucket) bucket.push(b);
-          else cells.set(k, [b]);
-        }
-      }
-    }
-    const cellSize = Math.max(12, Math.min(40, Math.ceil(reach) || 12));
-    const entry = {
-      index: new SpatialIndex(statics, cellSize),
-      cells,
-      reach,
-      len,
-      first: statics[0],
-      last: statics[len - 1],
-      sum1,
-      sum2,
-      version: ++staticVersionSeq
-    };
-    staticIndexCache.set(statics, entry);
-    return entry;
-  }
-  function verifyStaticEntry(statics) {
-    if (!statics || !statics.length) return EMPTY_STATIC_ENTRY;
-    const len = statics.length;
-    let sum1 = len, sum2 = 0;
-    for (let i = 0; i < len; i++) {
-      const s = statics[i];
-      const v = (s.x || 0) * 1.000003 + (s.z || 0) * 2.000007 + (s.width || 0) * 3.000013 + (s.length || 0) * 5.000017 + (s.heading || 0) * 7.000019 + (s.radius || 0) * 11.000023;
-      sum1 += v;
-      sum2 += v * (i + 1);
-    }
-    const cached = staticIndexCache.get(statics);
-    if (cached && cached.len === len && cached.first === statics[0] && cached.last === statics[len - 1] && cached.sum1 === sum1 && cached.sum2 === sum2) {
-      return cached;
-    }
-    return buildStaticEntry(statics, sum1, sum2);
-  }
-  function lookupStaticEntryFast(statics) {
-    if (!statics || !statics.length) return EMPTY_STATIC_ENTRY;
-    const len = statics.length;
-    const cached = staticIndexCache.get(statics);
-    if (cached && cached.len === len && cached.first === statics[0] && cached.last === statics[len - 1]) {
-      return cached;
-    }
-    return verifyStaticEntry(statics);
-  }
-  function graphFor(district, body) {
-    const signature = roadsSignature(district.drivingRoads);
-    let cached = roadGraphCache.get(signature);
-    if (!cached) {
-      if (roadGraphCache.size >= MAX_ROAD_GRAPHS) {
-        roadGraphCache.delete(roadGraphCache.keys().next().value);
-      }
-      cached = { shapes: /* @__PURE__ */ new Map() };
-      roadGraphCache.set(signature, cached);
-    }
-    const staticEntry = verifyStaticEntry(district.statics);
-    const roadsSig = district.roads === district.drivingRoads ? signature : roadsSignature(district.roads);
-    const shapeKey = `${body.length}:${body.width}:${turnRadius(body)}:${staticEntry.version}:${roadsSig}`;
-    let graph = cached.shapes.get(shapeKey);
-    if (graph) {
-      cached.shapes.delete(shapeKey);
-      cached.shapes.set(shapeKey, graph);
-      return graph;
-    }
-    const roads = district.drivingRoads.filter((r) => !r.parkingBay && !r.supportApron && r.width >= body.width + 0.24);
-    const nodes = /* @__PURE__ */ new Map(), links = [];
-    const put = (p) => {
-      const id = key2(p);
-      if (nodes.has(id)) return nodes.get(id);
-      for (const existing of nodes.values()) {
-        if (distance(existing, p) <= 0.35) return existing;
-      }
-      const node = { ...p, id, incoming: [], outgoing: [] };
-      nodes.set(id, node);
-      return node;
-    };
-    for (const road4 of roads) {
-      const cuts = /* @__PURE__ */ new Set([road4.min, road4.max]);
-      for (const other of roads) {
-        if (other === road4) continue;
-        const hit = roadIntersection(road4, other, 0.5);
-        if (!hit) continue;
-        cuts.add(Math.max(road4.min, Math.min(road4.max, hit.alongA)));
-      }
-      const along2 = [...cuts].sort((a, b) => a - b).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 0.35);
-      const at = (value) => put(roadPointAt(road4, value, 0));
-      for (let i = 1; i < along2.length; i++) {
-        const a = at(along2[i - 1]), b = at(along2[i]);
-        if (a === b) continue;
-        for (const sign of road4.flow ? [road4.flow] : [1, -1]) {
-          const from = sign === 1 ? a : b, to = sign === 1 ? b : a;
-          const length = distance(from, to);
-          const direction3 = { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
-          const normal2 = { x: -direction3.z, z: direction3.x };
-          const link = {
-            id: `${road4.id}:${sign}:${from.id}>${to.id}`,
-            road: road4,
-            sign,
-            from,
-            to,
-            length,
-            direction: direction3,
-            normal: normal2,
-            offset: road4.laneOffsetM ?? 0,
-            heading: heading(direction3),
-            turnCache: /* @__PURE__ */ new Map()
-          };
-          links.push(link);
-          from.outgoing.push(link);
-          to.incoming.push(link);
-        }
-      }
-    }
-    const linkCells = /* @__PURE__ */ new Map();
-    for (let i = 0; i < links.length; i++) {
-      const lk = links[i];
-      const halfW = lk.road.width * 0.5 + Math.abs(lk.offset) + LINK_PAD_M;
-      const minX = Math.min(lk.from.x, lk.to.x) - halfW;
-      const maxX = Math.max(lk.from.x, lk.to.x) + halfW;
-      const minZ = Math.min(lk.from.z, lk.to.z) - halfW;
-      const maxZ = Math.max(lk.from.z, lk.to.z) + halfW;
-      const cx0 = Math.floor(minX * LINK_INV_CELL);
-      const cx1 = Math.floor(maxX * LINK_INV_CELL);
-      const cz0 = Math.floor(minZ * LINK_INV_CELL);
-      const cz1 = Math.floor(maxZ * LINK_INV_CELL);
-      for (let cx = cx0; cx <= cx1; cx++) {
-        const hi = cx << 16;
-        for (let cz = cz0; cz <= cz1; cz++) {
-          const k = hi ^ cz & 65535;
-          let bucket = linkCells.get(k);
-          if (bucket) bucket.push(lk);
-          else linkCells.set(k, [lk]);
-        }
-      }
-    }
-    graph = { nodes, links, linkCells, singleSegments: /* @__PURE__ */ new Map(), staticVer: staticEntry.version, staticEntry, roadsSig };
-    if (cached.shapes.size >= 12) cached.shapes.delete(cached.shapes.keys().next().value);
-    cached.shapes.set(shapeKey, graph);
-    return graph;
-  }
-  function laneAt(link, along2) {
-    return shift(shift(link.from, link.direction, along2), link.normal, link.offset);
-  }
-  function append(path, point2) {
-    const from = path.at(-1);
-    if (!from) {
-      path.push({ x: point2.x, z: point2.z });
-      return;
-    }
-    const length = distance(from, point2);
-    if (length < 1e-8) return;
-    const count = Math.ceil(length / SAMPLE_M);
-    for (let i = 1; i <= count; i++) path.push({
-      x: from.x + (point2.x - from.x) * i / count,
-      z: from.z + (point2.z - from.z) * i / count
-    });
-  }
-  function turnBetween(incoming, outgoing, radius) {
-    const diagTurn = isDiagonalRoad(incoming.road) || isDiagonalRoad(outgoing.road);
-    const bend = angleDelta(outgoing.heading, incoming.heading);
-    if (Math.abs(bend) > Math.PI * (diagTurn ? 0.78 : 0.75)) return null;
-    if (Math.abs(bend) < 0.04) {
-      if (incoming.road.id !== outgoing.road.id && Math.abs(bend) >= 0.01) return null;
-      const inEnd = laneAt(incoming, incoming.length), outStart = laneAt(outgoing, 0);
-      if (distance(inEnd, outStart) <= 0.05) {
-        return { start: inEnd, end: inEnd, points: [inEnd], bend, inset: 0, outset: 0 };
-      }
-      const bridge = Math.min(2.5, incoming.length * 0.25, outgoing.length * 0.25);
-      const start2 = laneAt(incoming, incoming.length - bridge);
-      const end2 = laneAt(outgoing, bridge);
-      return { start: start2, end: end2, points: [start2, end2], bend, inset: bridge, outset: bridge };
-    }
-    const inLane = laneAt(incoming, incoming.length), outLane = laneAt(outgoing, 0);
-    const orthogonalExact = !diagTurn && incoming.road.axis !== outgoing.road.axis && Math.abs(Math.abs(bend) - Math.PI / 2) < 1e-7;
-    let intersection, start, end, center;
-    if (orthogonalExact) {
-      intersection = incoming.road.axis === "z" ? { x: inLane.x, z: outLane.z } : { x: outLane.x, z: inLane.z };
-      start = shift(intersection, incoming.direction, -radius);
-      end = shift(intersection, outgoing.direction, radius);
-      center = shift(start, outgoing.direction, radius);
-    } else {
-      const det = -incoming.direction.x * outgoing.direction.z + incoming.direction.z * outgoing.direction.x;
-      if (Math.abs(det) < 1e-6) return null;
-      const dx = outLane.x - inLane.x, dz = outLane.z - inLane.z;
-      const t = (-outgoing.direction.z * dx + outgoing.direction.x * dz) / det;
-      intersection = shift(inLane, incoming.direction, t);
-      const tangentDist = radius * Math.tan(Math.abs(bend) / 2);
-      start = shift(intersection, incoming.direction, -tangentDist);
-      end = shift(intersection, outgoing.direction, tangentDist);
-      center = shift(start, incoming.normal, -Math.sign(bend) * radius);
-    }
-    const first = Math.atan2(start.z - center.z, start.x - center.x);
-    const last = Math.atan2(end.z - center.z, end.x - center.x);
-    const arc = angleDelta(last, first);
-    const points = [];
-    const steps = Math.max(1, Math.ceil(Math.abs(arc) * radius / SAMPLE_M));
-    const insideScale = orthogonalExact ? 1 : Math.min(1, Math.abs(bend) / (Math.PI / 2));
-    const inside = -Math.sign(bend) * EXIT_COMPENSATION_M * insideScale;
-    for (let i = 0; i <= steps; i++) {
-      const a = first + arc * i / steps;
-      const t = i / steps, correction = inside * t * t * (3 - 2 * t);
-      points.push({
-        x: center.x + Math.cos(a) * radius + outgoing.normal.x * correction,
-        z: center.z + Math.sin(a) * radius + outgoing.normal.z * correction,
-        heading: incoming.heading + bend * i / steps
-      });
-    }
-    return {
-      start,
-      end: shift(end, outgoing.normal, inside),
-      points,
-      bend,
-      recovery: shift(end, outgoing.direction, RECOVERY_M),
-      inset: dot({ x: inLane.x - start.x, z: inLane.z - start.z }, incoming.direction),
-      outset: dot({ x: end.x - outLane.x, z: end.z - outLane.z }, outgoing.direction)
-    };
-  }
-  var _navPoseScratch = {
-    type: "vehicle",
-    x: 0,
-    z: 0,
-    heading: 0,
-    width: 0,
-    length: 0,
-    radius: 0
-  };
-  function clearStaticsOnly(entry, shape2, point2, yaw) {
-    if (!entry || !entry.len) return true;
-    _navPoseScratch.type = shape2.type;
-    _navPoseScratch.x = point2.x;
-    _navPoseScratch.z = point2.z;
-    _navPoseScratch.heading = yaw;
-    _navPoseScratch.width = shape2.width;
-    _navPoseScratch.length = shape2.length;
-    _navPoseScratch.radius = shape2.radius;
-    const poseReach = shape2.type === "pedestrian" ? shape2.radius ?? 0 : Math.hypot(shape2.width ?? 0, shape2.length ?? 0) * 0.5;
-    if (poseReach + 0.12 <= STATIC_PAD_M) {
-      const k = Math.floor(point2.x * STATIC_INV_CELL) << 16 ^ Math.floor(point2.z * STATIC_INV_CELL) & 65535;
-      const bucket = entry.cells.get(k);
-      if (!bucket) return true;
-      for (let i = 0; i < bucket.length; i++) {
-        if (overlaps(_navPoseScratch, bucket[i], 0.12)) return false;
-      }
-      return true;
-    }
-    const near = entry.index.near(_navPoseScratch, entry.reach + poseReach + 0.3);
-    for (let i = 0; i < near.length; i++) {
-      if (overlaps(_navPoseScratch, near[i], 0.12)) return false;
-    }
-    return true;
-  }
-  function clearRoadOnly(roads, shape2, point2, yaw) {
-    _navPoseScratch.type = shape2.type;
-    _navPoseScratch.x = point2.x;
-    _navPoseScratch.z = point2.z;
-    _navPoseScratch.heading = yaw;
-    _navPoseScratch.width = shape2.width;
-    _navPoseScratch.length = shape2.length;
-    _navPoseScratch.radius = shape2.radius;
-    return bodyOnRoad(_navPoseScratch, roads, 0.12);
-  }
-  function clearPose(district, shape2, point2, yaw) {
-    if (!clearRoadOnly(district.roads, shape2, point2, yaw)) return false;
-    const statics = district.statics;
-    if (!statics || !statics.length) return true;
-    return clearStaticsOnly(lookupStaticEntryFast(statics), shape2, point2, yaw);
-  }
-  function clearPath(district, body, path) {
-    const entry = district.statics?.length ? lookupStaticEntryFast(district.statics) : null;
-    for (let i = 1; i < path.length; i++) {
-      const yaw = Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-      if (!clearRoadOnly(district.roads, body, path[i], yaw)) return false;
-      if (entry && !clearStaticsOnly(entry, body, path[i], yaw)) return false;
-    }
-    return true;
-  }
-  function allowedTurn(district, body, incoming, outgoing, roadsSigHint = null, staticEntryHint = null) {
-    if (incoming.turnCache.has(outgoing.id)) return incoming.turnCache.get(outgoing.id);
-    const rSig = roadsSigHint ?? roadsSignature(district.roads);
-    const radius = turnRadius(body);
-    const geomKey = `${rSig}:${body.type ?? "v"}:${body.length}:${body.width}:${body.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}`;
-    let baseGeom = roadTurnGeomCache.get(geomKey);
-    if (baseGeom === void 0) {
-      const turn = turnBetween(incoming, outgoing, radius);
-      const guide = [];
-      let guideYaws = null;
-      let roadValid = false;
-      if (turn && turn.inset + 2.2 <= incoming.length && turn.outset + 2.2 <= outgoing.length) {
-        append(guide, turn.start);
-        for (const point2 of turn.points) append(guide, point2);
-        append(guide, turn.end);
-        roadValid = turn.points.every((p) => clearRoadOnly(district.roads, body, p, p.heading ?? incoming.heading));
-        if (roadValid) {
-          guideYaws = new Float64Array(guide.length);
-          for (let i = 1; i < guide.length; i++) {
-            const yaw = Math.atan2(guide[i].x - guide[i - 1].x, guide[i].z - guide[i - 1].z);
-            guideYaws[i] = yaw;
-            if (!clearRoadOnly(district.roads, body, guide[i], yaw)) {
-              roadValid = false;
-              break;
-            }
-          }
-        }
-      }
-      baseGeom = roadValid ? { turn, guide, guideYaws } : null;
-      if (roadTurnGeomCache.size >= 4096) {
-        roadTurnGeomCache.delete(roadTurnGeomCache.keys().next().value);
-      }
-      roadTurnGeomCache.set(geomKey, baseGeom);
-    }
-    if (!baseGeom) {
-      incoming.turnCache.set(outgoing.id, null);
-      return null;
-    }
-    const entry = staticEntryHint ?? (district.statics?.length ? lookupStaticEntryFast(district.statics) : null);
-    if (entry && entry.len > 0) {
-      const stKey = `${geomKey}#${entry.version}`;
-      let stOk = roadTurnStaticOkCache.get(stKey);
-      if (stOk === void 0) {
-        stOk = true;
-        const { turn, guide, guideYaws } = baseGeom;
-        for (let i = 0; i < turn.points.length; i++) {
-          const p = turn.points[i];
-          if (!clearStaticsOnly(entry, body, p, p.heading ?? incoming.heading)) {
-            stOk = false;
-            break;
-          }
-        }
-        if (stOk) {
-          for (let i = 1; i < guide.length; i++) {
-            if (!clearStaticsOnly(entry, body, guide[i], guideYaws[i])) {
-              stOk = false;
-              break;
-            }
-          }
-        }
-        if (roadTurnStaticOkCache.size >= 8192) {
-          roadTurnStaticOkCache.delete(roadTurnStaticOkCache.keys().next().value);
-        }
-        roadTurnStaticOkCache.set(stKey, stOk);
-      }
-      if (!stOk) {
-        incoming.turnCache.set(outgoing.id, null);
-        return null;
-      }
-    }
-    const resolvedTurn = {
-      ...baseGeom.turn,
-      guide: baseGeom.guide,
-      heads: /* @__PURE__ */ new Map(),
-      bridges: /* @__PURE__ */ new Map(),
-      tails: /* @__PURE__ */ new Map()
-    };
-    incoming.turnCache.set(outgoing.id, resolvedTurn);
-    return resolvedTurn;
-  }
-  function attachments(district, graph, pose5, body, isGoal) {
-    if (![pose5.x, pose5.z].every(Number.isFinite) || !clearPose(district, body, pose5, pose5.heading ?? body.heading ?? 0)) return [];
-    const k = Math.floor(pose5.x * LINK_INV_CELL) << 16 ^ Math.floor(pose5.z * LINK_INV_CELL) & 65535;
-    const candidates2 = graph.links.length > 16 ? graph.linkCells.get(k) ?? [] : graph.links;
-    const matches = [];
-    for (let i = 0; i < candidates2.length; i++) {
-      const link = candidates2[i];
-      if (isGoal && pose5.roadId && pose5.roadId !== link.road.id) continue;
-      const start = laneAt(link, 0);
-      const dx = pose5.x - start.x, dz = pose5.z - start.z;
-      const along2 = dx * link.direction.x + dz * link.direction.z;
-      const lateral2 = Math.abs(dx * link.normal.x + dz * link.normal.z);
-      const attachWidth = district.metro && !isGoal ? Math.max(0.65, link.road.width / 2 - body.width / 2) : 0.65;
-      if (along2 < -0.02 || along2 > link.length + 0.02 || lateral2 > attachWidth) continue;
-      if (Number.isFinite(pose5.heading) && Math.abs(angleDelta(pose5.heading, link.heading)) > (isGoal ? 0.2 : 0.65)) continue;
-      matches.push({ link, along: Math.max(0, Math.min(link.length, along2)), lateral: lateral2 });
-    }
-    return matches.sort((a, b) => a.lateral - b.lateral);
-  }
-  function routePath(district, graph, body, goal, links, startAlong, endAlong) {
-    const transitions = [];
-    for (let i = 1; i < links.length; i++) {
-      const turn = allowedTurn(district, body, links[i - 1], links[i], graph.roadsSig, graph.staticEntry);
-      if (!turn) return [];
-      transitions.push(turn);
-    }
-    if (transitions.length && links[0].length - startAlong < transitions[0].inset + 0.5)
-      return [];
-    if (transitions.length && endAlong < transitions.at(-1).outset + 1)
-      return [];
-    const wheelbase = body.spec?.wheelbase ?? 2.6;
-    const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
-    const rearStart = shift(body, { x: Math.sin(body.heading), z: Math.cos(body.heading) }, -wheelbase / 2 + axleCenterZ);
-    if (!transitions.length) {
-      const singleKey = `${links[0].id}:${rearStart.x}:${rearStart.z}>${goal.x}:${goal.z}`;
-      let single = graph.singleSegments.get(singleKey);
-      if (single === void 0) {
-        const raw = [];
-        append(raw, rearStart);
-        append(raw, goal);
-        single = clearPath(district, body, raw) ? raw : null;
-        if (graph.singleSegments.size >= 64) graph.singleSegments.clear();
-        graph.singleSegments.set(singleKey, single);
-      }
-      return single ? single.map((p) => ({ x: p.x, z: p.z })) : [];
-    }
-    const firstTurn = transitions[0];
-    const headKey = `${rearStart.x}:${rearStart.z}`;
-    let headPart = firstTurn.heads.get(headKey);
-    if (headPart === void 0) {
-      const raw = [];
-      append(raw, rearStart);
-      append(raw, firstTurn.start);
-      headPart = clearPath(district, body, raw) ? raw : null;
-      if (firstTurn.heads.size >= 64) firstTurn.heads.clear();
-      firstTurn.heads.set(headKey, headPart);
-    }
-    if (!headPart) return [];
-    const segments = [headPart];
-    let totalPoints = headPart.length;
-    for (let i = 0; i < transitions.length; i++) {
-      const turn = transitions[i], next = transitions[i + 1];
-      segments.push(turn.guide);
-      totalPoints += turn.guide.length - 1;
-      const cache = next ? turn.bridges : turn.tails;
-      const cacheKey = next ? `${links[i + 1].id}>${links[i + 2].id}` : `${goal.x}:${goal.z}:${goal.heading}`;
-      let part = cache.get(cacheKey);
-      if (part === void 0) {
-        const candidate = [];
-        append(candidate, turn.end);
-        if (turn.recovery) {
-          const available = next ? links[i + 1].length - next.inset - turn.outset : endAlong - turn.outset;
-          const recoveryM = Math.min(RECOVERY_M, Math.max(0, available - 1));
-          append(candidate, shift(laneAt(links[i + 1], turn.outset), links[i + 1].direction, recoveryM));
-        }
-        append(candidate, next ? next.start : goal);
-        part = clearPath(district, body, candidate) ? candidate : null;
-        if (cache.size >= 64) cache.clear();
-        cache.set(cacheKey, part);
-      }
-      if (!part) return [];
-      segments.push(part);
-      totalPoints += part.length - 1;
-    }
-    const out = new Array(totalPoints);
-    const firstPt = headPart[0];
-    out[0] = { x: firstPt.x, z: firstPt.z };
-    let writeIdx = 1;
-    for (let sIdx = 0; sIdx < segments.length; sIdx++) {
-      const seg = segments[sIdx];
-      for (let i = 1; i < seg.length; i++) {
-        const p = seg[i];
-        out[writeIdx++] = { x: p.x, z: p.z };
-      }
-    }
-    return out;
-  }
-  function stateLess(a, b) {
-    if (a.cost !== b.cost) return a.cost < b.cost;
-    return a.link.id < b.link.id;
-  }
-  function heapPush(heap, item) {
-    let idx = heap.length;
-    heap.push(item);
-    while (idx > 0) {
-      const parent = idx - 1 >> 1;
-      if (!stateLess(item, heap[parent])) break;
-      heap[idx] = heap[parent];
-      idx = parent;
-    }
-    heap[idx] = item;
-  }
-  function heapPop(heap) {
-    const top = heap[0];
-    const last = heap.pop();
-    const n = heap.length;
-    if (n > 0) {
-      let idx = 0;
-      while (true) {
-        const left = (idx << 1) + 1;
-        if (left >= n) break;
-        const right = left + 1;
-        const bestChild = right < n && stateLess(heap[right], heap[left]) ? right : left;
-        if (!stateLess(heap[bestChild], last)) break;
-        heap[idx] = heap[bestChild];
-        idx = bestChild;
-      }
-      heap[idx] = last;
-    }
-    return top;
-  }
-  function planDistrictRoute(district, body, goal, actors = []) {
-    if (!district || !body || !goal || !Number.isFinite(body.heading) || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
-    const graph = graphFor(district, body);
-    const starts = attachments(district, graph, body, body, false);
-    const ends = attachments(district, graph, goal, body, true);
-    if (!starts.length || !ends.length) return [];
-    const endByLink = new Map(ends.map((end) => [end.link.id, end]));
-    const open = [];
-    for (let i = 0; i < starts.length; i++) {
-      heapPush(open, { link: starts[i].link, start: starts[i], parent: null, cost: 0 });
-    }
-    const best = /* @__PURE__ */ new Map();
-    const occupancy = /* @__PURE__ */ new Map();
-    const vehicles = [];
-    for (let aIdx = 0; aIdx < actors.length; aIdx++) {
-      const actor = actors[aIdx];
-      if (actor.type !== "pedestrian" && actor.id !== body.id) vehicles.push(actor);
-    }
-    while (open.length) {
-      const current = heapPop(open);
-      if (current.parent && current.cost > (best.get(current.link.id) ?? Infinity)) continue;
-      const end = endByLink.get(current.link.id);
-      if (end && (current.parent || end.along > current.start.along + 0.75)) {
-        const links = [];
-        for (let state = current; state; state = state.parent) links.push(state.link);
-        const path = routePath(district, graph, body, goal, links.reverse(), current.start.along, end.along);
-        if (path.length > 2) return path;
-      }
-      for (const next of current.link.to.outgoing) {
-        const turn = allowedTurn(district, body, current.link, next, graph.roadsSig, graph.staticEntry);
-        if (!turn || !current.parent && current.link.length - current.start.along < turn.inset + 0.5) continue;
-        let occupied = occupancy.get(next);
-        if (occupied === void 0) {
-          occupied = 0;
-          const midpoint = laneAt(next, next.length / 2);
-          const mx = midpoint.x, mz = midpoint.z;
-          for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
-            const actor = vehicles[vIdx];
-            if (Math.abs(actor.x - mx) < 9 && Math.abs(actor.z - mz) < 9 && distance(actor, midpoint) < 9) occupied++;
-          }
-          occupancy.set(next, occupied);
-        }
-        const length = current.parent ? current.link.length : current.link.length - current.start.along;
-        const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + occupied * 9;
-        if (cost >= (best.get(next.id) ?? Infinity)) continue;
-        best.set(next.id, cost);
-        heapPush(open, { link: next, start: current.start, parent: current, cost });
-      }
-    }
-    return [];
   }
 
   // src/core/district-behavior.js
@@ -13619,23 +13982,26 @@
       exitSamples
     };
   }
-  function approachBlocker(world, car, route) {
-    const vehicles = world.actors.filter((actor) => actor.id !== car.id && actor.type === "vehicle");
+  function approachBlocker(world, car, route, actorIndex) {
+    const vehicles = actorIndex ? null : world.actors.filter((actor) => actor.id !== car.id && actor.type === "vehicle");
     for (let i = 0; i < route.entryCount; i++) {
       const point2 = route.entryPath.points[i];
       const pose5 = { type: "vehicle", length: car.length, width: car.width, ...point2 };
-      const blocker = vehicles.find((other) => overlaps(pose5, other, 0.12));
+      const near = vehicles ?? actorIndex.near(pose5, Math.hypot(car.length, car.width) / 2 + actorIndex.maxHalfDiag + 0.12);
+      const blocker = near.find((other) => other !== car && other.type === "vehicle" && overlaps(pose5, other, 0.12));
       if (blocker) return blocker.id;
     }
     return null;
   }
-  function storageBlocker(world, car, route, zone) {
+  function storageBlocker(world, car, route, zone, actorIndex) {
     if (!route.hasExit) return zone.id;
-    const actors = world.actors ?? [];
-    const statics = world.statics ?? [];
+    const staticIndex = actorIndex && world.staticIndex;
+    const radius = Math.hypot(car.width, car.length) / 2 + 0.12;
     for (let pIdx = 0; pIdx < route.exitSamples.length; pIdx++) {
       const pose5 = route.exitSamples[pIdx];
       if (!bodyOnRoad(pose5, world.roads, 0.12)) return zone.id;
+      const actors = actorIndex ? actorIndex.near(pose5, radius + actorIndex.maxHalfDiag) : world.actors ?? [];
+      const statics = staticIndex ? staticIndex.near(pose5, radius + staticIndex.maxHalfDiag) : world.statics ?? [];
       for (let aIdx = 0; aIdx < actors.length; aIdx++) {
         const other = actors[aIdx];
         if (other.id !== car.id && overlaps(pose5, other, 0.12)) return other.id;
@@ -14037,10 +14403,13 @@
     if (!isDistrict(world)) return;
     const state = stateFor(world);
     if (state.lastTick === world.tick) return;
+    const crazy = world.pursuit?.crazy;
+    if (crazy && (world.tick - world.pursuit.startedTick) % 4 !== 0) return;
     if ((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && state.lastTick === world.tick - 1 && (world.tick & 1) === 1) {
       return;
     }
     state.lastTick = world.tick;
+    const actorIndex = world.config?.densityProfile ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors) : null;
     state.approaches = {};
     state.holds = {};
     const cars = world.actors.filter((actor) => actor.type === "vehicle");
@@ -14073,7 +14442,7 @@
     const approachesByZone = /* @__PURE__ */ new Map();
     for (const car of cars) {
       const closest = state.approaches[car.id];
-      const canDivert = !((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && world._routePlanTick === world.tick && world._routePlanCount >= 2);
+      const canDivert = !world.pursuit?.crazy && !((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && world._routePlanTick === world.tick && world._routePlanCount >= 2);
       if (canDivert && closest && paths.has(car.id) && divertCongestedCirculation(
         world,
         car,
@@ -14187,8 +14556,8 @@
           const entry = queue[index], candidate = byId.get(entry.actorId);
           const route = routes.get(`${zone.id}:${candidate.id}`);
           const heldResource = Object.entries(state.reservations).find(([, lease]) => lease.ownerId === candidate.id)?.[0];
-          const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route);
-          const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone);
+          const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route, actorIndex);
+          const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone, actorIndex);
           if (blocker) {
             if (entryBlocker) state.metrics.entryQueueHolds++;
             else state.metrics.exitStorageHolds++;
@@ -14240,7 +14609,7 @@
         };
         const grandTacticalChase = (world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1";
         const farAmbientInChase = grandTacticalChase && car !== world.player && !world.pursuit?.patrols?.has?.(car) && (car.x - (world.player?.x ?? 0)) ** 2 + (car.z - (world.player?.z ?? 0)) ** 2 > 110 * 110;
-        if (!farAmbientInChase && entry.waitS > 6 && (car !== world.player || world.mode === "auto" && car.district.allowReroute === true) && (!car.district.caseId || car.district.allowReroute) && car.district.reroutedTicket !== entry.ticket && car.speed < 0.08 && world.tick >= (car.district.nextReplanTick ?? 0)) {
+        if (!farAmbientInChase && !world.pursuit?.crazy && entry.waitS > 6 && (car !== world.player || world.mode === "auto" && car.district.allowReroute === true) && (!car.district.caseId || car.district.allowReroute) && car.district.reroutedTicket !== entry.ticket && car.speed < 0.08 && world.tick >= (car.district.nextReplanTick ?? 0)) {
           car.district.nextReplanTick = world.tick + Math.ceil(6 / STEP);
           const previousPath = car.path;
           if (replanQueuedVehicle(world, car, zone, routes.get(`${zone.id}:${car.id}`), entry.waitS)) {
@@ -14261,7 +14630,7 @@
     }
     for (const car of cars) {
       const profile = car.district;
-      if (car === world.player || profile.caseId && !profile.loadingEnabled) continue;
+      if (car === world.player || world.pursuit?.crazy?.cars.has(car) || profile.caseId && !profile.loadingEnabled) continue;
       if (profile.loadingUntilTick !== null && world.tick >= profile.loadingUntilTick) {
         profile.loadingUntilTick = null;
         if (profile.loadingOnce) profile.nextLoadingDistanceM = null;
@@ -14316,7 +14685,8 @@
         );
       const s = Math.sin(car.heading), c = Math.cos(car.heading);
       const usualHeadway = car.district.headwayS ?? 1.6;
-      for (const other of reversingHunt ? [] : world.actors) {
+      const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
+      for (const other of reversingHunt ? [] : leads) {
         if (other === car || other.type !== "vehicle") continue;
         if (arcadePatrol && (other === world.player || survival && world.pursuit.patrols.has(other))) continue;
         const target = response && other === world.player;
@@ -14337,7 +14707,7 @@
           Math.sqrt(Math.max(0, measured2.speed ** 2 + 2 * 3.5 * (gap - 1.5)))
         ), "district-following", other.id);
       }
-      if (car.district.loadingUntilTick !== null && world.tick < car.district.loadingUntilTick)
+      if (!world.pursuit?.crazy?.cars.has(car) && car.district.loadingUntilTick !== null && world.tick < car.district.loadingUntilTick)
         cap(0, "district-loading", `loading:${car.id}`);
     }
     const hold = reversingHunt ? null : stateFor(world).holds[car.id];
@@ -19196,7 +19566,7 @@
   var streetCitySpecs = /* @__PURE__ */ new WeakMap();
   function beginStreetPursuit(world, level = 1, variant = "legacy", config) {
     if (variant !== "gta" && config) {
-      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory"])
+      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode"])
         if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
     }
     const rawGtaConfig = variant === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world.district?.surveillanceZones) ? { ...config, surveillanceZones: world.district.surveillanceZones } : config : null;
@@ -19400,6 +19770,7 @@
       delete player.spec.contactResponse;
       clearVehicleMotion(player);
     }
+    beginCrazyPressure(world, state);
     logEvent(world, "start", player);
     syncPursuitStatus(world, state);
     return state;
@@ -19416,6 +19787,7 @@
   function cleanupStreetPursuit(world) {
     const state = world.pursuit;
     if (state.survival && !releaseSurvival(world)) return false;
+    endCrazyPressure(world, state);
     for (let i = world.actors.length - 1; i >= 0; i--)
       if (state.patrols.has(world.actors[i]) || state.survival?.wrecks.has(world.actors[i])) world.actors.splice(i, 1);
     for (let i = world.statics.length - 1; i >= 0; i--)
@@ -20213,7 +20585,7 @@
     const energyJ = 0.5 * effectiveMass * closingSpeedMps ** 2;
     return { actorId: b.id, side, closingSpeedMps, energyJ, severity: clamp(energyJ / 42e3, 0, 1), tick, x: a.x, z: a.z };
   }
-  var pairId = (a, b) => [a.id, b.id].sort().join(":");
+  var pairId = (a, b) => a.id <= b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
   var CONTACT_CELL_M = 8;
   var staticContactGrids = /* @__PURE__ */ new WeakMap();
   var distantActorCmdCache = /* @__PURE__ */ new WeakMap();
@@ -20292,6 +20664,7 @@
   function dispatchStaticContacts(world) {
     const { statics } = world;
     const last = staticContactGrids.get(world);
+    if (world.pursuit?.crazy && last?.index === world.staticIndex && last.entries.length === statics.length) return last;
     if (last?.entries.length === statics.length && statics.every((a, i) => {
       const p = last.entries[i];
       return a.type === "static" && p.a === a && p.x === a.x && p.z === a.z && p.heading === a.heading && p.width === a.width && p.length === a.length;
@@ -20301,7 +20674,14 @@
     const bounds = plans.map(sweptContactBounds), cells = /* @__PURE__ */ new Map();
     for (let i = 0; i < bounds.length; i++) indexContactSpan(cells, contactCellSpan(bounds[i]), i);
     const entries = statics.map(({ x, z, heading: heading2, width, length }, i) => ({ a: statics[i], x, z, heading: heading2, width, length }));
-    const next = { plans, bounds, cells, entries };
+    const next = {
+      plans,
+      bounds,
+      cells,
+      entries,
+      index: world.staticIndex,
+      byId: new Map(plans.map((plan) => [plan.a.id, plan]))
+    };
     staticContactGrids.set(world, next);
     return next;
   }
@@ -20640,7 +21020,7 @@
     ego.stop = 1;
     ego.travel = travel(ego.a, end, ego.radius);
   }
-  function updateClearance(world, playerMotion, plans, solids = []) {
+  function updateClearance(world, playerMotion, plans, solids = [], staticGrid = null) {
     const s = world.pursuit, near = /* @__PURE__ */ new Set(), touching = /* @__PURE__ */ new Set();
     const ego = poseAt(playerMotion, 1);
     const checkList = (list) => {
@@ -20672,7 +21052,8 @@
       }
     };
     checkList(plans);
-    checkList(solids);
+    const staticsById = world.pursuit?.crazy && staticGrid ? staticGrid.byId : null;
+    checkList(staticsById ? world.staticIndex.near(ego, playerMotion.radius + world.staticIndex.maxHalfDiag + 0.72).map((body) => staticsById.get(body.id)).filter(Boolean) : solids);
     if (s.contacts.size > 0) {
       let byId = null;
       for (const key3 of s.contacts) {
@@ -20680,10 +21061,12 @@
         if (!byId) {
           byId = /* @__PURE__ */ new Map();
           for (let i = 0; i < plans.length; i++) byId.set(plans[i].a.id, plans[i]);
-          for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
+          if (!staticsById)
+            for (let i = 0; i < solids.length; i++) byId.set(solids[i].a.id, solids[i]);
         }
         const sep = key3.indexOf(":");
-        const p = byId.get(key3.slice(0, sep)), q = byId.get(key3.slice(sep + 1));
+        const first = key3.slice(0, sep), second = key3.slice(sep + 1);
+        const p = byId.get(first) ?? staticsById?.get(first), q = byId.get(second) ?? staticsById?.get(second);
         if (!p || !q || !overlaps(poseAt(p, 1), poseAt(q, 1), 0.25)) s.contacts.delete(key3);
       }
     }
@@ -21074,7 +21457,9 @@
     }
     if (s.survival) updateSurvivalBeforeMotion(world);
     if (!s.gta) updateEvents(world);
-    world.actorIndex = new SpatialIndex(world.actors);
+    if (!s.crazy || !world.actorIndex?.matchesItems(world.actors))
+      world.actorIndex = new SpatialIndex(world.actors);
+    if (s.crazy) stepCrazyPressure(world);
     const tacticalV5 = isTacticalPursuit(s) && (world.config?.cityVersion ?? 0) >= 5 && (world.actors?.length ?? 0) >= 220;
     const px = player.x, pz = player.z;
     for (let i = 0; i < world.actors.length; i++) {
@@ -21091,7 +21476,7 @@
     }
     const plans = world.actors.map((a, idx) => {
       const inPatrols = Boolean(s.patrols?.has?.(a));
-      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a)) {
+      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) && !(s.crazy && a.type === "pedestrian")) {
         const dx = a.x - px, dz = a.z - pz;
         const distSq = dx * dx + dz * dz;
         const lodDistSq = a.type === "pedestrian" ? 65 * 65 : 72 * 72;
@@ -21198,7 +21583,7 @@
     const freshImpacts = s.gta?.config.damageFeedback === DISPATCH_DAMAGE_FEEDBACK ? [] : null;
     const impact = resolveContacts(world, plans, solids, staticGrid, freshImpacts);
     if (s.gta) slideAlongFixedProp(world, plans);
-    updateClearance(world, ego, plans, solids);
+    updateClearance(world, ego, plans, solids, staticGrid);
     const m = s.metrics;
     if (isPackPursuit(s.variant) && m.pedestrianStatus !== "impact") {
       const blocker = ego.command.blockedBy && world.actorIndex.near(player, 24).find((actor) => actor.type === "pedestrian" && actor.id === ego.command.blockedBy);
@@ -21396,6 +21781,7 @@
       level: s.level,
       caseId: s.caseId,
       phase: s.phase,
+      ...s.crazy ? { crazy: crazyPressureSnapshot(s) } : {},
       events: s.events.map((e) => ({ ...e })),
       metrics: structuredClone(s.metrics),
       action: s.action ? { ...s.action } : null,
@@ -26952,7 +27338,8 @@
         (mount) => Math.hypot(mount.position.x, mount.position.z)
       )
     );
-    const obstacles = [...world.actors ?? [], ...world.statics ?? []].filter((body) => {
+    const population = world.config?.densityProfile && world.actorIndex && world.staticIndex ? world.actorIndex.near(car, SENSOR_MAX_M + mountReach + world.actorIndex.maxHalfDiag + 1).concat(world.staticIndex.near(car, SENSOR_MAX_M + mountReach + world.staticIndex.maxHalfDiag)) : [...world.actors ?? [], ...world.statics ?? []];
+    const obstacles = population.filter((body) => {
       if (body === car || car.id !== void 0 && body.id === car.id) return false;
       const radius = body.type === "pedestrian" ? body.radius : Math.hypot(body.width, body.length) / 2;
       return Number.isFinite(radius) && radius > 0 && Number.isFinite(body.x) && Number.isFinite(body.z) && Math.hypot(body.x - car.x, body.z - car.z) <= SENSOR_MAX_M + mountReach + radius;
@@ -27204,13 +27591,17 @@
       const cityVersion = environment === "metro" ? options2.cityVersion ?? 2 : null;
       const rush = cityVersion >= 4;
       const grand = cityVersion === 5;
-      const popDefaults = grand ? GRAND_CITY_POPULATION_DEFAULTS : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
+      if (environment === "metro" && options2.densityProfile !== void 0 && (!grand || options2.densityProfile !== METRO_DENSE_CITY))
+        throw new Error("Unsupported Metro density profile");
+      const densityProfile = grand ? options2.densityProfile : void 0;
+      const popDefaults = grand ? densityProfile ? GRAND_CITY_DENSE_DEFAULTS : GRAND_CITY_POPULATION_DEFAULTS : rush ? RUSH_CITY_POPULATION_DEFAULTS : null;
       const popLimits = grand ? GRAND_CITY_POPULATION_LIMITS : rush ? RUSH_CITY_POPULATION_LIMITS : cityVersion === 3 ? METRO_POPULATION_LIMITS : null;
       this.config = settings(
         popDefaults ? { ...popDefaults, speedLimit: grand ? 52 : 48, ...options2 } : options2,
         popLimits
       );
       if (grand) {
+        if (densityProfile) this.config.densityProfile = densityProfile;
         if (options2.cityPropProfile !== void 0 && !["none", CITY_PROP_PROFILE].includes(options2.cityPropProfile))
           throw new Error("Unsupported City prop profile");
         this.config.cityPropProfile = options2.cityPropProfile ?? CITY_PROP_PROFILE;
@@ -27236,7 +27627,7 @@
         ...this.pursuit.packLab ? { pursuitVariant: this.pursuit.variant } : {}
       });
       if (environment === "egypt") Object.assign(this.config, districtOptions(options2));
-      const metroCity = environment === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand }) : null;
+      const metroCity = environment === "metro" ? createUnifiedCity({ dense: cityVersion >= 3, rush, grand, densityProfile }) : null;
       this.district = metroCity ? { ...metroCity, metro: true } : environment === "egypt" ? createEgyptDistrict() : null;
       if (metroCity?.pedestrianSpawnPool)
         Object.defineProperty(this.district, "pedestrianSpawnPool", { value: metroCity.pedestrianSpawnPool });
@@ -28104,7 +28495,7 @@
       }
     }
     followTrafficTrip(actor) {
-      if (!actor.path.length && this.tick % 120 === 0) this.assignTrafficRoute(actor);
+      if (!actor.path.length && (crazyTrafficResumeDue(actor, this.tick) ?? this.tick % 120 === 0)) this.assignTrafficRoute(actor);
       freezePath(actor.path);
       const remCap = (this.config.cityVersion ?? 0) >= 5 ? (actor.maxSpeed ?? 15) ** 2 / 4 + 6 : Infinity;
       let command = followPath(actor, actor.path, actor.cursor, false, remCap);
@@ -28173,6 +28564,10 @@
       const pzPursuit = this.player?.z ?? 0;
       stepPursuit(this, action, {
         pedestrianMotion: (actor) => {
+          if (pursuit.crazy) {
+            const motion2 = crazyPedestrianMotion(this, actor);
+            if (motion2) return motion2;
+          }
           if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, actor, true);
           if (metroV5PursuitLod) {
             const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
@@ -28210,7 +28605,7 @@
         },
         vehicleCommand: (actor, requested) => pursuit.gta && (pursuit.patrols.has(actor) || actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")) ? requested : actor.pursuitRole === "police" ? districtTrafficCommand(this, actor, requested) : this.districtDrivingCommand(
           actor,
-          requested ?? this.followTrafficTrip(actor),
+          requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor),
           ownMotion,
           nowS,
           actor !== this.player
@@ -28501,7 +28896,7 @@
                 command = { ...this.input };
               }
             } else {
-              if (!actor.path.length && actor !== this.player && !(this.districtCase && this.districtCase.id !== "ambient") && this.tick % 120 === 0)
+              if (!actor.path.length && actor !== this.player && !(this.districtCase && this.districtCase.id !== "ambient") && (crazyTrafficResumeDue(actor, this.tick) ?? this.tick % 120 === 0))
                 this.assignTrafficRoute(actor);
               if (this.district) freezePath(actor.path);
               command = followPath(actor, actor.path, actor.cursor, false, remCap);
@@ -36009,15 +36404,22 @@
       hz = -Math.sin(player.heading) * turnSide;
     }
     const candidates2 = [];
-    for (const road4 of world.drivingRoads ?? district.drivingRoads ?? []) {
+    const drivingRoads = world.drivingRoads ?? district.drivingRoads ?? [];
+    const mixWidths = world.config?.densityProfile && isSustainedCityPack(world.pursuit);
+    const onLocalRoad = mixWidths && drivingRoads.some((road4) => {
+      const point2 = roadProject(road4, player);
+      return road4.width <= 7.5 && point2.absLateral < road4.width / 2 && point2.along > road4.min + 3 && point2.along < road4.max - 3;
+    });
+    for (const road4 of drivingRoads) {
       if (road4.parkingBay || road4.supportApron) continue;
       const frame = roadFrame(road4);
       for (const fraction of [0.2, 0.5, 0.8]) for (const sign of road4.flow ? [road4.flow] : [1, -1]) {
         const pose5 = roadPoseAt(road4, frame.minAlong + frame.length * fraction, sign);
         const d = distance(player, pose5);
-        if (d < 80 || d > 480 || previous && distance(previous, pose5) < 35) continue;
+        const local2 = mixWidths && !onLocalRoad && road4.width >= player.width + 1.5 && road4.width <= 7.5;
+        if (d < (local2 ? 40 : 80) || d > 480 || previous && distance(previous, pose5) < 35) continue;
         const body = { ...player, ...pose5 };
-        if (!bodyOnRoad(body, district.roads) || (district.statics ?? []).some((s) => overlaps(body, s, 0.4))) continue;
+        if (!bodyOnRoad(body, district.roads) || (mixWidths && world.staticIndex ? world.staticIndex.near(pose5, 47) : district.statics ?? []).some((s) => overlaps(body, s, 0.4))) continue;
         const dx = pose5.x - player.x, dz = pose5.z - player.z;
         const advance = dx * hx + dz * hz;
         const headingDelta = Math.abs(angleDelta(pose5.heading, player.heading));
@@ -36027,7 +36429,7 @@
         candidates2.push({
           ...pose5,
           roadId: road4.id,
-          score: advance * 1.6 - Math.abs(d - 190) * 1.9 - headingCost + corridorTurnScore
+          score: (local2 ? advance * 1.15 - Math.abs(d - 95) * 1.25 + 170 : advance * 1.6 - Math.abs(d - 190) * 1.9 + (onLocalRoad && road4.width >= 10 ? 28 : 0)) - headingCost + corridorTurnScore
         });
       }
     }
@@ -36035,12 +36437,12 @@
     const observed = world.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE || isSustainedCityPack(world.pursuit) ? collectObstacleModel(player, scan) : null;
     let best = null, bestScore = -Infinity, routesCompared = 0;
     for (const candidate of candidates2.slice(0, 24)) {
-      if (candidate.score <= bestScore || routesCompared >= 6) break;
+      if (candidate.score <= bestScore || routesCompared >= (mixWidths ? 10 : 6)) break;
       const path = planDistrictRoute(district, player, candidate);
       if (path.length < 2 || distance(path.at(-1), candidate) > 8) continue;
       const lengthM = path.reduce((s, p, i) => s + (i ? distance(path[i - 1], p) : 0), 0);
       if (lengthM > distance(player, candidate) * 3 + 50) continue;
-      const cost = (observed ? observedRouteCost(player, path, observed) : 0) + (pocket ? failedPrefixCost(path, pocket) : 0);
+      const cost = (mixWidths ? Math.max(0, lengthM - distance(player, candidate)) * 1.3 : 0) + (observed ? observedRouteCost(player, path, observed) : 0) + (pocket ? failedPrefixCost(path, pocket) : 0);
       routesCompared++;
       const score = candidate.score - cost;
       if (score <= bestScore) continue;
@@ -36367,7 +36769,7 @@
           z: path[i].z,
           heading: Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)
         };
-        if ((world.statics ?? []).some((body) => overlaps(pose5, body, 0.3))) return null;
+        if ((world.config?.densityProfile && world.staticIndex ? world.staticIndex.near(pose5, 47) : world.statics ?? []).some((body) => overlaps(pose5, body, 0.3))) return null;
       }
       if (along2 < lookahead) target = i;
       const before = path[Math.max(nearest2, i - 4)], after = path[Math.min(path.length - 1, i + 4)];
@@ -36542,7 +36944,8 @@
     const hasCrossing = model.tracks.some(
       (tr) => tr.kind !== "static" && tr.kind !== "pedestrian" && tr.lateralSpeedMps > 1.5 && tr.forwardM > -1 && tr.forwardM < 30
     );
-    const offsets = speed > 14 ? [0, -0.07, 0.07, -0.14, 0.14, -0.24, 0.24, -0.4, 0.4, -0.6, 0.6, -0.84, 0.84] : !hasCurbSupport && !hasCrossing && speed > 4 ? [0, -0.07, 0.07, -0.14, 0.14, -0.26, 0.26, -0.42, 0.42, -0.64, 0.64, -0.86, 0.86] : [0, -0.14, 0.14, -0.28, 0.28, -0.44, 0.44, -0.64, 0.64, -0.86, 0.86];
+    const crazy = Boolean(world.pursuit?.crazy);
+    const offsets = crazy ? [0, -0.18, 0.18, -0.43, 0.43, -0.79, 0.79] : speed > 14 ? [0, -0.07, 0.07, -0.14, 0.14, -0.24, 0.24, -0.4, 0.4, -0.6, 0.6, -0.84, 0.84] : !hasCurbSupport && !hasCrossing && speed > 4 ? [0, -0.07, 0.07, -0.14, 0.14, -0.26, 0.26, -0.42, 0.42, -0.64, 0.64, -0.86, 0.86] : [0, -0.14, 0.14, -0.28, 0.28, -0.44, 0.44, -0.64, 0.64, -0.86, 0.86];
     const steers = [];
     const addSteer = (s) => {
       const c = clamp(s, -1, 1);
@@ -36566,7 +36969,7 @@
       let primaryThrottle = absSteer <= 0.3 ? 1 : absSteer <= 0.6 ? 0.82 : 0.65;
       if (speed > safeTurnSpeed + 0.6) primaryThrottle = 0.22;
       if (speed > safeTurnSpeed + 1.6) primaryThrottle = 0;
-      const throttles = speed < 2.2 ? [primaryThrottle, 0.55, 0.35] : primaryThrottle > 0.55 ? [primaryThrottle, 0.48, 0] : primaryThrottle > 0 ? [primaryThrottle, 0] : [0];
+      const throttles = crazy ? [primaryThrottle, speed < 2.2 ? 0.35 : 0] : speed < 2.2 ? [primaryThrottle, 0.55, 0.35] : primaryThrottle > 0.55 ? [primaryThrottle, 0.48, 0] : primaryThrottle > 0 ? [primaryThrottle, 0] : [0];
       for (const throttle of throttles) {
         const cand = { steer, gear: 1, throttle, brake: 0 };
         const evaluated = evaluateForwardCandidate(world, scan, model, cand, ctx);
@@ -36969,8 +37372,13 @@
     }
     if (memory.goal && world.pursuit?.gta) world.pursuit.gta.escapeGoal = memory.goal;
     const model = collectObstacleModel(player, scan);
-    const planned = planPakoEvasiveAction(world, requestedAction);
     const route = smartRouteAction(world, model.frontSightM);
+    const planned = world.pursuit?.crazy ? {
+      action: requestedAction,
+      reason: null,
+      maneuver: "ppo-proposal",
+      nitroSuppressedByPedestrian: model.pedCaution
+    } : planPakoEvasiveAction(world, requestedAction);
     const closePolicePocket = !route && model.policeThreats.some(
       (threat) => Math.hypot(player.x - threat.x, player.z - threat.z) < 12
     );

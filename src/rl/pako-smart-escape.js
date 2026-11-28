@@ -1,7 +1,7 @@
 ﻿import { STEP, VEHICLE, clamp } from "../core/config.js";
 import { planDistrictRoute } from "../core/district-navigation.js";
 import { SOLID_PROP_KINDS } from "../core/driver/perception.js";
-import { angleDelta, bodyOnRoad, distance, overlaps, roadFrame, roadPoseAt } from "../core/geometry.js";
+import { angleDelta, bodyOnRoad, distance, overlaps, roadFrame, roadPoseAt, roadProject } from "../core/geometry.js";
 import { METRO_CITY_CURBS, isPoseSupportedWithCurbs } from "../core/pako-curb.js";
 import { CITY_PACK_PRESSURE, isSustainedCityPack } from "../core/pako-tactical-police.js";
 import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT, pursuitCommand } from "../core/pursuit-controls.js";
@@ -115,16 +115,25 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
     hz = -Math.sin(player.heading) * turnSide;
   }
   const candidates = [];
-  for (const road of world.drivingRoads ?? district.drivingRoads ?? []) {
+  const drivingRoads = world.drivingRoads ?? district.drivingRoads ?? [];
+  const mixWidths = world.config?.densityProfile && isSustainedCityPack(world.pursuit);
+  const onLocalRoad = mixWidths && drivingRoads.some(road => {
+    const point = roadProject(road, player);
+    return road.width <= 7.5 && point.absLateral < road.width / 2 &&
+      point.along > road.min + 3 && point.along < road.max - 3;
+  });
+  for (const road of drivingRoads) {
     if (road.parkingBay || road.supportApron) continue;
     const frame = roadFrame(road);
     for (const fraction of [.2, .5, .8]) for (const sign of road.flow ? [road.flow] : [1, -1]) {
       const pose = roadPoseAt(road, frame.minAlong + frame.length * fraction, sign);
       const d = distance(player, pose);
-      if (d < 80 || d > 480 || previous && distance(previous, pose) < 35) continue;
+      const local = mixWidths && !onLocalRoad && road.width >= player.width + 1.5 && road.width <= 7.5;
+      if (d < (local ? 40 : 80) || d > 480 || previous && distance(previous, pose) < 35) continue;
       const body = { ...player, ...pose };
       if (!bodyOnRoad(body, district.roads) ||
-          (district.statics ?? []).some(s => overlaps(body, s, .4))) continue;
+          (mixWidths && world.staticIndex ? world.staticIndex.near(pose, 47) : district.statics ?? [])
+            .some(s => overlaps(body, s, .4))) continue;
       const dx = pose.x - player.x, dz = pose.z - player.z;
       const advance = dx * hx + dz * hz;
       const headingDelta = Math.abs(angleDelta(pose.heading, player.heading));
@@ -134,7 +143,9 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
         ? headingDelta < 0.48 ? -180 : headingDelta > 0.78 && headingDelta < 2.36 ? 82 : 0
         : 0;
       candidates.push({ ...pose, roadId: road.id,
-        score: advance * 1.6 - Math.abs(d - 190) * 1.9 - headingCost + corridorTurnScore });
+        score: (local ? advance * 1.15 - Math.abs(d - 95) * 1.25 + 170
+          : advance * 1.6 - Math.abs(d - 190) * 1.9 + (onLocalRoad && road.width >= 10 ? 28 : 0)) -
+          headingCost + corridorTurnScore });
     }
   }
   candidates.sort((a, b) => b.score - a.score);
@@ -142,12 +153,13 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
     ? collectObstacleModel(player, scan) : null;
   let best = null, bestScore = -Infinity, routesCompared = 0;
   for (const candidate of candidates.slice(0, 24)) {
-    if (candidate.score <= bestScore || routesCompared >= 6) break;
+    if (candidate.score <= bestScore || routesCompared >= (mixWidths ? 10 : 6)) break;
     const path = planDistrictRoute(district, player, candidate);
     if (path.length < 2 || distance(path.at(-1), candidate) > 8) continue;
     const lengthM = path.reduce((s, p, i) => s + (i ? distance(path[i - 1], p) : 0), 0);
     if (lengthM > distance(player, candidate) * 3 + 50) continue;
-    const cost = (observed ? observedRouteCost(player, path, observed) : 0) +
+    const cost = (mixWidths ? Math.max(0, lengthM - distance(player, candidate)) * 1.3 : 0) +
+      (observed ? observedRouteCost(player, path, observed) : 0) +
       (pocket ? failedPrefixCost(path, pocket) : 0);
     routesCompared++;
     const score = candidate.score - cost;
@@ -447,7 +459,8 @@ export function smartRouteAction(world, frontSightM = 48) {
     if (along < 70) {
       const pose = { ...player, x: path[i].x, z: path[i].z,
         heading: Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z) };
-      if ((world.statics ?? []).some(body => overlaps(pose, body, .3))) return null;
+      if ((world.config?.densityProfile && world.staticIndex ? world.staticIndex.near(pose, 47) : world.statics ?? [])
+        .some(body => overlaps(pose, body, .3))) return null;
     }
     if (along < lookahead) target = i;
     const before = path[Math.max(nearest, i - 4)], after = path[Math.min(path.length - 1, i + 4)];
@@ -664,7 +677,8 @@ function searchPoweredEvasiveCorridor(world, scan, model, nominalSteer, ctx) {
     tr => tr.kind !== "static" && tr.kind !== "pedestrian" && tr.lateralSpeedMps > 1.5 &&
       tr.forwardM > -1 && tr.forwardM < 30,
   );
-  const offsets = speed > 14
+  const crazy = Boolean(world.pursuit?.crazy);
+  const offsets = crazy ? [0, -.18, .18, -.43, .43, -.79, .79] : speed > 14
     ? [0, -0.07, 0.07, -0.14, 0.14, -0.24, 0.24, -0.40, 0.40, -0.60, 0.60, -0.84, 0.84]
     : (!hasCurbSupport && !hasCrossing && speed > 4)
       ? [0, -0.07, 0.07, -0.14, 0.14, -0.26, 0.26, -0.42, 0.42, -0.64, 0.64, -0.86, 0.86]
@@ -694,7 +708,7 @@ function searchPoweredEvasiveCorridor(world, scan, model, nominalSteer, ctx) {
     if (speed > safeTurnSpeed + 0.6) primaryThrottle = 0.22;
     if (speed > safeTurnSpeed + 1.6) primaryThrottle = 0;
 
-    const throttles = speed < 2.2
+    const throttles = crazy ? [primaryThrottle, speed < 2.2 ? .35 : 0] : speed < 2.2
       ? [primaryThrottle, 0.55, 0.35]
       : primaryThrottle > 0.55
         ? [primaryThrottle, 0.48, 0]
@@ -1090,8 +1104,11 @@ export function planSmartEscapeAction(world, requestedAction) {
   if (memory.goal && world.pursuit?.gta) world.pursuit.gta.escapeGoal = memory.goal;
 
   const model = collectObstacleModel(player, scan);
-  const planned = planPakoEvasiveAction(world, requestedAction);
   const route = smartRouteAction(world, model.frontSightM);
+  const planned = world.pursuit?.crazy ? {
+    action: requestedAction, reason: null, maneuver: "ppo-proposal",
+    nitroSuppressedByPedestrian: model.pedCaution,
+  } : planPakoEvasiveAction(world, requestedAction);
   const closePolicePocket = !route && model.policeThreats.some(
     threat => Math.hypot(player.x - threat.x, player.z - threat.z) < 12,
   );
