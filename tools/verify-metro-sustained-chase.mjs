@@ -44,7 +44,8 @@ try {
     const command = world.command;
     world.command = function (event, ...rest) {
       return command.call(this, event.type === "street-pursuit-start"
-        ? { ...event, config: { ...event.config, cityPackPressure: "metro-pack-pressure-v1" } } : event, ...rest);
+        ? { ...event, config: { ...event.config, cityPackPressure: "metro-pack-pressure-v1",
+          routeMemory: "observed-corridor-memory-v1" } } : event, ...rest);
     };
   }, legacy);
   await wait(() => window.sim.view.actorDiagnostics().ready);

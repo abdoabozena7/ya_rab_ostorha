@@ -241,7 +241,21 @@ function pakoActiveLearningText(state, driver, terrain, escapeGuidance = "") {
     state.pakoAvailable ? "Verified PPO" : state.customCheckpoint ? "PPO test" : "RL PPO";
   const reason = driver.lastDecision?.planner?.reason;
   const maneuver = driver.lastDecision?.planner?.maneuver;
+  const recovery = driver.lastDecision?.planner?.recovery;
   const submitted = driver.lastDecision?.submitted;
+  if (recovery && !driver.cameraBrake) {
+    const detail = recovery.state === "reversing" ? "Backing out · Checked path"
+      : recovery.state === "settling" ? "Braking to finish reverse"
+        : recovery.state === "turning" ? "Turning out of the blocked lane"
+          : ({
+            pedestrian: "Reverse on hold · Person in path",
+            civilian: "Reverse on hold · Vehicle in path",
+            police: "Reverse on hold · Patrol in path",
+            static: "Reverse on hold · Obstacle in path",
+            "exit-clearance": "Holding · Waiting for a forward gap",
+          }[recovery.kind] ?? "Holding · Not enough room to reverse");
+    return `${prefix} · ${detail}`;
+  }
   const detail = driver.cameraBrake
     ? "Camera forecast: braking for person"
     : maneuver === "observed-corridor-backtrack" && submitted?.gear === -1

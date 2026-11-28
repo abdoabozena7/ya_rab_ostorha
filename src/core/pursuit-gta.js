@@ -5,7 +5,7 @@ import {
 } from "./pako-aggressive-police.js";
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, sweepSafeWithCurbs } from "./pako-curb.js";
 import { PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
-import { OBSERVED_CORRIDOR_MEMORY } from "./pursuit-controls.js";
+import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "./pursuit-controls.js";
 import {
   CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE,
   canPatrolUseCurbPrivilege, isFairCityPolice, isSustainedCityPack, isTacticalPursuit,
@@ -158,8 +158,9 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
         isSustainedCityPack(config) && config.wantedLevelStart >= 3)))
     throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
   if (Object.hasOwn(config, "routeMemory") &&
-      (config.routeMemory !== OBSERVED_CORRIDOR_MEMORY || !config.cityPackPressure))
-    throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure`);
+      !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure ||
+        config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
+    throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
   if (Object.hasOwn(config, "patrolChainYield") &&
       (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
     throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);

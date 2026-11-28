@@ -1,0 +1,108 @@
+import * as THREE from "three";
+
+const GROUND_CLEARANCE = .16;
+const CAPACITY = 1024;
+const noPick = () => {};
+
+function layer(group, name, color, opacity, order) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position",
+    new THREE.BufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    color, opacity, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  }));
+  mesh.name = name;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = order;
+  mesh.raycast = noPick;
+  group.add(mesh);
+  return mesh;
+}
+
+function quad(out, a, b, c, d) {
+  out.push(a, b, c, b, d, c);
+}
+
+function band(out, a, b, width) {
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+  if (d < .025) return;
+  const x = -dz / d * width / 2, z = dx / d * width / 2;
+  quad(out,
+    { x: a.x + x, z: a.z + z }, { x: a.x - x, z: a.z - z },
+    { x: b.x + x, z: b.z + z }, { x: b.x - x, z: b.z - z });
+}
+
+function publish(mesh, vertices, elevationAt, lift = 0) {
+  const position = mesh.geometry.attributes.position;
+  for (const [i, p] of vertices.entries()) {
+    position.setXYZ(i, p.x, (elevationAt?.(p.x, p.z) ?? 0) + GROUND_CLEARANCE + lift, p.z);
+  }
+  mesh.geometry.setDrawRange(0, vertices.length);
+  position.needsUpdate = true;
+}
+
+export function createPursuitRecoveryView() {
+  const group = new THREE.Group();
+  group.name = "pursuit-recovery-evidence";
+  group.visible = false;
+  const footprint = layer(group, "checked-reverse-footprint", 0x54dbc9, .26, 1);
+  const edges = layer(group, "checked-reverse-direction", 0x9cfff0, .94, 2);
+  const memory = layer(group, "accepted-recovery-trail", 0xf6f5de, .84, 3);
+  const returns = layer(group, "observed-obstacle-returns", 0xffc46a, .95, 4);
+  let lastCue, prepared = false;
+  return {
+    group,
+    update(scene, cue, player, elevationAt) {
+      if (!cue) {
+        lastCue = null;
+        prepared = false;
+        return false;
+      }
+      if (group.parent !== scene) scene.add(group);
+      if (cue === lastCue) return prepared;
+      lastCue = cue;
+      const fill = [], rails = [], trail = [], hits = [];
+      const markPath = path => {
+        for (let i = 1; i < path.length; i++) {
+          const a = path[i - 1], b = path[i];
+          const at = t => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+          band(trail, at(.22), at(.78), .12);
+        }
+      };
+      markPath(cue.approach);
+      markPath(cue.travelled);
+      const rim = (p, side, along = 0) => {
+        const c = Math.cos(p.heading), s = Math.sin(p.heading);
+        return { x: p.x + c * side + s * (along - player.length / 2),
+          z: p.z - s * side + c * (along - player.length / 2) };
+      };
+      const half = player.width / 2;
+      for (let i = 1; i < cue.path.length; i++) {
+        const a = cue.path[i - 1], b = cue.path[i];
+        if (Math.hypot(a.x - b.x, a.z - b.z) < .025) continue;
+        const leftA = rim(a, -half), rightA = rim(a, half);
+        const leftB = rim(b, -half), rightB = rim(b, half);
+        quad(fill, leftA, rightA, leftB, rightB);
+        band(rails, leftA, leftB, .10);
+        band(rails, rightA, rightB, .10);
+      }
+      if (fill.length) {
+        const last = cue.path.at(-1), tip = rim(last, 0);
+        band(rails, rim(last, -half * .49, .48), tip, .13);
+        band(rails, rim(last, half * .49, .48), tip, .13);
+      }
+      const marked = [];
+      for (const p of cue.blockers) {
+        if (marked.some(q => Math.hypot(p.x - q.x, p.z - q.z) < .26)) continue;
+        marked.push(p);
+        band(hits, { x: p.x - .13, z: p.z }, { x: p.x + .13, z: p.z }, .26);
+      }
+      publish(footprint, fill, elevationAt);
+      publish(edges, rails, elevationAt, .012);
+      publish(memory, trail, elevationAt, .024);
+      publish(returns, hits, elevationAt, .034);
+      prepared = fill.length + rails.length + trail.length + hits.length > 0;
+      return prepared;
+    },
+  };
+}

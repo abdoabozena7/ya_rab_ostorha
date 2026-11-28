@@ -7,7 +7,7 @@ import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
 import { CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
 import { gtaPatrolCommand } from "../src/core/pursuit-gta.js";
-import { OBSERVED_CORRIDOR_MEMORY } from "../src/core/pursuit-controls.js";
+import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "../src/core/pursuit-controls.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
@@ -165,5 +165,20 @@ test("including sustained pressure in a new recording never adds it to older or 
   for (let i = 0; i < 80; i++) world.step();
   const replay = World.fromReplay(world.replay());
   assert.equal(replay.pursuit.gta.config.cityPackPressure, CITY_SUSTAINED_PACK);
+  assert.deepEqual(replay.snapshot(), world.snapshot());
+});
+
+test("committed retreat is opt-in for sustained hard City and retains accepted motion on replay", () => {
+  const world = new World({ cityVersion: 5, traffic: 0, pedestrians: 0 }, "metro");
+  const options = { ...config, cityPackPressure: CITY_SUSTAINED_PACK,
+    routeMemory: OBSERVED_CORRIDOR_RETREAT, maxActivePatrols: 0 };
+  assert.throws(() => start(world, { ...options, cityPackPressure: CITY_PACK_PRESSURE }), /with sustained Metro Pack Pressure/);
+  assert.throws(() => start(world, options, 3), /at Level 4 or 5/);
+  start(world, options, 4);
+  world.command({ type: "pursuit-drive", action: { gear: -1, steer: .12, throttle: .7, brake: 0 } });
+  for (let i = 0; i < 72; i++) world.step();
+  assert.ok(world.player.speed < -1);
+  const replay = World.fromReplay(world.replay());
+  assert.equal(replay.pursuit.gta.config.routeMemory, OBSERVED_CORRIDOR_RETREAT);
   assert.deepEqual(replay.snapshot(), world.snapshot());
 });

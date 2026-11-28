@@ -13,7 +13,7 @@ function observedBlocker(scan, player) {
     track.forwardM > 0 && track.forwardM <= 13 && Math.abs(track.rightM) <= player.width / 2 + 2.8);
 }
 
-function returnPrefix(frames, player, entryTick) {
+function returnPrefix(frames, player, entryTick, limitM = EXIT_DISTANCE_M) {
   const path = [{ x: player.x, z: player.z }];
   const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
   let radius = 0;
@@ -26,9 +26,9 @@ function returnPrefix(frames, player, entryTick) {
     if (distance(point, path.at(-1)) > 4) continue;
     path.push(point);
     radius = d;
-    if (radius >= EXIT_DISTANCE_M) return path;
+    if (radius >= limitM) return path;
   }
-  return null;
+  return limitM < EXIT_DISTANCE_M && radius >= 2 ? path : null;
 }
 
 export class ObservedCorridorMemory {
@@ -81,5 +81,14 @@ export class ObservedCorridorMemory {
       if (ahead >= 3.6) return path[j];
     }
     return path.at(-1);
+  }
+
+  stayedNear(player, tick) {
+    const from = this.frames.findLast(frame => frame.tick <= tick - ticks(0.65));
+    return !!from && distance(player, from) < 0.9;
+  }
+
+  recentApproach(player, tick) {
+    return returnPrefix(this.frames.filter(frame => frame.tick >= tick - ticks(5)), player, tick, 7) ?? [];
   }
 }

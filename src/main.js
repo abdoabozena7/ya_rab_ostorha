@@ -13,6 +13,7 @@ import { CITY_CLEAR_CINEMATIC_GRADE, createCinematicPost } from "./render/cinema
 import { createMetroPlanarReflections } from "./render/metro-planar-reflections.js";
 import { createPakoPerspective } from "./render/pako-perspective.js";
 import { createPedestrianForecastView } from "./render/pedestrian-forecast-view.js";
+import { createPursuitRecoveryView } from "./render/pursuit-recovery-view.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { PLACES, LAB_PLACES } from "./core/places.js";
 import { mountPhone } from "./ui/phone.js";
@@ -36,7 +37,7 @@ import { CITY_SUSTAINED_PACK, isSustainedCityPack, TACTICAL_PURSUIT_MODE } from 
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT } from "./core/pako-curb.js";
 import { PATROL_LATERAL_YIELD } from "./core/pako-patrol-yield.js";
 import { SURVIVAL_GIANT_PHYSICS } from "./core/pursuit-survival.js";
-import { OBSERVED_CORRIDOR_MEMORY, PURSUIT_STOP } from "./core/pursuit-controls.js";
+import { OBSERVED_CORRIDOR_RETREAT, PURSUIT_STOP } from "./core/pursuit-controls.js";
 import { PACK_DRILLS } from "./core/pack-drills.js";
 import { mountPursuitPanel } from "./ui/pursuit-panel.js";
 import { mountPursuitStrobe } from "./ui/pursuit-strobe.js";
@@ -154,6 +155,7 @@ let lastPursuitShot = null;
 let phone, vehiclePanel, visionPanel, visualClient, cameraScreen, peoplePanel, cityPerception, cairoChaosHud;
 const senseScanner = new PursuitScanner();
 const pedestrianForecastView = createPedestrianForecastView();
+const pursuitRecoveryView = createPursuitRecoveryView();
 let senseScan = null, senseWorld = null, senseForecasts = [];
 let selectedPersonId = null, focusedPersonId = null, cameraScreenVisible = false;
 let visionCaseId = "cross-left", visionMode = "vision-first", pendingVisionRun = false;
@@ -1698,7 +1700,7 @@ const pursuitPanel = mountPursuitPanel({
               policeFairness: "city-fair-v1",
               ...(grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
-                ...(release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_MEMORY } : {}),
+                ...(release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}),
               } : {}),
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
               patrolChainYield: PATROL_LATERAL_YIELD,
@@ -2695,6 +2697,10 @@ function frame(time) {
   const personRoot = focusedPersonId ? view.roots.get(focusedPersonId)?.root : null;
   const pursuitShot = cinematic && !personRoot && cameraMode === "chase" ? cinematic : null;
   const grandCityMetro = hasMetroGraphics(world);
+  const recoveryDriver = pursuitShot?.frozenDriver;
+  const recovery = recoveryDriver?.lastDecision?.planner?.recovery;
+  const recoveryCue = grandCityMetro && recoveryDriver?.status === "active" && !cutaway && !sensorView &&
+    recovery && world.tick - recovery.tick <= PURSUIT_SCAN_TICKS ? recovery : null;
   const currentImpacts = world.player?.vehicle?.damage?.impactCount ?? 0;
   if (world !== lastImpactWorld) {
     lastImpactWorld = world;
@@ -2768,6 +2774,7 @@ function frame(time) {
       cityChase: Boolean(pursuitShot?.cityChase),
       cameraStyle: packActive ? "auto" : chaseCameraStyle,
       showChasePack: isSustainedCityPack(pursuitShot),
+      showRecovery: Boolean(recoveryCue),
       trailingVehicles: pursuitShot?.gta?.config.ruleset === "dispatch-v1" ? pursuitShot.patrols : null,
       impactReview: Boolean(pursuitShot && (pursuitShot.metrics.terminalCause === "pedestrian-impact" || Boolean(survivalReview && !reducedMotion.matches))),
       cinematicMotion: grandCityMetro && !packActive,
@@ -2974,6 +2981,8 @@ function frame(time) {
       }
       view.metroMaterialDetail?.setEnabled(settings.detail === "fine");
       renderer.toneMappingExposure = baseExposure * settings.exposure / 100;
+      pursuitRecoveryView.group.visible = pursuitRecoveryView.update(
+        view.scene, recoveryCue, world.player, world.terrainElevationAt);
       withChaseSuvCull(() => {
         cinematicPost.render(view.scene, camera, {
           speedNorm: cameraMode === "chase" ? camDiag.speedNorm : Math.min(1, Math.abs(world.player.speed ?? 0) / 19),
@@ -2988,6 +2997,7 @@ function frame(time) {
         });
       });
     } finally {
+      pursuitRecoveryView.group.visible = false;
       renderer.toneMappingExposure = baseExposure;
       view.metroMaterialDetail?.setEnabled(false);
       streetSurfaces?.setLiveReflection(null);

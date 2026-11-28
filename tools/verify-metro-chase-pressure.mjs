@@ -50,7 +50,8 @@ try {
       if (event.type !== "street-pursuit-start") return command.call(this, event, ...rest);
       const { cityPackPressure, routeMemory, ...config } = event.config;
       return command.call(this, { ...event, config: negative ? config : {
-        ...config, cityPackPressure: "metro-pack-pressure-v1", ...(routeMemory ? { routeMemory } : {}),
+        ...config, cityPackPressure: "metro-pack-pressure-v1",
+        ...(routeMemory ? { routeMemory: "observed-corridor-memory-v1" } : {}),
       } }, ...rest);
     };
   }, negative);

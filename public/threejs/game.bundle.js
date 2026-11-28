@@ -17732,8 +17732,8 @@
           _gl.framebufferTexture2D(_gl.FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, _gl.TEXTURE_CUBE_MAP_POSITIVE_X + activeCubeFace, textureProperties.__webglTexture, activeMipmapLevel);
         } else if (isRenderTarget3D) {
           const textureProperties = properties.get(renderTarget.texture);
-          const layer = activeCubeFace || 0;
-          _gl.framebufferTextureLayer(_gl.FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, textureProperties.__webglTexture, activeMipmapLevel || 0, layer);
+          const layer2 = activeCubeFace || 0;
+          _gl.framebufferTextureLayer(_gl.FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, textureProperties.__webglTexture, activeMipmapLevel || 0, layer2);
         }
         _currentMaterialId = -1;
       };
@@ -21695,14 +21695,14 @@
         function buildLidFaces() {
           const start = verticesArray.length / 3;
           if (bevelEnabled) {
-            let layer = 0;
-            let offset3 = vlen * layer;
+            let layer2 = 0;
+            let offset3 = vlen * layer2;
             for (let i = 0; i < flen; i++) {
               const face = faces[i];
               f3(face[2] + offset3, face[1] + offset3, face[0] + offset3);
             }
-            layer = steps + bevelSegments * 2;
-            offset3 = vlen * layer;
+            layer2 = steps + bevelSegments * 2;
+            offset3 = vlen * layer2;
             for (let i = 0; i < flen; i++) {
               const face = faces[i];
               f3(face[0] + offset3, face[1] + offset3, face[2] + offset3);
@@ -35202,7 +35202,7 @@
     const confidence = track2.confidence * clamp3(1 - lateralVelocityUncertaintyMps / 0.9, 0.35, 1) * clamp3(1 - lateralPositionUncertaintyM / 8, 0.35, 1);
     const held = track2.lastConflictS !== null && track2.holdUntilS !== null && nowS >= track2.lastConflictS && nowS <= track2.holdUntilS + 1e-8 && track2.holdUntilS - track2.lastConflictS <= HOLD_S + 1e-8;
     const laneHalf = ego.widthM / 2 + 0.35;
-    const band2 = laneHalf + Math.min(lateralPositionUncertaintyM, 0.65);
+    const band3 = laneHalf + Math.min(lateralPositionUncertaintyM, 0.65);
     const prediction = {
       trackId: track2.id,
       label: track2.label,
@@ -35240,10 +35240,10 @@
     prediction.qualified = true;
     if (Math.abs(lateralSpeedMps) - lateralVelocityUncertaintyMps < 0.2)
       return reject("no-confident-lateral-motion");
-    if (!(lateralM * lateralSpeedMps < 0 || held && Math.abs(lateralM) <= band2))
+    if (!(lateralM * lateralSpeedMps < 0 || held && Math.abs(lateralM) <= band3))
       return reject("moving-away-from-lane");
     if (longitudinalM < -ego.lengthM / 2 - 0.35) return reject("behind-ego");
-    const possibleLateral = interval(lateralM, lateralSpeedMps, band2);
+    const possibleLateral = interval(lateralM, lateralSpeedMps, band3);
     if (!possibleLateral) return reject("outside-forecast-horizon");
     const lateral2 = occupiedInterval(
       lateralM,
@@ -44864,6 +44864,7 @@
   // src/core/pursuit-controls.js
   var PURSUIT_STOP = Object.freeze({ steer: 0, throttle: 0, brake: 1, gear: 1 });
   var OBSERVED_CORRIDOR_MEMORY = "observed-corridor-memory-v1";
+  var OBSERVED_CORRIDOR_RETREAT = "observed-corridor-memory-v2";
   var NITRO_SPEC = Object.freeze({
     durationS: 4.6,
     rechargePerS: 0.16,
@@ -45107,8 +45108,8 @@
       throw new TypeError(`policeFairness requires "${CITY_FAIR_POLICE}" with Dispatch tactical pursuit`);
     if (Object.hasOwn(config, "cityPackPressure") && (!isFairCityPolice(config) || !(config.cityPackPressure === CITY_PACK_PRESSURE && config.wantedLevelStart >= 4 || isSustainedCityPack(config) && config.wantedLevelStart >= 3)))
       throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
-    if (Object.hasOwn(config, "routeMemory") && (config.routeMemory !== OBSERVED_CORRIDOR_MEMORY || !config.cityPackPressure))
-      throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure`);
+    if (Object.hasOwn(config, "routeMemory") && !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure || config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
+      throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
     for (const key3 of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
@@ -63406,7 +63407,7 @@
       });
       return part;
     };
-    const quad = (parent, name, points, m) => mesh(facesGeometry(points, [[0, 1, 2, 3]]), m, parent, name);
+    const quad2 = (parent, name, points, m) => mesh(facesGeometry(points, [[0, 1, 2, 3]]), m, parent, name);
     const rearProfile = [
       [-2.04, 0.38],
       [-1.84, 0.38],
@@ -63535,7 +63536,7 @@
           [side * 0.763, 1.68, z1 > 0 ? 0.52 : z1],
           [side * 0.763, 1.68, z0]
         ];
-        const glass = quad(
+        const glass = quad2(
           chassis,
           `suv-${label}-${name}-window`,
           side > 0 ? points.reverse() : points,
@@ -63713,7 +63714,7 @@
     const exhaustRight = mesh(sharedTailpipe, palette2.metal, exhaustPivot, "suv-exhaust-right", [0.52, -0.02, -0.35]);
     const exhaustRecord = capturePose(exhaustPivot, [exhaustPivot, mufflerMesh, exhaustLeft, exhaustRight]);
     panel(bevelBox(1.67, 0.54, 0.1), palette2.paint, "suv-rear-hatch", [0, 0.9, -1.9]);
-    section(quad(chassis, "suv-windshield", [
+    section(quad2(chassis, "suv-windshield", [
       [-0.785, 1.13, 0.886],
       [0.785, 1.13, 0.886],
       [0.735, 1.693, 0.56],
@@ -63749,7 +63750,7 @@
       wipers.push(bevelBox(0.37, 0.012, 0.018, 3e-3).translate(x + 0.08, 1.305, 0.792));
     }
     section(mesh(mergeParts(wipers), palette2.trim, chassis, "suv-windshield-wipers"));
-    section(quad(chassis, "suv-rear-window", [
+    section(quad2(chassis, "suv-rear-window", [
       [0.75, 1.18, -1.959],
       [-0.75, 1.18, -1.959],
       [-0.725, 1.66, -1.942],
@@ -68625,9 +68626,9 @@
   var tint = new Color();
   var band = new Vector3();
   function createSurvivalEffects(parent) {
-    const layer = new Group();
-    layer.name = "city-pursuit-effects";
-    parent.add(layer);
+    const layer2 = new Group();
+    layer2.name = "city-pursuit-effects";
+    parent.add(layer2);
     const batches = [];
     function batch(geometry, material2, count2, name) {
       const mesh = new InstancedMesh(geometry, material2, count2);
@@ -68635,7 +68636,7 @@
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      layer.add(mesh);
+      layer2.add(mesh);
       batches.push(mesh);
       return mesh;
     }
@@ -68703,14 +68704,14 @@
     }
     function update(world2) {
       const { pursuit, tick, player } = world2, a = pursuit?.survival;
-      layer.visible = Boolean(a && (pursuit.phase === "running" || pursuit.reviewUntilTick));
-      if (state !== a || !layer.visible) {
+      layer2.visible = Boolean(a && (pursuit.phase === "running" || pursuit.reviewUntilTick));
+      if (state !== a || !layer2.visible) {
         state = a;
         marks.length = 0;
         last = null;
         lastTick = -1;
       }
-      if (!layer.visible) return;
+      if (!layer2.visible) return;
       const calm = reduced?.matches, time = tick / 60;
       for (const mesh of batches) mesh.count = 0;
       if (tick !== lastTick) {
@@ -68823,7 +68824,7 @@
           mesh.material.dispose();
           mesh.dispose();
         }
-        layer.removeFromParent().clear();
+        layer2.removeFromParent().clear();
       }
     };
   }
@@ -69939,9 +69940,9 @@
     return true;
   }
   function createPursuitView(scene, world2) {
-    const layer = new Group();
-    layer.name = "pursuit-layer";
-    scene.add(layer);
+    const layer2 = new Group();
+    layer2.name = "pursuit-layer";
+    scene.add(layer2);
     let survivalEffects;
     const box5 = new BoxGeometry(1, 1, 1);
     const warningStripes = reflectors();
@@ -69973,9 +69974,9 @@
     blueBounceLight.castShadow = false;
     const haloGroup = new Group();
     haloGroup.name = "pursuit-lightbar-halos";
-    layer.add(haloGroup);
+    layer2.add(haloGroup);
     if (world2?.player) {
-      layer.add(redBounceLight, blueBounceLight);
+      layer2.add(redBounceLight, blueBounceLight);
     }
     let rushLenses, cinematicLenses, diffuser, glowTexture = null, lastActiveHalos = 0, lastCrumpledPatrols = 0;
     function sharedGlowTexture() {
@@ -70018,7 +70019,7 @@
     contact.name = "pursuit-contact";
     contact.rotation.x = -Math.PI / 2;
     contact.visible = false;
-    layer.add(contact);
+    layer2.add(contact);
     let disposed = false;
     function setPatrolShell(kit, source) {
       const shell = source.getObjectByName("traffic-shell");
@@ -70083,7 +70084,7 @@
         lens.name = i ? "pursuit-lightbar-red" : "pursuit-lightbar-blue";
       const stripe = new Mesh(new BufferGeometry(), paints.trim);
       root.add(housing, ...lenses, stripe);
-      layer.add(root);
+      layer2.add(root);
       patrols.set(actor.id, {
         root,
         record,
@@ -70109,7 +70110,7 @@
           const mesh = new Mesh(box5, paints.shoulder);
           mesh.name = "pursuit-supported-shoulder";
           mesh.receiveShadow = true;
-          layer.add(mesh);
+          layer2.add(mesh);
           slab = { mesh };
           shoulders.set(road4, slab);
         }
@@ -70144,7 +70145,7 @@
           const shell = new Mesh(box5, isGtaRb ? paints.gtaRoadblock : paints.closure);
           shell.castShadow = shell.receiveShadow = true;
           root.add(shell, new Mesh(warningStripes, paints.reflector));
-          layer.add(root);
+          layer2.add(root);
           barriers.set(site.id, root);
         } else if (root.userData.gtaRoadblock !== isGtaRb) {
           root.userData.gtaRoadblock = isGtaRb;
@@ -70187,7 +70188,7 @@
       blueBounceLight.intensity = 0;
       const player = current?.player;
       if (!running || !player) return;
-      if (!redBounceLight.parent) layer.add(redBounceLight, blueBounceLight);
+      if (!redBounceLight.parent) layer2.add(redBounceLight, blueBounceLight);
       const px2 = finite6(player.x) ? player.x : 0;
       const pz2 = finite6(player.z) ? player.z : 0;
       let near1 = null, near2 = null;
@@ -70405,8 +70406,8 @@
       activePolice.clear();
       barriers.clear();
       shoulders.clear();
-      layer.removeFromParent();
-      layer.clear();
+      layer2.removeFromParent();
+      layer2.clear();
       box5.dispose();
       diffuser?.dispose();
       glowTexture?.dispose();
@@ -70507,7 +70508,7 @@
     }
     update();
     return { attach, update, dispose, diagnostics, prewarmMaterials, prewarmActorShell, appearance(root, current) {
-      if (current.pursuit?.survival) survivalEffects ??= createSurvivalEffects(layer);
+      if (current.pursuit?.survival) survivalEffects ??= createSurvivalEffects(layer2);
       survivalEffects?.appearance(root, current);
     } };
   }
@@ -70951,9 +70952,9 @@
   }
   var PAINTED_PARTS = /* @__PURE__ */ new Set(["hood-panel", "side-mirror", "spare-cover"]);
   function createCrashEffects(scene) {
-    const layer = new Group();
-    layer.name = "crash-effects-layer";
-    if (scene?.add) scene.add(layer);
+    const layer2 = new Group();
+    layer2.name = "crash-effects-layer";
+    if (scene?.add) scene.add(layer2);
     const ownedGeometries = /* @__PURE__ */ new Set();
     const ownedMaterials = /* @__PURE__ */ new Set();
     const ownedTextures = /* @__PURE__ */ new Set();
@@ -70973,7 +70974,7 @@
     for (const geo of Object.values(partGeometries)) trackGeo(geo);
     const debrisGroup = new Group();
     debrisGroup.name = "crash-debris-parts";
-    layer.add(debrisGroup);
+    layer2.add(debrisGroup);
     const debrisSlots = Array.from({ length: MAX_DEBRIS_PARTS }, (_, i) => {
       const material2 = trackMat(new MeshStandardMaterial({
         vertexColors: true,
@@ -71021,7 +71022,7 @@
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      layer.add(mesh);
+      layer2.add(mesh);
       return mesh;
     };
     const glassMesh = makeInstancedPool(
@@ -71140,7 +71141,7 @@
     skidMesh.name = "crash-tire-skid-ribbons";
     skidMesh.frustumCulled = false;
     skidMesh.renderOrder = 2;
-    layer.add(skidMesh);
+    layer2.add(skidMesh);
     const smokeTexture = trackTex(createVolumetricSmokeTexture());
     const smokeGeo = new PlaneGeometry(1, 1);
     const smokeAlphaArray = new Float32Array(MAX_SMOKE_PUFFS);
@@ -73029,11 +73030,11 @@
       ownedGeometries.clear();
       ownedMaterials.clear();
       ownedTextures.clear();
-      layer.removeFromParent();
-      layer.clear();
+      layer2.removeFromParent();
+      layer2.clear();
     }
     return {
-      layer,
+      layer: layer2,
       update,
       spawnBurst,
       clearPlayerDebris,
@@ -80071,10 +80072,10 @@
     streetChaosFxLayer() {
       if (!this.crashEffects) return null;
       if (!this.crashEffects.layer) {
-        const layer = new Group();
-        layer.name = "street-chaos-crash-effects";
-        this.scene?.add(layer);
-        this.crashEffects.layer = layer;
+        const layer2 = new Group();
+        layer2.name = "street-chaos-crash-effects";
+        this.scene?.add(layer2);
+        this.crashEffects.layer = layer2;
         this.ownsStreetChaosFxLayer = true;
       }
       return this.crashEffects.layer;
@@ -81074,7 +81075,7 @@
     let initialized = false, packMode = false, room = 0, stretch = 0, avenue2 = 0, bearing = 0, reviewMix = 0;
     let lastHeading = 0, turnRate = 0, yawLead = 0, chasingFovActive = false, baseFov = 62, lastFov = 62;
     let lastStreetWidth = 0, smoothedSpeed = 0, smoothedY = 0;
-    let followMix = 0, chasingMix = 0, cityChaseMix = 0;
+    let followMix = 0, chasingMix = 0, cityChaseMix = 0, recoveryMix = 0;
     let smoothedVisibility = 1, aimScale = 1, smoothedLead = 0, smoothedSideLead = 0;
     let prevRawSpeed = 0, dampedAccel = 0, accelLagM = 0, lateralSwingM = 0;
     let rollRad = 0, shakePhase = 0, impactShake = 0, shakeAmpM = 0, speedNorm = 0;
@@ -81093,6 +81094,7 @@
       trailingVehicles = null,
       cameraStyle = "auto",
       showChasePack = false,
+      showRecovery = false,
       cinematicMotion = false,
       accelMps2,
       slipRad = 0,
@@ -81110,6 +81112,7 @@
       followMix = MathUtils.lerp(followMix, isFollow ? 1 : 0, styleEase);
       chasingMix = MathUtils.lerp(chasingMix, isChasing ? 1 : 0, styleEase);
       cityChaseMix = MathUtils.lerp(cityChaseMix, isCityChase ? 1 : 0, styleEase);
+      recoveryMix = MathUtils.lerp(recoveryMix, showRecovery && !pack ? 1 : 0, styleEase);
       const autoMix = Math.max(0, 1 - followMix - chasingMix - cityChaseMix);
       const reviewTarget = impactReview && !reducedMotion2?.matches ? 1 : 0;
       reviewMix = reset2 ? reviewTarget : MathUtils.damp(reviewMix, reviewTarget, 8, dt);
@@ -81188,8 +81191,9 @@
       const cityChaseRise = 6.2 + 2.3 * stretch;
       const autoRise = 3.8 + 1.9 * stretch;
       let rise = pack ? (31 + 1.8 * stretch) * narrowScreen : followRise * followMix + chasingRise * chasingMix + cityChaseRise * cityChaseMix + autoRise * autoMix;
-      back += 2.5 * packFrame;
-      rise += (8.7 + 4 * MathUtils.clamp(1.25 - aspect2, 0, 0.8)) * packFrame;
+      const recoveryFrame = recoveryMix * followMix * (1 - reviewMix);
+      back += 2.5 * packFrame + 1.65 * recoveryFrame;
+      rise += (8.7 + 4 * MathUtils.clamp(1.25 - aspect2, 0, 0.8)) * packFrame + 1.35 * recoveryFrame;
       if (labFraming) rise += 10.5 * narrowScreen;
       if (reviewMix) {
         const reviewHeightScale = MathUtils.clamp(1.1 / (camera2.aspect || 1.1), 1, 1.6);
@@ -81325,7 +81329,7 @@
       const wideLead = pack ? labFraming ? 0.4 : -3.4 + 0.9 * pace : followWideLead * followMix + chasingWideLead * chasingMix + autoWideLead * (cityChaseMix + autoMix);
       const rawVisibility = MathUtils.smoothstep(tether, 0.15, 0.8);
       smoothedVisibility = reset2 ? rawVisibility : MathUtils.damp(smoothedVisibility, rawVisibility, 9, dt);
-      const desiredLead = MathUtils.lerp(wideLead, 1.25, reviewMix) * smoothedVisibility;
+      const desiredLead = (MathUtils.lerp(wideLead, 1.25, reviewMix) - 2.6 * recoveryFrame) * smoothedVisibility;
       const cinematicApexLead = cinematicActive ? lateralSwingM * (1.15 * followMix + 1.45 * (chasingMix + cityChaseMix + autoMix)) * smoothedVisibility : 0;
       const desiredSideLead = labFraming ? -3.2 * (1 - reviewMix) * smoothedVisibility : yawLead * 4 * chasingMix * (1 - reviewMix) * smoothedVisibility + cinematicApexLead;
       smoothedLead = reset2 ? desiredLead : MathUtils.damp(smoothedLead, desiredLead, 9, dt);
@@ -82531,6 +82535,123 @@ void main() {
       tracePaint.sensor.dispose();
     }
     return { group, update, dispose };
+  }
+
+  // src/render/pursuit-recovery-view.js
+  var GROUND_CLEARANCE = 0.16;
+  var CAPACITY = 1024;
+  var noPick = () => {
+  };
+  function layer(group, name, color, opacity, order) {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new BufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(DynamicDrawUsage)
+    );
+    const mesh = new Mesh(geometry, new MeshBasicMaterial({
+      color,
+      opacity,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      toneMapped: false
+    }));
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    mesh.raycast = noPick;
+    group.add(mesh);
+    return mesh;
+  }
+  function quad(out, a, b, c, d) {
+    out.push(a, b, c, b, d, c);
+  }
+  function band2(out, a, b, width) {
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d < 0.025) return;
+    const x = -dz / d * width / 2, z = dx / d * width / 2;
+    quad(
+      out,
+      { x: a.x + x, z: a.z + z },
+      { x: a.x - x, z: a.z - z },
+      { x: b.x + x, z: b.z + z },
+      { x: b.x - x, z: b.z - z }
+    );
+  }
+  function publish2(mesh, vertices, elevationAt, lift = 0) {
+    const position2 = mesh.geometry.attributes.position;
+    for (const [i, p] of vertices.entries()) {
+      position2.setXYZ(i, p.x, (elevationAt?.(p.x, p.z) ?? 0) + GROUND_CLEARANCE + lift, p.z);
+    }
+    mesh.geometry.setDrawRange(0, vertices.length);
+    position2.needsUpdate = true;
+  }
+  function createPursuitRecoveryView() {
+    const group = new Group();
+    group.name = "pursuit-recovery-evidence";
+    group.visible = false;
+    const footprint = layer(group, "checked-reverse-footprint", 5561289, 0.26, 1);
+    const edges = layer(group, "checked-reverse-direction", 10289136, 0.94, 2);
+    const memory = layer(group, "accepted-recovery-trail", 16184798, 0.84, 3);
+    const returns = layer(group, "observed-obstacle-returns", 16761962, 0.95, 4);
+    let lastCue, prepared = false;
+    return {
+      group,
+      update(scene, cue, player, elevationAt) {
+        if (!cue) {
+          lastCue = null;
+          prepared = false;
+          return false;
+        }
+        if (group.parent !== scene) scene.add(group);
+        if (cue === lastCue) return prepared;
+        lastCue = cue;
+        const fill = [], rails = [], trail = [], hits = [];
+        const markPath = (path) => {
+          for (let i = 1; i < path.length; i++) {
+            const a = path[i - 1], b = path[i];
+            const at = (t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+            band2(trail, at(0.22), at(0.78), 0.12);
+          }
+        };
+        markPath(cue.approach);
+        markPath(cue.travelled);
+        const rim = (p, side, along2 = 0) => {
+          const c = Math.cos(p.heading), s = Math.sin(p.heading);
+          return {
+            x: p.x + c * side + s * (along2 - player.length / 2),
+            z: p.z - s * side + c * (along2 - player.length / 2)
+          };
+        };
+        const half = player.width / 2;
+        for (let i = 1; i < cue.path.length; i++) {
+          const a = cue.path[i - 1], b = cue.path[i];
+          if (Math.hypot(a.x - b.x, a.z - b.z) < 0.025) continue;
+          const leftA = rim(a, -half), rightA = rim(a, half);
+          const leftB = rim(b, -half), rightB = rim(b, half);
+          quad(fill, leftA, rightA, leftB, rightB);
+          band2(rails, leftA, leftB, 0.1);
+          band2(rails, rightA, rightB, 0.1);
+        }
+        if (fill.length) {
+          const last = cue.path.at(-1), tip = rim(last, 0);
+          band2(rails, rim(last, -half * 0.49, 0.48), tip, 0.13);
+          band2(rails, rim(last, half * 0.49, 0.48), tip, 0.13);
+        }
+        const marked = [];
+        for (const p of cue.blockers) {
+          if (marked.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.26)) continue;
+          marked.push(p);
+          band2(hits, { x: p.x - 0.13, z: p.z }, { x: p.x + 0.13, z: p.z }, 0.26);
+        }
+        publish2(footprint, fill, elevationAt);
+        publish2(edges, rails, elevationAt, 0.012);
+        publish2(memory, trail, elevationAt, 0.024);
+        publish2(returns, hits, elevationAt, 0.034);
+        prepared = fill.length + rails.length + trail.length + hits.length > 0;
+        return prepared;
+      }
+    };
   }
 
   // node_modules/three/examples/jsm/controls/OrbitControls.js
@@ -86747,7 +86868,18 @@ void main() {
     const prefix = state.gta?.packPressure ? "Frozen PPO" : state.pakoAvailable ? "Verified PPO" : state.customCheckpoint ? "PPO test" : "RL PPO";
     const reason = driver.lastDecision?.planner?.reason;
     const maneuver = driver.lastDecision?.planner?.maneuver;
+    const recovery = driver.lastDecision?.planner?.recovery;
     const submitted = driver.lastDecision?.submitted;
+    if (recovery && !driver.cameraBrake) {
+      const detail2 = recovery.state === "reversing" ? "Backing out \xB7 Checked path" : recovery.state === "settling" ? "Braking to finish reverse" : recovery.state === "turning" ? "Turning out of the blocked lane" : {
+        pedestrian: "Reverse on hold \xB7 Person in path",
+        civilian: "Reverse on hold \xB7 Vehicle in path",
+        police: "Reverse on hold \xB7 Patrol in path",
+        static: "Reverse on hold \xB7 Obstacle in path",
+        "exit-clearance": "Holding \xB7 Waiting for a forward gap"
+      }[recovery.kind] ?? "Holding \xB7 Not enough room to reverse";
+      return `${prefix} \xB7 ${detail2}`;
+    }
     const detail = driver.cameraBrake ? "Camera forecast: braking for person" : maneuver === "observed-corridor-backtrack" && submitted?.gear === -1 ? "Backtracking along a checked route" : reason === "PREDICTIVE_REVERSE_ESCAPE" || submitted?.gear === -1 ? "Reversing & turning out" : driver.shieldReason && submitted?.brake === 1 ? `Range safety yield: ${driver.shieldReason}` : maneuver === "alley-shortcut" ? "Cutting through alley" : terrain?.active || reason === "PREDICTIVE_CURB_BYPASS" ? "Climbing clear curb to evade" : ["PREDICTIVE_EVADE_LANE", "PREDICTIVE_RECOVERY", "PREDICTIVE_QUEUE"].includes(reason) ? "Changing path around obstacle" : driver.shieldReason ? `Range safety yield: ${driver.shieldReason}` : escapeGuidance || "Escaping police \xB7 I takes over";
     return `${prefix} \xB7 ${detail}`;
   }
@@ -87819,11 +87951,11 @@ void main() {
     for (const child of parent.children ?? []) {
       if (hasClass(child, className)) return child;
     }
-    const layer = doc.createElement("div");
-    layer.className = className;
-    if (typeof parent.append === "function") parent.append(layer);
-    else parent.appendChild(layer);
-    return layer;
+    const layer2 = doc.createElement("div");
+    layer2.className = className;
+    if (typeof parent.append === "function") parent.append(layer2);
+    else parent.appendChild(layer2);
+    return layer2;
   }
   function mountPursuitStrobe(options2 = {}) {
     const doc = options2.doc ?? options2.container?.ownerDocument ?? globalThis.document;
@@ -88542,13 +88674,13 @@ void main() {
       const tire = ctx.createBufferSource();
       tire.buffer = noise2;
       tire.loop = true;
-      const band2 = ctx.createBiquadFilter();
-      band2.type = "bandpass";
-      band2.frequency.value = 1220;
-      band2.Q.value = 3.2;
+      const band3 = ctx.createBiquadFilter();
+      band3.type = "bandpass";
+      band3.frequency.value = 1220;
+      band3.Q.value = 3.2;
       this.tire = ctx.createGain();
       this.tire.gain.value = 0;
-      tire.connect(band2).connect(this.tire).connect(this.master);
+      tire.connect(band3).connect(this.tire).connect(this.master);
       tire.start();
     }
     loop(type, hz) {
@@ -95270,7 +95402,7 @@ void main() {
   function observedBlocker(scan, player) {
     return scan.tracks.some((track2) => track2.ageS === 0 && track2.kind !== "pedestrian" && track2.forwardM > 0 && track2.forwardM <= 13 && Math.abs(track2.rightM) <= player.width / 2 + 2.8);
   }
-  function returnPrefix(frames, player, entryTick) {
+  function returnPrefix(frames, player, entryTick, limitM = EXIT_DISTANCE_M) {
     const path = [{ x: player.x, z: player.z }];
     const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
     let radius = 0;
@@ -95283,9 +95415,9 @@ void main() {
       if (distance(point4, path.at(-1)) > 4) continue;
       path.push(point4);
       radius = d;
-      if (radius >= EXIT_DISTANCE_M) return path;
+      if (radius >= limitM) return path;
     }
-    return null;
+    return limitM < EXIT_DISTANCE_M && radius >= 2 ? path : null;
   }
   var ObservedCorridorMemory = class {
     frames = [];
@@ -95335,12 +95467,20 @@ void main() {
       }
       return path.at(-1);
     }
+    stayedNear(player, tick) {
+      const from = this.frames.findLast((frame2) => frame2.tick <= tick - ticks4(0.65));
+      return !!from && distance(player, from) < 0.9;
+    }
+    recentApproach(player, tick) {
+      return returnPrefix(this.frames.filter((frame2) => frame2.tick >= tick - ticks4(5)), player, tick, 7) ?? [];
+    }
   };
 
   // src/rl/pako-smart-escape.js
   var SMART_ESCAPE_CONTROL = "pako-smart-escape-v3";
   var memories = /* @__PURE__ */ new WeakMap();
   var RAY_STEP2 = Math.PI * 2 / PURSUIT_SCAN_RAYS;
+  var RETREAT_SETBACK_M = 5;
   function stripNitro2(action) {
     if (!action || !Object.prototype.hasOwnProperty.call(action, "nitro")) return action;
     return { steer: action.steer, throttle: action.throttle, brake: action.brake, gear: action.gear };
@@ -95860,15 +96000,17 @@ void main() {
     const { halfW, halfL } = model;
     const speed = Math.max(0, player.speed);
     const braking = Math.max(4, player.spec?.braking ?? VEHICLE.braking);
-    const horizon = speed < 1.4 ? 1.05 : clamp2(speed / braking + 1, 1.45, 3.6);
+    const normalHorizon = speed < 1.4 ? 1.05 : clamp2(speed / braking + 1, 1.45, 3.6);
+    const horizon = ctx.pocketExit ? Math.max(normalHorizon, 2.1) : normalHorizon;
     const dt = 0.14;
     const highSpeedPad = speed > 12 ? 0.14 : 0;
     let pose6 = initRolloutPose(player);
     let minPed = Infinity, minVeh = Infinity, minStatic = Infinity;
     let curbSteps = 0, unsupportedSteps = 0;
     for (let t = dt; t <= horizon + 1e-6; t += dt) {
-      const stepAct = stepRolloutAction(candidate, player.heading, pose6.heading, t, pose6.speed, true);
+      const stepAct = ctx.pocketExit ? candidate : stepRolloutAction(candidate, player.heading, pose6.heading, t, pose6.speed, true);
       pose6 = stepPoseWithSlip(pose6, stepAct, dt);
+      if (ctx.pocketExit && distance(pose6, ctx.pocketExit) < 2.7) return null;
       const sup = poseSupported(world2, pose6);
       if (!sup.supported) {
         unsupportedSteps++;
@@ -96049,10 +96191,15 @@ void main() {
     }
     return best ?? { steer: preferredSteer, score: 0, minPed: Infinity, minOther: Infinity };
   }
-  function evaluateReverseCandidate(world2, model, cand) {
+  function evaluateReverseCandidate(world2, model, cand, evidence = null) {
     const { player } = world2;
     const { halfW, halfL } = model;
-    if (guardDispatchAction(world2, cand).reason) return null;
+    const deny = (kind, point4 = null) => {
+      if (evidence) evidence.veto = { kind, point: point4 };
+      return null;
+    };
+    const guard = guardDispatchAction(world2, cand);
+    if (guard.reason) return deny(guard.reason);
     const startSup = poseSupported(world2, player).supported;
     const statics = world2.staticIndex?.near ? world2.staticIndex.near(player, 14) : (world2.statics ?? []).filter((s) => distance(player, s) <= 14);
     const nearStatics = statics.map((s) => ({
@@ -96061,17 +96208,19 @@ void main() {
       closeAtStart: overlaps(player, s, 0.24)
     }));
     let pose6 = initRolloutPose(player);
+    const addPose = () => evidence?.path.push({ x: pose6.x, z: pose6.z, heading: pose6.heading });
+    addPose();
     let minRear = Infinity, minPed = Infinity;
     for (let step = 0; step < 10; step++) {
       const t = (step + 1) * 0.12;
       const stepAct = step < 7 ? cand : { steer: cand.steer, gear: -1, throttle: 0, brake: 1 };
       pose6 = stepPoseWithSlip(pose6, stepAct, 0.12);
-      if (startSup && !poseSupported(world2, pose6).supported) return null;
+      if (startSup && !poseSupported(world2, pose6).supported) return deny("road-clearance");
       for (const item of nearStatics) {
         if (item.closeAtStart) {
-          if (overlaps(pose6, item.s, 0.02) && distance(pose6, item.s) < item.startDist - 0.01) return null;
+          if (overlaps(pose6, item.s, 0.02) && distance(pose6, item.s) < item.startDist - 0.01) return deny("road-clearance");
         } else if (overlaps(pose6, item.s, 0.18)) {
-          return null;
+          return deny("road-clearance");
         }
       }
       for (const tr of model.tracks) {
@@ -96080,13 +96229,13 @@ void main() {
         if (tr.kind === "pedestrian") {
           minPed = Math.min(minPed, gap);
           if (!(tr.forwardM > halfL * 0.8 && gap >= tr.startGap + 0.02 && gap >= 0.6) && gap < 1.2) {
-            return null;
+            return deny(tr.kind, tr);
           }
         } else {
           minRear = Math.min(minRear, gap);
           const minReq = tr.kind === "police" ? 0.95 : 0.65;
           if (!(backingAway && gap >= Math.min(0.08, tr.startGap - 5e-3)) && gap < minReq) {
-            return null;
+            return deny(tr.kind, tr);
           }
         }
       }
@@ -96096,16 +96245,17 @@ void main() {
         if (pt.kind === "pedestrian") {
           minPed = Math.min(minPed, gap);
           if (!(pt.forwardM > halfL * 0.8 && gap >= pt.startGap + 0.02 && gap >= 0.6) && gap < 1.2) {
-            return null;
+            return deny(pt.kind, pt);
           }
         } else {
           minRear = Math.min(minRear, gap);
           const minReq = pt.kind === "police" ? 0.85 : 0.58;
           if (!(backingAway && gap >= Math.min(0.08, pt.startGap - 5e-3)) && gap < minReq) {
-            return null;
+            return deny(pt.kind, pt);
           }
         }
       }
+      addPose();
     }
     const travelM = distance(player, pose6);
     return { action: cand, minRear, minPed, travelM, end: pose6 };
@@ -96159,6 +96309,113 @@ void main() {
       }
     }
     return best;
+  }
+  function usefulPocketExit(candidate) {
+    return candidate && candidate.travelM >= 2 && candidate.endSpeed >= 1.65 && candidate.minVehClearance >= 1.15 && candidate.minPedClearance >= 1.45 && candidate.minStaticClearance >= 0.6;
+  }
+  function planContainedRetreat(world2, scan, model, memory, ctx, corridor2, planned) {
+    const { player, tick } = world2;
+    let retreat = memory.containedRetreat;
+    const front = model.forwardRayPoints.filter((point5) => point5.kind === "police" && point5.forwardM > 0 && point5.rangeM <= model.halfL + 5.2);
+    if (!retreat) {
+      const pinned = front.some((point5) => point5.rangeM <= model.halfL + 3.5 && Math.abs(point5.rightM) <= model.halfW + 0.75);
+      if (!pinned || Math.abs(player.speed) > 1.65 || tick < memory.reverseCooldownUntil || planned.action.gear !== -1 && !corridor2.stayedNear(player, tick)) return null;
+      if (usefulPocketExit(searchPoweredEvasiveCorridor(world2, scan, model, ctx.nominalSteer, ctx))) return null;
+      retreat = memory.containedRetreat = {
+        x: player.x,
+        z: player.z,
+        heading: player.heading,
+        startedTick: tick,
+        expires: tick + Math.round(4.5 / STEP),
+        approach: corridor2.recentApproach(player, tick),
+        travelled: [{ x: player.x, z: player.z }],
+        action: null,
+        exit: null
+      };
+      memory.reverseRecovery = null;
+    }
+    const setback = (retreat.x - player.x) * Math.sin(retreat.heading) + (retreat.z - player.z) * Math.cos(retreat.heading);
+    if (!retreat.exit && distance(player, retreat.travelled.at(-1)) >= 0.55)
+      retreat.travelled.push({ x: player.x, z: player.z });
+    const cue = { tick, approach: retreat.approach, travelled: [...retreat.travelled], blockers: front };
+    const hold = { steer: 0, gear: -1, throttle: 0, brake: 1 };
+    if (retreat.exit || setback >= RETREAT_SETBACK_M || tick >= retreat.expires) {
+      if (!retreat.exit && Math.abs(player.speed) > 0.35)
+        return {
+          action: hold,
+          maneuver: "settling-containment-retreat",
+          reason: null,
+          recovery: { ...cue, state: "settling", path: [] }
+        };
+      if (!retreat.exit && setback >= RETREAT_SETBACK_M - 0.35) {
+        retreat.exit = { x: player.x, z: player.z, until: tick + Math.round(3.2 / STEP) };
+      }
+      if (!retreat.exit || tick >= retreat.exit.until || distance(player, retreat.exit) >= 5.5 && distance(player, retreat) >= 3.2) {
+        memory.containedRetreat = null;
+        memory.reverseCooldownUntil = tick + Math.round(0.8 / STEP);
+        if (retreat.exit && memory.goal) {
+          corridor2.pocket = { x: retreat.x, z: retreat.z, left: true, goalId: memory.goal.id, expires: tick + Math.round(9 / STEP) };
+        }
+        return null;
+      }
+      const exit2 = searchPoweredEvasiveCorridor(world2, scan, model, ctx.lastSteer, {
+        ...ctx,
+        desiredHeading: player.heading,
+        nominalSteer: ctx.lastSteer,
+        pocketExit: retreat
+      });
+      if (usefulPocketExit(exit2)) {
+        return {
+          action: exit2.action,
+          maneuver: "leaving-containment-pocket",
+          reason: "PREDICTIVE_EVADE_LANE",
+          recovery: { ...cue, state: "turning", path: [] }
+        };
+      }
+      return {
+        action: { ...hold, gear: 1 },
+        maneuver: "holding-containment-exit",
+        reason: "PREDICTIVE_REVERSE_BLOCKED",
+        recovery: { ...cue, state: "holding", kind: "exit-clearance", path: [] }
+      };
+    }
+    const evidence = { path: [], veto: null };
+    const remembered = retreat.approach.at(-1);
+    const target2 = remembered && distance(player, remembered) > 2.2 ? remembered : null;
+    let action = target2 && searchObservedBacktrack(world2, model, target2);
+    if (!action) action = retreat.action && evaluateReverseCandidate(world2, model, retreat.action) ? retreat.action : searchReversePivot(world2, model)?.action;
+    if (action && evaluateReverseCandidate(world2, model, action, evidence)) {
+      retreat.action = action;
+      return {
+        action,
+        maneuver: "committed-containment-retreat",
+        reason: "PREDICTIVE_REVERSE_ESCAPE",
+        recovery: { ...cue, state: "reversing", path: evidence.path }
+      };
+    }
+    if (!front.length && Math.abs(player.speed) <= 0.35) {
+      const exit2 = searchPoweredEvasiveCorridor(world2, scan, model, ctx.nominalSteer, ctx);
+      if (usefulPocketExit(exit2)) {
+        memory.containedRetreat = null;
+        return {
+          action: exit2.action,
+          maneuver: "leaving-containment-pocket",
+          reason: "PREDICTIVE_EVADE_LANE",
+          recovery: { ...cue, state: "turning", path: [] }
+        };
+      }
+    }
+    evaluateReverseCandidate(world2, model, retreat.action ?? { steer: 0, gear: -1, throttle: 0.78, brake: 0 }, evidence);
+    const kind = evidence.veto?.kind ?? "road-clearance";
+    const rear = model.rearRayPoints.filter((point5) => point5.kind === kind && point5.rangeM <= 8 && Math.abs(point5.rightM) <= model.halfW + 2.2);
+    const point4 = evidence.veto?.point;
+    if (point4 && (point4.track?.ageS ?? 0) === 0) rear.push(point4);
+    return {
+      action: hold,
+      maneuver: "holding-containment-retreat",
+      reason: "PREDICTIVE_REVERSE_BLOCKED",
+      recovery: { ...cue, state: "holding", kind, path: [], blockers: [...front, ...rear] }
+    };
   }
   function coastStaysSupported(world2, cand, steps = 7) {
     const { player } = world2;
@@ -96239,7 +96496,9 @@ void main() {
       memory.lowSpeedTicks = 0;
     }
     let corridorMemory = null;
-    if (world2.pursuit?.gta?.config?.routeMemory === OBSERVED_CORRIDOR_MEMORY) {
+    const routeMemory = world2.pursuit?.gta?.config?.routeMemory;
+    const committedRetreat = routeMemory === OBSERVED_CORRIDOR_RETREAT;
+    if (routeMemory === OBSERVED_CORRIDOR_MEMORY || committedRetreat) {
       corridorMemory = memory.corridorMemory ??= new ObservedCorridorMemory();
       corridorMemory.observe(player, scan, world2.tick, memory.goal?.id, memory.reverseRecovery?.startedTick);
     }
@@ -96290,6 +96549,22 @@ void main() {
       startSupported: poseSupported(world2, player).supported,
       nearStatics
     };
+    if (committedRetreat && scan.tick === world2.tick) {
+      const recovery = planContainedRetreat(world2, scan, model, memory, ctx, corridorMemory, planned);
+      if (recovery) {
+        memory.lastAction = recovery.action;
+        memory.tick = world2.tick;
+        return {
+          ...planned,
+          ...recovery,
+          controller: SMART_ESCAPE_CONTROL,
+          nitroSuppressedByPedestrian: pedSuppressed,
+          escapeDestination: memory.goal,
+          predictedConflict: null,
+          routeTracking: route
+        };
+      }
+    }
     const retreat = corridorMemory?.retreat;
     if (retreat && scan.tick === world2.tick && !pedSuppressed && player.speed < 2.2) {
       const action2 = searchObservedBacktrack(world2, model, corridorMemory.target(player));
@@ -97593,6 +97868,7 @@ void main() {
   var cairoChaosHud;
   var senseScanner = new PursuitScanner();
   var pedestrianForecastView = createPedestrianForecastView();
+  var pursuitRecoveryView = createPursuitRecoveryView();
   var senseScan = null;
   var senseWorld = null;
   var senseForecasts = [];
@@ -99147,7 +99423,7 @@ void main() {
               policeFairness: "city-fair-v1",
               ...grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
-                ...release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_MEMORY } : {}
+                ...release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}
               } : {},
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
               patrolChainYield: PATROL_LATERAL_YIELD
@@ -100076,6 +100352,9 @@ void main() {
     const personRoot = focusedPersonId ? view.roots.get(focusedPersonId)?.root : null;
     const pursuitShot = cinematic && !personRoot && cameraMode === "chase" ? cinematic : null;
     const grandCityMetro = hasMetroGraphics(world);
+    const recoveryDriver = pursuitShot?.frozenDriver;
+    const recovery = recoveryDriver?.lastDecision?.planner?.recovery;
+    const recoveryCue = grandCityMetro && recoveryDriver?.status === "active" && !cutaway && !sensorView && recovery && world.tick - recovery.tick <= PURSUIT_SCAN_TICKS ? recovery : null;
     const currentImpacts = world.player?.vehicle?.damage?.impactCount ?? 0;
     if (world !== lastImpactWorld) {
       lastImpactWorld = world;
@@ -100148,6 +100427,7 @@ void main() {
         cityChase: Boolean(pursuitShot?.cityChase),
         cameraStyle: packActive ? "auto" : chaseCameraStyle,
         showChasePack: isSustainedCityPack(pursuitShot),
+        showRecovery: Boolean(recoveryCue),
         trailingVehicles: pursuitShot?.gta?.config.ruleset === "dispatch-v1" ? pursuitShot.patrols : null,
         impactReview: Boolean(pursuitShot && (pursuitShot.metrics.terminalCause === "pedestrian-impact" || Boolean(survivalReview && !reducedMotion.matches))),
         cinematicMotion: grandCityMetro && !packActive,
@@ -100348,6 +100628,12 @@ void main() {
         }
         view.metroMaterialDetail?.setEnabled(settings2.detail === "fine");
         renderer.toneMappingExposure = baseExposure * settings2.exposure / 100;
+        pursuitRecoveryView.group.visible = pursuitRecoveryView.update(
+          view.scene,
+          recoveryCue,
+          world.player,
+          world.terrainElevationAt
+        );
         withChaseSuvCull(() => {
           cinematicPost.render(view.scene, camera, {
             speedNorm: cameraMode === "chase" ? camDiag.speedNorm : Math.min(1, Math.abs(world.player.speed ?? 0) / 19),
@@ -100362,6 +100648,7 @@ void main() {
           });
         });
       } finally {
+        pursuitRecoveryView.group.visible = false;
         renderer.toneMappingExposure = baseExposure;
         view.metroMaterialDetail?.setEnabled(false);
         streetSurfaces?.setLiveReflection(null);

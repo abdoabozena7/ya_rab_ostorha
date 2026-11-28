@@ -5838,6 +5838,7 @@
   // src/core/pursuit-controls.js
   var PURSUIT_STOP = Object.freeze({ steer: 0, throttle: 0, brake: 1, gear: 1 });
   var OBSERVED_CORRIDOR_MEMORY = "observed-corridor-memory-v1";
+  var OBSERVED_CORRIDOR_RETREAT = "observed-corridor-memory-v2";
   var NITRO_SPEC = Object.freeze({
     durationS: 4.6,
     rechargePerS: 0.16,
@@ -6081,8 +6082,8 @@
       throw new TypeError(`policeFairness requires "${CITY_FAIR_POLICE}" with Dispatch tactical pursuit`);
     if (Object.hasOwn(config, "cityPackPressure") && (!isFairCityPolice(config) || !(config.cityPackPressure === CITY_PACK_PRESSURE && config.wantedLevelStart >= 4 || isSustainedCityPack(config) && config.wantedLevelStart >= 3)))
       throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
-    if (Object.hasOwn(config, "routeMemory") && (config.routeMemory !== OBSERVED_CORRIDOR_MEMORY || !config.cityPackPressure))
-      throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure`);
+    if (Object.hasOwn(config, "routeMemory") && !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure || config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
+      throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
     for (const key3 of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
@@ -35847,7 +35848,7 @@
   function observedBlocker(scan, player) {
     return scan.tracks.some((track2) => track2.ageS === 0 && track2.kind !== "pedestrian" && track2.forwardM > 0 && track2.forwardM <= 13 && Math.abs(track2.rightM) <= player.width / 2 + 2.8);
   }
-  function returnPrefix(frames, player, entryTick) {
+  function returnPrefix(frames, player, entryTick, limitM = EXIT_DISTANCE_M) {
     const path = [{ x: player.x, z: player.z }];
     const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
     let radius = 0;
@@ -35860,9 +35861,9 @@
       if (distance(point2, path.at(-1)) > 4) continue;
       path.push(point2);
       radius = d;
-      if (radius >= EXIT_DISTANCE_M) return path;
+      if (radius >= limitM) return path;
     }
-    return null;
+    return limitM < EXIT_DISTANCE_M && radius >= 2 ? path : null;
   }
   var ObservedCorridorMemory = class {
     frames = [];
@@ -35912,12 +35913,20 @@
       }
       return path.at(-1);
     }
+    stayedNear(player, tick) {
+      const from = this.frames.findLast((frame) => frame.tick <= tick - ticks4(0.65));
+      return !!from && distance(player, from) < 0.9;
+    }
+    recentApproach(player, tick) {
+      return returnPrefix(this.frames.filter((frame) => frame.tick >= tick - ticks4(5)), player, tick, 7) ?? [];
+    }
   };
 
   // src/rl/pako-smart-escape.js
   var SMART_ESCAPE_CONTROL = "pako-smart-escape-v3";
   var memories = /* @__PURE__ */ new WeakMap();
   var RAY_STEP2 = Math.PI * 2 / PURSUIT_SCAN_RAYS;
+  var RETREAT_SETBACK_M = 5;
   function stripNitro2(action) {
     if (!action || !Object.prototype.hasOwnProperty.call(action, "nitro")) return action;
     return { steer: action.steer, throttle: action.throttle, brake: action.brake, gear: action.gear };
@@ -36437,15 +36446,17 @@
     const { halfW, halfL } = model;
     const speed = Math.max(0, player.speed);
     const braking = Math.max(4, player.spec?.braking ?? VEHICLE.braking);
-    const horizon = speed < 1.4 ? 1.05 : clamp(speed / braking + 1, 1.45, 3.6);
+    const normalHorizon = speed < 1.4 ? 1.05 : clamp(speed / braking + 1, 1.45, 3.6);
+    const horizon = ctx.pocketExit ? Math.max(normalHorizon, 2.1) : normalHorizon;
     const dt = 0.14;
     const highSpeedPad = speed > 12 ? 0.14 : 0;
     let pose5 = initRolloutPose(player);
     let minPed = Infinity, minVeh = Infinity, minStatic = Infinity;
     let curbSteps = 0, unsupportedSteps = 0;
     for (let t = dt; t <= horizon + 1e-6; t += dt) {
-      const stepAct = stepRolloutAction(candidate, player.heading, pose5.heading, t, pose5.speed, true);
+      const stepAct = ctx.pocketExit ? candidate : stepRolloutAction(candidate, player.heading, pose5.heading, t, pose5.speed, true);
       pose5 = stepPoseWithSlip(pose5, stepAct, dt);
+      if (ctx.pocketExit && distance(pose5, ctx.pocketExit) < 2.7) return null;
       const sup = poseSupported(world, pose5);
       if (!sup.supported) {
         unsupportedSteps++;
@@ -36626,10 +36637,15 @@
     }
     return best ?? { steer: preferredSteer, score: 0, minPed: Infinity, minOther: Infinity };
   }
-  function evaluateReverseCandidate(world, model, cand) {
+  function evaluateReverseCandidate(world, model, cand, evidence = null) {
     const { player } = world;
     const { halfW, halfL } = model;
-    if (guardDispatchAction(world, cand).reason) return null;
+    const deny = (kind, point2 = null) => {
+      if (evidence) evidence.veto = { kind, point: point2 };
+      return null;
+    };
+    const guard = guardDispatchAction(world, cand);
+    if (guard.reason) return deny(guard.reason);
     const startSup = poseSupported(world, player).supported;
     const statics = world.staticIndex?.near ? world.staticIndex.near(player, 14) : (world.statics ?? []).filter((s) => distance(player, s) <= 14);
     const nearStatics = statics.map((s) => ({
@@ -36638,17 +36654,19 @@
       closeAtStart: overlaps(player, s, 0.24)
     }));
     let pose5 = initRolloutPose(player);
+    const addPose = () => evidence?.path.push({ x: pose5.x, z: pose5.z, heading: pose5.heading });
+    addPose();
     let minRear = Infinity, minPed = Infinity;
     for (let step = 0; step < 10; step++) {
       const t = (step + 1) * 0.12;
       const stepAct = step < 7 ? cand : { steer: cand.steer, gear: -1, throttle: 0, brake: 1 };
       pose5 = stepPoseWithSlip(pose5, stepAct, 0.12);
-      if (startSup && !poseSupported(world, pose5).supported) return null;
+      if (startSup && !poseSupported(world, pose5).supported) return deny("road-clearance");
       for (const item of nearStatics) {
         if (item.closeAtStart) {
-          if (overlaps(pose5, item.s, 0.02) && distance(pose5, item.s) < item.startDist - 0.01) return null;
+          if (overlaps(pose5, item.s, 0.02) && distance(pose5, item.s) < item.startDist - 0.01) return deny("road-clearance");
         } else if (overlaps(pose5, item.s, 0.18)) {
-          return null;
+          return deny("road-clearance");
         }
       }
       for (const tr of model.tracks) {
@@ -36657,13 +36675,13 @@
         if (tr.kind === "pedestrian") {
           minPed = Math.min(minPed, gap);
           if (!(tr.forwardM > halfL * 0.8 && gap >= tr.startGap + 0.02 && gap >= 0.6) && gap < 1.2) {
-            return null;
+            return deny(tr.kind, tr);
           }
         } else {
           minRear = Math.min(minRear, gap);
           const minReq = tr.kind === "police" ? 0.95 : 0.65;
           if (!(backingAway && gap >= Math.min(0.08, tr.startGap - 5e-3)) && gap < minReq) {
-            return null;
+            return deny(tr.kind, tr);
           }
         }
       }
@@ -36673,16 +36691,17 @@
         if (pt.kind === "pedestrian") {
           minPed = Math.min(minPed, gap);
           if (!(pt.forwardM > halfL * 0.8 && gap >= pt.startGap + 0.02 && gap >= 0.6) && gap < 1.2) {
-            return null;
+            return deny(pt.kind, pt);
           }
         } else {
           minRear = Math.min(minRear, gap);
           const minReq = pt.kind === "police" ? 0.85 : 0.58;
           if (!(backingAway && gap >= Math.min(0.08, pt.startGap - 5e-3)) && gap < minReq) {
-            return null;
+            return deny(pt.kind, pt);
           }
         }
       }
+      addPose();
     }
     const travelM = distance(player, pose5);
     return { action: cand, minRear, minPed, travelM, end: pose5 };
@@ -36736,6 +36755,113 @@
       }
     }
     return best;
+  }
+  function usefulPocketExit(candidate) {
+    return candidate && candidate.travelM >= 2 && candidate.endSpeed >= 1.65 && candidate.minVehClearance >= 1.15 && candidate.minPedClearance >= 1.45 && candidate.minStaticClearance >= 0.6;
+  }
+  function planContainedRetreat(world, scan, model, memory, ctx, corridor2, planned) {
+    const { player, tick } = world;
+    let retreat = memory.containedRetreat;
+    const front = model.forwardRayPoints.filter((point3) => point3.kind === "police" && point3.forwardM > 0 && point3.rangeM <= model.halfL + 5.2);
+    if (!retreat) {
+      const pinned = front.some((point3) => point3.rangeM <= model.halfL + 3.5 && Math.abs(point3.rightM) <= model.halfW + 0.75);
+      if (!pinned || Math.abs(player.speed) > 1.65 || tick < memory.reverseCooldownUntil || planned.action.gear !== -1 && !corridor2.stayedNear(player, tick)) return null;
+      if (usefulPocketExit(searchPoweredEvasiveCorridor(world, scan, model, ctx.nominalSteer, ctx))) return null;
+      retreat = memory.containedRetreat = {
+        x: player.x,
+        z: player.z,
+        heading: player.heading,
+        startedTick: tick,
+        expires: tick + Math.round(4.5 / STEP),
+        approach: corridor2.recentApproach(player, tick),
+        travelled: [{ x: player.x, z: player.z }],
+        action: null,
+        exit: null
+      };
+      memory.reverseRecovery = null;
+    }
+    const setback = (retreat.x - player.x) * Math.sin(retreat.heading) + (retreat.z - player.z) * Math.cos(retreat.heading);
+    if (!retreat.exit && distance(player, retreat.travelled.at(-1)) >= 0.55)
+      retreat.travelled.push({ x: player.x, z: player.z });
+    const cue = { tick, approach: retreat.approach, travelled: [...retreat.travelled], blockers: front };
+    const hold = { steer: 0, gear: -1, throttle: 0, brake: 1 };
+    if (retreat.exit || setback >= RETREAT_SETBACK_M || tick >= retreat.expires) {
+      if (!retreat.exit && Math.abs(player.speed) > 0.35)
+        return {
+          action: hold,
+          maneuver: "settling-containment-retreat",
+          reason: null,
+          recovery: { ...cue, state: "settling", path: [] }
+        };
+      if (!retreat.exit && setback >= RETREAT_SETBACK_M - 0.35) {
+        retreat.exit = { x: player.x, z: player.z, until: tick + Math.round(3.2 / STEP) };
+      }
+      if (!retreat.exit || tick >= retreat.exit.until || distance(player, retreat.exit) >= 5.5 && distance(player, retreat) >= 3.2) {
+        memory.containedRetreat = null;
+        memory.reverseCooldownUntil = tick + Math.round(0.8 / STEP);
+        if (retreat.exit && memory.goal) {
+          corridor2.pocket = { x: retreat.x, z: retreat.z, left: true, goalId: memory.goal.id, expires: tick + Math.round(9 / STEP) };
+        }
+        return null;
+      }
+      const exit2 = searchPoweredEvasiveCorridor(world, scan, model, ctx.lastSteer, {
+        ...ctx,
+        desiredHeading: player.heading,
+        nominalSteer: ctx.lastSteer,
+        pocketExit: retreat
+      });
+      if (usefulPocketExit(exit2)) {
+        return {
+          action: exit2.action,
+          maneuver: "leaving-containment-pocket",
+          reason: "PREDICTIVE_EVADE_LANE",
+          recovery: { ...cue, state: "turning", path: [] }
+        };
+      }
+      return {
+        action: { ...hold, gear: 1 },
+        maneuver: "holding-containment-exit",
+        reason: "PREDICTIVE_REVERSE_BLOCKED",
+        recovery: { ...cue, state: "holding", kind: "exit-clearance", path: [] }
+      };
+    }
+    const evidence = { path: [], veto: null };
+    const remembered = retreat.approach.at(-1);
+    const target = remembered && distance(player, remembered) > 2.2 ? remembered : null;
+    let action = target && searchObservedBacktrack(world, model, target);
+    if (!action) action = retreat.action && evaluateReverseCandidate(world, model, retreat.action) ? retreat.action : searchReversePivot(world, model)?.action;
+    if (action && evaluateReverseCandidate(world, model, action, evidence)) {
+      retreat.action = action;
+      return {
+        action,
+        maneuver: "committed-containment-retreat",
+        reason: "PREDICTIVE_REVERSE_ESCAPE",
+        recovery: { ...cue, state: "reversing", path: evidence.path }
+      };
+    }
+    if (!front.length && Math.abs(player.speed) <= 0.35) {
+      const exit2 = searchPoweredEvasiveCorridor(world, scan, model, ctx.nominalSteer, ctx);
+      if (usefulPocketExit(exit2)) {
+        memory.containedRetreat = null;
+        return {
+          action: exit2.action,
+          maneuver: "leaving-containment-pocket",
+          reason: "PREDICTIVE_EVADE_LANE",
+          recovery: { ...cue, state: "turning", path: [] }
+        };
+      }
+    }
+    evaluateReverseCandidate(world, model, retreat.action ?? { steer: 0, gear: -1, throttle: 0.78, brake: 0 }, evidence);
+    const kind = evidence.veto?.kind ?? "road-clearance";
+    const rear = model.rearRayPoints.filter((point3) => point3.kind === kind && point3.rangeM <= 8 && Math.abs(point3.rightM) <= model.halfW + 2.2);
+    const point2 = evidence.veto?.point;
+    if (point2 && (point2.track?.ageS ?? 0) === 0) rear.push(point2);
+    return {
+      action: hold,
+      maneuver: "holding-containment-retreat",
+      reason: "PREDICTIVE_REVERSE_BLOCKED",
+      recovery: { ...cue, state: "holding", kind, path: [], blockers: [...front, ...rear] }
+    };
   }
   function coastStaysSupported(world, cand, steps = 7) {
     const { player } = world;
@@ -36816,7 +36942,9 @@
       memory.lowSpeedTicks = 0;
     }
     let corridorMemory = null;
-    if (world.pursuit?.gta?.config?.routeMemory === OBSERVED_CORRIDOR_MEMORY) {
+    const routeMemory = world.pursuit?.gta?.config?.routeMemory;
+    const committedRetreat = routeMemory === OBSERVED_CORRIDOR_RETREAT;
+    if (routeMemory === OBSERVED_CORRIDOR_MEMORY || committedRetreat) {
       corridorMemory = memory.corridorMemory ??= new ObservedCorridorMemory();
       corridorMemory.observe(player, scan, world.tick, memory.goal?.id, memory.reverseRecovery?.startedTick);
     }
@@ -36867,6 +36995,22 @@
       startSupported: poseSupported(world, player).supported,
       nearStatics
     };
+    if (committedRetreat && scan.tick === world.tick) {
+      const recovery = planContainedRetreat(world, scan, model, memory, ctx, corridorMemory, planned);
+      if (recovery) {
+        memory.lastAction = recovery.action;
+        memory.tick = world.tick;
+        return {
+          ...planned,
+          ...recovery,
+          controller: SMART_ESCAPE_CONTROL,
+          nitroSuppressedByPedestrian: pedSuppressed,
+          escapeDestination: memory.goal,
+          predictedConflict: null,
+          routeTracking: route
+        };
+      }
+    }
     const retreat = corridorMemory?.retreat;
     if (retreat && scan.tick === world.tick && !pedSuppressed && player.speed < 2.2) {
       const action2 = searchObservedBacktrack(world, model, corridorMemory.target(player));

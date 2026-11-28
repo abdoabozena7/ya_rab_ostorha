@@ -48,7 +48,7 @@ export function createPursuitCamera() {
   let initialized = false, packMode = false, room = 0, stretch = 0, avenue = 0, bearing = 0, reviewMix = 0;
   let lastHeading = 0, turnRate = 0, yawLead = 0, chasingFovActive = false, baseFov = 62, lastFov = 62;
   let lastStreetWidth = 0, smoothedSpeed = 0, smoothedY = 0;
-  let followMix = 0, chasingMix = 0, cityChaseMix = 0;
+  let followMix = 0, chasingMix = 0, cityChaseMix = 0, recoveryMix = 0;
   let smoothedVisibility = 1, aimScale = 1, smoothedLead = 0, smoothedSideLead = 0;
   let prevRawSpeed = 0, dampedAccel = 0, accelLagM = 0, lateralSwingM = 0;
   let rollRad = 0, shakePhase = 0, impactShake = 0, shakeAmpM = 0, speedNorm = 0;
@@ -56,7 +56,7 @@ export function createPursuitCamera() {
   function update(camera, {
     position, heading, speedMps, streetWidthM, staticIndex, deltaS, snap,
     pack = false, packLab = false, cityChase = false, impactReview = false,
-    trailingVehicles = null, cameraStyle = "auto", showChasePack = false,
+    trailingVehicles = null, cameraStyle = "auto", showChasePack = false, showRecovery = false,
     cinematicMotion = false, accelMps2, slipRad = 0, surfaceRoughness = 0.2, impactPulse = 0,
   }) {
     const jumped = initialized && Math.hypot(position.x - lastClearPivot.x, position.z - lastClearPivot.z) > 28;
@@ -70,6 +70,7 @@ export function createPursuitCamera() {
     followMix = MathUtils.lerp(followMix, isFollow ? 1 : 0, styleEase);
     chasingMix = MathUtils.lerp(chasingMix, isChasing ? 1 : 0, styleEase);
     cityChaseMix = MathUtils.lerp(cityChaseMix, isCityChase ? 1 : 0, styleEase);
+    recoveryMix = MathUtils.lerp(recoveryMix, showRecovery && !pack ? 1 : 0, styleEase);
     const autoMix = Math.max(0, 1 - followMix - chasingMix - cityChaseMix);
     const reviewTarget = impactReview && !reducedMotion?.matches ? 1 : 0;
     reviewMix = reset ? reviewTarget : MathUtils.damp(reviewMix, reviewTarget, 8, dt);
@@ -166,8 +167,9 @@ export function createPursuitCamera() {
     const autoRise = 3.8 + 1.9 * stretch;
     let rise = pack ? (31 + 1.8 * stretch) * narrowScreen
       : followRise * followMix + chasingRise * chasingMix + cityChaseRise * cityChaseMix + autoRise * autoMix;
-    back += 2.5 * packFrame;
-    rise += (8.7 + 4 * MathUtils.clamp(1.25 - aspect, 0, .8)) * packFrame;
+    const recoveryFrame = recoveryMix * followMix * (1 - reviewMix);
+    back += 2.5 * packFrame + 1.65 * recoveryFrame;
+    rise += (8.7 + 4 * MathUtils.clamp(1.25 - aspect, 0, .8)) * packFrame + 1.35 * recoveryFrame;
     // The full junction needs room below the nav and left of the drill card.
     if (labFraming) rise += 10.5 * narrowScreen;
     if (reviewMix) {
@@ -309,7 +311,7 @@ export function createPursuitCamera() {
       : followWideLead * followMix + chasingWideLead * chasingMix + autoWideLead * (cityChaseMix + autoMix);
     const rawVisibility = MathUtils.smoothstep(tether, 0.15, 0.8);
     smoothedVisibility = reset ? rawVisibility : MathUtils.damp(smoothedVisibility, rawVisibility, 9, dt);
-    const desiredLead = MathUtils.lerp(wideLead, 1.25, reviewMix) * smoothedVisibility;
+    const desiredLead = (MathUtils.lerp(wideLead, 1.25, reviewMix) - 2.6 * recoveryFrame) * smoothedVisibility;
     const cinematicApexLead = cinematicActive
       ? lateralSwingM * (1.15 * followMix + 1.45 * (chasingMix + cityChaseMix + autoMix)) * smoothedVisibility
       : 0;
