@@ -568,15 +568,19 @@ is an alias for the same build.
 
 The browser release check uses the shipped Metro profile, drives to the
 Bakery, transitions into Chase on the same City, and verifies a replay
-round-trip. Use `--headed` to exercise a desktop renderer or `--software`
+round-trip. It delivers keyboard and Phone inputs at fixed simulation ticks,
+so screenshot timing and browser load do not change the traffic scenario.
+Use `--headed` to exercise a desktop renderer or `--software`
 for a headless software run. `npm run benchmark:standalone` runs the separate
 timing benchmarks.
 
 New Metro sessions record `cityIntegrity: "city-integrity-v1"` so the repaired
 physics and routing replay under the rules they were driven with. A frozen
 Chase records applied controls, actuator ownership, the pedestrian nitro hold
-and changes to its selected route goal; replay does not rerun model inference. Older recordings keep their
-original rule selection.
+and changes to its selected route goal; replay does not rerun model inference.
+Navigation uses exact link geometry for cached turns, so an earlier reroute
+cannot change the starting paths of a reconstructed City. Older recordings
+keep their original rule selection.
 
 - `src/core/`: the authoritative seeded, fixed-step `World`, driving rules,
   navigation, pedestrians, collision checks and replay.

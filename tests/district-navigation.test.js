@@ -19,6 +19,28 @@ const suv = {
 };
 const cityIntegrity = { cityIntegrity: "city-integrity-v1" };
 
+test("audit #37: warming a filtered road graph cannot change an unfiltered turn", () => {
+  const avenue = { id: "avenue", axis: "x", fixed: 0, min: -50, max: 60, width: 18, laneOffsetM: 2 };
+  const crossing = { id: "crossing", axis: "z", fixed: 0, min: -50, max: 60, width: 18, laneOffsetM: 2 };
+  const connector = { id: "offset-cut", axis: "z", fixed: 0.000004,
+    min: -50, max: 60, width: 1.6, laneOffsetM: 2 };
+  const start = { ...suv, width: 1.2, x: -40, z: 2, heading: Math.PI / 2 };
+  const goal = { x: -2, z: 40, heading: 0, roadId: crossing.id };
+  const map = (distractor) => {
+    const roads = [avenue, crossing, connector, distractor];
+    return { roads, statics: [], drivingRoads: [avenue, connector, crossing] };
+  };
+  const coldMap = map({ ...avenue, id: "distant-west", fixed: 250 });
+  const warmMap = map({ ...avenue, id: "distant-east", fixed: 250 });
+  const filtered = planDistrictRoute(coldMap, start, goal, [], cityIntegrity);
+  const uncut = planDistrictRoute({ ...warmMap,
+    drivingRoads: warmMap.drivingRoads.filter(road => road !== connector) }, start, goal, [], cityIntegrity);
+  const warm = planDistrictRoute(warmMap, start, goal, [], cityIntegrity);
+  assert.ok(filtered.length > 10 && uncut.length > 10);
+  assert.notDeepEqual(filtered, uncut, "Different directed cuts must generate distinct routes");
+  assert.deepEqual(warm, filtered);
+});
+
 function expectedMovements(roads) {
   const junctions = new Map(), movements = new Set();
   for (const a of roads)

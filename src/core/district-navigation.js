@@ -425,7 +425,11 @@ function allowedTurn(district, body, incoming, outgoing, roadsSigHint = null, st
   if (incoming.turnCache.has(outgoing.id)) return incoming.turnCache.get(outgoing.id);
   const rSig = roadsSigHint ?? roadsSignature(district.roads);
   const radius = turnRadius(body);
-  const geomKey = `${rSig}:${body.type ?? "v"}:${body.length}:${body.width}:${body.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}`;
+  // Rounded node IDs group nearby cuts, but cached geometry must not conflate
+  // their actual coordinates (filtered graphs can put the same node elsewhere).
+  const { from, to: junction } = incoming;
+  const { to } = outgoing;
+  const geomKey = `${rSig}:${body.type ?? "v"}:${body.length}:${body.width}:${body.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}:${from.x},${from.z}:${junction.x},${junction.z}:${to.x},${to.z}`;
   let baseGeom = roadTurnGeomCache.get(geomKey);
   if (baseGeom === undefined) {
     const turn = turnBetween(incoming, outgoing, radius);

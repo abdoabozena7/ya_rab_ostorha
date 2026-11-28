@@ -38555,7 +38555,9 @@
     if (incoming.turnCache.has(outgoing.id)) return incoming.turnCache.get(outgoing.id);
     const rSig = roadsSigHint ?? roadsSignature(district.roads);
     const radius = turnRadius(body2);
-    const geomKey = `${rSig}:${body2.type ?? "v"}:${body2.length}:${body2.width}:${body2.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}`;
+    const { from, to: junction } = incoming;
+    const { to } = outgoing;
+    const geomKey = `${rSig}:${body2.type ?? "v"}:${body2.length}:${body2.width}:${body2.radius ?? 0}:${radius}:${incoming.id}->${outgoing.id}:${from.x},${from.z}:${junction.x},${junction.z}:${to.x},${to.z}`;
     let baseGeom = roadTurnGeomCache.get(geomKey);
     if (baseGeom === void 0) {
       const turn = turnBetween(incoming, outgoing, radius);

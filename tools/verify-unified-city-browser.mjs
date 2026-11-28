@@ -38,6 +38,7 @@ assert.ok(Number.isFinite(arrivalTimeout) && arrivalTimeout > 0);
 
 const timeout = 45_000;
 const viewport = values.software ? { width: 1100, height: 760 } : { width: 1365, height: 900 };
+const releaseTicks = { drive: 331, brake: 406, roadworksRequest: 577, clearRequest: 747 };
 const errors = new Set();
 const report = { schemaVersion: 1, passed: false, mode: control ?? "live-journey",
   cityDriver: driver, expectedProfile, screenshots: [], visionStarts: [], stage: "launch" };
@@ -57,6 +58,13 @@ const shot = async name => {
 const openSettings = () => clickCityTool(page, "settingsBtn");
 const closeSettings = () => page.locator("#closeSettings").click();
 const togglePause = () => page.locator("#pauseBtn").click();
+const atPausedTick = tick => page.evaluate(tick => {
+  const sim = window.sim;
+  if (!sim.paused || sim.world.tick > tick)
+    throw new Error(`Missed scheduled input at ${tick} (World tick ${sim.world.tick})`);
+  sim.step(tick - sim.world.tick);
+  if (sim.world.tick !== tick) throw new Error(`World did not reach scheduled input tick ${tick}`);
+}, tick);
 const assertProfile = profile => assert.deepEqual(profile, expectedProfile, "Shipped Metro profile mismatch");
 const profile = () => page.evaluate(() => {
   const { world } = window.sim;
@@ -104,22 +112,27 @@ async function wrongProfile() {
 
 async function manualAndPause() {
   report.stage = "manual";
+  await atPausedTick(releaseTicks.drive);
   const before = await page.evaluate(readDrive);
   assert.equal(before.mode, "manual");
   await page.keyboard.down("w");
   try {
-    await wait(start => {
-      const { world } = window.sim;
-      return world.mode === "manual" && world.tick > start.tick && world.metrics.distance >= start.distanceM + 1 &&
-        world.player.speed > 0 && Math.hypot(world.player.x - start.x, world.player.z - start.z) >= 1;
-    }, before);
+    await wait(tick => window.sim.world.events.some(e => e.tick === tick &&
+      e.command.type === "drive" && e.command.targetSpeed > 0), before.tick);
+    await atPausedTick(releaseTicks.brake);
     report.manual = { before, after: await page.evaluate(readDrive), input: "KeyW" };
   } finally { await page.keyboard.up("w"); }
-  assert.ok(await page.evaluate(tick => window.sim.world.events
-    .some(e => e.tick >= tick && e.command.type === "drive" && e.command.targetSpeed > 0), before.tick));
+  assert.ok(report.manual.after.speed > 0 &&
+    Math.hypot(report.manual.after.x - before.x, report.manual.after.z - before.z) >= 1);
+  await wait(tick => window.sim.world.events.some(e => e.tick === tick &&
+    e.command.type === "drive" && e.command.targetSpeed === 0), releaseTicks.brake);
   await shot("city-manual.png");
 
   report.stage = "pause";
+  await togglePause();
+  await wait(tick => !window.sim.paused && window.sim.world.tick > tick + 2, releaseTicks.brake);
+  assert.equal(await page.locator("#pauseBtn").textContent(), "Pause");
+  const resumed = await page.evaluate(readDrive);
   await togglePause();
   const frozen = await page.evaluate(readDrive);
   assert.equal(await page.locator("#pauseBtn").textContent(), "Resume");
@@ -130,13 +143,9 @@ async function manualAndPause() {
     return now >= start + 3 && now;
   }, frame);
   const later = await page.evaluate(readDrive);
-  report.pause = { frozen, later, renderedDuringPause: laterFrame - frame };
+  report.pause = { resumed, frozen, later, renderedDuringPause: laterFrame - frame };
   assert.deepEqual(later, frozen, "Pause must freeze the live driving state across rendered frames");
   await shot("city-paused.png");
-  await togglePause();
-  await wait(tick => !window.sim.paused && window.sim.world.tick > tick + 2, frozen.tick);
-  assert.equal(await page.locator("#pauseBtn").textContent(), "Pause");
-  report.pause.resumed = await page.evaluate(readDrive);
 }
 
 async function phoneJourney() {
@@ -145,20 +154,19 @@ async function phoneJourney() {
   assert.ok(goal?.name, "The original bakery must be a public Phone destination");
   await page.locator("#phoneToggleBtn").click();
   const placeButton = page.locator("#phonePlaces").getByRole("button", { name: goal.name, exact: true });
-  let before = await page.evaluate(readDrive);
+  await atPausedTick(releaseTicks.roadworksRequest);
   await placeButton.click();
-  let status = await page.locator("#phoneStatus").textContent();
-  if (status === "No legal route from the current heading.") {
-    const closures = await page.evaluate(() => window.sim.world.cityEncounters.active
-      .filter(event => event.barrier && window.sim.world.statics.includes(event.barrier))
-      .map(event => event.barrier.id));
-    assert.ok(closures.length, "A stationary legal start cannot reject Bakery without an active closure");
-    report.firstRouteBlock = { status, tick: before.tick, closures };
-    await wait(ids => !window.sim.world.statics.some(body => ids.includes(body.id)), closures, 90_000);
-    before = await page.evaluate(readDrive);
-    await placeButton.click();
-    status = await page.locator("#phoneStatus").textContent();
-  }
+  const refusal = await page.locator("#phoneStatus").textContent();
+  const closures = await page.evaluate(() => window.sim.world.cityEncounters.active
+    .filter(event => event.barrier && window.sim.world.statics.includes(event.barrier))
+    .map(event => event.barrier.id));
+  assert.ok(closures.length && refusal === "No legal route from the current heading.");
+  report.firstRouteBlock = { status: refusal, tick: releaseTicks.roadworksRequest, closures };
+  await atPausedTick(releaseTicks.clearRequest);
+  assert.ok(await page.evaluate(ids => !window.sim.world.statics.some(body => ids.includes(body.id)), closures));
+  const before = await page.evaluate(readDrive);
+  await placeButton.click();
+  const status = await page.locator("#phoneStatus").textContent();
   const start = await page.evaluate(readDrive);
   report.journey = { goal, before, start, phoneStatus: status };
   assert.equal(status, `Navigating to ${goal.name}.`);
@@ -170,6 +178,7 @@ async function phoneJourney() {
   assert.equal(accepted?.command.place.id, goal.id);
   report.journey.startTick = accepted.tick;
   await page.locator("#phoneToggleBtn").click();
+  await togglePause();
   await saveReport();
 
   const deadline = performance.now() + arrivalTimeout;
@@ -460,6 +469,8 @@ try {
     report.stage = "wrong-profile";
     await wrongProfile();
   } else {
+    // Keep input ticks independent of screenshots, host load, and browser polling.
+    await page.evaluate(() => window.sim.pause(true));
     report.stage = "settings";
     await openSettings();
     assert.equal(await page.locator("#environmentSelect").count(), 0);
