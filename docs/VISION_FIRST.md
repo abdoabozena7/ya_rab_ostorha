@@ -97,8 +97,8 @@ history when supported, with explicit uncertainty and stopping-room checks.
 
 ## Held-out Metro measurement (audit #38)
 
-**No current held-out rendered-pixel and brake dataset has been scored.**
-The retained City and Vision lab examples above are development evidence.
+The retained City and Vision lab examples above are development evidence;
+only a score from the frozen capture below is held-out evidence.
 An installed CPU worker can still be checked without a browser:
 
 ```powershell
@@ -153,16 +153,31 @@ opening/stimulus hashes, actual lane occupancy and evidence origin before
 providing the two expected digests:
 
 ```powershell
+node .\tools\run-metro-vision-holdout.mjs offline-check
+node .\tools\run-metro-vision-holdout.mjs freeze --design $design --designSha $designSha --output $seal
+node .\tools\run-metro-vision-holdout.mjs capture --gpuSlot $localWindow --design $design --designSha $designSha --manifest $manifest --manifestSha $manifestSha --output $capture
 node .\tools\verify-metro-audit-models.mjs score --manifest .\frozen-manifest.json --manifestSha $manifestSha --recording .\paired-capture.json --recordingSha $recordingSha
 ```
+
+Use fresh output directories for each execution. `$localWindow` names the
+approved, exclusive local Chromium capture window. The runner compares the
+frozen source and scenario bytes before it launches the browser, retains
+both physical traces, and does not score or promote any model. The two
+detector modes use the same pinned CPU weights and the same exact JPEG; ground
+truth comes from a separate evaluation render and never enters prediction.
 
 The scorer uses one-to-one same-class IoU ≥ 0.5 matches and reports recall,
 precision and false positives per frame, plus capture-to-publication p95 and
 undelivered/stale counts for each detector path. Negative and missed cases remain
-visible. Lead requires a fresh same-target person box and an applied brake
+visible. Target-specific metrics require a visible mask of at least 16 pixels
+and at least 25% of the in-frame target-only silhouette; other visibility
+states are reported separately. Lead requires a fresh same-target person box and an applied brake
 followed by actual slowing. It is measured against actual lane entry and the
 matched sensors-only guard brake, with actual minimum clearance reported per
-arm. Guard-mediated braking is credited separately; a missing timestamp gives
+arm. Vehicle-camera caution and guard-mediated braking are reported separately.
+In the stale control, fresh prefix braking does not count as pedestrian lead;
+after the cutoff an independently observed maintained stop can demonstrate
+the unavailable hold without inventing sustained brake input. A missing timestamp gives
 no lead, not zero lead. Synthetic fixtures exercise only the measurements and
 never satisfy this gate. Digests bind bytes; the external capture review, not
 an origin string by itself, establishes that those bytes came from the live City.

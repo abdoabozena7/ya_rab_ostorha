@@ -124,6 +124,45 @@ function fixtureVision() {
   };
 }
 
+function bindCameraBrake(row, frame, label, reason) {
+  Object.assign(row, { source: label === "vehicle" ? "camera-vehicle" : "camera", streamId: frame.streamId,
+    frameId: frame.frameId, boxIndex: 0, productionSource: "camera-pixels", visualAvailable: true,
+    visualAgeMs: 0, visualReason: reason, evidenceTrackId: "exact-track",
+    cameraSupport: { status: "fresh", trackLabel: label, trackId: "exact-track", streamId: frame.streamId,
+      frameId: frame.frameId, boxIndex: 0, box: [...frame.results.selected.detections[0].box] } });
+}
+
+function targetMask(frame, actorId, A, V, status = "visible") {
+  frame.labelDiagnostics = { imageTruth: { actorId, A, V, status,
+    box: V ? frame.truth.find(row => row.actorId === actorId)?.box : null } };
+  if (!V) frame.truth = frame.truth.filter(row => row.actorId !== actorId);
+}
+
+function fixtureStaleVision() {
+  const { manifest, recording } = fixtureVision();
+  const trial = manifest.cases[0], { "camera-first": camera, "sensors-only": baseline } = recording.cases[0].arms;
+  Object.assign(trial, { kind: "stale", durationTicks: 134, sampleTicks: [0, 84, 96, 132],
+    cameraDelivery: { mode: "stale", delayTicks: 0, lastDeliveryTick: 84, firstScoredStaleTick: 132 } });
+  const person = camera.frames[0].truth[0];
+  camera.frames = trial.sampleTicks.map((tick, i) => ({ tick, frameId: i + 1, streamId: "fixture-stale",
+    capturedMs: tick * 20, jpegSha256: digest(i), truth: [person], results: { selected: null, comparison: null } }));
+  const fresh = camera.frames[1], { streamId, frameId, jpegSha256 } = fresh;
+  fresh.results.selected = { streamId, frameId, jpegSha256, publishedMs: fresh.capturedMs + 10,
+    detections: [{ label: "person", confidence: .9, box: person.box }] };
+  for (const [arm, controlled] of [[camera, true], [baseline, false]]) {
+    arm.trace = Array.from({ length: 135 }, (_, tick) => ({ tick, atMs: tick * 20 + 15,
+      speedMps: !controlled || tick <= 84 ? 5 : tick < 121 ? 4.5 : 0,
+      x: controlled ? Math.min(tick, 121) : tick, z: 5, targetInLane: tick >= 130, bumperClearanceM: 4,
+      appliedBrake: 0, guardWouldBrake: false, source: "none" }));
+  }
+  bindCameraBrake(camera.trace[84], fresh, "person", "observed-person-crossing-conflict");
+  Object.assign(camera.trace[84], { appliedBrake: 1, visualStatus: "ready", visualFrameId: frameId, visualStreamId: streamId });
+  Object.assign(camera.trace[132], { source: "unavailable-hold", visualCapMps: 0, finalMps: 0,
+    visualAvailable: false, visualStatus: "stale", productionSource: "camera-pixels", visualFrameId: frameId,
+    visualStreamId: streamId, requestedMps: 5, behaviorMps: 5, independentGuard: { capMps: 5 }, streamId, frameId });
+  return { manifest, recording, camera, fresh };
+}
+
 test("audit #38", () => {
   const { manifest, recording } = fixtureVision();
   const result = scoreMetroVisionPairs(manifest, recording);
@@ -151,7 +190,7 @@ test("audit #38", () => {
     a.frames[1].results.comparison.jpegSha256 = digest("b");
   })), /exact rendered frame/);
   assert.throws(() => scoreMetroVisionPairs(manifest, mutate(a => {
-    a.trace.slice(1).forEach(row => { row.atMs += 800; });
+    a.trace.slice(1).forEach(row => { row.atMs += 700; }); // Exactly 750 ms at the brake.
   })), /stale\/mismatched/);
   assert.throws(() => scoreMetroVisionPairs(manifest, mutate(a => {
     a.trace[1].guardWouldBrake = true;
@@ -162,6 +201,109 @@ test("audit #38", () => {
   }));
   assert.equal(fakeCredit.pairs[0].cameraFirst.cameraTick, 1);
   assert.equal(fakeCredit.pairs[0].cameraLeadToActualEntryS, null);
+
+  const maskThreshold = (A, V) => scoreMetroVisionPairs(manifest, mutate(arm => {
+    targetMask(arm.frames[0], arm.targetId, A, V);
+  })).pairs[0];
+  const visible = maskThreshold(64, 16);
+  assert.equal(visible.cameraLeadToActualEntryS, 2 / 60);
+  assert.deepEqual(visible.targetVisible.visibility, { eligible: 1, occluded: 0, outOfFrame: 0,
+    belowVisibilityThreshold: 0, unsupported: 0, absent: 0, missingWitness: 1 });
+  assert.deepEqual(visible.targetVisible.selected, { matched: 1, missed: 0, missingResult: 0, lateResult: 0 });
+  assert.deepEqual(visible.targetVisible.comparison, { matched: 0, missed: 1, missingResult: 1, lateResult: 0 });
+  for (const [A, V] of [[64, 15], [65, 16]]) {
+    const below = maskThreshold(A, V);
+    assert.equal(below.targetVisible.visibility.belowVisibilityThreshold, 1);
+    assert.equal(below.cameraFirst.cameraTick, 1);
+    assert.equal(below.cameraLeadToActualEntryS, null);
+  }
+  const obscured = scoreMetroVisionPairs(manifest, mutate(arm => {
+    targetMask(arm.frames[0], arm.targetId, 64, 0, "occluded");
+    targetMask(arm.frames[1], arm.targetId, 0, 0, "out-of-frame");
+  })).pairs[0];
+  assert.equal(obscured.targetVisible.visibility.occluded, 1);
+  assert.equal(obscured.targetVisible.visibility.outOfFrame, 1);
+  assert.equal(obscured.targetVisible.visibility.eligible, 0);
+
+  const withheldManifest = structuredClone(manifest);
+  Object.assign(withheldManifest.cases[0], { kind: "missing", sampleTicks: [], withheldSampleTicks: [0, 1] });
+  const withheld = mutate(arm => {
+    arm.trace[1].source = "unavailable-hold";
+    arm.withheldFrames = arm.frames;
+    arm.frames = [];
+    for (const frame of arm.withheldFrames) {
+      frame.results = { selected: null, comparison: null };
+      targetMask(frame, arm.targetId, 64, 16);
+    }
+  });
+  const missing = scoreMetroVisionPairs(withheldManifest, withheld);
+  assert.equal(missing.detector.selected.frames, 0);
+  assert.equal(missing.pairs[0].targetVisible.visibility.eligible, 2);
+  assert.equal(missing.pairs[0].targetVisible.selected.missingResult, 2);
+  assert.equal(missing.pairs[0].targetVisible.selected.missed, 2);
+
+  const vehicle = mutate(a => {
+    a.frames[0].results.selected.detections[0].label = "vehicle";
+    bindCameraBrake(a.trace[1], a.frames[0], "vehicle", "observed-vehicle-view-caution");
+  });
+  const vehiclePair = scoreMetroVisionPairs(manifest, vehicle).pairs[0];
+  assert.equal(vehiclePair.cameraFirst.vehicleCameraBrakeTicks, 1);
+  assert.equal(vehiclePair.cameraFirst.vehicleCameraTick, 1);
+  assert.equal(vehiclePair.cameraFirst.cameraTick, null);
+  assert.equal(vehiclePair.cameraLeadToActualEntryS, null);
+  for (const wrongClass of [
+    arm => { arm.trace[1].source = "camera"; },
+    arm => { arm.trace[1].cameraSupport.trackLabel = "person"; },
+    arm => { arm.frames[0].results.selected.detections[0].label = "person"; },
+  ]) {
+    const invalid = structuredClone(vehicle);
+    wrongClass(invalid.cases[0].arms["camera-first"]);
+    assert.throws(() => scoreMetroVisionPairs(manifest, invalid), /wrong detector\/track class/);
+  }
+
+  const control = fixtureStaleVision();
+  const stalePair = scoreMetroVisionPairs(control.manifest, control.recording).pairs[0];
+  assert.deepEqual(stalePair.cameraFirst.stalePrefix,
+    { personBrakeTicks: 1, vehicleBrakeTicks: 0, firstPersonSlowTick: 84, firstVehicleSlowTick: null });
+  assert.deepEqual(stalePair.cameraFirst.staleHold, { tick: 132, frameId: 2, kind: "maintained-stop" });
+  assert.equal(stalePair.cameraFirst.cameraTick, null);
+  assert.equal(stalePair.cameraLeadToActualEntryS, null);
+  assert.equal(stalePair.cameraLeadVsBaselineGuardS, null);
+
+  const wrongWindow = structuredClone(control.manifest);
+  wrongWindow.cases[0].cameraDelivery.firstScoredStaleTick++;
+  assert.throws(() => scoreMetroVisionPairs(wrongWindow, control.recording), /manifest-bound stale/);
+  for (const tick of [132, 133]) {
+    const lateCredit = fixtureStaleVision();
+    bindCameraBrake(lateCredit.camera.trace[tick], lateCredit.fresh, "person", "observed-person-crossing-conflict");
+    lateCredit.camera.trace[tick].appliedBrake = 1;
+    assert.throws(() => scoreMetroVisionPairs(lateCredit.manifest, lateCredit.recording), /at or after.*cutoff/);
+  }
+  for (const model of ["selected", "comparison"]) {
+    const deliveredLate = fixtureStaleVision();
+    const frame = deliveredLate.camera.frames[2];
+    frame.results[model] = { ...deliveredLate.fresh.results.selected, frameId: frame.frameId,
+      jpegSha256: frame.jpegSha256, publishedMs: frame.capturedMs + 10 };
+    assert.throws(() => scoreMetroVisionPairs(deliveredLate.manifest, deliveredLate.recording), /delivery cutoff/);
+  }
+  for (const forgedHold of [
+    trace => { trace[133].x += .05; },
+    trace => { trace[133].speedMps = .5; },
+    trace => { trace[132].requestedMps = 0; },
+    trace => { trace[132].independentGuard.capMps = 0; },
+    trace => { delete trace[132].frameId; },
+    trace => { delete trace[84].visualStatus; },
+  ]) {
+    const invalid = fixtureStaleVision();
+    forgedHold(invalid.camera.trace);
+    assert.throws(() => scoreMetroVisionPairs(invalid.manifest, invalid.recording), /did not exhibit a camera-unavailable hold/);
+  }
+  const stillBraking = fixtureStaleVision();
+  Object.assign(stillBraking.camera.trace[132], { appliedBrake: 1, speedMps: 1 });
+  stillBraking.camera.trace[133].speedMps = .8;
+  assert.equal(scoreMetroVisionPairs(stillBraking.manifest, stillBraking.recording).pairs[0].cameraFirst.staleHold.kind,
+    "applied-brake");
+
   const blocked = spawnSync(process.execPath, [fileURLToPath(new URL("tools/verify-metro-audit-models.mjs", root))],
     { encoding: "utf8", timeout: 15_000 });
   assert.equal(blocked.status, 2, blocked.stderr);

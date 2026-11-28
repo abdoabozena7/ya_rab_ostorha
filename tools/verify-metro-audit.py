@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CORE_ISSUES = {
     2, 3, 4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-    24, 25, 26, 27, 28, 29, 31, 33, 40, 41, 44, 45, 46, 47, 49, 50, 51, 52, 53,
+    24, 25, 26, 27, 28, 29, 31, 33, 37, 40, 41, 44, 45, 46, 47, 49, 50, 51, 52, 53,
 }
 API_ISSUES = {5, 6, 30, 34, 43}
 APP_ISSUES = {13, 32, 35, 36, 42, 48}
@@ -102,8 +102,12 @@ console.log('Legacy center-only blocker missed the swept body');
 
 def run_model(output):
     status, stdout = run(output, "model-regressions",
-                         ["node", "--test", "tests/metro-audit-model-release.test.js"])
+                         ["node", "--test", "--test-concurrency=1",
+                          "tests/metro-audit-model-release.test.js", "tests/metro-audit-vision-labels.test.js"])
     regression = tap_results(status, stdout, {7, 38, 39})
+    comparison_exit, _ = run(output, "comparison-worker-regression",
+                             [sys.executable, "-S", "-m", "unittest", "discover", "-s", "tests",
+                              "-p", "test_metro_vision_fullframe_worker.py", "-v"])
     tool = ["node", "tools/verify-metro-audit-models.mjs"]
     probe_exit, probe_log = run(output, "retained-pixel-probe", [*tool, "probe-retained"])
     fields = {
@@ -119,9 +123,10 @@ def run_model(output):
     score_exit, score_log = run(output, "held-out-metro-score", args)
     score = json.loads(score_log)
     probe = json.loads(probe_log) if probe_exit == 0 else {"status": "BLOCKED"}
-    return {"accepted": regression["accepted"] and score_exit == 0 and
+    return {"accepted": regression["accepted"] and comparison_exit == score_exit == 0 and
             score.get("status") == "MEASURED" and score.get("eligibleRenderedEvidence") is True,
-            "regression": regression, "retainedProbe": probe, "score": score}
+            "regression": regression, "comparisonWorkerExit": comparison_exit,
+            "retainedProbe": probe, "score": score}
 
 
 if __name__ == "__main__":

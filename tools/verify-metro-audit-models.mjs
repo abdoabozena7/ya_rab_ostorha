@@ -26,6 +26,8 @@ const profile = Object.freeze({ world: "metro", cityVersion: 5, densityProfile: 
 const labels = ["person", "vehicle"];
 const crosses = new Set(["cross-left", "cross-right", "missing", "stale"]);
 const kinds = [...crosses, "stationary", "parallel", "empty"];
+const staleDelivery = { mode: "stale", delayTicks: 0, lastDeliveryTick: 84, firstScoredStaleTick: 132 };
+const cameraBrakeClasses = new Map([["camera", "person"], ["camera-vehicle", "vehicle"]]);
 
 function requireEvidence(condition, message) {
   if (!condition) throw new Error(message);
@@ -152,12 +154,53 @@ function checkFrames(frames, ticks, synthetic) {
   return index;
 }
 
-function checkActuation(arm, trial, frames, name) {
+function targetMask(frame, targetId) {
+  const mask = frame.labelDiagnostics?.imageTruth;
+  if (!mask || mask.actorId !== targetId) return { status: "missingWitness" };
+  const { status, A, V, box } = mask;
+  if (!Number.isSafeInteger(A) || !Number.isSafeInteger(V) || A < 0 || A > profile.width * profile.height ||
+      V < 0 || V > A) return { status: "missingWitness" };
+  if (!targetId && status === "absent" && A === 0 && box === null) return { status: "absent" };
+  const truth = frame.truth.find(row => row.label === "person" && row.actorId === targetId);
+  if (targetId && !truth && A === 0 && box === null && ["out-of-frame", "unsupported"].includes(status))
+    return { status: status === "out-of-frame" ? "outOfFrame" : status };
+  if (targetId && !truth && A > 0 && V === 0 && status === "occluded" && box === null) return { status };
+  if (targetId && truth && status === "visible" && V > 0 && isDeepStrictEqual(truth.box, box) &&
+      V <= (box[2] - box[0]) * (box[3] - box[1]))
+    return V >= 16 && V * 4 >= A ? { status: "eligible", box } : { status: "belowVisibilityThreshold" };
+  return { status: "missingWitness" };
+}
+
+function summarizeVisibleTarget(frames, targetId) {
+  const visibility = { eligible: 0, occluded: 0, outOfFrame: 0, belowVisibilityThreshold: 0,
+    unsupported: 0, absent: 0, missingWitness: 0 };
+  const counters = () => ({ matched: 0, missed: 0, missingResult: 0, lateResult: 0 });
+  const models = { selected: counters(), comparison: counters() };
+  for (const frame of frames) {
+    const mask = targetMask(frame, targetId);
+    visibility[mask.status]++;
+    if (mask.status !== "eligible") continue;
+    for (const [name, tally] of Object.entries(models)) {
+      const result = frame.results[name];
+      if (!result) tally.missingResult++;
+      else if (result.publishedMs - frame.capturedMs >= profile.maximumAgeMs) tally.lateResult++;
+      const matched = result?.detections.some(row => row.label === "person" && iou(mask.box, row.box) >= .5);
+      tally[matched ? "matched" : "missed"]++;
+    }
+  }
+  return { scheduled: frames.length, visibility, ...models };
+}
+
+function checkActuation(arm, trial, frames, name, synthetic) {
   const { kind, durationTicks } = trial;
   const trace = arm.trace;
   requireEvidence(Array.isArray(trace) && trace.length === durationTicks + 1 &&
     trace[0]?.targetInLane === false, "Both arms require full tick traces, starting outside the lane.");
-  let entryTick = null, cameraTick = null, targetCameraTick = null, guardTick = null, minimumClearanceM = null;
+  let entryTick = null, cameraTick = null, targetCameraTick = null, vehicleCameraTick = null, vehicleCameraBrakeTicks = 0;
+  let guardTick = null, minimumClearanceM = null, staleHold = null;
+  const control = kind === "stale" ? trial.cameraDelivery : null;
+  const stalePrefix = control ? { personBrakeTicks: 0, vehicleBrakeTicks: 0, firstPersonSlowTick: null, firstVehicleSlowTick: null } : null;
+  const observedFresh = new Set();
   let unavailable = false;
   const isEmpty = kind === "empty";
   for (const [tick, sample] of trace.entries()) {
@@ -165,7 +208,7 @@ function checkActuation(arm, trial, frames, name) {
       (tick === 0 || sample.atMs >= trace[tick - 1].atMs) && typeof sample.targetInLane === "boolean" &&
       Number.isFinite(sample.speedMps) && Number.isFinite(sample.appliedBrake) &&
       sample.appliedBrake >= 0 && sample.appliedBrake <= 1 && typeof sample.guardWouldBrake === "boolean" &&
-      ["camera", "guard", "route", "unavailable-hold", "none"].includes(sample.source) &&
+      (cameraBrakeClasses.has(sample.source) || ["guard", "route", "unavailable-hold", "none"].includes(sample.source)) &&
       !(sample.guardWouldBrake && sample.appliedBrake > 0 && sample.source !== "guard") &&
       (isEmpty ? sample.bumperClearanceM === null : Number.isFinite(sample.bumperClearanceM)),
     "Invalid physical trace sample.");
@@ -178,28 +221,77 @@ function checkActuation(arm, trial, frames, name) {
     const same = publication && frame.streamId === sample.streamId && frame.tick <= tick && publication.publishedMs <= sample.atMs;
     const stale = same && (sample.atMs - frame.capturedMs >= profile.maximumAgeMs ||
       (tick - frame.tick) * STEP * 1000 >= profile.maximumAgeMs);
-    if (sample.source === "camera") {
+    if (control && tick < control.firstScoredStaleTick && sample.visualStatus === "ready") {
+      const observed = frames.get(sample.visualFrameId);
+      if (observed && observed.streamId === sample.visualStreamId && observed.tick <= tick &&
+          observed.results.selected?.publishedMs <= sample.atMs && sample.atMs - observed.capturedMs < profile.maximumAgeMs &&
+          (tick - observed.tick) * STEP * 1000 < profile.maximumAgeMs)
+        observedFresh.add(observed.frameId);
+    }
+    const brakeClass = cameraBrakeClasses.get(sample.source);
+    if (brakeClass) {
+      requireEvidence(!control || tick < control.firstScoredStaleTick,
+        "Camera brake recorded at or after the frozen stale-scoring cutoff.");
       const box = Number.isSafeInteger(sample.boxIndex) ? publication?.detections[sample.boxIndex] : null;
-      requireEvidence(name === "camera-first" && !["missing", "stale"].includes(kind) &&
-        same && !stale && !sample.guardWouldBrake && sample.appliedBrake > 0 && box?.label === "person",
-      "Camera brake has stale/mismatched evidence or belongs to the independent guard.");
-      if (slowed) {
+      const support = sample.cameraSupport;
+      const expectedReason = brakeClass === "vehicle"
+        ? ["observed-vehicle-view-caution", "camera-evidence-hold"].includes(sample.visualReason)
+        : sample.visualReason !== "observed-vehicle-view-caution";
+      const supportMatches = expectedReason && ((synthetic && !support && brakeClass === "person") ||
+        (support?.status === "fresh" && support.trackLabel === brakeClass && typeof support.trackId === "string" &&
+          support.trackId.length > 0 && support.trackId === sample.evidenceTrackId &&
+          support.frameId === sample.frameId && support.streamId === sample.streamId && support.boxIndex === sample.boxIndex &&
+          isDeepStrictEqual(support.box, box?.box) && sample.visualAvailable === true &&
+          Number.isFinite(sample.visualAgeMs) && sample.visualAgeMs >= 0 && sample.visualAgeMs < profile.maximumAgeMs &&
+          ["camera-pixels", "both"].includes(sample.productionSource)));
+      requireEvidence(name === "camera-first" && kind !== "missing" && (!control || frame?.tick <= control.lastDeliveryTick) &&
+        same && !stale && !sample.guardWouldBrake && sample.appliedBrake > 0 && box?.label === brakeClass && supportMatches,
+      "Camera brake has stale/mismatched evidence, wrong detector/track class, or belongs to the independent guard.");
+      if (stalePrefix) {
+        if (brakeClass === "vehicle") {
+          stalePrefix.vehicleBrakeTicks++;
+          if (slowed) stalePrefix.firstVehicleSlowTick ??= tick;
+        } else {
+          stalePrefix.personBrakeTicks++;
+          if (slowed) stalePrefix.firstPersonSlowTick ??= tick;
+        }
+      } else if (brakeClass === "vehicle") {
+        vehicleCameraBrakeTicks++;
+        if (slowed) vehicleCameraTick ??= tick;
+      } else if (slowed) {
         cameraTick ??= tick;
-        if (frame.truth.some(truth => truth.label === "person" && truth.actorId === arm.targetId &&
-            iou(truth.box, box.box) >= .5)) targetCameraTick ??= tick;
+        const mask = targetMask(frame, arm.targetId);
+        const matchesTarget = synthetic && !frame.labelDiagnostics?.imageTruth
+          ? frame.truth.some(truth => truth.label === "person" && truth.actorId === arm.targetId && iou(truth.box, box.box) >= .5)
+          : mask.status === "eligible" && iou(mask.box, box.box) >= .5;
+        if (matchesTarget) targetCameraTick ??= tick;
       }
     }
     if (sample.source === "guard") {
       requireEvidence(sample.guardWouldBrake && sample.appliedBrake > 0, "Guard attribution lacks an applied independent brake.");
       if (slowed) guardTick ??= tick;
     }
-    if (sample.source === "unavailable-hold" && sample.appliedBrake > 0 && !sample.guardWouldBrake)
-      unavailable ||= (kind === "missing" && frames.size === 0) || (kind === "stale" && stale);
+    if (sample.source === "unavailable-hold" && !sample.guardWouldBrake) {
+      unavailable ||= kind === "missing" && frames.size === 0 && sample.appliedBrake > 0;
+      if (control && tick >= control.firstScoredStaleTick && frame?.tick <= control.lastDeliveryTick && stale &&
+          observedFresh.has(sample.frameId) && sample.visualAvailable === false && sample.visualStatus === "stale" &&
+          sample.visualFrameId === sample.frameId && sample.visualStreamId === sample.streamId &&
+          ["camera-pixels", "both"].includes(sample.productionSource) &&
+          sample.visualCapMps === 0 && sample.finalMps === 0 &&
+          [sample.requestedMps, sample.behaviorMps, sample.independentGuard?.capMps].every(n => Number.isFinite(n) && n > 0)) {
+        const next = trace[tick + 1];
+        const stopped = sample.appliedBrake === 0 && sample.speedMps === 0 && next?.speedMps === 0 &&
+          Number.isFinite(sample.x) && Number.isFinite(sample.z) && next.x === sample.x && next.z === sample.z;
+        if (slowed || stopped)
+          staleHold ??= { tick, frameId: sample.frameId, kind: stopped ? "maintained-stop" : "applied-brake" };
+      }
+    }
   }
   requireEvidence((entryTick !== null) === crosses.has(kind), `Actual lane entry disagrees with ${kind} control.`);
   if (name === "camera-first" && ["missing", "stale"].includes(kind))
-    requireEvidence(unavailable, `The ${kind} control did not exhibit a camera-unavailable hold.`);
-  return { entryTick, cameraTick, targetCameraTick, guardTick, minimumClearanceM };
+    requireEvidence(unavailable || staleHold, `The ${kind} control did not exhibit a camera-unavailable hold.`);
+  return { entryTick, cameraTick, targetCameraTick, vehicleCameraTick, vehicleCameraBrakeTicks, guardTick, minimumClearanceM,
+    ...(control ? { stalePrefix, staleHold } : {}) };
 }
 
 export function scoreMetroVisionPairs(manifest, recording) {
@@ -245,11 +337,33 @@ export function scoreMetroVisionPairs(manifest, recording) {
       camera.trace?.[0]?.bumperClearanceM === baseline.trace?.[0]?.bumperClearanceM,
     "Vision arms must share the frozen seed, opening, population, target and stimulus.");
     const index = checkFrames(camera.frames, sampleTicks, synthetic);
+    let targetWitnesses = camera.frames;
+    if (kind === "missing" && (!synthetic || trial.withheldSampleTicks)) {
+      const ticks = trial.withheldSampleTicks;
+      requireEvidence(Array.isArray(ticks) && ticks.length >= 2 && ticks.every((tick, i) =>
+        Number.isSafeInteger(tick) && tick >= 0 && tick <= durationTicks && (!i || tick > ticks[i - 1])),
+      "Missing control requires manifest-bound withheld RGB sample ticks.");
+      checkFrames(camera.withheldFrames, ticks, synthetic);
+      requireEvidence(camera.withheldFrames.every(frame => frame.results.selected === null && frame.results.comparison === null),
+        "Missing camera control must not deliver detector observations.");
+      targetWitnesses = camera.withheldFrames;
+    }
+    if (kind === "stale") {
+      requireEvidence(isDeepStrictEqual(trial.cameraDelivery, staleDelivery) &&
+        sampleTicks.includes(staleDelivery.lastDeliveryTick) && sampleTicks.includes(staleDelivery.firstScoredStaleTick),
+      "Missing or mismatched manifest-bound stale delivery and scoring cutoffs.");
+      requireEvidence([camera.frames, baseline.frames ?? []].every(rows => rows.every(frame =>
+        frame.tick <= staleDelivery.lastDeliveryTick || (frame.results.selected === null && frame.results.comparison === null))),
+      "Detector observation delivered after the frozen stale delivery cutoff.");
+    }
     frames.push(...index.values());
-    const a = checkActuation(camera, trial, index, "camera-first");
-    const b = checkActuation(baseline, trial, new Map(), "sensors-only");
+    const a = checkActuation(camera, trial, index, "camera-first", synthetic);
+    const b = checkActuation(baseline, trial, new Map(), "sensors-only", synthetic);
     const lead = (first, later) => first === null || later === null ? null : (later - first) * STEP;
+    const targetVisible = !synthetic || targetWitnesses.some(frame => frame.labelDiagnostics?.imageTruth)
+      ? summarizeVisibleTarget(targetWitnesses, camera.targetId) : null;
     return { id, kind, population, cameraFirst: a, sensorsOnly: b,
+      ...(targetVisible ? { targetVisible } : {}),
       cameraLeadToActualEntryS: lead(a.targetCameraTick, a.entryTick),
       cameraLeadVsBaselineGuardS: lead(a.targetCameraTick, b.guardTick),
       baselineGuardLeadToActualEntryS: lead(b.guardTick, b.entryTick),
