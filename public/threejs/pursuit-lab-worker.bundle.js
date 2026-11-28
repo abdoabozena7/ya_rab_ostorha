@@ -5940,6 +5940,133 @@
     }
   };
 
+  // src/core/crazy-fleet-parking.js
+  var pendingParking = /* @__PURE__ */ new WeakMap();
+  var LAUNCH_STRIDE = 24;
+  var LAUNCH_BATCH = 4;
+  function createCrazyParking(world) {
+    const roads = new Map(world.drivingRoads.map((r) => [r.id, r]));
+    const slots = /* @__PURE__ */ new Map();
+    for (const [i, site] of world.statics.entries()) {
+      if (site.kind !== "parked-vehicle") continue;
+      const road4 = roads.get(site.roadId) ?? [...roads.values()].filter((r) => {
+        const { along: along2, absLateral } = roadProject(r, site);
+        return along2 >= r.min && along2 <= r.max && absLateral <= r.width / 2 + 5 && Math.abs(Math.cos(site.heading - roadFrame(r).heading)) > 0.95;
+      }).sort((a, b) => roadProject(a, site).absLateral - roadProject(b, site).absLateral)[0];
+      slots.set(site.id, { site, road: road4, phase: i * 0.23 % 1, retry: world.tick, actor: null });
+    }
+    return { slots, layout: world.statics.slice(), nextWave: world.tick, released: 0 };
+  }
+  function laneExit(world, slot, span2) {
+    const { site, road: road4 } = slot;
+    if (!road4) return null;
+    const frame = roadFrame(road4), { along: along2, leftOffset } = roadProject(road4, site);
+    const side = Math.cos(site.heading - frame.heading) >= 0 ? 1 : -1;
+    const targetOffset = side * (road4.laneOffsetM ?? 0.9);
+    const gap = targetOffset - leftOffset;
+    const room = side > 0 ? road4.max - along2 : along2 - road4.min;
+    const runway = room - site.length / 2 - 0.35;
+    const merge = Math.min(span2, runway);
+    const support = site.roadId ? [road4] : world.roads;
+    const curb = !site.roadId && world.pursuit.gta.curb;
+    const supported = (pose5) => bodyOnRoad(pose5, support) || curb && isPoseSupportedWithCurbs(curb, support, pose5);
+    if (merge < 9 || !supported(site)) return null;
+    const length = curb ? Math.min(runway, merge + 16) : merge;
+    const fixed = world.staticIndex.near(site, length + world.staticIndex.maxHalfDiag + 4).filter((body) => body !== site);
+    const moving = world.actorIndex.near(site, 14);
+    const steps = Math.ceil(length / 0.7), path = [];
+    const wheelbase = site.vehicleKind === "tuktuk" ? 1.9 : VEHICLE.wheelbase;
+    for (let i = 0; i <= steps; i++) {
+      const advance = length * i / steps, u = Math.min(1, advance / merge);
+      const offset2 = leftOffset + gap * u * u * (3 - 2 * u);
+      const point2 = roadPointAt(road4, along2 + side * advance, offset2);
+      const cross2 = 6 * gap * u * (1 - u) / merge;
+      const heading2 = i ? Math.atan2(frame.ux * side - frame.uz * cross2, frame.uz * side + frame.ux * cross2) : site.heading;
+      const pose5 = { ...point2, type: "vehicle", heading: heading2, width: site.width, length: site.length };
+      if (!supported(pose5) || fixed.some((a) => overlaps(pose5, a, 0.12)) || advance <= 4.5 && moving.some((a) => overlaps(pose5, a, 0.3))) return null;
+      path.push(Object.freeze({
+        x: point2.x - Math.sin(heading2) * wheelbase / 2,
+        z: point2.z - Math.cos(heading2) * wheelbase / 2
+      }));
+    }
+    return markImmutablePath(Object.freeze(path));
+  }
+  function orderDepartures(parking, player, tick) {
+    const eligible = [...parking.slots.values()].filter((slot) => !slot.actor && slot.retry <= tick);
+    const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
+    const weight = ({ site }) => {
+      const dx = site.x - player.x, dz = site.z - player.z, d = Math.hypot(dx, dz);
+      const trail = dx * sin + dz * cos < -0.7 * d && Math.cos(site.heading - player.heading) > 0.85;
+      return trail ? d * 0.53 : d;
+    };
+    const near = eligible.sort((a, b) => weight(a) - weight(b));
+    const oldest = eligible.slice().sort((a, b) => a.retry - b.retry);
+    return [...new Set(near.slice(0, 3).concat(oldest.slice(0, 8), near.slice(3, 10)))];
+  }
+  function launchCrazyParking(world, run, parking) {
+    if (world.tick < parking.nextWave || parking.released === parking.slots.size) return;
+    parking.nextWave = world.tick + LAUNCH_STRIDE;
+    const newActors = [];
+    for (const slot of orderDepartures(parking, world.player, world.tick)) {
+      slot.retry = world.tick + 92;
+      const path = !slot.site.roadId && laneExit(world, slot, 17) || laneExit(world, slot, 24) || laneExit(world, slot, 18) || laneExit(world, slot, 28);
+      if (!path) continue;
+      const { site } = slot;
+      const actor = world.makeVehicle(site.id, site.vehicleKind, {
+        x: site.x,
+        z: site.z,
+        heading: site.heading,
+        road: slot.road
+      }, run.rng);
+      Object.assign(actor, { path, phase: slot.phase, width: site.width, length: site.length, height: site.height });
+      world._activeJoltActors?.delete(site);
+      slot.actor = actor;
+      newActors.push(actor);
+      if (newActors.length === LAUNCH_BATCH) break;
+    }
+    if (!newActors.length) return;
+    const vacated = new Set(newActors.map((actor) => actor.id));
+    world.statics = world.statics.filter((site) => !vacated.has(site.id));
+    world.staticIndex = new SpatialIndex(world.statics);
+    world.actors.push(...newActors);
+    world.actorIndex = new SpatialIndex(world.actors);
+    parking.released += newActors.length;
+  }
+  function restoreParking(world, record, patrols) {
+    const restored = /* @__PURE__ */ new Set();
+    for (const slot of record.pending) {
+      const site = slot.site;
+      if (world.actors.some((a) => !patrols?.has(a) && overlaps(site, a, 0.15))) continue;
+      if (world.staticIndex.near(site, world.staticIndex.maxHalfDiag + 5).some((a) => overlaps(site, a, 0.12))) continue;
+      restored.add(site);
+    }
+    if (!restored.size) return;
+    record.pending = record.pending.filter((slot) => !restored.has(slot.site));
+    const present = /* @__PURE__ */ new Set([...world.statics, ...restored]);
+    const known = new Set(record.layout);
+    world.statics = record.layout.filter((site) => present.has(site)).concat(world.statics.filter((site) => !known.has(site)));
+    world.staticIndex = new SpatialIndex(world.statics);
+  }
+  function endCrazyParking(world, run, parking) {
+    const departed = [...parking.slots.values()].filter((slot) => slot.actor);
+    if (!departed.length) return;
+    const converted = new Set(departed.map((slot) => slot.actor));
+    for (const actor of converted) world._activeJoltActors?.delete(actor);
+    world.actors = world.actors.filter((actor) => !converted.has(actor));
+    const waiting = pendingParking.get(world);
+    const record = waiting ?? { layout: parking.layout, pending: [] };
+    record.pending.push(...departed);
+    restoreParking(world, record, run.patrols);
+    if (record.pending.length) pendingParking.set(world, record);
+    else pendingParking.delete(world);
+  }
+  function stepCrazyParkingReturns(world) {
+    const record = pendingParking.get(world);
+    if (!record || world.pursuit?.crazy?.parking || world.tick % LAUNCH_STRIDE !== 0) return;
+    restoreParking(world, record);
+    if (!record.pending.length) pendingParking.delete(world);
+  }
+
   // src/core/district-navigation.js
   var RADIUS_M = 3.8;
   var MICROBUS_RADIUS_M = 1.12 * KING_LONG_MICROBUS.wheelbaseM / Math.tan(KING_LONG_MICROBUS.maxSteerRad);
@@ -7222,6 +7349,7 @@
 
   // src/core/metro-crazy.js
   var METRO_CRAZY_MODE = "metro-crazy-v1";
+  var METRO_CRAZY_FLEET = "metro-crazy-v2";
   var walkGraphs = /* @__PURE__ */ new WeakMap();
   var resumeTicks = /* @__PURE__ */ new WeakMap();
   var REPLAN_STRIDE = 4;
@@ -7307,6 +7435,21 @@
     );
     state.target = roadPointAt(road4, state.along);
     state.costs = walkingCosts(state.graph, road4, state.target);
+    if (state.parking && player.speed >= 0.6 && position2.absLateral <= road4.width / 2 + 0.6) {
+      const previous = state.tailRoads.at(-1);
+      if (!previous || previous.road !== road4 || Math.abs(previous.along - position2.along) >= 5) {
+        state.tailRoads.push({
+          road: road4,
+          side: state.side,
+          along: position2.along,
+          offset: position2.leftOffset,
+          x: player.x,
+          z: player.z,
+          tick: world.tick
+        });
+        while (state.tailRoads.length > 12) state.tailRoads.shift();
+      }
+    }
   }
   function beginCrazyPressure(world, run) {
     if (!run.gta?.config.crazyMode) return;
@@ -7319,6 +7462,10 @@
       plans: 0,
       lastPlanTick: -1
     };
+    if (run.gta.config.crazyMode === METRO_CRAZY_FLEET) {
+      state.parking = createCrazyParking(world);
+      state.tailRoads = [];
+    }
     run.crazy = state;
     registerActors(world, run, state);
   }
@@ -7329,17 +7476,36 @@
       const a = world.actors[i];
       if (a === world.player || run.patrols.has(a)) continue;
       if (a.type === "vehicle" && !state.cars.has(a)) {
-        state.cars.set(a, {
+        const slot = state.parking?.slots.get(a.id);
+        const mergedPath = slot?.actor === a ? a.path : null;
+        const entry = {
           home: a.path,
           homeCursor: a.cursor,
           x: a.x,
           z: a.z,
           next: world.tick,
           index: i,
-          chasePath: null,
+          chasePath: mergedPath,
           target: null,
           tries: 0
-        });
+        };
+        if (state.parking) {
+          entry.pullout = mergedPath;
+          entry.curbPullout = Boolean(mergedPath && !slot.site.roadId);
+          entry.failed = 0;
+          entry.normalSpec = a.spec;
+          entry.normalPace = a.maxSpeed;
+          const compact = a.kind === "tuktuk", heavy = ["van", "pickup", "truck"].includes(a.kind);
+          a.maxSpeed = compact ? 20 : heavy ? 23.5 : 27.5;
+          a.spec = {
+            ...a.spec,
+            acceleration: compact ? 4.1 : heavy ? 3.9 : 5.3,
+            braking: compact ? 7 : 8.2,
+            steerRate: compact ? 2 : 1.65
+          };
+          if (mergedPath) entry.next = world.tick + 72;
+        }
+        state.cars.set(a, entry);
       } else if (a.type === "pedestrian" && !state.people.has(a))
         state.people.set(a, { index: i, next: world.tick + (i & 7), waypoint: null, motion: {} });
     }
@@ -7348,6 +7514,7 @@
   function stepCrazyPressure(world) {
     const run = world.pursuit, state = run?.crazy, tick = world.tick;
     if (!state) return;
+    if (state.parking) launchCrazyParking(world, run, state.parking);
     registerActors(world, run, state);
     if (tick >= state.targetTick) {
       updateTarget(world, state);
@@ -7357,9 +7524,9 @@
     const localTurn = (tick - run.startedTick) / REPLAN_STRIDE % 2 === 0;
     let next = null, best = Infinity;
     for (const [a, entry2] of state.cars) {
-      if (entry2.next > tick) continue;
+      if (entry2.next > tick || entry2.pullout) continue;
       const playerDistance = (a.x - world.player.x) ** 2 + (a.z - world.player.z) ** 2;
-      const score = (localTurn ? playerDistance : entry2.index * 80) + (entry2.chasePath ? 16e3 : 0) + entry2.next;
+      const score = (localTurn ? playerDistance : entry2.index * 80) + (entry2.chasePath ? state.parking && localTurn ? 1800 : 16e3 : 0) + entry2.next;
       if (score < best) {
         next = a;
         best = score;
@@ -7372,15 +7539,17 @@
       return;
     }
     const { road: road4 } = state;
-    const lane2 = road4.flow || (entry.tries % 2 ? -1 : 1) * (entry.index % 3 === 0 ? -state.side : state.side);
+    const lane2 = road4.flow || (state.parking ? state.side : (entry.tries % 2 ? -1 : 1) * (entry.index % 3 === 0 ? -state.side : state.side));
     const offset2 = entry.tries % 3 === 2 ? -12 : (entry.index % 5 - 2) * 3;
-    const along2 = clamp(state.along + state.side * offset2, road4.min + 4, road4.max - 4);
+    const aimAlong = state.parking ? roadProject(road4, world.player).along - state.side * (8 + entry.failed % 4 * 4) : state.along;
+    const along2 = clamp(aimAlong + state.side * offset2, road4.min + 4, road4.max - 4);
     const goal = { ...roadPoseAt(road4, along2, lane2), roadId: road4.id };
     const path = planDistrictRoute(world.district, next, goal);
     state.lastPlanTick = tick;
     state.plans++;
     entry.next = tick + (path.length > 2 ? 110 : 52);
     entry.tries++;
+    if (state.parking) entry.failed = path.length > 2 ? 0 : entry.failed + 1;
     if (path.length <= 2) return;
     for (const point2 of path) Object.freeze(point2);
     Object.freeze(path);
@@ -7389,12 +7558,79 @@
     entry.target = state.target;
     next.cursor = 0;
   }
+  function laneFollow(actor, road4, side, lead, leadPace) {
+    const frame = roadFrame(road4), { along: along2, leftOffset } = roadProject(road4, actor);
+    const forward2 = (lead.along - along2) * side;
+    const heading2 = frame.heading + (side < 0 ? Math.PI : 0);
+    if (forward2 < 3 || forward2 > 105 || Math.abs(angleDelta(actor.heading, heading2)) > 0.62 || Math.abs(leftOffset) > road4.width / 2 - actor.width / 2 || along2 < road4.min || along2 > road4.max) return null;
+    const nominalOffset = side * (road4.laneOffsetM ?? 0);
+    const lane2 = Math.abs(lead.offset - nominalOffset) <= 2.6 ? lead.offset : nominalOffset;
+    const desiredOffset = clamp(lane2, -road4.width / 2 + actor.width / 2 + 0.55, road4.width / 2 - actor.width / 2 - 0.55);
+    const look = Math.min(forward2, 5 + Math.max(0, actor.speed) * 0.38);
+    const target = roadPointAt(road4, clamp(along2 + side * look, road4.min, road4.max), desiredOffset);
+    const yaw = angleDelta(Math.atan2(target.x - actor.x, target.z - actor.z), actor.heading);
+    const steer = Math.atan2(
+      2 * (actor.spec?.wheelbase ?? VEHICLE.wheelbase) * Math.sin(yaw),
+      Math.max(2, distance(actor, target))
+    );
+    const gap = forward2 - (lead.length + actor.length) / 2;
+    const buffer = 2.8 + Math.max(0, actor.speed) * 0.34;
+    return { steer, targetSpeed: Math.min(
+      actor.maxSpeed,
+      Math.sqrt(leadPace ** 2 + 11 * Math.max(0, gap - buffer)),
+      Math.max(0, leadPace + (gap - buffer) * 1.6)
+    ), reason: "crazy-tail" };
+  }
+  function followPlayerLane(world, actor, state, entry) {
+    const { player } = world, { road: road4, side } = state;
+    if ((actor.x - player.x) ** 2 + (actor.z - player.z) ** 2 > 108 ** 2) return null;
+    const projection2 = roadProject(road4, player);
+    const heading2 = roadFrame(road4).heading + (side < 0 ? Math.PI : 0);
+    const live = Math.abs(angleDelta(player.heading, heading2)) < 0.9 && projection2.absLateral <= road4.width / 2 + 1.6 ? laneFollow(
+      actor,
+      road4,
+      side,
+      { along: projection2.along, offset: projection2.leftOffset, length: player.length },
+      Math.max(0, player.speed)
+    ) : null;
+    if (live) return live;
+    for (let i = state.tailRoads.length - 1; i >= 0; i--) {
+      const crumb = state.tailRoads[i];
+      if (crumb.road === road4 || world.tick - crumb.tick > 360) continue;
+      const tail = laneFollow(actor, crumb.road, crumb.side, { ...crumb, length: 0 }, 3.8);
+      if (!tail || tail.targetSpeed < 1.8) continue;
+      entry.next = Math.min(entry.next, world.tick + 14);
+      return tail;
+    }
+    return null;
+  }
   function crazyVehicleCommand(world, actor) {
-    const entry = world.pursuit.crazy?.cars.get(actor);
+    const state = world.pursuit.crazy;
+    const entry = state?.cars.get(actor);
+    if (state?.parking && entry) {
+      if (entry.pullout) {
+        const path = entry.pullout, command2 = followPath(actor, path, actor.cursor, false, 32);
+        actor.cursor = command2.cursor;
+        if (command2.remaining > 2.2 && distance(actor, path.at(-1)) > 2.1 || entry.curbPullout && !bodyOnRoad(actor, world.roads))
+          return { ...command2, targetSpeed: Math.min(command2.targetSpeed, 7.2), reason: "crazy-pullout" };
+        entry.pullout = null;
+        entry.curbPullout = false;
+        entry.next = world.tick;
+      }
+      const tail = followPlayerLane(world, actor, state, entry);
+      if (tail) {
+        entry.tracked = true;
+        return tail;
+      }
+    }
     if (!entry?.chasePath || actor.path !== entry.chasePath) return null;
     const command = followPath(actor, entry.chasePath, actor.cursor, false, 32);
     actor.cursor = command.cursor;
-    return { ...command, reason: "crazy-pursuit" };
+    return {
+      ...command,
+      targetSpeed: state.parking ? Math.min(actor.maxSpeed, command.targetSpeed * 1.18) : command.targetSpeed,
+      reason: "crazy-pursuit"
+    };
   }
   function runnerWaypoint(world, state, person, entry) {
     const range = distance(person, state.target);
@@ -7444,7 +7680,11 @@
     const state = run.crazy;
     if (!state) return;
     for (const [a, entry] of state.cars) {
-      if (a.path !== entry.chasePath) continue;
+      if (state.parking) {
+        a.spec = entry.normalSpec;
+        a.maxSpeed = entry.normalPace;
+      }
+      if (!entry.tracked && a.path !== entry.chasePath) continue;
       if (Math.hypot(a.x - entry.x, a.z - entry.z) < 2) {
         a.path = entry.home;
         a.cursor = entry.homeCursor;
@@ -7454,6 +7694,7 @@
         resumeTicks.set(a, world.tick + 1 + entry.index % 75);
       }
     }
+    if (state.parking) endCrazyParking(world, run, state.parking);
     run.crazy = null;
   }
   function crazyTrafficResumeDue(actor, tick) {
@@ -7466,7 +7707,12 @@
   function crazyPressureSnapshot(run) {
     const state = run?.crazy;
     if (!state) return null;
-    return { cars: state.cars.size, people: state.people.size, plans: state.plans };
+    return {
+      cars: state.cars.size,
+      people: state.people.size,
+      plans: state.plans,
+      ...state.parking ? { launched: state.parking.released, parked: state.parking.slots.size } : {}
+    };
   }
 
   // src/core/pursuit-controls.js
@@ -7719,7 +7965,7 @@
       throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
     if (Object.hasOwn(config, "routeMemory") && !(config.routeMemory === OBSERVED_CORRIDOR_MEMORY && config.cityPackPressure || config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
       throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
-    if (Object.hasOwn(config, "crazyMode") && (config.crazyMode !== METRO_CRAZY_MODE || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
+    if (Object.hasOwn(config, "crazyMode") && (![METRO_CRAZY_MODE, METRO_CRAZY_FLEET].includes(config.crazyMode) || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
       throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
@@ -14404,7 +14650,7 @@
     const state = stateFor(world);
     if (state.lastTick === world.tick) return;
     const crazy = world.pursuit?.crazy;
-    if (crazy && (world.tick - world.pursuit.startedTick) % 4 !== 0) return;
+    if (crazy && (world.tick - world.pursuit.startedTick) % (crazy.parking ? 8 : 4) !== 0) return;
     if ((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && state.lastTick === world.tick - 1 && (world.tick & 1) === 1) {
       return;
     }
@@ -14671,20 +14917,21 @@
     const survival = world.pursuit?.phase === "running" && world.pursuit.survival;
     const reversingHunt = originalSign < 0 && world.pursuit?.phase === "running" && ["hunt", "survival"].includes(world.pursuit.variant) && (car === world.player || command.reason === "police-reposition");
     const response = patrol2 ? world.pursuit.response : null;
+    const fleet = world.pursuit?.crazy?.parking && world.pursuit.crazy.cars.has(car);
     cap(
-      arcadePatrol ? arcadePatrolLimit(road4) : rush && (patrol2 || car === world.player) ? rushRoadLimit(road4, patrol2) : road4.limit,
+      fleet ? Math.min(car.maxSpeed, road4.width >= 10 ? road4.limit * 2.45 : road4.width >= 7.5 ? road4.limit + 5.5 : Number.isFinite(road4.limit) ? road4.limit + 1.8 : 10) : arcadePatrol ? arcadePatrolLimit(road4) : rush && (patrol2 || car === world.player) ? rushRoadLimit(road4, patrol2) : road4.limit,
       "district-road-limit",
       road4.roadId
     );
     if (car !== world.player) {
-      if (!patrol2)
+      if (!patrol2 && !fleet)
         cap(
           (car.maxSpeed ?? speed) * (PROFILE[car.district.profile]?.speedFactor ?? 1),
           "district-profile",
           null
         );
       const s = Math.sin(car.heading), c = Math.cos(car.heading);
-      const usualHeadway = car.district.headwayS ?? 1.6;
+      const usualHeadway = fleet ? 0.65 : car.district.headwayS ?? 1.6;
       const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
       for (const other of reversingHunt ? [] : leads) {
         if (other === car || other.type !== "vehicle") continue;
@@ -20589,6 +20836,8 @@
   var CONTACT_CELL_M = 8;
   var staticContactGrids = /* @__PURE__ */ new WeakMap();
   var distantActorCmdCache = /* @__PURE__ */ new WeakMap();
+  var fleetRoadHints = /* @__PURE__ */ new WeakMap();
+  var singleRoads = /* @__PURE__ */ new WeakMap();
   var patrolVisualCrashMap = /* @__PURE__ */ new WeakMap();
   var impactGeometryMap = /* @__PURE__ */ new WeakMap();
   function getPatrolVisualDamage(actor) {
@@ -20661,14 +20910,53 @@
   function staticContactPlan(a) {
     return { a, next: a, travel: 0, stop: 0, radius: shapeRadius(a) };
   }
+  function fleetRoadStep(world, before, after, radius) {
+    const cached = fleetRoadHints.get(before) ?? before.road;
+    const margin = 0.08 + radius * Math.abs(angleDelta(after.heading, before.heading));
+    const supported = (road4) => {
+      let one = singleRoads.get(road4);
+      if (!one) singleRoads.set(road4, one = [road4]);
+      return bodyOnRoad(before, one, margin) && bodyOnRoad(after, one, margin);
+    };
+    if (cached && supported(cached)) return true;
+    for (const road4 of world.drivingRoads) {
+      if (road4 === cached) continue;
+      const lane2 = roadProject(road4, before);
+      if (lane2.absLateral >= road4.width / 2 || lane2.along < road4.min - 4 || lane2.along > road4.max + 4)
+        continue;
+      if (supported(road4)) {
+        fleetRoadHints.set(before, road4);
+        return true;
+      }
+    }
+    return sweepSafe(before, after, [], world.roads).safe;
+  }
+  function sameStatic(entry, body) {
+    return body.type === "static" && entry?.a === body && entry.x === body.x && entry.z === body.z && entry.heading === body.heading && entry.width === body.width && entry.length === body.length;
+  }
   function dispatchStaticContacts(world) {
     const { statics } = world;
     const last = staticContactGrids.get(world);
-    if (world.pursuit?.crazy && last?.index === world.staticIndex && last.entries.length === statics.length) return last;
-    if (last?.entries.length === statics.length && statics.every((a, i) => {
-      const p = last.entries[i];
-      return a.type === "static" && p.a === a && p.x === a.x && p.z === a.z && p.heading === a.heading && p.width === a.width && p.length === a.length;
-    })) return last;
+    if (world.pursuit?.crazy && last?.index === world.staticIndex && last.activeCount === statics.length) return last;
+    if (world.pursuit?.crazy?.parking && last && statics.length < last.activeCount) {
+      const active3 = new Uint8Array(last.entries.length);
+      const byId = /* @__PURE__ */ new Map();
+      let valid = true;
+      for (const body of statics) {
+        const i = last.entryIndex.get(body.id);
+        if (!sameStatic(last.entries[i], body)) {
+          valid = false;
+          break;
+        }
+        active3[i] = 1;
+        byId.set(body.id, last.plans[i]);
+      }
+      if (valid) {
+        Object.assign(last, { active: active3, activeCount: statics.length, index: world.staticIndex, byId });
+        return last;
+      }
+    }
+    if (!last?.active && last?.entries.length === statics.length && statics.every((a, i) => sameStatic(last.entries[i], a))) return last;
     if (statics.some((a) => a.type !== "static")) return null;
     const plans = statics.map(staticContactPlan);
     const bounds = plans.map(sweptContactBounds), cells = /* @__PURE__ */ new Map();
@@ -20680,6 +20968,9 @@
       cells,
       entries,
       index: world.staticIndex,
+      active: null,
+      activeCount: statics.length,
+      entryIndex: new Map(statics.map((body, i) => [body.id, i])),
       byId: new Map(plans.map((plan) => [plan.a.id, plan]))
     };
     staticContactGrids.set(world, next);
@@ -20752,6 +21043,7 @@
           }
           const fixed = staticRow?.get(z);
           if (fixed) for (let k = 0; k < fixed.length; k++) {
+            if (solids.active && !solids.active[fixed[k]]) continue;
             const j = n + fixed[k];
             if (marked[j] !== stamp) {
               marked[j] = stamp;
@@ -21211,7 +21503,7 @@
         integrateCivilianGtaSlip(actor, next);
       }
       const site = world.pursuit.gta?.curb;
-      const curbActor = actor === world.player || canPatrolUseCurbPrivilege(world, actor);
+      const curbActor = actor === world.player || canPatrolUseCurbPrivilege(world, actor) || world.pursuit.crazy?.cars.get(actor)?.curbPullout;
       if (curbActor && site && nearCurb(site, actor)) {
         curb = site;
         const limited = curbCommand(site, world.roads, actor, command, next, projectGtaVehicle);
@@ -21221,7 +21513,7 @@
       next.blockedBy = command.blockedBy ?? null;
       const roads = streetHooks || actor === world.player ? world.roads : world.drivingRoads;
       sweptTravel = travel(actor, next, radius);
-      const boundarySafe = !curb ? sweepSafe(actor, next, [], roads).safe : actor === world.player || sweepSafeWithCurbs(actor, next, [], world.roads, curb).safe;
+      const boundarySafe = !curb ? world.pursuit.crazy?.parking && actor !== world.player && !gta ? !sweptTravel || fleetRoadStep(world, actor, next, radius) : sweepSafe(actor, next, [], roads).safe : actor === world.player || sweepSafeWithCurbs(actor, next, [], world.roads, curb).safe;
       if (sweptTravel > 0 && !boundarySafe) {
         guard = "road-boundary";
         sweptTravel = 0;
@@ -21476,12 +21768,13 @@
     }
     const plans = world.actors.map((a, idx) => {
       const inPatrols = Boolean(s.patrols?.has?.(a));
-      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) && !(s.crazy && a.type === "pedestrian")) {
+      if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) && !(s.crazy && (a.type === "pedestrian" || s.crazy.cars.get(a)?.curbPullout))) {
         const dx = a.x - px, dz = a.z - pz;
         const distSq = dx * dx + dz * dz;
-        const lodDistSq = a.type === "pedestrian" ? 65 * 65 : 72 * 72;
-        if (distSq > lodDistSq) {
-          const strideMask = distSq > 120 * 120 ? 7 : 3;
+        const fleet = Boolean(s.crazy?.parking);
+        const lodDistSq = a.type === "pedestrian" ? 65 * 65 : fleet ? 54 * 54 : 72 * 72;
+        if (fleet || distSq > lodDistSq) {
+          const strideMask = fleet ? distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1 : distSq > 120 * 120 ? 7 : 3;
           if ((world.tick + idx & strideMask) !== 0) {
             const cached = distantActorCmdCache.get(a);
             if (cached && world.tick - cached.tick <= strideMask) {
@@ -21516,8 +21809,8 @@
                 next.reason = cmd.reason ?? "driving";
                 next.blockedBy = cmd.blockedBy ?? null;
                 let swept = travel(a, next, rad), guard = "clear";
-                const onOwnRoad = a.road && bodyOnRoad(next, [a.road]);
-                if (swept > 0 && !onOwnRoad && !sweepSafe(a, next, [], world.roads).safe) {
+                const support = fleet ? !swept || fleetRoadStep(world, a, next, rad) : a.road && bodyOnRoad(next, [a.road]) || sweepSafe(a, next, [], world.roads).safe;
+                if (swept > 0 && !support) {
                   guard = "road-boundary";
                   swept = 0;
                   next = { ...a, speed: 0, steer: next.steer, reason: guard, blockedBy: null };
@@ -21652,7 +21945,7 @@
         next.motionTimeS = (world.tick + 1) * STEP;
       } else if (!s.street) {
         next.y = next.supportHeightM = heightOnSupport(s, next);
-      } else if ((a === player || canPatrolUseCurbPrivilege(world, a)) && (p.curb || a.curbSupportId)) {
+      } else if ((a === player || canPatrolUseCurbPrivilege(world, a) || s.crazy?.cars.get(a)?.curbPullout) && (p.curb || a.curbSupportId)) {
         terrainOffsets = acceptCurbPose(s.gta.curb, world.roads, next);
       }
       if (s.gta && a === player && world.mode === "manual") next.districtSources = null;
@@ -28603,13 +28896,19 @@
           }
           return stepDistrictPedestrian(this, actor, targetBlocker);
         },
-        vehicleCommand: (actor, requested) => pursuit.gta && (pursuit.patrols.has(actor) || actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")) ? requested : actor.pursuitRole === "police" ? districtTrafficCommand(this, actor, requested) : this.districtDrivingCommand(
-          actor,
-          requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor),
-          ownMotion,
-          nowS,
-          actor !== this.player
-        )
+        vehicleCommand: (actor, requested) => {
+          if (pursuit.gta && (pursuit.patrols.has(actor) || actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")))
+            return requested;
+          if (actor.pursuitRole === "police") return districtTrafficCommand(this, actor, requested);
+          const command = requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor);
+          return this.districtDrivingCommand(
+            actor,
+            command,
+            ownMotion,
+            nowS,
+            actor !== this.player && command.reason !== "crazy-tail"
+          );
+        }
       });
       if (pursuit.phase !== "running") {
         learner?.finish(pursuit.metrics, pursuit.phase);
@@ -28667,6 +28966,7 @@
           this.staticIndex = new SpatialIndex(this.statics);
         }
       }
+      stepCrazyParkingReturns(this);
       if (this.cityEncounters) advanceCityEncounters(this);
       if (this.pursuit?.phase === "running") {
         this.stepPursuitMode(ownMotion, nowS);

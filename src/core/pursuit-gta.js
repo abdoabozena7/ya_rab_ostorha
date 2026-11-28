@@ -5,7 +5,7 @@ import {
 } from "./pako-aggressive-police.js";
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, sweepSafeWithCurbs } from "./pako-curb.js";
 import { PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
-import { METRO_CRAZY_MODE } from "./metro-crazy.js";
+import { METRO_CRAZY_FLEET, METRO_CRAZY_MODE } from "./metro-crazy.js";
 import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "./pursuit-controls.js";
 import {
   CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE,
@@ -163,7 +163,8 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
         config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
     throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
   if (Object.hasOwn(config, "crazyMode") &&
-      (config.crazyMode !== METRO_CRAZY_MODE || !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
+      (![METRO_CRAZY_MODE, METRO_CRAZY_FLEET].includes(config.crazyMode) ||
+        !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
     throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
   if (Object.hasOwn(config, "patrolChainYield") &&
       (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))

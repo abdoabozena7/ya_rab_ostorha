@@ -789,7 +789,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   const restart = node("button", "pursuitRestartBtn", "Restart");
   run.type = crazyRun.type = restart.type = "button";
   crazyRun.hidden = true;
-  crazyRun.title = "All moving cars pursue you; pedestrians run to intercept";
+  crazyRun.title = "Traffic pursues you, parked cars pull out, and pedestrians run to intercept";
   const evasionChoice = node("label", "", "Predictive recovery (experimental)");
   evasionChoice.className = "pursuit-style pursuit-evasion-choice";
   const evasionToggle = node("input", "pursuitEvasion");
@@ -1094,6 +1094,13 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     const civilianContacts = state.gta?.packPressure
       ? `Contacts: ${state.metrics.pedestrianCollisions} people · ${state.metrics.civilianVehicleContacts} civilian vehicles`
       : "";
+    const crazy = state.crazy;
+    const crazyStatus = crazy ? [
+      Number.isFinite(crazy.parked)
+        ? `Fleet ${crazy.cars} · Curb starts ${crazy.launched}/${crazy.parked}`
+        : `${crazy.cars} cars pursuing`,
+      `${crazy.people} runners`,
+    ] : [];
     if (compact !== collapsed) {
       compact = collapsed;
       panel.classList.toggle("pursuit-panel--cinematic", compact);
@@ -1117,7 +1124,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     text(scene, packLab
       ? running ? cases.find(({ id }) => id === state.caseId)?.label ?? "" : ""
       : pako
-      ? running ? [state.crazy ? `${state.crazy.cars} cars pursuing · ${state.crazy.people} runners` : escapeGuidance,
+      ? running ? [...(crazy ? crazyStatus : [escapeGuidance]),
         escapeGoalText, civilianContacts].filter(Boolean).join(" · ")
         : rlMode && state.checkpointReady
           ? state.customCheckpoint === true && !state.pakoAvailable

@@ -31,7 +31,7 @@ import { createReplayBlob, readReplayFile } from "./ui/replay-file.js";
 import { DISTRICT_CASES } from "./core/district-scenarios.js";
 import { pursuitSnapshot } from "./core/pursuit-world.js";
 import { streetChaosSnapshot } from "./core/street-chaos.js";
-import { METRO_CRAZY_MODE } from "./core/metro-crazy.js";
+import { METRO_CRAZY_FLEET } from "./core/metro-crazy.js";
 import { METRO_DENSE_CITY } from "./core/unified-city.js";
 import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "./core/pursuit-gta.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "./core/pako-aggressive-police.js";
@@ -789,6 +789,9 @@ const graphics = mountGraphicsSettings(document, {
     if (hasMetroGraphics(world) && next.renderScale !== current.renderScale) resize();
   },
 });
+const useFleetDisplayScale = () => hasMetroGraphics(world) && isIntegratedApu &&
+  graphics.value.preset === "auto" && Boolean(world.pursuit?.crazy?.parking);
+let fleetDisplayScale = false;
 function resize() {
   const bounds = renderer.domElement.getBoundingClientRect();
   viewportWidth = Math.round(bounds.width);
@@ -798,8 +801,10 @@ function resize() {
     isIntegratedApu ? 1.0 : 1.5,
   );
   const width = Math.max(1, viewportWidth), height = Math.max(1, viewportHeight);
+  fleetDisplayScale = useFleetDisplayScale();
+  const scale = fleetDisplayScale ? Math.min(72, graphics.value.renderScale) : graphics.value.renderScale;
   const pixelRatio = hasMetroGraphics(world)
-    ? Math.min(nativeRatio * graphics.value.renderScale / 100, 2,
+    ? Math.min(nativeRatio * scale / 100, 2,
       maxDisplayEdge / Math.max(width, height), maxViewport[0] / width, maxViewport[1] / height,
       Math.sqrt(MAX_METRO_DISPLAY_PIXELS / (width * height)))
     : nativeRatio;
@@ -1704,7 +1709,7 @@ const pursuitPanel = mountPursuitPanel({
               policeFairness: "city-fair-v1",
               ...(grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
-                ...(crazy ? { crazyMode: METRO_CRAZY_MODE } : {}),
+                ...(crazy ? { crazyMode: METRO_CRAZY_FLEET } : {}),
                 ...(release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}),
               } : {}),
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
@@ -2638,8 +2643,9 @@ function frame(time) {
   const survivalReview = world.pursuit?.survival && world.pursuit.reviewUntilTick;
   const tickBeforeAdvance = world.tick;
   if (!paused && !document.hidden) {
+    const frameSteps = world.pursuit?.crazy?.parking ? 2 : environment === "metro" ? 5 : Infinity;
     clock.advance(delta * (survivalReview && !reducedMotion.matches ? .33 : 1),
-      stepWorld, environment === "metro" ? 5 : Infinity);
+      stepWorld, frameSteps);
   }
   const stepsRanThisFrame = Math.max(0, world.tick - tickBeforeAdvance);
   if (replayCity) {
@@ -2704,6 +2710,7 @@ function frame(time) {
   const personRoot = focusedPersonId ? view.roots.get(focusedPersonId)?.root : null;
   const pursuitShot = cinematic && !personRoot && cameraMode === "chase" ? cinematic : null;
   const grandCityMetro = hasMetroGraphics(world);
+  if (fleetDisplayScale !== useFleetDisplayScale()) resize();
   const recoveryDriver = pursuitShot?.frozenDriver;
   const recovery = recoveryDriver?.lastDecision?.planner?.recovery;
   const recoveryCue = grandCityMetro && recoveryDriver?.status === "active" && !cutaway && !sensorView &&

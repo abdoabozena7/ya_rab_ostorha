@@ -1798,7 +1798,7 @@ export class WorldView {
         ? this.metroGroundHeight(x, z)
         : .12 + vElev + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
       const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
-      const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? .75 : 1;
+      const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? world.pursuit?.crazy?.parking ? .66 : .75 : 1;
       const nearM = (person ? METRO_PERSON_NEAR_M : METRO_NEAR_M) * crowdScale;
       const releaseM = (person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M) * crowdScale;
       const chaosWreck = !person && isStreetChaosWreck(world, actor);
@@ -2064,8 +2064,7 @@ export class WorldView {
         if (s.kind === "parked-vehicle") byId.set(s.id, s);
       }
       for (const prop of this.metroParked) {
-        const nextOrig = byId.get(prop.origSite?.id);
-        if (nextOrig) prop.origSite = nextOrig;
+        prop.origSite = byId.get(prop.site.id) ?? null;
         prop.wasJolted = false;
       }
     }
@@ -2083,7 +2082,8 @@ export class WorldView {
         site.heading = origSite.heading;
       }
       const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + site.length / 2;
-      if (distanceToAnchors2(site.x, site.z, anchors) <= reach * reach) {
+      if (origSite && distanceToAnchors2(site.x, site.z, anchors) <= reach * reach) {
+        if (!origSite) continue;
         const pElev = this.world.terrainElevationAt ? this.world.terrainElevationAt(site.x, site.z) : 0;
         let basePitch = 0;
         let baseRoll = 0;

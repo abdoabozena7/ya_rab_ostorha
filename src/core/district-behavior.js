@@ -1179,7 +1179,7 @@ export function updateDistrictTraffic(world) {
   const state = stateFor(world);
   if (state.lastTick === world.tick) return;
   const crazy = world.pursuit?.crazy;
-  if (crazy && (world.tick - world.pursuit.startedTick) % 4 !== 0) return;
+  if (crazy && (world.tick - world.pursuit.startedTick) % (crazy.parking ? 8 : 4) !== 0) return;
   if ((world.config?.cityVersion ?? 0) >= 5 &&
       world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" &&
       state.lastTick === world.tick - 1 &&
@@ -1448,15 +1448,18 @@ export function districtTrafficCommand(world, car, command) {
   const reversingHunt = originalSign < 0 && world.pursuit?.phase === "running" &&
     ["hunt", "survival"].includes(world.pursuit.variant) && (car === world.player || command.reason === "police-reposition");
   const response = patrol ? world.pursuit.response : null;
-  cap(arcadePatrol ? arcadePatrolLimit(road)
+  const fleet = world.pursuit?.crazy?.parking && world.pursuit.crazy.cars.has(car);
+  cap(fleet ? Math.min(car.maxSpeed, road.width >= 10 ? road.limit * 2.45
+    : road.width >= 7.5 ? road.limit + 5.5 : Number.isFinite(road.limit) ? road.limit + 1.8 : 10)
+    : arcadePatrol ? arcadePatrolLimit(road)
     : rush && (patrol || car === world.player) ? rushRoadLimit(road, patrol) : road.limit,
     "district-road-limit", road.roadId);
   if (car !== world.player) {
-    if (!patrol)
+    if (!patrol && !fleet)
       cap((car.maxSpeed ?? speed) * (PROFILE[car.district.profile]?.speedFactor ?? 1),
         "district-profile", null);
     const s = Math.sin(car.heading), c = Math.cos(car.heading);
-    const usualHeadway = car.district.headwayS ?? 1.6;
+    const usualHeadway = fleet ? .65 : car.district.headwayS ?? 1.6;
     const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
     for (const other of reversingHunt ? [] : leads) {
       if (other === car || other.type !== "vehicle") continue;

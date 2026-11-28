@@ -73,6 +73,7 @@ import {
   streetChaosSnapshot, streetChaosTrafficCommand, triggerStreetChaosEvent,
 } from "./street-chaos.js";
 import { crazyPedestrianMotion, crazyTrafficResumeDue, crazyVehicleCommand } from "./metro-crazy.js";
+import { stepCrazyParkingReturns } from "./crazy-fleet-parking.js";
 import { defensiveAutoCommand } from "./defensive-driver.js";
 import { CITY_CRUISE_STRATEGY } from "./driver/strategies.js";
 import { stepUnifiedDriver } from "./driver/unified-driver.js";
@@ -1429,12 +1430,15 @@ export class World {
         }
         return stepDistrictPedestrian(this, actor, targetBlocker);
       },
-      vehicleCommand: (actor, requested) => pursuit.gta &&
-          (pursuit.patrols.has(actor) || (actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active")))
-        ? requested : actor.pursuitRole === "police"
-        ? districtTrafficCommand(this, actor, requested)
-        : this.districtDrivingCommand(actor, requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor),
-            ownMotion, nowS, actor !== this.player),
+      vehicleCommand: (actor, requested) => {
+        if (pursuit.gta && (pursuit.patrols.has(actor) ||
+            (actor === this.player && (this.mode === "manual" || pursuit.frozenDriver?.status === "active"))))
+          return requested;
+        if (actor.pursuitRole === "police") return districtTrafficCommand(this, actor, requested);
+        const command = requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor);
+        return this.districtDrivingCommand(actor, command, ownMotion, nowS,
+          actor !== this.player && command.reason !== "crazy-tail");
+      },
     });
     if (pursuit.phase !== "running") {
       learner?.finish(pursuit.metrics, pursuit.phase);
@@ -1498,6 +1502,7 @@ export class World {
         this.staticIndex = new SpatialIndex(this.statics);
       }
     }
+    stepCrazyParkingReturns(this);
     if (this.cityEncounters) advanceCityEncounters(this);
     if (this.pursuit?.phase === "running") {
       this.stepPursuitMode(ownMotion, nowS);

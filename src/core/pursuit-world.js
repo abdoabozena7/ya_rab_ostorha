@@ -2406,6 +2406,8 @@ const pairId = (a, b) => a.id <= b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
 const CONTACT_CELL_M = 8;
 const staticContactGrids = new WeakMap();
 const distantActorCmdCache = new WeakMap();
+const fleetRoadHints = new WeakMap();
+const singleRoads = new WeakMap();
 const patrolVisualCrashMap = new WeakMap();
 const impactGeometryMap = new WeakMap();
 
@@ -2493,24 +2495,65 @@ function staticContactPlan(a) {
   return { a, next: a, travel: 0, stop: 0, radius: shapeRadius(a) };
 }
 
+function fleetRoadStep(world, before, after, radius) {
+  const cached = fleetRoadHints.get(before) ?? before.road;
+  const margin = .08 + radius * Math.abs(angleDelta(after.heading, before.heading));
+  const supported = road => {
+    let one = singleRoads.get(road);
+    if (!one) singleRoads.set(road, one = [road]);
+    return bodyOnRoad(before, one, margin) && bodyOnRoad(after, one, margin);
+  };
+  // A single convex pavement strip encloses both bodies plus their turn arc.
+  if (cached && supported(cached)) return true;
+  for (const road of world.drivingRoads) {
+    if (road === cached) continue;
+    const lane = roadProject(road, before);
+    if (lane.absLateral >= road.width / 2 || lane.along < road.min - 4 || lane.along > road.max + 4)
+      continue;
+    if (supported(road)) {
+      fleetRoadHints.set(before, road);
+      return true;
+    }
+  }
+  return sweepSafe(before, after, [], world.roads).safe;
+}
+
+function sameStatic(entry, body) {
+  return body.type === "static" && entry?.a === body && entry.x === body.x && entry.z === body.z &&
+    entry.heading === body.heading && entry.width === body.width && entry.length === body.length;
+}
+
 function dispatchStaticContacts(world) {
   const { statics } = world;
   const last = staticContactGrids.get(world);
-  if (world.pursuit?.crazy && last?.index === world.staticIndex && last.entries.length === statics.length) return last;
+  if (world.pursuit?.crazy && last?.index === world.staticIndex && last.activeCount === statics.length) return last;
+  if (world.pursuit?.crazy?.parking && last && statics.length < last.activeCount) {
+    const active = new Uint8Array(last.entries.length);
+    const byId = new Map();
+    let valid = true;
+    for (const body of statics) {
+      const i = last.entryIndex.get(body.id);
+      if (!sameStatic(last.entries[i], body)) { valid = false; break; }
+      active[i] = 1;
+      byId.set(body.id, last.plans[i]);
+    }
+    if (valid) {
+      Object.assign(last, { active, activeCount: statics.length, index: world.staticIndex, byId });
+      return last;
+    }
+  }
   // Check the geometry as well as identity: a World fixture can edit a solid
   // in place without replacing its array or rebuilding its sight index.
-  if (last?.entries.length === statics.length && statics.every((a, i) => {
-    const p = last.entries[i];
-    return a.type === "static" && p.a === a && p.x === a.x && p.z === a.z &&
-      p.heading === a.heading && p.width === a.width && p.length === a.length;
-  })) return last;
+  if (!last?.active && last?.entries.length === statics.length &&
+      statics.every((a, i) => sameStatic(last.entries[i], a))) return last;
   if (statics.some(a => a.type !== "static")) return null;
   const plans = statics.map(staticContactPlan);
   const bounds = plans.map(sweptContactBounds), cells = new Map();
   for (let i = 0; i < bounds.length; i++) indexContactSpan(cells, contactCellSpan(bounds[i]), i);
   const entries = statics.map(({ x, z, heading, width, length }, i) =>
     ({ a: statics[i], x, z, heading, width, length }));
-  const next = { plans, bounds, cells, entries, index: world.staticIndex,
+  const next = { plans, bounds, cells, entries, index: world.staticIndex, active: null, activeCount: statics.length,
+    entryIndex: new Map(statics.map((body, i) => [body.id, i])),
     byId: new Map(plans.map(plan => [plan.a.id, plan])) };
   staticContactGrids.set(world, next);
   return next;
@@ -2583,6 +2626,7 @@ function dispatchStreetContactPairs(moving, solids) {
         }
         const fixed = staticRow?.get(z);
         if (fixed) for (let k = 0; k < fixed.length; k++) {
+          if (solids.active && !solids.active[fixed[k]]) continue;
           const j = n + fixed[k];
           if (marked[j] !== stamp) {
             marked[j] = stamp;
@@ -3074,7 +3118,8 @@ function motionPlan(world, actor, action, streetHooks) {
       integrateCivilianGtaSlip(actor, next);
     }
     const site = world.pursuit.gta?.curb;
-    const curbActor = actor === world.player || canPatrolUseCurbPrivilege(world, actor);
+    const curbActor = actor === world.player || canPatrolUseCurbPrivilege(world, actor) ||
+      world.pursuit.crazy?.cars.get(actor)?.curbPullout;
     if (curbActor && site && nearCurb(site, actor)) {
       curb = site;
       const limited = curbCommand(site, world.roads, actor, command, next, projectGtaVehicle);
@@ -3085,7 +3130,8 @@ function motionPlan(world, actor, action, streetHooks) {
     const roads = streetHooks || actor === world.player ? world.roads : world.drivingRoads;
     sweptTravel = travel(actor, next, radius);
     const boundarySafe = !curb
-      ? sweepSafe(actor, next, [], roads).safe
+      ? world.pursuit.crazy?.parking && actor !== world.player && !gta
+        ? !sweptTravel || fleetRoadStep(world, actor, next, radius) : sweepSafe(actor, next, [], roads).safe
       : actor === world.player || sweepSafeWithCurbs(actor, next, [], world.roads, curb).safe;
     if (sweptTravel > 0 && !boundarySafe) {
       guard = "road-boundary";
@@ -3346,12 +3392,14 @@ export function stepPursuit(world, action, streetHooks = null) {
   const plans = world.actors.map((a, idx) => {
     const inPatrols = Boolean(s.patrols?.has?.(a));
     if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !isCrowdAheadPedestrian(a) &&
-        !(s.crazy && a.type === "pedestrian")) {
+        !(s.crazy && (a.type === "pedestrian" || s.crazy.cars.get(a)?.curbPullout))) {
       const dx = a.x - px, dz = a.z - pz;
       const distSq = dx * dx + dz * dz;
-      const lodDistSq = a.type === "pedestrian" ? 65 * 65 : 72 * 72;
-      if (distSq > lodDistSq) {
-        const strideMask = distSq > 120 * 120 ? 7 : 3;
+      const fleet = Boolean(s.crazy?.parking);
+      const lodDistSq = a.type === "pedestrian" ? 65 * 65 : fleet ? 54 * 54 : 72 * 72;
+      if (fleet || distSq > lodDistSq) {
+        const strideMask = fleet ? (distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1)
+          : distSq > 120 * 120 ? 7 : 3;
         if (((world.tick + idx) & strideMask) !== 0) {
           const cached = distantActorCmdCache.get(a);
           if (cached && world.tick - cached.tick <= strideMask) {
@@ -3384,8 +3432,9 @@ export function stepPursuit(world, action, streetHooks = null) {
               next.reason = cmd.reason ?? "driving";
               next.blockedBy = cmd.blockedBy ?? null;
               let swept = travel(a, next, rad), guard = "clear";
-              const onOwnRoad = a.road && bodyOnRoad(next, [a.road]);
-              if (swept > 0 && !onOwnRoad && !sweepSafe(a, next, [], world.roads).safe) {
+              const support = fleet ? !swept || fleetRoadStep(world, a, next, rad)
+                : (a.road && bodyOnRoad(next, [a.road])) || sweepSafe(a, next, [], world.roads).safe;
+              if (swept > 0 && !support) {
                 guard = "road-boundary";
                 swept = 0;
                 next = { ...a, speed: 0, steer: next.steer, reason: guard, blockedBy: null };
@@ -3514,7 +3563,8 @@ export function stepPursuit(world, action, streetHooks = null) {
       next.motionTimeS = (world.tick + 1) * STEP;
     } else if (!s.street) {
       next.y = next.supportHeightM = heightOnSupport(s, next);
-    } else if ((a === player || canPatrolUseCurbPrivilege(world, a)) && (p.curb || a.curbSupportId)) {
+    } else if ((a === player || canPatrolUseCurbPrivilege(world, a) || s.crazy?.cars.get(a)?.curbPullout) &&
+        (p.curb || a.curbSupportId)) {
       terrainOffsets = acceptCurbPose(s.gta.curb, world.roads, next);
     }
     if (s.gta && a === player && world.mode === "manual") next.districtSources = null;

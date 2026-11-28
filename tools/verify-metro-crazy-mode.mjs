@@ -206,6 +206,14 @@ try {
   report.normal = await foregroundTiming();
   await page.evaluate(() => window.sim.pause(true));
   await id("pakoBtn").click();
+  await page.evaluate(() => {
+    const world = window.sim.world, command = world.command;
+    world.command = function (event, ...rest) {
+      if (event.type !== "street-pursuit-start") return command.call(this, event, ...rest);
+      world.command = command;
+      return command.call(this, { ...event, config: { ...event.config, crazyMode: "metro-crazy-v1" } }, ...rest);
+    };
+  });
   await id("pursuitCrazyBtn").click();
   await wait(() => window.sim.world.pursuit?.crazy && !window.sim.paused);
   const initial = await sampleCrazy();
