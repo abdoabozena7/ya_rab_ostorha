@@ -30,6 +30,7 @@ MAX_JPEG_BYTES = 640_000
 MAX_BASE64_CHARS = 4 * ((MAX_JPEG_BYTES + 2) // 3)
 MAX_REPLY_CHARS = 65_536
 MAX_STREAMS = 64
+MAX_SAFE_INTEGER = 2 ** 53 - 1
 STALE_AFTER_S = 0.75
 STARTUP_TIMEOUT_S = 15.0
 RPC_TIMEOUT_S = 4.0
@@ -79,6 +80,12 @@ def _number(value, name, minimum=-1_000_000, maximum=1_000_000, integer=False):
     if (type(value) is float and not math.isfinite(value)) or not minimum <= value <= maximum:
         raise ValueError(f"{name} must be finite and within [{minimum}, {maximum}]")
     return value
+
+
+def _validate_stream_id(stream_id):
+    if (type(stream_id) is not str or not stream_id or len(stream_id) > 80
+            or any(ord(char) < 33 or ord(char) > 126 for char in stream_id)):
+        raise ValueError("streamId must be a nonempty printable token of at most 80 characters")
 
 
 def _jpeg_dimensions(jpeg):
@@ -135,24 +142,28 @@ def validate_frame(frame):
     }, "frame", optional={"schema"})
     if "schema" in frame and (type(frame["schema"]) is not int or frame["schema"] != 1):
         raise ValueError("frame.schema must be 1")
-    stream = frame["streamId"]
-    if (type(stream) is not str or not stream or len(stream) > 80
-            or any(ord(char) < 33 or ord(char) > 126 for char in stream)):
-        raise ValueError("streamId must be a nonempty printable token of at most 80 characters")
-    _number(frame["frameId"], "frameId", 0, 2 ** 53 - 1, integer=True)
+    _validate_stream_id(frame["streamId"])
+    _number(frame["frameId"], "frameId", 0, MAX_SAFE_INTEGER, integer=True)
     _number(frame["simulationTimeS"], "simulationTimeS", 0, 1_000_000_000)
     camera = frame["camera"]
-    _keys(camera, {"width", "height", "fovYDeg", "position", "headingRad", "groundY"}, "camera")
+    _keys(camera, {"width", "height", "fovYDeg", "position", "headingRad", "groundY"}, "camera",
+          optional={"pitchRad", "rollRad", "geometrySupported"})
     _number(camera["width"], "camera.width", 32, 1920, integer=True)
     _number(camera["height"], "camera.height", 32, 1080, integer=True)
     _number(camera["fovYDeg"], "camera.fovYDeg", 1, 175)
     _number(camera["headingRad"], "camera.headingRad")
     _number(camera["groundY"], "camera.groundY", -10_000, 10_000)
+    if "pitchRad" in camera:
+        _number(camera["pitchRad"], "camera.pitchRad", -math.pi / 2, math.pi / 2)
+    if "rollRad" in camera:
+        _number(camera["rollRad"], "camera.rollRad", -math.pi, math.pi)
+    if "geometrySupported" in camera and type(camera["geometrySupported"]) is not bool:
+        raise ValueError("camera.geometrySupported must be a boolean")
     _keys(camera["position"], {"x", "y", "z"}, "camera.position")
     for key, value in camera["position"].items():
         _number(value, f"camera.position.{key}")
     height_above_ground = camera["position"]["y"] - camera["groundY"]
-    if not 0.05 <= height_above_ground <= 20:
+    if camera.get("geometrySupported", True) and not 0.05 <= height_above_ground <= 20:
         raise ValueError("camera.position.y must be above its declared flat ground")
     ego = frame["ego"]
     _keys(ego, {"x", "z", "headingRad", "speedMps", "lengthM", "widthM"}, "ego")
@@ -400,6 +411,7 @@ class VisionService:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._runtime = None
+        self._inference_lock = None
         self._thread = None
         self._model = _model()
         self._model_ready = False
@@ -411,9 +423,10 @@ class VisionService:
         self._last_admitted_at = None
         self._stream = None
         self._retired = set()
+        self._registered_generation = None
         self._last_id = -1
         self._last_time = -1
-        self._generation = 0
+        self._epoch = 0
 
     def start(self):
         with self._lifecycle:
@@ -429,6 +442,7 @@ class VisionService:
                 self._wake = threading.Event()
                 runtime = _WorkerProcess()
                 self._runtime = runtime
+                self._inference_lock = threading.Lock()
             try:
                 model = runtime.start()
                 _validate_model(model)
@@ -445,29 +459,59 @@ class VisionService:
                 runtime.close()
                 with self._lock:
                     self._runtime = None
+                    self._inference_lock = None
                     self._model_ready = False
                     self._status = "error"
                     self._error = str(error)[:2000]
             return self.snapshot(self._stream)
 
-    def _admit(self, frame):
+    def _require_worker(self, operation):
         if not self._model_ready or self._runtime is None or not self._runtime.alive:
-            raise RuntimeError("Start an available local vision worker before submitting frames")
-        stream = frame["streamId"]
+            raise RuntimeError(f"Start an available local vision worker before {operation}")
+
+    def _switch_stream(self, stream):
         if stream in self._retired:
-            raise ValueError("Retired stream cannot be resumed; reset with a fresh streamId")
+            raise ValueError("Retired stream cannot be resumed; register a fresh streamId")
+        if len(self._retired) >= MAX_STREAMS - 1:
+            raise ValueError("Stream limit reached; explicitly restart local vision")
+        if self._stream is not None:
+            self._retired.add(self._stream)
+        self._stream = stream
+        self._last_id = self._last_time = -1
+        self._last_admitted_at = self._result_admitted_at = None
+        self._pending = self._result = None
+        self._status, self._error = "loading", None
+        self._epoch += 1
+
+    def register_stream(self, stream_id, generation):
+        """Select a stream for this worker lifetime without admitting any frame."""
+        _validate_stream_id(stream_id)
+        _number(generation, "generation", 0, MAX_SAFE_INTEGER, integer=True)
+        acknowledgment = {"streamId": stream_id, "generation": generation}
+        with self._lock:
+            self._require_worker("registering streams")
+            if self._registered_generation is not None:
+                if generation == self._registered_generation and stream_id == self._stream:
+                    return acknowledgment
+                if generation <= self._registered_generation:
+                    raise ValueError("Stream generation must increase monotonically")
+                if stream_id == self._stream:
+                    raise ValueError("A new stream generation requires a fresh streamId")
+            if stream_id != self._stream:
+                self._switch_stream(stream_id)
+            self._registered_generation = generation
+        return acknowledgment
+
+    def _admit(self, frame):
+        self._require_worker("submitting frames")
+        stream = frame["streamId"]
         if stream != self._stream:
-            if len(self._retired) >= MAX_STREAMS - 1:
-                raise ValueError("Stream limit reached; explicitly restart local vision")
+            if stream in self._retired:
+                raise ValueError("Retired stream cannot be resumed; register a fresh streamId")
             if self._stream is not None:
-                self._retired.add(self._stream)
-            self._stream = stream
-            self._last_id = -1
-            self._last_time = -1
-            self._result = None
-            self._result_admitted_at = None
-            self._pending = None
-            self._generation += 1
+                raise ValueError("Frame streamId is not current; register a new stream")
+            # Validated raw probes can establish the first stream, but never replace one.
+            self._switch_stream(stream)
         if frame["frameId"] <= self._last_id or frame["simulationTimeS"] < self._last_time:
             raise ValueError("Frame identity/time must increase monotonically within its stream")
         self._last_id = frame["frameId"]
@@ -475,7 +519,7 @@ class VisionService:
         self._last_admitted_at = time.monotonic()
         self._status = "loading" if self._result is None else self._status
         self._error = None
-        return frame, self._generation, self._last_admitted_at, self._runtime
+        return frame, self._epoch, self._last_admitted_at, self._runtime, self._inference_lock
 
     def submit(self, frame):
         admitted, _ = validate_frame(frame)
@@ -485,18 +529,28 @@ class VisionService:
         return {"accepted": True, "streamId": admitted["streamId"], "frameId": admitted["frameId"]}
 
     def _execute(self, pending):
-        frame, generation, admitted_at, runtime = pending
+        frame, epoch, admitted_at, runtime, inference_lock = pending
         try:
-            result = _validate_result(runtime.infer(frame), frame)
+            if not inference_lock.acquire(timeout=RPC_TIMEOUT_S):
+                raise RuntimeError("Vision worker is busy beyond the bounded RPC wait")
+            try:
+                # Do not let an obsolete dequeued frame switch the child back
+                # after a newer stream has begun inference.
+                with self._lock:
+                    if epoch != self._epoch or runtime is not self._runtime:
+                        raise _FrameError("Vision result was discarded after stream reset/close")
+                result = _validate_result(runtime.infer(frame), frame)
+            finally:
+                inference_lock.release()
         except Exception as error:
             with self._lock:
-                if generation == self._generation and runtime is self._runtime:
+                if epoch == self._epoch and runtime is self._runtime:
                     self._status = "error"
                     self._error = str(error)[:2000]
                     self._result = None
             raise
         with self._lock:
-            if generation != self._generation or runtime is not self._runtime:
+            if epoch != self._epoch or runtime is not self._runtime:
                 raise _FrameError("Vision result was discarded after stream reset/close")
             if (time.monotonic() - admitted_at >= STALE_AFTER_S
                     or self._last_time - frame["simulationTimeS"] >= STALE_AFTER_S):
@@ -568,11 +622,12 @@ class VisionService:
                 self._stop.set()
                 self._wake.set()
                 runtime, thread = self._runtime, self._thread
-                self._runtime = self._thread = None
-                self._generation += 1
+                self._runtime = self._thread = self._inference_lock = None
+                self._epoch += 1
                 self._pending = self._result = None
                 self._stream = None
                 self._retired.clear()
+                self._registered_generation = None
                 self._last_id = self._last_time = -1
                 self._last_admitted_at = self._result_admitted_at = None
                 self._model = _model()

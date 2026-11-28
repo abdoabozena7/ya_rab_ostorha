@@ -82,7 +82,7 @@ const RECENT_LIMIT = 12;
 const NEAR_COMMAND_M = 115;
 
 const originals = new WeakMap();
-const traits = new WeakMap();
+const legacyTrafficTraits = new WeakMap();
 const maneuvers = new WeakMap();
 
 export function classOfVehicle(actor) {
@@ -254,8 +254,8 @@ function applyClassPhysics(actor) {
   actor.maxSpeed = actor.maxSpeed * VEHICLE_CLASS_DYNAMICS[cls].speedFactor;
 }
 
-function traitsOf(world, state, actor) {
-  let t = traits.get(actor);
+function traitsOf(state, actor) {
+  let t = state.trafficTraits.get(actor);
   if (t) return t;
   const rng = new Random(`${state.seed}:${actor.id}`);
   const cls = classOfVehicle(actor);
@@ -272,7 +272,7 @@ function traitsOf(world, state, actor) {
     bypass: null,
     creepUntil: 0,
   };
-  traits.set(actor, t);
+  state.trafficTraits.set(actor, t);
   return t;
 }
 
@@ -393,7 +393,7 @@ function spawnChaosTrucks(world, state) {
     world.actors.push(truck);
     world.actorIndex = new SpatialIndex(world.actors);
     state.trucks.push(truck);
-    traitsOf(world, state, truck);
+    traitsOf(state, truck);
   }
   world._queueActorsSourceLen = -1;
 }
@@ -441,6 +441,8 @@ export function beginStreetChaos(world, options = {}) {
     version: STREET_CHAOS_VERSION, active: true, intensity, driverMode: requestedDriver,
     disableDefensiveAvoidance: options.disableDefensiveAvoidance === true,
     previousMode: world.mode, startedTick: world.tick, seed, rng,
+    // Unversioned replays historically reused an actor's traits across activations.
+    trafficTraits: world.config.cityIntegrity === "city-integrity-v1" ? new WeakMap() : legacyTrafficTraits,
     nextEventTick: world.tick + TICKS(2.5 + rng.range(0, 1.5)), nextAccidentTick: world.tick + TICKS(42),
     serial: { event: 0, truck: 0, temp: 0, request: 0 }, events: [], recent: [], accident: null, accidentActorIds: [],
     trucks: [], cleanup: [], pending: [], crashed: new Set(), managed: new Set(), nearMiss: new Map(),
@@ -462,7 +464,7 @@ export function beginStreetChaos(world, options = {}) {
   for (const actor of world.actors) {
     if (actor.type !== "vehicle" || actor === world.player) continue;
     applyClassPhysics(actor);
-    traitsOf(world, state, actor);
+    traitsOf(state, actor);
   }
   spawnChaosTrucks(world, state);
   state.metrics.truckCount = state.trucks.length;
@@ -489,8 +491,10 @@ export function endStreetChaos(world) {
       actor.maxSpeed = saved.maxSpeed;
       originals.delete(actor);
     }
-    const t = traits.get(actor);
-    if (t) t.bypass = null;
+    if (state.trafficTraits === legacyTrafficTraits) {
+      const t = legacyTrafficTraits.get(actor);
+      if (t) t.bypass = null;
+    }
     if (actor.type === "vehicle" && actor !== world.player) clearVisualDamage(actor);
   }
   state.events = [];
@@ -503,6 +507,7 @@ export function endStreetChaos(world) {
   state.request = null;
   state.accidentRoles = {};
   state.metrics.truckCount = 0;
+  state.trafficTraits = null;
   state.active = false;
   world.mode = state.previousMode === "auto" ? "auto" : "manual";
   const player = world.player;
@@ -1210,7 +1215,7 @@ function accidentBypass(world, state, actor, frame, base) {
   if (!acc?.formed || frame.road !== acc.road || frame.d !== acc.d) return null;
   const width = actor.width ?? 1.85;
   const length = actor.length ?? 4.2;
-  const t = traitsOf(world, state, actor);
+  const t = traitsOf(state, actor);
   const gap = acc.sMin - (frame.s + length / 2);
   const passedBy = frame.s - length / 2 - acc.sMax;
   const bandMax = frame.lat + width / 2 + 0.2;
@@ -1249,7 +1254,7 @@ function accidentBypass(world, state, actor, frame, base) {
 }
 
 function offLaneDrive(world, state, actor, frame, base) {
-  const t = traitsOf(world, state, actor);
+  const t = traitsOf(state, actor);
   if (!t.offLaneOffsetM) return null;
   if (Math.abs(base.steer) > 0.07 || Math.abs(frame.psi) > 0.18 || !pathStraightAhead(actor, frame)) return null;
   const width = actor.width ?? 1.85;
@@ -1263,8 +1268,8 @@ function offLaneDrive(world, state, actor, frame, base) {
 
 // Two cars can each read the other as the blocker by a hair under the 0.3 m yield margin and wait
 // forever. The lower id creeps on, with the physical 0.12 m contact guard still on duty.
-function breakMutualYield(world, actor, base) {
-  const t = traits.get(actor);
+function breakMutualYield(world, state, actor, base) {
+  const t = state.trafficTraits.get(actor);
   if (t?.creepUntil > world.tick) return chaosCommand(base, base.steer, 1.6, "yield-deadlock-creep", "direct", true);
   if (actor.speed > 0.2 || actor.wait < 5 || actor.reason !== "yielding" || !actor.blockedBy) return null;
   const other = actorById(world, actor.blockedBy);
@@ -1364,7 +1369,7 @@ export function streetChaosTrafficCommand(world, actor, baseCommand) {
     const yielded = heavyYield(world, actor, command);
     if (yielded) command = yielded;
   }
-  const creep = breakMutualYield(world, actor, baseCommand);
+  const creep = breakMutualYield(world, state, actor, baseCommand);
   return creep ?? command;
 }
 
@@ -1546,7 +1551,7 @@ function recycleTrucks(world, state) {
     originals.delete(truck);
     world.actors.push(replacement);
     world.actorIndex = new SpatialIndex(world.actors);
-    traitsOf(world, state, replacement);
+    traitsOf(state, replacement);
     state.trucks[state.trucks.indexOf(truck)] = replacement;
   }
 }
@@ -1642,7 +1647,7 @@ export function stepStreetChaos(world) {
     let count = 0;
     for (const actor of world.actors) {
       if (actor.type !== "vehicle" || actor === ego) continue;
-      const t = traits.get(actor);
+      const t = state.trafficTraits.get(actor);
       if (t?.offLaneOffsetM && (actor.x - ego.x) ** 2 + (actor.z - ego.z) ** 2 < 120 * 120) count++;
     }
     state.metrics.offLaneActiveCount = count;

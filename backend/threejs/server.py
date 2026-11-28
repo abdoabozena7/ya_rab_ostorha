@@ -2,7 +2,9 @@
 
 import argparse
 import base64
+import hashlib
 import json
+import signal
 import threading
 import time
 import webbrowser
@@ -10,12 +12,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from .nlp import health as nlp_health, interpret, ModelUnavailable
-from .training import TRAINING
+from .training import TrainingJob
 
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_JSON = 16_384
 MAX_FRAME = 400_000
+CHASE_CHECKPOINT = "public/threejs/pako-chase-ppo.json"
+MAX_CHECKPOINT_BYTES = 2_000_000
 PERCEPTION = None
 VISION = None
 
@@ -27,8 +31,12 @@ class Store:
         self.state_at = 0.0
         self.frame = b""
         self.frame_id = 0
+        self.clear_vision()
+
+    def clear_vision(self):
         self.vision_frame = b""
         self.vision_metadata = None
+        self.vision_registration = None
 
 
 STORE = Store()
@@ -37,6 +45,16 @@ STORE = Store()
 class Server(ThreadingHTTPServer):
     # Asset loading, telemetry and camera polling can connect in the same frame.
     request_queue_size = 32
+
+    def __init__(self, *args, **kwargs):
+        self.training = TrainingJob()
+        super().__init__(*args, **kwargs)
+
+    def server_close(self):
+        try:
+            super().server_close()
+        finally:
+            self.training.close()
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -104,13 +122,14 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/nlp/health":
             return self._json(200, nlp_health())
         if path == "/api/training":
-            return self._json(200, TRAINING.snapshot())
+            return self._json(200, self.server.training.snapshot())
         if path == "/api/vision/capabilities":
             from .vision import capabilities
             return self._json(200, capabilities())
         if path == "/api/vision/state":
             stream = parse_qs(urlsplit(self.path).query).get("streamId", [""])[0]
-            return self._json(200, VISION.snapshot(stream) if VISION else {
+            vision = VISION
+            return self._json(200, vision.snapshot(stream) if vision is not None else {
                 "schemaVersion": 1, "source": "camera-pixels", "available": False,
                 "status": "disabled", "error": None, "result": None,
             })
@@ -164,7 +183,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path not in {
             "/api/training/start", "/api/training/stop",
             "/api/frame", "/api/intent", "/api/state",
-            "/api/vision/start", "/api/vision/stop", "/api/vision/frame",
+            "/api/vision/start", "/api/vision/stop", "/api/vision/stream", "/api/vision/frame",
         }:
             return self._json(404, {"error": "Unknown API endpoint"})
         try:
@@ -173,38 +192,69 @@ class Handler(SimpleHTTPRequestHandler):
                 if int(self.headers.get("Content-Length", "0")):
                     self._read_json()
             if path == "/api/vision/start":
-                if VISION is None:
-                    from .vision import VisionService
-                    VISION = VisionService()
-                result = VISION.start()
-                if not isinstance(result, dict):
-                    raise RuntimeError("Vision startup returned an invalid status")
+                with STORE.lock:
+                    if VISION is None:
+                        from .vision import VisionService
+                        VISION = VisionService()
+                        STORE.clear_vision()
+                    result = VISION.start()
+                    if not isinstance(result, dict):
+                        raise RuntimeError("Vision startup returned an invalid status")
+                    if not result.get("available"):
+                        STORE.clear_vision()
                 return self._json(200 if result.get("available") else 503, result)
             if path == "/api/vision/stop":
-                if VISION is not None:
-                    VISION.close()
-                    VISION = None
+                with STORE.lock:
+                    if VISION is not None:
+                        VISION.close()
+                        VISION = None
+                    STORE.clear_vision()
                 return self._json(200, {
                     "available": False, "status": "disabled", "source": "camera-pixels",
                     "error": None, "result": None,
                 })
+            if path == "/api/vision/stream":
+                data = self._read_json()
+                if not isinstance(data, dict) or set(data) != {"streamId", "generation"}:
+                    raise ValueError("Expected streamId and generation")
+                registration = data["streamId"], data["generation"]
+                result = None
+                with STORE.lock:
+                    if VISION is not None:
+                        result = VISION.register_stream(*registration)
+                        if STORE.vision_registration != registration:
+                            STORE.clear_vision()
+                            STORE.vision_registration = registration
+                if result is None:
+                    return self._json(503, {"error": "Start local camera perception before registering streams."})
+                return self._json(200, result)
             if path == "/api/vision/frame":
                 if VISION is None:
                     return self._json(503, {"error": "Start local camera perception before submitting frames."})
                 data = self._read_json(900_000)
-                result = VISION.submit(data)
-                encoded = data["imageJpegBase64"]
+                result = None
+                # The stream admission order also governs the raw JPEG preview.
                 with STORE.lock:
-                    STORE.vision_frame = base64.b64decode(encoded, validate=True)
-                    STORE.vision_metadata = {key: value for key, value in data.items()
-                                             if key != "imageJpegBase64"}
+                    if VISION is not None:
+                        result = VISION.submit(data)
+                        STORE.vision_frame = base64.b64decode(data["imageJpegBase64"], validate=True)
+                        STORE.vision_metadata = {key: value for key, value in data.items()
+                                                 if key != "imageJpegBase64"}
+                if result is None:
+                    return self._json(503, {"error": "Start local camera perception before submitting frames."})
                 return self._json(202, result)
             if path == "/api/training/start":
-                started = TRAINING.start()
-                return self._json(202 if started else 409, TRAINING.snapshot())
+                started = self.server.training.start()
+                result = self.server.training.snapshot()
+                if not started:
+                    result["error"] = "A training worker already owns this output."
+                return self._json(202 if started else 409, result)
             if path == "/api/training/stop":
-                stopped = TRAINING.stop()
-                return self._json(200 if stopped else 409, TRAINING.snapshot())
+                stopped = self.server.training.stop()
+                result = self.server.training.snapshot()
+                if not stopped:
+                    result["error"] = "This server has no running training worker."
+                return self._json(200 if stopped else 409, result)
             if path == "/api/frame":
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= MAX_FRAME or self.headers.get("Content-Type") != "image/jpeg":
@@ -240,6 +290,33 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(400, {"error": str(error)})
 
 
+def _chase_checkpoint_status():
+    try:
+        with (ROOT / CHASE_CHECKPOINT).open("rb") as stream:
+            raw = stream.read(MAX_CHECKPOINT_BYTES + 1)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unreadable"
+    if len(raw) > MAX_CHECKPOINT_BYTES:
+        return "invalid"
+    try:
+        observation = json.loads(raw)["observation"]
+        if not isinstance(observation, str):
+            return "invalid"
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return "invalid"
+    try:
+        manifest = json.loads((ROOT / "config" / "pako-release-policies.json").read_text(encoding="utf-8"))
+        digest = hashlib.sha256(raw).hexdigest()
+        if any(isinstance(entry, dict) and entry.get("sha256") == digest
+               and entry.get("observation") == observation for entry in manifest["verified"]):
+            return "ready"
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return "unapproved"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Ya Rab Ostorha standalone Three.js game")
     parser.add_argument("--host", default="127.0.0.1")
@@ -256,9 +333,11 @@ def main():
     if missing:
         parser.error("Missing game files: " + ", ".join(missing) + ". Run npm ci and npm run build:dashboard.")
     if args.check:
+        chase_status = _chase_checkpoint_status()
         print(json.dumps({
-            "ok": True, "mode": "threejs", "externalSimulator": False,
+            "ok": True, "manualReady": True, "mode": "threejs", "externalSimulator": False,
             "url": f"http://{args.host}:{args.port}/",
+            "checkpoints": {CHASE_CHECKPOINT: {"ready": chase_status == "ready", "status": chase_status}},
         }))
         return
     if args.perception:
@@ -277,10 +356,20 @@ def main():
     except KeyboardInterrupt:
         print("Three.js server stopped.", flush=True)
     finally:
-        server.server_close()
-        if VISION is not None:
-            VISION.close()
+        try:
+            server.server_close()
+        finally:
+            with STORE.lock:
+                if VISION is not None:
+                    VISION.close()
+
+
+def _interrupt_server(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _interrupt_server)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _interrupt_server)
     main()

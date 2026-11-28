@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEgyptDistrict, districtRoadPose } from "../src/core/egypt-district.js";
 import { districtTurnPaths, planDistrictRoute } from "../src/core/district-navigation.js";
-import { angleDelta, bodyOnRoad, corners, distance, pointOnRoad, sweepSafe } from "../src/core/geometry.js";
+import { angleDelta, bodyOnRoad, corners, distance, overlaps, pointOnRoad, sweepSafe } from "../src/core/geometry.js";
+import { createUnifiedCity } from "../src/core/unified-city.js";
 import { followPath, integrateVehicle } from "../src/core/vehicle.js";
 import { STEP } from "../src/core/config.js";
 import { PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
@@ -16,6 +17,7 @@ const suv = {
   length: PLAYER_VEHICLE.lengthM, width: PLAYER_VEHICLE.widthM,
   spec: { wheelbase: PLAYER_VEHICLE.wheelbaseM, maxSteer: PLAYER_VEHICLE.maxSteerRad },
 };
+const cityIntegrity = { cityIntegrity: "city-integrity-v1" };
 
 function expectedMovements(roads) {
   const junctions = new Map(), movements = new Set();
@@ -173,4 +175,72 @@ test("the planner rejects wrong-way, unregistered, oversized and actor-independe
   alley.flow = -1;
   assert.deepEqual(planDistrictRoute(district, fromAlley, district.places[1]), [],
     "Geometry caching must not retain a stale one-way graph after a profile change");
+});
+
+test("audit #17: reject sustained Tahrir counterflow without changing untagged replay routes", () => {
+  const city = { ...createUnifiedCity({ grand: true }), metro: true };
+  const downtown = city.places.find((place) => place.id === "downtown");
+  const wrongSide = { ...suv, x: -254, z: -114.7, heading: Math.PI / 2 };
+  assert.ok(bodyOnRoad(wrongSide, city.roads, 0.12), "The wrong lane is nevertheless paved and clear");
+
+  const legacy = planDistrictRoute(city, wrongSide, downtown);
+  const divider = -112;
+  const crossing = legacy.findIndex((point) => point.z >= divider);
+  assert.ok(crossing > 0 && distance(legacy[0], legacy[crossing]) > 35,
+    "The replay control must reproduce the long approach in the opposing lane");
+  assert.deepEqual(planDistrictRoute(city, wrongSide, downtown, [], cityIntegrity), []);
+  assert.deepEqual(planDistrictRoute(city, wrongSide, downtown, [], {}), legacy,
+    "Using the tagged planner must not contaminate the legacy path");
+
+  const legalSide = { ...wrongSide, z: -109.3 };
+  const legalPath = planDistrictRoute(city, legalSide, downtown, [], cityIntegrity);
+  assert.ok(legalPath.every((point) => point.z > divider));
+  drive(city, legalSide, downtown, legalPath);
+});
+
+test("audit #44: join the ring cap and northbound alley mouth only along swept-clear forward paths", () => {
+  const city = { ...createUnifiedCity({ grand: true }), metro: true };
+  const downtown = city.places.find((place) => place.id === "downtown");
+  const school = city.places.find((place) => place.id === "district-school");
+  const ring = { ...suv, id: "ring-cap", x: -524, z: -417.3, heading: Math.PI / 2 };
+  const alley = { ...suv, id: "alley-mouth", x: 20, z: -1, heading: 0 };
+  const evidence = [];
+  for (const [start, goal, entryM] of [[ring, downtown, 5], [alley, school, 2]]) {
+    assert.deepEqual(planDistrictRoute(city, start, goal), [], "The legacy cap rejection is replayable");
+    const path = planDistrictRoute(city, start, goal, [], cityIntegrity);
+    assert.ok(path.length > 10, `${start.id} must reach its actual destination`);
+    const forwardX = Math.sin(start.heading), forwardZ = Math.cos(start.heading);
+    const rear = {
+      x: start.x - forwardX * start.spec.wheelbase / 2,
+      z: start.z - forwardZ * start.spec.wheelbase / 2,
+    };
+    assert.ok(distance(path[0], rear) < 1e-8, `${start.id} must not snap to the network`);
+    const entry = path.findIndex((p) => Math.abs((p.x - rear.x) * forwardX +
+      (p.z - rear.z) * forwardZ - entryM) < 1e-8);
+    assert.ok(entry > 1, `${start.id} must sample the entire ${entryM} m approach`);
+    assert.ok(path.slice(0, entry + 1).every((p, i) =>
+      Math.abs((p.x - rear.x) * forwardZ - (p.z - rear.z) * forwardX) < 1e-8 &&
+      (!i || distance(path[i - 1], p) <= 0.36)), `${start.id} must take a straight dense approach`);
+    const result = drive(city, start, goal, path);
+    evidence.push({ id: start.id, entryM, distanceM: result.moved, arrivalErrorM: distance(result.body, goal) });
+  }
+  console.log(`AUDIT_44_ROUTES ${JSON.stringify(evidence)}`);
+
+  const barrier = { id: "cap-obstruction", type: "static", x: -521.5, z: -416.4,
+    heading: ring.heading, width: 0.2, length: 0.2 };
+  const ringJoin = { ...ring, x: -519 };
+  assert.ok(!overlaps(ring, barrier, 0.12) && !overlaps(ringJoin, barrier, 0.12),
+    "The obstruction is off the centre line and does not touch either endpoint");
+  const blocked = { ...city, statics: [...city.statics, barrier] };
+  assert.equal(sweepSafe(ring, ringJoin, blocked.statics, city.roads).reason, "occupied");
+  assert.deepEqual(planDistrictRoute(blocked, ring, downtown, [], cityIntegrity), []);
+
+  const apronOnly = { ...ring, z: -412.9 };
+  const ringRoad = city.drivingRoads.find((road) => road.id === "south-ring-arterial");
+  assert.ok(bodyOnRoad(apronOnly, city.roads, 0.12) && !pointOnRoad(apronOnly, [ringRoad]),
+    "An apron can hold the body without registering a forward ring lane");
+  assert.deepEqual(planDistrictRoute(city, apronOnly, downtown, [], cityIntegrity), []);
+
+  assert.deepEqual(planDistrictRoute(city, { ...alley, z: 18, heading: Math.PI },
+    school, [], cityIntegrity), [], "A one-way midpoint is not a legal entry");
 });

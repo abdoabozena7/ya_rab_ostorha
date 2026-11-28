@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import { cameraFrameKey, pairCameraEvidence, projectCameraPoint, projectPixelTrack } from "../src/ui/camera-evidence.js";
 import { pedestrianForecasts } from "../src/ui/city-perception.js";
 import { VisualCrossingPredictor } from "../src/core/visual-prediction.js";
@@ -104,6 +105,35 @@ test("an exact detector frame may show boxes without inventing motion or a trans
   assert.equal(pair.motionAvailable, false);
   assert.equal(pair.ageMs, null);
   assert.equal(projectPixelTrack(fixture().visual.tracks[0], pair), null);
+});
+
+test("audit #11: paired evidence checks tilt and shows only boxes on unsupported ground", () => {
+  const f = fixture();
+  const calibration = { ...f.frame.camera, headingRad: 0.4, pitchRad: 0.12, rollRad: -0.07,
+    geometrySupported: true };
+  f.frame.camera = calibration;
+  f.result.camera = structuredClone(calibration);
+  assert.equal(pairCameraEvidence(f).motionAvailable, true);
+
+  const camera = new THREE.PerspectiveCamera(calibration.fovYDeg, 640 / 360, 0.1, 200);
+  camera.position.set(0, calibration.position.y, 0);
+  camera.rotation.set(calibration.pitchRad, Math.PI + calibration.headingRad, -calibration.rollRad, "YXZ");
+  camera.updateMatrixWorld();
+  const point = { x: 2, z: 12 };
+  const expected = new THREE.Vector3(point.x, calibration.groundY, point.z).project(camera);
+  const [u, v] = projectCameraPoint(point, calibration);
+  near(u, 320 * (1 + expected.x));
+  near(v, 180 * (1 - expected.y));
+
+  f.result.camera.rollRad += 0.01;
+  assert.equal(pairCameraEvidence(f).status, "mismatch");
+  f.frame.camera = { ...calibration, geometrySupported: false };
+  f.result.camera = structuredClone(f.frame.camera);
+  const boxesOnly = pairCameraEvidence(f);
+  assert.equal(boxesOnly.canAnalyze, true);
+  assert.equal(boxesOnly.motionAvailable, false);
+  assert.match(boxesOnly.reason, /road geometry/);
+  assert.equal(projectCameraPoint(point, f.frame.camera), null);
 });
 
 test("ground-plane projection uses actual image-right minus X, camera heading and front clipping", () => {

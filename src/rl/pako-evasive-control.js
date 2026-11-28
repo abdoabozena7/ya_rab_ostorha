@@ -1,7 +1,10 @@
 import { STEP, VEHICLE, clamp } from "../core/config.js";
 import { angleDelta, bodyOnRoad, corners, distance, overlaps, pointOnRoad, roadRect } from "../core/geometry.js";
-import { PURSUIT_STOP, validatePursuitAction } from "../core/pursuit-controls.js";
-import { nearestPathPoint, vehicleProbe } from "../core/vehicle.js";
+import {
+  buildNitroBoostPose, pursuitCommand, PURSUIT_STOP, stepNitroTank, validatePursuitAction,
+} from "../core/pursuit-controls.js";
+import { integrateGtaSlip } from "../core/pursuit-gta.js";
+import { copyVehicleMotion, integrateVehicle, nearestPathPoint, vehicleProbe } from "../core/vehicle.js";
 import { PLAYER_VEHICLE } from "../core/vehicle-spec.js";
 import {
   PURSUIT_SCAN_RAYS,
@@ -85,7 +88,47 @@ let _scratchSurfaceB = new Float64Array(256);
 let _scratchTrackA = new Float64Array(64);
 let _scratchTrackB = new Float64Array(64);
 
-function stepPursuitPoseInto(pose, out, action, dt, spec, maxSpeedCmd, maxSpeedPlant, curbCap) {
+export const usesCityPursuitRollout = (profile) => profile?.cityIntegrity === "city-integrity-v1";
+
+export function cityPursuitRolloutPose(body, speed = body.speed ?? 0) {
+  return Object.assign(vehicleProbe(body, speed), {
+    gtaSlipMps: body.gtaSlipMps ?? 0,
+    gtaYawRate: body.gtaYawRate ?? 0,
+    nitroCharge: body.nitroCharge ?? 1,
+    nitroActive: body.nitroActive ?? false,
+    nitroIntensity: body.nitroIntensity ?? 0,
+    nitroSuppressedByPedestrian: body.nitroSuppressedByPedestrian ?? false,
+  });
+}
+
+// Project free motion through the same fixed-tick actuator as City Chase.
+export function stepCityPursuitPose(pose, action, ticks, out = null, speedCap = 0) {
+  for (let i = 0; i < ticks; i++) {
+    const command = pursuitCommand(pose, action, STEP);
+    if (speedCap > 0) command.targetSpeed = clamp(command.targetSpeed, -speedCap, speedCap);
+    const boosted = buildNitroBoostPose(pose, command, copyVehicleMotion);
+    const next = integrateVehicle(boosted ?? pose, command, STEP, out);
+    integrateGtaSlip(pose, next);
+    if (boosted) {
+      next.spec = pose.spec;
+      next.maxSpeed = pose.maxSpeed;
+    }
+    if (next !== pose) {
+      next.nitroCharge = pose.nitroCharge;
+      next.nitroActive = pose.nitroActive;
+      next.nitroIntensity = pose.nitroIntensity;
+      next.nitroSuppressedByPedestrian = pose.nitroSuppressedByPedestrian;
+    }
+    stepNitroTank(next, action, STEP);
+    out = pose = next;
+  }
+  return pose;
+}
+
+function stepPursuitPoseInto(pose, out, action, dt, spec, maxSpeedCmd, maxSpeedPlant, curbCap, sharedActuator) {
+  if (sharedActuator) return stepCityPursuitPose(pose, action, Math.round(dt / STEP), out, curbCap);
+
+  // Archived controllers used this bicycle approximation.
   const cmdSteer = action.steer * spec.maxSteer;
   const reverseLimit = spec.reverseSpeed ?? VEHICLE.reverseSpeed;
   let cmdTargetSpeed = 0;
@@ -1432,6 +1475,7 @@ export function computeLosBreakBonus({
   endPose,
   action = null,
   spec = null,
+  sharedActuator = usesCityPursuitRollout(player?.spec),
   pursuerPressure,
   localGeometry,
   scanModel,
@@ -1564,12 +1608,14 @@ export function computeLosBreakBonus({
   const turnSign = Math.sign(action.steer);
 
   const seedPose = actionPose ?? endPose;
-  let sim = {
+  const speed = Math.max(seedPose.speed ?? player.speed ?? 6.5, 6.5);
+  const steer = seedPose.steer ?? action.steer * resolvedSpec.maxSteer;
+  let sim = sharedActuator ? Object.assign(cityPursuitRolloutPose(seedPose, speed), { steer, width, length }) : {
     x: seedPose.x,
     z: seedPose.z,
     heading: seedPose.heading,
-    steer: seedPose.steer ?? action.steer * resolvedSpec.maxSteer,
-    speed: Math.max(seedPose.speed ?? player.speed ?? 6.5, 6.5),
+    steer,
+    speed,
     gtaSlipMps: 0,
     gtaYawRate: 0,
     width,
@@ -1616,7 +1662,8 @@ export function computeLosBreakBonus({
       resolvedSpec,
       rollMaxSpeed,
       rollMaxSpeed,
-      curb ? 13.2 : 0,
+      sharedActuator ? rollMaxSpeed : curb ? 13.2 : 0,
+      sharedActuator,
     );
     next.width = width;
     next.length = length;
@@ -2107,12 +2154,13 @@ function lowSpeedForwardRolloutBlocked(
   const spec = ctx.spec;
   const maxSpeedCmd = start.maxSpeed ?? 9.72;
   const maxSpeedPlant = start.maxSpeed ?? 13.89;
-  let pose = {
+  const speed = Math.max(actionPose.speed, minRolloutSpeed);
+  let pose = ctx.sharedActuator ? cityPursuitRolloutPose(actionPose, speed) : {
     x: actionPose.x,
     z: actionPose.z,
     heading: actionPose.heading,
     steer: actionPose.steer,
-    speed: Math.max(actionPose.speed, minRolloutSpeed),
+    speed,
     spec,
     gtaSlipMps: actionPose.gtaSlipMps ?? 0,
     gtaYawRate: actionPose.gtaYawRate ?? 0,
@@ -2130,7 +2178,8 @@ function lowSpeedForwardRolloutBlocked(
   for (let i = 0; i < nTrk; i++) _scratchTrackB[i] = prevTrackDists[i];
 
   for (let step = 1; step <= 14; step++) {
-    const next = stepPursuitPoseInto(pose, nextBuf, action, 2 * STEP, spec, maxSpeedCmd, maxSpeedPlant, 0);
+    const next = stepPursuitPoseInto(
+      pose, nextBuf, action, 2 * STEP, spec, maxSpeedCmd, maxSpeedPlant, 0, ctx.sharedActuator);
 
     const swept = sweepSegmentSupportAndStatics(
       pose,
@@ -4194,7 +4243,7 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
     MAX_STOP_TICKS,
     Math.ceil((Math.max(Math.abs(start.speed), maxSpeedCmd) + 6) / (Math.max(4, spec.braking) * STEP)) + 16,
   );
-  let pose = {
+  let pose = ctx.sharedActuator ? cityPursuitRolloutPose(start) : {
     x: start.x,
     z: start.z,
     heading: start.heading,
@@ -4255,7 +4304,8 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
           : curbMaxPace;
     }
 
-    const next = stepPursuitPoseInto(pose, nextBuf, stepAction, STEP, effectiveSpec, maxSpeedCmd, maxSpeedPlant, curbCap);
+    const next = stepPursuitPoseInto(
+      pose, nextBuf, stepAction, STEP, effectiveSpec, maxSpeedCmd, maxSpeedPlant, curbCap, ctx.sharedActuator);
 
     if (inActionWindow) travelM += Math.hypot(next.x - pose.x, next.z - pose.z);
     if (tick === midActionTick) {
@@ -4265,7 +4315,7 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
       midLocalX = mdx * cos0 - mdz * sin0;
       midLocalZ = mdx * sin0 + mdz * cos0;
     }
-    if (tick === actionTicks) actionPose = { ...next };
+    if (tick === actionTicks) actionPose = ctx.sharedActuator ? cityPursuitRolloutPose(next) : { ...next };
 
     const settled =
       !inActionWindow &&
@@ -4656,6 +4706,7 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
     action.gear === 1 && ctx.pursuerPressure?.active && travelM >= 0.25
       ? computeLosBreakBonus({
           player: start,
+          sharedActuator: ctx.sharedActuator,
           actionPose,
           endPose: pose,
           action,
@@ -5244,8 +5295,9 @@ export function planPakoEvasiveAction(world, requestedAction) {
 
   const scan = requireDispatchScan(world);
   const { player } = world;
-  const start = {
-    ...vehicleProbe(player, player.speed ?? 0),
+  const sharedActuator = usesCityPursuitRollout(world.config);
+  const start = Object.assign(sharedActuator
+    ? cityPursuitRolloutPose(player) : vehicleProbe(player, player.speed ?? 0), {
     width: player.width ?? PLAYER_VEHICLE.widthM,
     length: player.length ?? PLAYER_VEHICLE.lengthM,
     steer: player.steer ?? 0,
@@ -5254,7 +5306,7 @@ export function planPakoEvasiveAction(world, requestedAction) {
     nitroCharge: Number.isFinite(player.nitroCharge) ? player.nitroCharge : 1,
     nitroActive: Boolean(player.nitroActive),
     curbSupportId: player.curbSupportId ?? null,
-  };
+  });
 
   if (
     ![
@@ -5713,6 +5765,7 @@ export function planPakoEvasiveAction(world, requestedAction) {
 
   const ctx = {
     start,
+    sharedActuator,
     spec: resolvedSpec,
     cos0: Math.cos(start.heading),
     sin0: Math.sin(start.heading),
@@ -6223,7 +6276,7 @@ export function planPakoEvasiveAction(world, requestedAction) {
     const stopAction = makeAction(-turnSign, 0, 1, -1);
     const maxSpeedCmd = start.maxSpeed ?? 9.72;
     const maxSpeedPlant = start.maxSpeed ?? 13.89;
-    let p = {
+    let p = sharedActuator ? cityPursuitRolloutPose(start) : {
       x: start.x,
       z: start.z,
       heading: start.heading,
@@ -6240,7 +6293,8 @@ export function planPakoEvasiveAction(world, requestedAction) {
     let buf = { ...p };
     const curb = allowCurb ? localGeometry.curb : null;
     for (let step = 1; step <= 36; step++) {
-      const next = stepPursuitPoseInto(p, buf, stopAction, STEP, resolvedSpec, maxSpeedCmd, maxSpeedPlant, 0);
+      const next = stepPursuitPoseInto(
+        p, buf, stopAction, STEP, resolvedSpec, maxSpeedCmd, maxSpeedPlant, 0, sharedActuator);
       if (
         !sweepSegmentSupportAndStatics(
           p,

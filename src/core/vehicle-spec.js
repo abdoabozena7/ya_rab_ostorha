@@ -141,19 +141,25 @@ export function getVehicleMounts(body = {}) {
   return mounts;
 }
 
+// Three.js YXZ applies the body roll, then pitch, then heading to the lens.
+function tiltMountedVector({ x, y, z }, { pitchRad = 0, rollRad = 0 }) {
+  const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
+  const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+  const raised = x * sr + y * cr;
+  return {
+    x: x * cr - y * sr,
+    y: raised * cp - z * sp,
+    z: raised * sp + z * cp,
+  };
+}
+
 export function mountToWorld(body, position) {
   const c = Math.cos(body.heading ?? 0);
   const s = Math.sin(body.heading ?? 0);
   if (body.ground) {
-    const { heightM, pitchRad, rollRad } = body.ground;
-    const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
-    const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
-    const x = position.x * cr - position.y * sr;
-    const raised = position.x * sr + position.y * cr;
-    const y = raised * cp - position.z * sp;
-    const z = raised * sp + position.z * cp;
+    const { x, y, z } = tiltMountedVector(position, body.ground);
     return { x: body.x + x * c + z * s,
-      y: playerVehicleDimensions(body).roadHeightM + (body.y ?? 0) + heightM + y,
+      y: playerVehicleDimensions(body).roadHeightM + (body.y ?? 0) + (body.ground.heightM ?? 0) + y,
       z: body.z - x * s + z * c };
   }
   return {
@@ -161,4 +167,16 @@ export function mountToWorld(body, position) {
     y: playerVehicleDimensions(body).roadHeightM + (body.y ?? 0) + position.y,
     z: body.z - position.x * s + position.z * c,
   };
+}
+
+export function mountDirectionToWorld(body, angleDeg) {
+  const heading = body.heading ?? 0;
+  const angle = angleDeg * Math.PI / 180;
+  const ground = body.ground;
+  if (!ground?.pitchRad && !ground?.rollRad)
+    return { x: Math.sin(heading + angle), y: 0, z: Math.cos(heading + angle) };
+
+  const { x, y, z } = tiltMountedVector({ x: Math.sin(angle), y: 0, z: Math.cos(angle) }, ground);
+  const c = Math.cos(heading), s = Math.sin(heading);
+  return { x: x * c + z * s, y, z: -x * s + z * c };
 }

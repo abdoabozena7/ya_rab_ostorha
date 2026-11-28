@@ -9,7 +9,9 @@ import { integrateVehicle, vehicleProbe } from "../core/vehicle.js";
 import { CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "./pursuit-route-context.js";
 import { forecastPursuitSurface, PURSUIT_SCAN_RAYS, PURSUIT_SCAN_TICKS }
   from "../signal_processing/pursuit-scanner.js";
-import { planPakoEvasiveAction } from "./pako-evasive-control.js";
+import {
+  cityPursuitRolloutPose, planPakoEvasiveAction, stepCityPursuitPose, usesCityPursuitRollout,
+} from "./pako-evasive-control.js";
 import { guardDispatchAction, requireDispatchScan } from "./pursuit-shield.js";
 import { ObservedCorridorMemory } from "./observed-corridor-memory.js";
 
@@ -24,6 +26,7 @@ function stripNitro(action) {
 }
 
 function initRolloutPose(player) {
+  if (usesCityPursuitRollout(player.spec)) return cityPursuitRolloutPose(player);
   return {
     ...vehicleProbe(player, player.speed),
     spec: player.spec,
@@ -34,6 +37,9 @@ function initRolloutPose(player) {
 }
 
 function stepPoseWithSlip(pose, action, dt) {
+  if (usesCityPursuitRollout(pose.spec))
+    return stepCityPursuitPose(pose, action, Math.round(dt / STEP));
+
   const next = { ...pose, ...integrateVehicle(pose, pursuitCommand(pose, action, dt), dt) };
   const slip0 = pose.gtaSlipMps ?? 0;
   const yaw0 = pose.gtaYawRate ?? 0;
@@ -52,6 +58,10 @@ function stepPoseWithSlip(pose, action, dt) {
     next.gtaYawRate = 0;
   }
   return next;
+}
+
+function rolloutInterval(player, seconds) {
+  return usesCityPursuitRollout(player.spec) ? Math.round(seconds / STEP) * STEP : seconds;
 }
 
 function computeSightSpeedCap(player, frontSightM) {
@@ -115,7 +125,9 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
     hz = -Math.sin(player.heading) * turnSide;
   }
   const candidates = [];
-  const drivingRoads = world.drivingRoads ?? district.drivingRoads ?? [];
+  const drivingRoads = district.drivingRoads ?? [];
+  // The destination may use the declared map, never the live collision overlay.
+  const statics = district.statics ?? [];
   const mixWidths = world.config?.densityProfile && isSustainedCityPack(world.pursuit);
   const onLocalRoad = mixWidths && drivingRoads.some(road => {
     const point = roadProject(road, player);
@@ -131,9 +143,7 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
       const local = mixWidths && !onLocalRoad && road.width >= player.width + 1.5 && road.width <= 7.5;
       if (d < (local ? 40 : 80) || d > 480 || previous && distance(previous, pose) < 35) continue;
       const body = { ...player, ...pose };
-      if (!bodyOnRoad(body, district.roads) ||
-          (mixWidths && world.staticIndex ? world.staticIndex.near(pose, 47) : district.statics ?? [])
-            .some(s => overlaps(body, s, .4))) continue;
+      if (!bodyOnRoad(body, district.roads) || statics.some(s => overlaps(body, s, .4))) continue;
       const dx = pose.x - player.x, dz = pose.z - player.z;
       const advance = dx * hx + dz * hz;
       const headingDelta = Math.abs(angleDelta(pose.heading, player.heading));
@@ -548,7 +558,7 @@ function evaluateForwardCandidate(world, scan, model, candidate, ctx) {
   const braking = Math.max(4.0, player.spec?.braking ?? VEHICLE.braking);
   const normalHorizon = speed < 1.4 ? 1.05 : clamp(speed / braking + 1.0, 1.45, 3.6);
   const horizon = ctx.pocketExit ? Math.max(normalHorizon, 2.1) : normalHorizon;
-  const dt = 0.14;
+  const dt = rolloutInterval(player, 0.14);
   const highSpeedPad = speed > 12 ? 0.14 : 0;
   let pose = initRolloutPose(player);
   let minPed = Infinity, minVeh = Infinity, minStatic = Infinity;
@@ -737,6 +747,7 @@ function chooseBestBrakingSteer(world, model, preferredSteer, lastSteer, brakeAm
     -0.08, 0.08, -0.16, 0.16, -0.30, 0.30, -0.52, 0.52, -0.80, 0.80, -1, 1,
   ];
   const startSup = poseSupported(world, player).supported;
+  const dt = rolloutInterval(player, 0.12);
   let best = null;
   for (const rawSteer of candidates) {
     const steer = clamp(rawSteer, -1, 1);
@@ -744,9 +755,9 @@ function chooseBestBrakingSteer(world, model, preferredSteer, lastSteer, brakeAm
     let pose = initRolloutPose(player);
     let minPed = Infinity, minOther = Infinity, unsupportedSteps = 0;
     for (let step = 0; step < 22; step++) {
-      const t = (step + 1) * 0.12;
+      const t = (step + 1) * dt;
       const act = stepRolloutAction(baseAct, player.heading, pose.heading, t, pose.speed, true);
-      pose = stepPoseWithSlip(pose, act, 0.12);
+      pose = stepPoseWithSlip(pose, act, dt);
       if (startSup && !poseSupported(world, pose).supported) {
         unsupportedSteps++;
         if (unsupportedSteps > 1) break;
@@ -793,14 +804,15 @@ function evaluateReverseCandidate(world, model, cand, evidence = null) {
     startDist: distance(player, s),
     closeAtStart: overlaps(player, s, 0.24),
   }));
+  const dt = rolloutInterval(player, 0.12);
   let pose = initRolloutPose(player);
   const addPose = () => evidence?.path.push({ x: pose.x, z: pose.z, heading: pose.heading });
   addPose();
   let minRear = Infinity, minPed = Infinity;
   for (let step = 0; step < 10; step++) {
-    const t = (step + 1) * 0.12;
+    const t = (step + 1) * dt;
     const stepAct = step < 7 ? cand : { steer: cand.steer, gear: -1, throttle: 0, brake: 1 };
-    pose = stepPoseWithSlip(pose, stepAct, 0.12);
+    pose = stepPoseWithSlip(pose, stepAct, dt);
     if (startSup && !poseSupported(world, pose).supported) return deny("road-clearance");
     for (const item of nearStatics) {
       if (item.closeAtStart) {
@@ -991,9 +1003,10 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
 function coastStaysSupported(world, cand, steps = 7) {
   const { player } = world;
   if (!poseSupported(world, player).supported) return true;
+  const dt = rolloutInterval(player, 0.12);
   let pose = initRolloutPose(player);
   for (let i = 0; i < steps; i++) {
-    pose = stepPoseWithSlip(pose, cand, 0.12);
+    pose = stepPoseWithSlip(pose, cand, dt);
     if (!poseSupported(world, pose).supported) return false;
   }
   return true;

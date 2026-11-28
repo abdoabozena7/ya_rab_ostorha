@@ -3,6 +3,7 @@
 import base64
 import copy
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -140,7 +141,7 @@ class PixelAdmissionTests(unittest.TestCase):
     def test_unknown_truth_keys_are_rejected_at_every_metadata_level(self):
         for path, key in (
             ((), "actors"), ((), "scenarioId"), ((), "futurePath"),
-            (("camera",), "world"), (("camera",), "pitchRad"),
+            (("camera",), "world"), (("camera",), "mount"),
             (("camera", "position"), "actorId"), (("ego",), "intent"),
             (("ego",), "sensorHits"),
         ):
@@ -152,6 +153,42 @@ class PixelAdmissionTests(unittest.TestCase):
                 target[key] = {"truth": True}
                 with self.assertRaisesRegex(ValueError, "unknown/missing"):
                     vision.VisionService().submit(observation)
+
+    def test_audit_11_camera_calibration_accepts_independent_optional_fields(self):
+        for calibration in (
+            {"pitchRad": -math.pi / 2}, {"rollRad": math.pi}, {"geometrySupported": False},
+            {"pitchRad": math.pi / 2, "rollRad": -math.pi, "geometrySupported": True},
+        ):
+            with self.subTest(calibration=calibration):
+                observation = frame()
+                observation["camera"].update(calibration)
+                self.assertEqual(vision.validate_frame(observation)[0], observation)
+
+    def test_audit_11_camera_calibration_rejects_invalid_orientation_and_geometry(self):
+        for key, value in (
+            ("pitchRad", True), ("pitchRad", None), ("pitchRad", float("nan")),
+            ("pitchRad", math.pi / 2 + 0.01), ("pitchRad", -math.pi / 2 - 0.01),
+            ("rollRad", "0"), ("rollRad", float("-inf")),
+            ("rollRad", math.pi + 0.01), ("rollRad", -math.pi - 0.01),
+            ("geometrySupported", 0), ("geometrySupported", None),
+        ):
+            with self.subTest(key=key, value=value):
+                observation = frame()
+                observation["camera"][key] = value
+                with self.assertRaisesRegex(ValueError, rf"camera\.{key}"):
+                    vision.validate_frame(observation)
+
+    def test_audit_11_unsupported_geometry_preserves_pixels_not_planar_height(self):
+        observation = frame()
+        camera = observation["camera"]
+        camera["position"]["y"] = camera["groundY"]
+        with self.assertRaisesRegex(ValueError, "above its declared flat ground"):
+            vision.validate_frame(observation)
+        camera["geometrySupported"] = False
+        self.assertEqual(vision.validate_frame(observation)[0], observation)
+        camera["groundY"] = float("inf")
+        with self.assertRaisesRegex(ValueError, r"camera\.groundY"):
+            vision.validate_frame(observation)
 
     def test_nonfinite_boolean_negative_and_unbounded_metadata_are_rejected(self):
         for path, value in (
@@ -218,6 +255,116 @@ class VisionServiceUnitTests(unittest.TestCase):
                 self.service.submit(observation)
         self.assertEqual(self.service.process_frame(frame(5, 0.5))["frameId"], 5)
 
+    def test_audit_11_worker_must_preserve_exact_optional_calibration(self):
+        observation = frame()
+        observation["camera"].update(pitchRad=0.1, rollRad=-0.2, geometrySupported=False)
+        first = self.service.process_frame(observation)
+        self.assertEqual(first["camera"], observation["camera"])
+        self.assertIs(first["camera"]["geometrySupported"], False)
+
+        def change_geometry_type(result):
+            result["camera"]["geometrySupported"] = 0
+            return result
+
+        self.runtime.transform = change_geometry_type
+        observation["frameId"] += 1
+        with self.assertRaisesRegex(ValueError, "changed frame provenance: camera"):
+            self.service.process_frame(observation)
+        self.assertIsNone(self.service.snapshot(observation["streamId"])["result"])
+
+    def test_audit_30_registered_stream_rejects_delayed_unseen_frame_and_previous_generation(self):
+        acknowledge = self.service.register_stream
+        self.assertEqual(acknowledge("camera-b", 2), {"streamId": "camera-b", "generation": 2})
+        with self.assertRaisesRegex(ValueError, "current"):
+            self.service.submit(frame(stream="camera-a"))
+        for stream, generation in (("camera-a", 1), ("camera-b", 1), ("camera-a", 2)):
+            with self.subTest(stream=stream, generation=generation), self.assertRaises(ValueError):
+                acknowledge(stream, generation)
+
+        observation = frame(12, 1.2, "camera-b")
+        self.assertEqual(self.service.process_frame(observation), unit_result(observation))
+        self.assertEqual(acknowledge("camera-b", 2), {"streamId": "camera-b", "generation": 2})
+        self.assertEqual(self.service.snapshot("camera-b")["result"], unit_result(observation))
+        with self.assertRaisesRegex(ValueError, "monotonically"):
+            self.service.submit(observation)
+        with self.assertRaises(ValueError):
+            acknowledge("camera-b", 3)
+
+        self.assertEqual(acknowledge("camera-c", 4), {"streamId": "camera-c", "generation": 4})
+        with self.assertRaises(ValueError):
+            acknowledge("camera-b", 5)
+        self.assertIsNone(self.service.snapshot("camera-b")["result"])
+        next_observation = frame(stream="camera-c")
+        self.assertEqual(self.service.process_frame(next_observation), unit_result(next_observation))
+        self.assertEqual(self.runtime.frames, [observation, next_observation])
+
+    def test_audit_30_registration_validates_exact_token_and_safe_generation(self):
+        register = self.service.register_stream
+        for token in ("", "a" * 81, " a", "a b", "a\n", "\u00e9", 1):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "streamId"):
+                register(token, 0)
+        for generation in (True, 1.0, -1, 2 ** 53, float("inf"), "1", None):
+            with self.subTest(generation=generation), self.assertRaisesRegex(ValueError, "generation"):
+                register("camera", generation)
+        token = "!" + "~" * 79
+        self.assertEqual(register(token, 0), {"streamId": token, "generation": 0})
+        highest = 2 ** 53 - 1
+        self.assertEqual(register("camera", highest), {"streamId": "camera", "generation": highest})
+
+    def test_audit_30_stream_bound_survives_warm_start_and_resets_on_restart(self):
+        for generation in range(vision.MAX_STREAMS):
+            current = self.service.register_stream(f"camera-{generation}", generation)
+        self.assertTrue(self.service.start()["available"])
+        with self.assertRaisesRegex(ValueError, "Stream limit"):
+            self.service.register_stream("camera-over-limit", vision.MAX_STREAMS)
+        self.assertEqual(
+            self.service.register_stream(current["streamId"], current["generation"]), current,
+        )
+        self.service.close()
+        with self.assertRaises(RuntimeError):
+            self.service.register_stream("camera-0", 0)
+        with patch.object(vision, "_WorkerProcess", return_value=UnitRuntime()):
+            self.assertTrue(self.service.start()["available"])
+        self.assertEqual(self.service.register_stream("camera-0", 0),
+                         {"streamId": "camera-0", "generation": 0})
+        self.assertEqual(self.service.process_frame(frame(stream="camera-0"))["streamId"], "camera-0")
+
+    def test_audit_30_dequeued_old_work_cannot_reenter_worker_after_registration(self):
+        dequeued, dispatch = threading.Event(), threading.Event()
+        self.addCleanup(dispatch.set)
+        execute = self.service._execute
+
+        def delay_old_dispatch(pending):
+            if pending[0]["streamId"] == "camera-a":
+                dequeued.set()
+                dispatch.wait(timeout=2)
+            return execute(pending)
+
+        with patch.object(self.service, "_execute", side_effect=delay_old_dispatch):
+            self.service.register_stream("camera-a", 1)
+            self.service.submit(frame(stream="camera-a"))
+            self.assertTrue(dequeued.wait(timeout=1))
+            self.service.register_stream("camera-b", 2)
+            self.service.process_frame(frame(stream="camera-b"))
+            dispatch.set()
+            self.service.submit(frame(1, 0.1, "camera-b"))
+            self.wait_for_frame("camera-b", 1)
+        self.assertEqual([item["streamId"] for item in self.runtime.frames], ["camera-b", "camera-b"])
+
+    def test_validated_legacy_probe_can_claim_only_the_first_implicit_stream(self):
+        invalid = frame(stream="invalid")
+        invalid["imageJpegBase64"] = "invalid"
+        with self.assertRaises(ValueError):
+            self.service.submit(invalid)
+        observation = frame(3, 0.3)
+        first = self.service.process_frame(observation)
+        with self.assertRaises(ValueError):
+            self.service.submit(frame(stream="unregistered"))
+        self.service.register_stream(observation["streamId"], 0)
+        self.assertEqual(self.service.snapshot(observation["streamId"])["result"], first)
+        with self.assertRaisesRegex(ValueError, "monotonically"):
+            self.service.submit(observation)
+
     def test_latest_slot_replaces_work_and_never_uses_mutated_admitted_metadata(self):
         self.runtime.release.clear()
         self.service.submit(frame(1, 0.1))
@@ -232,17 +379,21 @@ class VisionServiceUnitTests(unittest.TestCase):
         self.assertEqual(observed["result"]["ego"]["x"], 0)
 
     def test_new_stream_discards_inflight_result_and_retired_stream_cannot_return(self):
+        self.service.register_stream("unit-stream", 1)
         self.runtime.release.clear()
         self.service.submit(frame(50, 5))
         self.assertTrue(self.runtime.entered.wait(timeout=1))
+        self.service.submit(frame(51, 5.1))
+        self.service.register_stream("new-stream", 2)
         self.service.submit(frame(0, 0, "new-stream"))
         self.assertIsNone(self.service.snapshot("unit-stream")["result"])
         self.assertIsNone(self.service.snapshot("new-stream")["result"])
         self.runtime.release.set()
         self.wait_for_frame("new-stream", 0)
         self.assertIsNone(self.service.snapshot("unit-stream")["result"])
+        self.assertEqual([item["frameId"] for item in self.runtime.frames], [50, 0])
         with self.assertRaisesRegex(ValueError, "Retired"):
-            self.service.submit(frame(51, 5.1))
+            self.service.submit(frame(52, 5.2))
 
     def test_expired_result_and_slow_inference_are_explicitly_unavailable(self):
         clock = [10.0]
@@ -300,16 +451,21 @@ class VisionServiceUnitTests(unittest.TestCase):
             self.assertIsNone(start["result"])
             self.assertEqual(self.runtime.starts, 1)
             self.assertFalse(self.service.snapshot("unit-stream")["available"])
+            self.service.register_stream("new-stream", 0)
+            self.assertEqual(self.service.snapshot("new-stream")["status"], "loading")
             self.assertEqual(self.service.process_frame(frame(1, 0.1, "new-stream"))["streamId"], "new-stream")
 
     def test_closing_while_work_is_inflight_prevents_late_publication(self):
+        self.service.register_stream("unit-stream", 0)
         self.runtime.release.clear()
         self.service.submit(frame())
         self.assertTrue(self.runtime.entered.wait(timeout=1))
+        self.service.submit(frame(1, 0.1))
         thread = self.service._thread
         self.service.close()
         self.assertFalse(thread.is_alive())
         self.assertFalse(self.runtime.alive)
+        self.assertEqual([item["frameId"] for item in self.runtime.frames], [0])
         self.assertIsNone(self.service.snapshot("unit-stream")["result"])
         self.assertEqual(self.service.snapshot("unit-stream")["status"], "disabled")
 

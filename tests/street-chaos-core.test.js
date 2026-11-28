@@ -4,6 +4,7 @@ import { STEP } from "../src/core/config.js";
 import { angleDelta, bodyOnRoad, overlaps, roadFrame } from "../src/core/geometry.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
+import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { World } from "../src/core/world.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { getPatrolVisualDamage } from "../src/core/pursuit-world.js";
@@ -241,6 +242,99 @@ test("intensity sets the truck count, start is deterministic and the mode is gua
   const chase = metro();
   chase.command({ type: "street-pursuit-start", level: 1, variant: "arcade" });
   assert.throws(() => beginStreetChaos(chase), /End Chase/);
+});
+
+function auditCity(cityIntegrity) {
+  const world = metro({ densityProfile: METRO_DENSE_CITY });
+  if (cityIntegrity) world.config.cityIntegrity = cityIntegrity;
+  else delete world.config.cityIntegrity;
+  return world;
+}
+
+test("audit #25: a tick-zero Normal → Stop → Cairo Max handoff matches fresh Max", (t) => {
+  const run = (cityIntegrity, restart) => {
+    const world = auditCity(cityIntegrity);
+    if (restart) {
+      world.command({ type: "street-chaos-start", intensity: "normal" });
+      world.command({ type: "street-chaos-stop" });
+    }
+    world.command({ type: "street-chaos-start", intensity: "max", driverMode: "manual" });
+    const { x, z, heading, speed } = world.player;
+    const start = [world.tick, x, z, heading, speed];
+    assert.equal(world.tick, 0);
+    const truckSpawns = world.streetChaos.trucks.map((a) => [a.id, a.x, a.z, a.heading, a.speed]);
+    const nextEventTick = world.streetChaos.nextEventTick;
+    world.step();
+    const { truckCount, offLaneCount } = streetChaosSnapshot(world);
+    const npcSteers = new Map(world.actors
+      .filter((a) => a.type === "vehicle" && a !== world.player && !isChaosActor(a))
+      .map((a) => [a.id, a.steer]));
+    return { start, truckSpawns, nextEventTick, counts: { truckCount, offLaneCount }, npcSteers };
+  };
+  const compare = (fresh, restarted) => {
+    assert.deepEqual(restarted.start, fresh.start, "both branches start at the same tick and ego pose");
+    assert.deepEqual(restarted.truckSpawns, fresh.truckSpawns, "all freight spawn poses match");
+    assert.equal(restarted.nextEventTick, fresh.nextEventTick, "opening event schedule matches");
+    assert.deepEqual([...restarted.npcSteers.keys()], [...fresh.npcSteers.keys()]);
+    return {
+      fresh: fresh.counts,
+      restarted: restarted.counts,
+      changedNpcSteers: [...fresh.npcSteers].filter(([id, steer]) => restarted.npcSteers.get(id) !== steer)
+        .map(([id]) => id),
+    };
+  };
+  const integrity = "city-integrity-v1";
+  const max = { truckCount: 6, offLaneCount: 13 };
+  const expected = { fresh: max, restarted: max, changedNpcSteers: [] };
+  const actual = compare(run(integrity, false), run(integrity, true));
+  const legacy = compare(run(undefined, false), run(undefined, true));
+  t.diagnostic(JSON.stringify({ expected, actual, legacy }));
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(legacy, {
+    fresh: max, restarted: { truckCount: 6, offLaneCount: 7 },
+    changedNpcSteers: ["traffic-17", "traffic-26", "traffic-33", "traffic-44", "traffic-46",
+      "traffic-47", "traffic-57", "traffic-95", "traffic-126"],
+  }, "unversioned replays retain the old trajectories");
+});
+
+test("audit #25: Stop and Cairo Max preserve genuine motion and ambient actors", (t) => {
+  const world = auditCity("city-integrity-v1");
+  const population = () => world.actors.filter((actor) => !isChaosActor(actor));
+  const motion = ({ x, z, heading, speed, steer, distance, cursor }) => [x, z, heading, speed, steer, distance, cursor];
+  const ambient = population();
+  const before = ambient.map((actor) => ({ motion: motion(actor), spec: actor.spec, maxSpeed: actor.maxSpeed }));
+  world.command({ type: "street-chaos-start", intensity: "normal", driverMode: "manual" });
+  world.command({ type: "drive", targetSpeed: 4, steer: 0 });
+  advance(world, 30);
+  const advanced = ambient.map((actor) => ({ motion: motion(actor), path: actor.path, previous: actor.previous }));
+  const moved = (type) => ambient.filter((actor, i) => actor !== world.player && actor.type === type &&
+    Math.hypot(actor.x - before[i].motion[0], actor.z - before[i].motion[1]) > 0.01).length;
+  const movedNpcVehicles = moved("vehicle");
+  const movedPedestrians = moved("pedestrian");
+  t.diagnostic(JSON.stringify({ tick: world.tick, movedNpcVehicles, movedPedestrians, egoDistanceM: world.player.distance }));
+  assert.ok(movedNpcVehicles > 0 && movedPedestrians > 0 && world.player.distance > 0);
+  const assertContinuity = () => {
+    const current = population();
+    assert.equal(current.length, ambient.length);
+    current.forEach((actor, i) => {
+      assert.equal(actor, ambient[i], `${actor.id} identity`);
+      assert.deepEqual(motion(actor), advanced[i].motion, `${actor.id} advanced motion`);
+      if (actor !== world.player) assert.equal(actor.path, advanced[i].path, `${actor.id} route`);
+      assert.equal(actor.previous, advanced[i].previous, `${actor.id} previous pose`);
+    });
+  };
+
+  world.command({ type: "street-chaos-stop" });
+  assertContinuity();
+  assert.equal(world.actors.some(isChaosActor), false);
+  ambient.forEach((actor, i) => {
+    assert.equal(actor.spec, before[i].spec, `${actor.id} pre-mode dynamics`);
+    assert.equal(actor.maxSpeed, before[i].maxSpeed, `${actor.id} pre-mode speed ceiling`);
+  });
+  world.command({ type: "street-chaos-start", intensity: "max", driverMode: "manual" });
+  assertContinuity();
+  assert.equal(world.tick, 30, "handoff does not rewind the clock");
+  assert.equal(world.streetChaos.startedTick, world.tick);
 });
 
 test("accidents, ghorz and lane changes are driven physically from the default boulevard", () => {

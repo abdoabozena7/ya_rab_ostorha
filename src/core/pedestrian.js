@@ -1,5 +1,5 @@
 import { STEP, PEOPLE_MODELS, clamp } from "./config.js";
-import { distance, angleDelta, pointOnRoad, roadPointAt, roadProject, roadRect } from "./geometry.js";
+import { CITY_INTEGRITY_V1, distance, angleDelta, pointOnRoad, roadPointAt, roadProject, roadRect } from "./geometry.js";
 import { canLeaveWalkMargin, walkingWaypoint, walkSegmentBlocker } from "./walk-route.js";
 import { createPedestrianBody } from "./pedestrian-body.js";
 const WALK_TURNS = [0, -0.5, 0.5, -1, 1, -1.6, 1.6, -2.2, 2.2, Math.PI];
@@ -246,6 +246,40 @@ function move(world, p, body, heading, targetSpeed, reason, nearby, district, re
   return next;
 }
 
+export function approachingWalkVehicle(person, target, candidates, range = Infinity) {
+  if (!target) return null;
+  const leg = distance(person, target);
+  if (leg < 0.01) return null;
+  const pace = clamp(person.motionMode === "jog"
+    ? person.body?.jogSpeedMps ?? 2.4
+    : person.walkSpeed ?? person.body?.walkSpeedMps ?? 1.35, 0.35, 3.2);
+  const time = Math.min(2.2, leg / pace);
+  const walkFraction = pace * time / leg;
+  const endX = person.x + (target.x - person.x) * walkFraction;
+  const endZ = person.z + (target.z - person.z) * walkFraction;
+  let nearest = null, best = range;
+  for (const car of candidates) {
+    if (car.type !== "vehicle" || Math.abs(car.speed) <= 0.4) continue;
+    const reach = (Math.abs(car.speed) + pace) * time +
+      Math.hypot(car.width, car.length) / 2 + person.radius + 0.18;
+    const dx = person.x - car.x, dz = person.z - car.z;
+    if (Math.max(Math.abs(dx), Math.abs(dz)) >= Math.min(best, reach)) continue;
+    const d = Math.hypot(dx, dz);
+    if (d >= best || d >= reach) continue;
+    // Test the actual walk leg against the moving car's body in relative
+    // space; proximity or the direction the nose points is not a conflict.
+    const relativeEnd = {
+      x: endX - Math.sin(car.heading) * car.speed * time,
+      z: endZ - Math.cos(car.heading) * car.speed * time,
+    };
+    if (walkSegmentBlocker(person, person, relativeEnd, [car], 0.18, true)) {
+      nearest = car;
+      best = d;
+    }
+  }
+  return nearest;
+}
+
 export function jogToward(world, person, target, steering, index) {
   const { body } = person;
   const remaining = distance(person, target);
@@ -397,7 +431,8 @@ export function pedestrianMotion(world, p, reuseProposal = false) {
     const vehicleCandidates = metroLod && world.actorIndex
       ? world.actorIndex.near(p, 86)
       : world.actors;
-    const danger = vehicleCandidates.some(
+    const danger = world.config?.cityIntegrity === CITY_INTEGRITY_V1
+      ? approachingWalkVehicle(p, curbTarget, vehicleCandidates) : vehicleCandidates.some(
       (a) =>
         a.type === "vehicle" &&
         a.speed > 0.4 &&

@@ -89,6 +89,7 @@ const CASE_IDS = new Set([
 ]);
 const CAR_KINDS = ["sedan", "taxi", "suv", "van", "tuktuk"];
 const MAX_EVENTS = 48;
+const CITY_INTEGRITY = "city-integrity-v1";
 const STREET_DEPLOY_RANGE_M = 52;
 const RUSH_TACTICS = ["tail", "flank", "intercept", "tail", "flank", "intercept", "tail", "flank", "tail", "intercept"];
 const RUSH_WAVES = [[4, 6], [5, 7], [6, 9], [7, 10]];
@@ -1183,6 +1184,7 @@ function addSustainedPackArrival(world, report) {
   if (!s.response.unitsInContact || report?.tick !== tick || s.wantedLevel < 3 ||
       tick - s.startedTick < ticks(4) || tick < gta.nextDispatchTick) return;
   gta.nextDispatchTick = tick + ticks(1.5);
+  const activeCapacity = world.config?.cityIntegrity === CITY_INTEGRITY;
   const sectors = [0, 0, 0, 0];
   let local = 0, retiring = null, retireRange = 140;
   for (const unit of s.patrols) {
@@ -1193,12 +1195,14 @@ function addSustainedPackArrival(world, report) {
     }
     if (!s.response.sightedBy.has(unit) && range > retireRange &&
         distance(unit, player) > 140 &&
-        (unit.aiState !== "WRECKED" || unit.wreckUntilTick <= tick)) {
+        (unit.aiState !== "WRECKED" || (!activeCapacity && unit.wreckUntilTick <= tick))) {
       retiring = unit;
       retireRange = range;
     }
   }
-  const limit = gtaPatrolTarget(s), needsSlot = s.patrols.size >= limit;
+  // Wrecks still participate in collision and deployment clearance, not active capacity.
+  const limit = gtaPatrolTarget(s);
+  const needsSlot = (activeCapacity ? gtaPatrolCount(s) : s.patrols.size) >= limit;
   if (!limit || local >= (s.wantedLevel === 5 ? 7 : s.wantedLevel + 1) || (needsSlot && !retiring)) return;
 
   const car = newGtaPatrol(world, s, s.wantedLevel >= 4 ? "interceptor" : "patrol");
@@ -1500,7 +1504,8 @@ export function beginStreetPursuit(world, level = 1, variant = "legacy", config)
       state.gta.scan = state.gta.scanner.sample(world);
     }
   }
-  if (citySpec?.contactResponse === "inelastic-slide-v1") {
+  const replacesCityContact = citySpec?.contactResponse === "inelastic-slide-v1";
+  if (replacesCityContact) {
     streetCitySpecs.set(state, citySpec);
     player.spec = { ...player.spec };
     if (!microbus) {
@@ -1515,8 +1520,8 @@ export function beginStreetPursuit(world, level = 1, variant = "legacy", config)
     // Pursuit's shared multi-body swept/impulse solver owns collisions, health,
     // and curb interactions; do not layer City's one-sided contact solver on it.
     delete player.spec.contactResponse;
-    clearVehicleMotion(player);
   }
+  if (replacesCityContact || world.config?.cityIntegrity === CITY_INTEGRITY) clearVehicleMotion(player);
   beginCrazyPressure(world, state);
   logEvent(world, "start", player);
   syncPursuitStatus(world, state);
@@ -1567,10 +1572,9 @@ function cleanupStreetPursuit(world) {
       state.gta.pressure.relays.clear();
     }
   }
-  if (streetCitySpecs.has(state)) {
-    world.player.spec = streetCitySpecs.get(state);
-    clearVehicleMotion(world.player);
-  }
+  const citySpec = streetCitySpecs.get(state);
+  if (citySpec) world.player.spec = citySpec;
+  if (citySpec || world.config?.cityIntegrity === CITY_INTEGRITY) clearVehicleMotion(world.player);
   world.player.nitroActive = false;
   state.reviewUntilTick = null;
   if (state.endedTick == null) {
@@ -2378,6 +2382,32 @@ function normalAt(a, b) {
   return normal;
 }
 
+function tangentContactSpan(body, origin, { x: nx, z: nz }, facing) {
+  const center = (body.x - origin.x) * nz - (body.z - origin.z) * nx;
+  if (body.type === "pedestrian") return [center, center];
+  const reach = extent(body, nx, nz);
+  let min = Infinity, max = -Infinity;
+  for (const point of corners(body)) {
+    const dx = point.x - body.x, dz = point.z - body.z;
+    if (reach - facing * (dx * nx + dz * nz) > 1e-7) continue;
+    const tangent = center + dx * nz - dz * nx;
+    min = Math.min(min, tangent);
+    max = Math.max(max, tangent);
+  }
+  return [min, max];
+}
+
+function strikeOffsets(ego, other, normal) {
+  // Take the midpoint of the touching support features, in the impact pose.
+  const [min, max] = tangentContactSpan(ego, ego, normal, 1);
+  const [otherMin, otherMax] = tangentContactSpan(other, ego, normal, -1);
+  const tangent = (clamp(otherMin, min, max) + clamp(otherMax, min, max)) / 2;
+  const reach = extent(ego, normal.x, normal.z);
+  const x = reach * normal.x + tangent * normal.z, z = reach * normal.z - tangent * normal.x;
+  const sin = Math.sin(ego.heading), cos = Math.cos(ego.heading);
+  return { lateralOffsetM: x * cos - z * sin, longitudinalOffsetM: x * sin + z * cos };
+}
+
 function closingSpeed(a, b, t, normal) {
   const earlier = Math.max(0, t - 0.1);
   const gap = (at) => {
@@ -2786,7 +2816,10 @@ function resolveContacts(world, moving, solid, staticGrid, freshImpacts) {
       }
       const impact = contactImpact(ego, other, time, overlapAt, world.tick + 1);
       const egoPoseAt = poseAt(ego, time), otherPoseAt = poseAt(other, time);
-      const hitGeom = { otherX: otherPoseAt.x, otherZ: otherPoseAt.z, normal: normalAt(egoPoseAt, otherPoseAt) };
+      const normal = normalAt(egoPoseAt, otherPoseAt);
+      const hitGeom = world.config?.cityIntegrity === CITY_INTEGRITY
+        ? { normal, ...strikeOffsets(egoPoseAt, otherPoseAt, normal) }
+        : { otherX: otherPoseAt.x, otherZ: otherPoseAt.z, normal };
       if (fresh) recordCityPropImpact(world, other.a, {
         closingSpeedMps: hitClosingMps, normal: hitGeom.normal,
       });
@@ -3354,6 +3387,7 @@ function updatePhase(world, moved, playerHit) {
 export function stepPursuit(world, action, streetHooks = null) {
   const { player, pursuit: s } = world;
   if (s?.phase !== "running") return;
+  const cityIntegrity = world.config?.cityIntegrity === CITY_INTEGRITY;
   const requested = { ...validatePursuitAction(action) };
   if (!s.street) streetHooks = null;
   else if (typeof streetHooks?.vehicleCommand !== "function" ||
@@ -3483,7 +3517,7 @@ export function stepPursuit(world, action, streetHooks = null) {
       const braking = { ...ego, next: brakingPose, travel: travel(player, brakingPose, ego.radius) };
       if ((reason === "curb-pedestrian" || reason === "curb-solid") &&
           !curbClearance(immediateContactWorld, clearanceCurb, braking, plans, projectGtaVehicle)) {
-        ego.next = { ...brakingPose, reason, blockedBy };
+        ego.next = Object.assign(brakingPose, { reason, blockedBy });
         ego.travel = braking.travel;
       } else {
         ego.travel = 0;
@@ -3534,6 +3568,8 @@ export function stepPursuit(world, action, streetHooks = null) {
   for (const p of plans) {
     const a = p.a, accepted = poseAt(p, 1);
     const next = reuseAcceptedPose && a !== accepted ? accepted : { ...accepted };
+    const carryMotion = cityIntegrity && a.spec?.cityIntegrity === CITY_INTEGRITY;
+    if (carryMotion && next !== accepted) copyVehicleMotion(accepted, next);
     const acceptedDistance = distance(a, next);
     const gtaBody = s.gta && (a === player || s.patrols.has(a));
     const civilianTwoBody =
@@ -3608,7 +3644,8 @@ export function stepPursuit(world, action, streetHooks = null) {
       }
       let curbScrub = null;
       if (world.config?.interactionProfile === WHEEL_SCRUB_MODE && s.gta?.curb) {
-        const manualCurbDeflect = world.mode === "manual" && !s.frozenDriver && !p.hit;
+        const frozenActuator = s.frozenActuatorEnabled ?? (!cityIntegrity && Boolean(s.frozenDriver));
+        const manualCurbDeflect = world.mode === "manual" && !frozenActuator && !p.hit;
         curbScrub = computeCurbWheelScrub(a, next, s.gta.curb, world.roads, STEP, {
           applyDeflection: manualCurbDeflect,
         });
@@ -3662,6 +3699,11 @@ export function stepPursuit(world, action, streetHooks = null) {
       distance: a.distance + acceptedDistance,
       wait: acceptedDistance < 0.001 ? a.wait + STEP : 0,
     });
+    if (carryMotion) {
+      // Swept stops and collisions replace, rather than commit, the plant's free motion.
+      if (p.hit || p.stop < 1 || (!p.travel && p.guard !== "clear")) clearVehicleMotion(a);
+      else copyVehicleMotion(next, a);
+    }
     if (gtaBody && a !== player) trackGtaPatrolProgress(world, a, p.command, acceptedDistance);
   }
   world.tick++;

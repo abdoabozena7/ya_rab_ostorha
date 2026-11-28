@@ -240,7 +240,9 @@ export function updateDispatchEscape(world, tracked) {
   if (isTacticalGta(pursuit)) {
     const dispatch = (response.dispatch ??= createDispatchResponse());
     dispatch.tactical = true;
-    if (gta.config.policeFairness === "city-fair-v1" && !dispatch.everSpotted) {
+    const requireQualifiedEscape = world.config?.cityIntegrity === "city-integrity-v1";
+    if ((requireQualifiedEscape && !dispatch.escapeEligible) ||
+        (gta.config.policeFairness === "city-fair-v1" && !dispatch.everSpotted)) {
       dispatch.coolingDown = false;
       dispatch.starDecayTicks = 0;
       response.clearProgress = 0;

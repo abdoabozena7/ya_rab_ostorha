@@ -85,6 +85,31 @@ export function createBridge({ renderer, readState }) {
   return { sendFrame, get lastFrameId() { return lastFrameId; } };
 }
 
+let lastStreamGeneration = -1;
+function nextStreamGeneration() {
+  const epochUs = Math.floor((performance.timeOrigin + performance.now()) * 1000);
+  const next = Math.max(lastStreamGeneration + 1, epochUs);
+  if (!Number.isSafeInteger(next) || next < 0) throw new Error("Camera stream clock is out of range.");
+  lastStreamGeneration = next;
+  return next;
+}
+
+const flatnessTolerance = 0.001;
+const groundSampleDepths = [0, 2, 6, 12, 24, 40, 60];
+function supportsGroundPlane(terrainElevationAt, heightM, position, headingRad, halfWidthPerM) {
+  const sin = Math.sin(headingRad), cos = Math.cos(headingRad);
+  // Reject terrain changes in the usable camera footprint; this is not a terrain reconstruction.
+  for (const depth of groundSampleDepths) {
+    const centerX = position.x + depth * sin, centerZ = position.z + depth * cos;
+    for (let fraction = depth === 0 ? 1 : -1; fraction <= 1; fraction += 0.5) {
+      const side = fraction * depth * halfWidthPerM;
+      const height = terrainElevationAt(centerX - cos * side, centerZ + sin * side);
+      if (!Number.isFinite(height) || Math.abs(height - heightM) > flatnessTolerance) return false;
+    }
+  }
+  return true;
+}
+
 export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
   const width = 640, height = 360;
   const maxResultAgeMs = 750, idlePollMs = 80, activePollMs = 32;
@@ -101,58 +126,92 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
   canvas.height = height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   const image = context.createImageData(width, height);
-  const position = new THREE.Vector3(), direction = new THREE.Vector3();
-  let streamId = crypto.randomUUID(), frameId = 0, lastSampleS = -Infinity;
-  let enabled = false, previewEnabled = false, disposed = false, pending = null, generation = 0;
-  let streamRequests = new AbortController();
-  let lifecycle = 0, latestFrame = null;
+  const position = new THREE.Vector3(), direction = new THREE.Vector3(), orientation = new THREE.Quaternion();
+  const levelRight = new THREE.Vector3(), sensorRight = new THREE.Vector3(), sensorUp = new THREE.Vector3();
+  const newStream = () => ({
+    id: crypto.randomUUID(), requests: new AbortController(), registered: false,
+    registration: null, inFlight: null, queued: null,
+  });
+  let stream = newStream(), frameId = 0, lastSampleS = -Infinity;
+  let enabled = false, previewEnabled = false, disposed = false, captureJob = null;
+  let lifecycle = 0, latestFrame = null, previewFrame = null;
   const frames = new Map();
   const results = new Map();
   let restartRequired = false;
-  let timer = null, polling = false, lastResultId = -1, lastAcknowledged = null;
+  let timer = null, resultExpiry = null, polling = false, lastResultId = -1, lastAcknowledged = null;
   const timings = [];
   let status = { available: false, status: "disabled", source: "camera-pixels", error: null, result: null };
+  const isCurrentStream = (candidate) => !disposed && stream === candidate;
+  const canSend = (candidate) => isCurrentStream(candidate) && enabled && candidate.registered;
+  const ageOf = (timing) => performance.now() - timing.startedMs;
   const notify = (next) => {
+    if (next.result === null) {
+      clearTimeout(resultExpiry);
+      resultExpiry = null;
+    }
     if (next.status === "error") restartRequired = true;
     if (next.status === "ready" && next.result) restartRequired = false;
-    status = { ...status, ...next };
+    status = { ...status, error: null, ...next };
     onStatus?.(status);
   };
   async function request(url, options, streamSignal) {
     const timeout = AbortSignal.timeout(10000);
-    const signal = streamSignal && typeof AbortSignal.any === "function"
-      ? AbortSignal.any([streamSignal, timeout]) : timeout;
-    const response = await fetch(url, { ...options, signal });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? `Vision HTTP ${response.status}`);
-    return data;
+    const controller = streamSignal && new AbortController();
+    const abort = (event) => controller.abort(event.target.reason);
+    if (controller) {
+      if (streamSignal.aborted) controller.abort(streamSignal.reason);
+      else streamSignal.addEventListener("abort", abort, { once: true });
+      timeout.addEventListener("abort", abort, { once: true });
+    }
+    const signal = controller?.signal ?? timeout;
+    try {
+      signal.throwIfAborted();
+      const response = await fetch(url, { ...options, signal });
+      const data = await response.json();
+      signal.throwIfAborted();
+      if (!response.ok) throw new Error(data?.error ?? `Vision HTTP ${response.status}`);
+      return data;
+    } finally {
+      if (controller) {
+        streamSignal.removeEventListener("abort", abort);
+        timeout.removeEventListener("abort", abort);
+      }
+    }
   }
+  const staleResult = (message, data) => notify({
+    ...data, available: false, status: "stale", error: message, result: null,
+  });
   function schedulePoll(delay) {
-    if (!enabled || disposed || polling) return;
+    if (!canSend(stream) || polling) return;
     clearTimeout(timer);
     timer = setTimeout(poll, delay);
   }
   async function poll() {
     timer = null;
-    if (!enabled || disposed || polling) return;
+    const requested = stream;
+    if (!canSend(requested) || polling) return;
     polling = true;
-    const currentGeneration = generation, requestedStream = streamId;
     try {
       const { result, ...data } = await request(
-        `/api/vision/state?streamId=${encodeURIComponent(requestedStream)}`,
-        { cache: "no-store" }, streamRequests.signal);
-      if (currentGeneration !== generation || disposed) return;
-      if (data.available !== true || data.status !== "ready" ||
-          (data.source && data.source !== "camera-pixels") ||
-          result?.streamId !== requestedStream || !Number.isSafeInteger(result.frameId) || result.frameId < 0) {
+        `/api/vision/state?streamId=${encodeURIComponent(requested.id)}`,
+        { cache: "no-store" }, requested.requests.signal);
+      if (!canSend(requested)) return;
+      if (data.available !== true || data.status !== "ready" || !result) {
         notify({ ...data, result: null });
         return;
       }
+      if ((data.source && data.source !== "camera-pixels") || result.streamId !== requested.id ||
+          !Number.isSafeInteger(result.frameId) || result.frameId < 0) {
+        staleResult("Camera result did not match the current stream.", data);
+        return;
+      }
       if (result.frameId < lastResultId) return;
-      const timing = timings.find((item) => item.streamId === requestedStream && item.frameId === result.frameId);
-      const observedAfterMs = timing ? performance.now() - timing.startedMs : null;
-      if (timing && (result.simulationTimeS !== timing.simulationTimeS || observedAfterMs >= maxResultAgeMs)) {
-        notify({ ...data, available: false, status: "stale", error: "Camera result did not match a fresh capture.", result: null });
+      const timing = timings.find((item) => item.streamId === requested.id && item.frameId === result.frameId);
+      const observedAfterMs = timing ? ageOf(timing) : Infinity;
+      if (timing?.postedAfterMs === undefined || result.simulationTimeS !== timing.simulationTimeS ||
+          observedAfterMs >= maxResultAgeMs ||
+          (latestFrame?.simulationTimeS - timing.simulationTimeS) * 1000 >= maxResultAgeMs) {
+        staleResult("Camera result did not match a fresh capture.", data);
         return;
       }
       const newer = result.frameId > lastResultId;
@@ -160,52 +219,79 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
         lastResultId = result.frameId;
         results.set(lastResultId, result);
         if (results.size > 12) results.delete(results.keys().next().value);
-        if (timing) timing.observedAfterMs = observedAfterMs;
+        timing.observedAfterMs = observedAfterMs;
       }
-      notify({ ...data, result: results.get(lastResultId) });
-      if (newer && currentGeneration === generation && !disposed) onResult?.(result);
+      const current = results.get(lastResultId);
+      clearTimeout(resultExpiry);
+      resultExpiry = setTimeout(() => {
+        if (canSend(requested) && status.result === current)
+          staleResult("Camera observation is older than 750ms.");
+      }, maxResultAgeMs - observedAfterMs);
+      notify({ ...data, result: current });
+      if (newer && canSend(requested)) onResult?.(result);
     } catch (error) {
-      if (currentGeneration === generation && !disposed)
+      if (canSend(requested))
         notify({ available: false, status: "error", error: error.message, result: null });
     } finally {
-      if (currentGeneration === generation && !disposed) {
+      if (canSend(requested)) {
         polling = false;
         // Check sooner while an admitted frame could still produce a fresh result.
-        const awaiting = lastAcknowledged?.frameId > lastResultId &&
-          performance.now() - lastAcknowledged.startedMs < maxResultAgeMs;
+        const awaiting = lastAcknowledged?.frameId > lastResultId && ageOf(lastAcknowledged) < maxResultAgeMs;
         schedulePoll(awaiting ? activePollMs : idlePollMs);
       }
     }
   }
+  async function registerStream(requested) {
+    try {
+      const generation = nextStreamGeneration();
+      const ack = await request("/api/vision/stream", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ streamId: requested.id, generation }),
+      }, requested.requests.signal);
+      if (!isCurrentStream(requested)) return { ok: false, error: "Camera stream was superseded." };
+      if (ack?.streamId !== requested.id || ack.generation !== generation)
+        throw new Error("Vision did not acknowledge the current camera stream.");
+    } catch (error) {
+      if (isCurrentStream(requested)) {
+        enabled = false;
+        requested.queued = null;
+        notify({ available: false, status: "error", error: error.message, result: null });
+      }
+      return { ok: false, error: error.message };
+    }
+    requested.registered = true;
+    void upload(requested);
+    schedulePoll(0);
+    return { ok: true, streamId: requested.id };
+  }
   function cancelCapture() {
-    pending = null;
+    captureJob = null;
     readback.reset();
   }
   function reset() {
-    if (disposed) return streamId;
-    generation++;
+    if (disposed) return stream.id;
+    const previous = stream, current = stream = newStream();
+    previous.queued = null;
+    previous.requests.abort();
     clearTimeout(timer);
     polling = false;
-    streamRequests.abort();
-    streamRequests = new AbortController();
     cancelCapture();
     frames.clear();
     results.clear();
-    latestFrame = null;
-    streamId = crypto.randomUUID();
+    latestFrame = previewFrame = null;
     frameId = 0;
     lastResultId = -1;
     lastAcknowledged = null;
     lastSampleS = -Infinity;
     notify({ available: false, result: null, status: enabled ? "loading" : "disabled", error: null });
-    schedulePoll(0);
-    return streamId;
+    if (enabled && isCurrentStream(current)) current.registration = registerStream(current);
+    return current.id;
   }
   async function start() {
     const superseded = { ok: false, error: "Camera startup was superseded by a newer action." };
     if (disposed) return superseded;
     const operation = ++lifecycle;
-    notify({ available: false, status: "loading", error: null });
+    notify({ available: false, status: "loading", error: null, result: null });
     try {
       if (restartRequired) await request("/api/vision/stop", { method: "POST" });
       if (operation !== lifecycle || disposed) return superseded;
@@ -214,9 +300,14 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
       if (!result.available) throw new Error(result.error ?? "Local camera perception is unavailable.");
       enabled = true;
       restartRequired = false;
-      reset();
+      const streamId = reset();
+      const requested = stream;
+      if (streamId !== requested.id || !requested.registration) return superseded;
+      const registration = await requested.registration;
+      if (operation !== lifecycle || !isCurrentStream(requested)) return superseded;
+      if (!registration.ok) return registration;
       notify({ ...result, result: null });
-      return { ok: true, streamId };
+      return operation === lifecycle && isCurrentStream(requested) ? { ok: true, streamId } : superseded;
     } catch (error) {
       if (operation === lifecycle && !disposed) {
         enabled = false;
@@ -242,17 +333,45 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
       return { ok: false, error: error.message };
     }
   }
-  const isCurrent = (job) => pending === job && !disposed && job.generation === generation;
+  const isCurrentCapture = (job) => captureJob === job && isCurrentStream(job.stream);
 
   function failCapture(job, stage, error) {
-    if (!isCurrent(job)) return;
-    pending = null;
+    if (!isCurrentCapture(job)) return;
+    captureJob = null;
     notify({ available: false, status: "error", error: `Camera ${stage} failed: ${error.message}`, result: null });
   }
 
-  function publishJpeg(job, encoded) {
-    if (!isCurrent(job)) return;
+  async function upload(requested) {
+    if (!canSend(requested) || requested.inFlight || !requested.queued) return;
+    const job = requested.queued;
+    requested.queued = null;
     const { frame, timing } = job;
+    if (ageOf(timing) >= maxResultAgeMs) return;
+    requested.inFlight = job;
+    timing.postedAfterMs = ageOf(timing);
+    try {
+      const ack = await request("/api/vision/frame", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(frame),
+      }, requested.requests.signal);
+      if (!canSend(requested)) return;
+      if (ack?.accepted !== true || ack.streamId !== frame.streamId || ack.frameId !== frame.frameId)
+        throw new Error("Vision did not acknowledge the submitted camera frame.");
+      timing.acknowledgedAfterMs = ageOf(timing);
+      lastAcknowledged = timing;
+      schedulePoll(0);
+    } catch (error) {
+      if (canSend(requested))
+        notify({ available: false, status: "error", error: error.message, result: null });
+    } finally {
+      requested.inFlight = null;
+      if (canSend(requested)) void upload(requested);
+    }
+  }
+
+  function publishJpeg(job, encoded) {
+    if (!isCurrentCapture(job)) return;
+    const { frame, timing, stream: requested } = job;
     if (typeof encoded !== "string" || !encoded.startsWith(jpegPrefix) || encoded.length === jpegPrefix.length)
       throw new Error("The front camera did not encode a JPEG.");
     frame.imageJpegBase64 = encoded.slice(jpegPrefix.length);
@@ -264,30 +383,18 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     frames.set(frame.frameId, frame);
     if (frames.size > 12) frames.delete(frames.keys().next().value);
     latestFrame = frame;
+    if (status.result && (frame.simulationTimeS - status.result.simulationTimeS) * 1000 >= maxResultAgeMs)
+      staleResult("Camera observation is older than 750ms.");
+    if (!isCurrentCapture(job)) return;
     onFrame?.(frame);
-    if (!isCurrent(job)) return;
-    if (!enabled) {
-      pending = null;
-      return;
-    }
-    timing.postedAfterMs = performance.now() - timing.startedMs;
-    request("/api/vision/frame", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(frame),
-    }, streamRequests.signal).then(() => {
-      if (!isCurrent(job)) return;
-      timing.acknowledgedAfterMs = performance.now() - timing.startedMs;
-      lastAcknowledged = timing;
-      schedulePoll(0);
-    }).catch((error) => {
-      if (isCurrent(job)) notify({ available: false, status: "error", error: error.message, result: null });
-    }).finally(() => {
-      if (isCurrent(job)) pending = null;
-    });
+    if (!isCurrentCapture(job)) return;
+    captureJob = null;
+    if (enabled) requested.queued = job;
+    void upload(requested);
   }
 
   function convertPixels(job) {
-    if (!isCurrent(job)) return;
+    if (!isCurrentCapture(job)) return;
     try {
       const stride = width * 4;
       for (let row = 0; row < height; row++)
@@ -302,24 +409,47 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     } catch (error) { failCapture(job, "encoding", error); }
   }
 
-  function capture(scene, camera, ego, simulationTimeS) {
-    if ((!enabled && !previewEnabled) || disposed || pending || simulationTimeS - lastSampleS < 0.1 - 1e-9) return;
+  function capture(scene, camera, ego, simulationTimeS, terrainElevationAt) {
+    if ((!enabled && !previewEnabled) || disposed || captureJob || simulationTimeS - lastSampleS < 0.1 - 1e-9) return;
     lastSampleS = simulationTimeS;
     const currentFrame = ++frameId;
+    const streamId = stream.id;
     const timing = { streamId, frameId: currentFrame, simulationTimeS,
       startedMs: performance.now(), readbackMode: readback.asynchronous ? "pbo" : "sync" };
     // Sample the supplied front camera and ego at admission, never when the fence or JPEG completes.
     camera.getWorldPosition(position);
-    camera.getWorldDirection(direction);
+    camera.getWorldQuaternion(orientation);
+    direction.set(0, 0, -1).applyQuaternion(orientation);
+    const headingRad = Math.atan2(direction.x, direction.z);
+    const horizontal = Math.hypot(direction.x, direction.z);
+    const pitchRad = Math.atan2(direction.y, horizontal);
+    levelRight.set(-Math.cos(headingRad), 0, Math.sin(headingRad));
+    sensorRight.set(1, 0, 0).applyQuaternion(orientation);
+    sensorUp.set(0, 1, 0).applyQuaternion(orientation);
+    // Positive roll is right-handed about the optical forward axis (local -Z).
+    const rollRad = Math.atan2(sensorUp.dot(levelRight), sensorRight.dot(levelRight));
+    const ground = ego.ground;
+    const sampledHeightM = terrainElevationAt?.(ego.x, ego.z);
+    const heightM = ground?.heightM ?? sampledHeightM ?? 0;
+    const groundY = 0.12 + (Number.isFinite(heightM) ? heightM : 0);
+    const cameraHeightM = position.y - groundY;
+    const geometrySupported = horizontal > 1e-6 && cameraHeightM >= 0.2 && cameraHeightM <= 8 &&
+      Number.isFinite(heightM) && !ego.curbSupportId &&
+      [ground?.pitchRad, ground?.rollRad, ground?.twistM].every((value) =>
+        value === undefined || (Number.isFinite(value) && Math.abs(value) <= flatnessTolerance)) &&
+      (!terrainElevationAt || (Number.isFinite(sampledHeightM) &&
+        Math.abs(sampledHeightM - heightM) <= flatnessTolerance &&
+        supportsGroundPlane(terrainElevationAt, heightM, position, headingRad,
+          width / height * Math.tan(camera.fov * Math.PI / 360))));
     const frame = {
       schema: 1, streamId, frameId: currentFrame, simulationTimeS,
       camera: { width, height, fovYDeg: camera.fov,
         position: { x: position.x, y: position.y, z: position.z },
-        headingRad: Math.atan2(direction.x, direction.z), groundY: 0.12 },
+        headingRad, groundY, pitchRad, rollRad, geometrySupported },
       ego: { x: ego.x, z: ego.z, headingRad: ego.heading,
         speedMps: ego.speed, lengthM: ego.length, widthM: ego.width },
     };
-    const job = pending = { frame, timing, generation };
+    const job = captureJob = { frame, timing, stream };
     timings.push(timing);
     if (timings.length > 120) timings.shift();
     const oldTarget = renderer.getRenderTarget();
@@ -329,7 +459,10 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     try {
       // The target has its own 640x360 viewport/scissor; setViewport would apply the display DPR.
       renderer.setRenderTarget(target);
+      previewFrame = null;
       renderer.render(scene, camera);
+      if (!isCurrentCapture(job)) return;
+      previewFrame = Object.freeze({ streamId, frameId: currentFrame });
       deferred = readback.begin(target, () => convertPixels(job), (error) => failCapture(job, "capture", error));
       timing.renderSubmitMs = performance.now() - timing.startedMs;
     } catch (error) {
@@ -345,14 +478,15 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     disposed = true;
     enabled = false;
     lifecycle++;
-    generation++;
     clearTimeout(timer);
-    streamRequests.abort();
-    pending = null;
+    clearTimeout(resultExpiry);
+    stream.requests.abort();
+    stream.queued = captureJob = null;
     readback.dispose();
     frames.clear();
     results.clear();
-    latestFrame = null;
+    latestFrame = previewFrame = null;
+    status = { available: false, status: "disabled", source: "camera-pixels", error: null, result: null };
     target.dispose();
   }
   return {
@@ -363,15 +497,17 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
       if (!value && !enabled) cancelCapture();
     },
     getFrame(resultStream, resultFrame) {
-      return resultStream === streamId ? frames.get(resultFrame) ?? null : null;
+      return resultStream === stream.id ? frames.get(resultFrame) ?? null : null;
     },
     getResult(resultStream, resultFrame) {
-      return resultStream === streamId ? results.get(resultFrame) ?? null : null;
+      return resultStream === stream.id ? results.get(resultFrame) ?? null : null;
     },
     get latestFrame() { return latestFrame; },
+    // The target's rendered stamp can precede its CPU readback and JPEG.
+    get previewFrame() { return previewFrame; },
     get previewTexture() { return target.texture; },
     get previewTarget() { return target; },
-    get streamId() { return streamId; },
+    get streamId() { return stream.id; },
     get status() { return status; },
     get enabled() { return enabled; },
     get restartRequired() { return restartRequired; },

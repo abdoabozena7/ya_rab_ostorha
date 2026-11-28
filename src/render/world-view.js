@@ -189,6 +189,32 @@ const metroPalette = (kind) => kind === "taxi" ? [0xddd0ac, 0xd5c49e, 0xe4dbba]
 const metroPalettes = Object.fromEntries(Object.keys(METRO_TRAFFIC).map(kind => [kind, metroPalette(kind)]));
 const paintIndex = (actor, colors) =>
   Math.min(colors.length - 1, Math.max(0, Math.floor((Number.isFinite(actor.phase) ? actor.phase : 0) * colors.length)));
+const METRO_AXLES = { car: [-.31, .31], tuktuk: [-.321, .334], truck: [-.30, .34] };
+const metroAxles = (kind) => METRO_AXLES[kind] ?? METRO_AXLES.car;
+const proxyTrack = (kind) => kind === "truck" ? .405 : .42;
+
+function metroTrafficGround(elevationAt, kind, width, length, x, z, heading, out) {
+  out.height = .12;
+  out.pitch = out.roll = 0;
+  if (!elevationAt) return out;
+
+  const [rear, front] = metroAxles(kind), halfTrack = width * proxyTrack(kind);
+  const s = Math.sin(heading), c = Math.cos(heading);
+  const fx = x + s * front * length, fz = z + c * front * length;
+  const rx = x + s * rear * length, rz = z + c * rear * length;
+  const dx = halfTrack * c, dz = halfTrack * s;
+  const rl = elevationAt(rx - dx, rz + dz), rr = elevationAt(rx + dx, rz - dz);
+  const tuk = kind === "tuktuk";
+  const fl = tuk ? elevationAt(fx, fz) : elevationAt(fx - dx, fz + dz);
+  const fr = tuk ? fl : elevationAt(fx + dx, fz - dz);
+  // Fit the axle supports, not the tangent at the center of the ramp.
+  const along = (fl + fr - rl - rr) / (2 * (front - rear) * length);
+  const across = (rr - rl + fr - fl) / ((tuk ? 2 : 4) * halfTrack);
+  out.height += (rl + rr) / 2 - along * rear * length;
+  out.pitch = -Math.atan(along);
+  out.roll = Math.atan(across * Math.cos(out.pitch));
+  return out;
+}
 
 export function actorProxyGeometry(kind) {
   const parts = [];
@@ -227,10 +253,10 @@ export function actorProxyGeometry(kind) {
     cube(.92, .07, .82, 0, .125, -.05, 0x2d3231);
     cube(.98, .065, .045, 0, .18, -.46, 0x68706c);
     for (const side of [-1, 1]) cube(.018, .09, .70, side * .488, .655, -.14, 0xc49b58);
-    for (const axle of [-.30, .34])
+    for (const axle of metroAxles(kind))
       for (const side of [-1, 1])
         add(new THREE.CylinderGeometry(1, 1, 1, 8).rotateZ(Math.PI / 2)
-          .scale(.145, .145, axle < 0 ? .095 : .072).translate(side * .405, .145, axle), 0x303432);
+          .scale(.145, .145, axle < 0 ? .095 : .072).translate(side * proxyTrack(kind), .145, axle), 0x303432);
   } else {
     const [, roofWidth, roofDepth, roofZ, belt] = METRO_TRAFFIC[kind === "patrol" ? "sedan" : kind];
     const tuk = kind === "tuktuk";
@@ -243,10 +269,11 @@ export function actorProxyGeometry(kind) {
       cube(.29, .06, .11, -.154, 1.06, roofZ, 0x54a7ff);
       cube(.29, .06, .11, .154, 1.06, roofZ, 0xff6358);
     }
-    for (const axle of [-.31, .31])
+    // Phase the six-sided treads so their lowest vertex meets the support plane.
+    for (const axle of metroAxles(kind))
       for (const side of tuk && axle > 0 ? [0] : [-1, 1])
-        add(new THREE.CylinderGeometry(1, 1, 1, 6).rotateZ(Math.PI / 2)
-          .scale(.13, .17, .063).translate(side * .42, .17, axle), 0x343936);
+        add(new THREE.CylinderGeometry(1, 1, 1, 6).rotateY(Math.PI / 6).rotateZ(Math.PI / 2)
+          .scale(.13, .17, .063).translate(side * proxyTrack(kind), .17, axle), 0x343936);
   }
   const geometry = mergeGeometries(parts);
   for (const part of parts) part.dispose();
@@ -261,76 +288,102 @@ export class MetroSilhouettes {
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96 });
     this.material.name = "metro-distance-silhouettes";
     this.pose = new THREE.Object3D();
+    this.pose.rotation.order = "YXZ";
     this.color = new THREE.Color();
+    this.viewProjection = new THREE.Matrix4();
+    this.packedProjection = new THREE.Matrix4();
+    this.frustum = new THREE.Frustum();
+    this.visible = [];
+    this.bounds = new THREE.Box3();
   }
   geometry(kind) {
     let group = this.groups.get(kind);
-    if (!group) this.groups.set(kind, group = { geometry: actorProxyGeometry(kind), count: 0 });
+    if (!group) {
+      const geometry = actorProxyGeometry(kind);
+      geometry.computeBoundingBox();
+      this.groups.set(kind, group = { geometry, candidates: [], count: 0 });
+    }
     return group;
   }
   begin() {
     for (const group of this.groups.values()) group.count = 0;
+    this.packedCamera = undefined;
   }
-  put(actor, x, y, z, heading) {
+  put(actor, x, y, z, heading, pitch = 0, roll = 0) {
     const kind = this.markPatrols && actor.pursuitRole === "police" ? "patrol" : proxyKind(actor);
     const group = this.geometry(kind), slot = group.count++;
     const width = kind === "pedestrian" ? actor.body?.widthM ?? .51 : actor.width;
     const height = kind === "pedestrian" ? actor.body?.heightM ?? 1.78
       : actor.height ?? (METRO_TRAFFIC[kind] ?? METRO_TRAFFIC.sedan)[0];
     const length = kind === "pedestrian" ? actor.body?.depthM ?? .32 : actor.length;
-    const margin = Math.max(width, height, length);
-    if (!group.mesh || slot >= group.mesh.instanceMatrix.count) {
-      const old = group.mesh;
-      const mesh = new THREE.InstancedMesh(group.geometry, this.material, Math.max(8, (old?.instanceMatrix.count ?? 0) * 2));
-      mesh.name = `metro-silhouettes-${kind}`;
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.boundingSphere = new THREE.Sphere();
-      group.mesh = mesh;
-      mesh.setColorAt(0, this.color);
-      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-      if (old) {
-        mesh.instanceMatrix.array.set(old.instanceMatrix.array);
-        mesh.instanceColor.array.set(old.instanceColor.array);
-        old.removeFromParent();
-        old.dispose();
-      }
-      this.scene.add(mesh);
-    }
-    if (!slot) {
-      group.minX = group.maxX = x;
-      group.minY = group.maxY = y;
-      group.minZ = group.maxZ = z;
-      group.margin = margin;
-    } else {
-      group.minX = Math.min(group.minX, x); group.maxX = Math.max(group.maxX, x);
-      group.minY = Math.min(group.minY, y); group.maxY = Math.max(group.maxY, y);
-      group.minZ = Math.min(group.minZ, z); group.maxZ = Math.max(group.maxZ, z);
-      group.margin = Math.max(group.margin, margin);
-    }
     const { pose } = this;
     pose.position.set(x, y, z);
-    pose.rotation.y = heading;
+    pose.rotation.set(pitch, heading, roll);
     pose.scale.set(width, height, length);
     pose.updateMatrix();
+    const candidate = group.candidates[slot] ??= { matrix: new THREE.Matrix4(), bounds: new THREE.Box3(), tint: 0 };
+    candidate.matrix.copy(pose.matrix);
+    candidate.bounds.copy(group.geometry.boundingBox).applyMatrix4(pose.matrix);
     const colors = metroPalettes[kind];
-    const tint = actor.pursuitRole === "police" ? 0xc3d0dc : colors ? colors[paintIndex(actor, colors)]
+    candidate.tint = actor.pursuitRole === "police" ? 0xc3d0dc : colors ? colors[paintIndex(actor, colors)]
       : actor.kind?.endsWith("-jacket") ? 0xc9c9b8 : 0xeaddc7;
-    group.mesh.setMatrixAt(slot, pose.matrix);
-    group.mesh.setColorAt(slot, this.color.setHex(tint));
   }
-  end() {
-    for (const { mesh, count, minX, maxX, minY, maxY, minZ, maxZ, margin } of this.groups.values()) {
+  end(camera = null) {
+    camera?.updateWorldMatrix?.(true, false);
+    this.packForCamera(camera);
+  }
+  packForCamera(camera) {
+    const { visible, bounds, viewProjection, packedProjection, frustum } = this;
+    // Live City passes use the actual display, sensor or mirrored camera before Three builds its render list.
+    const cull = camera?.isCamera && !camera.isArrayCamera;
+    if (cull) {
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (this.packedCamera === camera && viewProjection.equals(packedProjection)) return;
+      frustum.setFromProjectionMatrix(viewProjection);
+      packedProjection.copy(viewProjection);
+    } else if (this.packedCamera === camera) return;
+    this.packedCamera = camera;
+
+    for (const [kind, group] of this.groups) {
+      visible.length = 0;
+      bounds.makeEmpty();
+      for (let i = 0; i < group.count; i++) {
+        const candidate = group.candidates[i];
+        if (cull && !frustum.intersectsBox(candidate.bounds)) continue;
+        visible.push(candidate);
+        bounds.union(candidate.bounds);
+      }
+      const count = visible.length;
+      let { mesh } = group;
+      if (group.count && (!mesh || group.count > mesh.instanceMatrix.count)) {
+        const old = mesh;
+        mesh = group.mesh = new THREE.InstancedMesh(group.geometry, this.material,
+          Math.max(8, group.count, (old?.instanceMatrix.count ?? 0) * 2));
+        mesh.name = `metro-silhouettes-${kind}`;
+        mesh.visible = old?.visible ?? true;
+        mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.boundingSphere = new THREE.Sphere();
+        mesh.setColorAt(0, this.color);
+        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        old?.removeFromParent();
+        old?.dispose();
+        this.scene.add(mesh);
+      }
       if (!mesh) continue;
       mesh.count = count;
+      bounds.getBoundingSphere(mesh.boundingSphere);
       if (!count) continue;
+      for (let i = 0; i < count; i++) {
+        const { matrix, tint } = visible[i];
+        mesh.setMatrixAt(i, matrix);
+        mesh.setColorAt(i, this.color.setHex(tint));
+      }
       mesh.instanceMatrix.updateRange.count = count * 16;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor.updateRange.count = count * 3;
       mesh.instanceColor.needsUpdate = true;
-      mesh.boundingSphere.center.set((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
-      mesh.boundingSphere.radius = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2 + margin;
     }
   }
   dispose() {
@@ -340,6 +393,8 @@ export class MetroSilhouettes {
       geometry.dispose();
     }
     this.groups.clear();
+    this.visible.length = 0;
+    this.packedCamera = null;
     this.material.dispose();
   }
 }
@@ -863,6 +918,7 @@ export class WorldView {
       this.metroLead = new THREE.Vector3();
       this.metroPending = [];
       this.metroTrafficKinds = new Set();
+      this.metroTrafficGround = { height: .12, pitch: 0, roll: 0 };
       this.metroFrame = this.metroPresented = this.metroProxyActors = this.metroCulledPedestrians = 0;
       this.metroAlpha = 1;
       this.metroGroundRoads = world.roads;
@@ -880,6 +936,8 @@ export class WorldView {
     this.trafficBatches = world.environment === "egypt" ? new TrafficBatches(scene) : null;
     const grandCity = (world.config?.cityVersion ?? 0) >= 5;
     this.grandCity = grandCity;
+    if (this.metro && grandCity)
+      scene.onBeforeRender = (_renderer, _scene, camera) => this.metroSilhouettes.packForCamera(camera);
     this.metroMaterialDetail = this.metro && grandCity ? createMetroMaterialDetail() : null;
     this.sunOffset = grandCity ? SUN_OFFSET_V5 : SUN_OFFSET;
     this.sunRight = grandCity ? SUN_RIGHT_V5 : SUN_RIGHT;
@@ -1805,11 +1863,12 @@ export class WorldView {
         this.metroPresented++;
         continue;
       }
-      const vElev = !person && world.terrainElevationAt ? world.terrainElevationAt(x, z) : 0;
+      const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
+      const ground = !person && metroTrafficGround(world.terrainElevationAt, proxyKind(actor),
+        actor.width, actor.length, x, z, heading, this.metroTrafficGround);
       const y = person
         ? this.metroGroundHeight(x, z)
-        : .12 + vElev + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
-      const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
+        : ground.height + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
       const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? world.pursuit?.crazy?.parking ? .66 : .75 : 1;
       const nearM = (person ? METRO_PERSON_NEAR_M : METRO_NEAR_M) * crowdScale;
       const releaseM = (person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M) * crowdScale;
@@ -1822,13 +1881,9 @@ export class WorldView {
         record.actor = actor;
         record.root.visible = true;
         record.root.position.set(x, y, z);
-        if (!person && world.terrain) {
-          const grad = terrainGradientAt(world.terrain, x, z, this._gradScratch);
-          const sH = Math.sin(heading), cH = Math.cos(heading);
-          const gradeAlong = grad.dhdx * sH + grad.dhdz * cH;
-          const camberAcross = grad.dhdx * cH - grad.dhdz * sH;
+        if (ground) {
           record.root.rotation.order = "YXZ";
-          record.root.rotation.set(-Math.atan(gradeAlong), heading, Math.atan(camberAcross));
+          record.root.rotation.set(ground.pitch, heading, ground.roll);
         } else {
           record.root.rotation.y = heading;
         }
@@ -1891,7 +1946,7 @@ export class WorldView {
         if (person && (pinned || distance2 <= PEDESTRIAN_ANIM_LOD_SQ) && (actor.impact || record.root.userData.pedestrianImpactPose))
           applyPedestrianImpact(record.root, actor, world.tick, alpha);
       } else {
-        this.metroSilhouettes.put(actor, x, y, z, heading);
+        this.metroSilhouettes.put(actor, x, y, z, heading, ground?.pitch, ground?.roll);
         this.metroProxyActors++;
       }
       if (!person && actor.pursuitRole !== "police") this.metroTrafficKinds.add(proxyKind(actor));
@@ -1969,7 +2024,7 @@ export class WorldView {
       if (id !== player.id && record.frame !== frame) this.removeMetroActor(id, record);
     this.prepareMetroProps(anchors);
     this.cityProps?.update(anchors);
-    this.metroSilhouettes.end();
+    this.metroSilhouettes.end(this.grandCity ? cameras[0] : null);
     this.pursuitView?.update(world, alpha);
     this.stepCrashEffects(alpha, cameras?.[0] ?? null);
     this.scene.matrixWorldAutoUpdate = false;
@@ -2094,35 +2149,26 @@ export class WorldView {
         site.heading = origSite.heading;
       }
       const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + site.length / 2;
+      const h = site.heading ?? 0;
+      if (poseMoved || prop.baseY === undefined) {
+        const { height, pitch, roll } = metroTrafficGround(this.world.terrainElevationAt,
+          proxyKind(site), site.width, site.length, site.x, site.z, h, this.metroTrafficGround);
+        prop.baseY = height;
+        prop.basePitch = pitch;
+        prop.baseRoll = roll;
+      }
+      const { baseY, basePitch, baseRoll } = prop;
       if (origSite && distanceToAnchors2(site.x, site.z, anchors) <= reach * reach) {
-        if (!origSite) continue;
-        const pElev = this.world.terrainElevationAt ? this.world.terrainElevationAt(site.x, site.z) : 0;
-        let basePitch = 0;
-        let baseRoll = 0;
-        const h = site.heading ?? 0;
-        if (this.world.terrain) {
-          const grad = terrainGradientAt(this.world.terrain, site.x, site.z, this._gradScratch);
-          const sH = Math.sin(h), cH = Math.cos(h);
-          basePitch = -Math.atan(grad.dhdx * sH + grad.dhdz * cH);
-          baseRoll = Math.atan(grad.dhdx * cH - grad.dhdz * sH);
-        }
         const newlyAcquired = !prop.root;
         if (newlyAcquired) {
           const { visual: root, entry } = this.metroModels.acquire(site);
           prop.root = root;
           prop.entry = entry;
-          prop.baseY = .12 + pElev;
-          prop.basePitch = basePitch;
-          prop.baseRoll = baseRoll;
-          root.position.set(site.x, prop.baseY, site.z);
+          root.position.set(site.x, baseY, site.z);
           root.rotation.order = "YXZ";
           root.rotation.set(basePitch, h, baseRoll);
           this.scene.add(root);
           root.matrixAutoUpdate = root.matrixWorldAutoUpdate = false;
-        } else if (poseMoved) {
-          prop.baseY = .12 + pElev;
-          prop.basePitch = basePitch;
-          prop.baseRoll = baseRoll;
         }
         const parkedRx = origSite ? getActorImpactReaction(origSite) : null;
         const parkedDmg = origSite ? getPatrolVisualDamage(origSite) : null;
@@ -2130,9 +2176,9 @@ export class WorldView {
           const rxRoll = parkedRx?.rollRad ?? 0;
           const rxPitch = parkedRx?.pitchRad ?? 0;
           const rxHeave = parkedRx?.heaveM ?? 0;
-          prop.root.position.set(site.x, (prop.baseY ?? (.12 + pElev)) + rxHeave, site.z);
+          prop.root.position.set(site.x, baseY + rxHeave, site.z);
           prop.root.rotation.order = "YXZ";
-          prop.root.rotation.set((prop.basePitch ?? basePitch) + rxPitch, h, (prop.baseRoll ?? baseRoll) + rxRoll);
+          prop.root.rotation.set(basePitch + rxPitch, h, baseRoll + rxRoll);
           if (parkedDmg) {
             applyTrafficCrashDamage(prop.root, parkedDmg);
             prop.dmgApplied = true;
@@ -2150,8 +2196,7 @@ export class WorldView {
           prop.dmgApplied = false;
           prop.wasJolted = false;
         }
-        const pElev = this.world.terrainElevationAt ? this.world.terrainElevationAt(site.x, site.z) : 0;
-        this.metroSilhouettes.put(site, site.x, .12 + pElev, site.z, site.heading ?? 0);
+        this.metroSilhouettes.put(site, site.x, baseY, site.z, h, basePitch, baseRoll);
       }
     }
     for (const prop of this.metroStalls) {

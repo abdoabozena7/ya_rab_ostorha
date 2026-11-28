@@ -1,4 +1,7 @@
+import { KING_LONG_MICROBUS, PLAYER_VEHICLE, playerVehicleDimensions } from "./vehicle-spec.js";
+
 const EPS = 1e-7;
+export const CITY_INTEGRITY_V1 = "city-integrity-v1";
 export const CIRCULAR_CONTACT_TOLERANCE_M = 1e-7;
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const angleDelta = (a, b) =>
@@ -18,45 +21,143 @@ export function corners(body, gap = 0) {
     corner(x, z, s, c, w, l, -1, 1),
   ];
 }
-function separates(pa, pb, heading) {
-  const x = Math.sin(heading), z = Math.cos(heading);
-  let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-  for (let i = 0; i < 4; i++) {
-    const a = pa[i].x * x + pa[i].z * z;
-    const b = pb[i].x * x + pb[i].z * z;
-    minA = Math.min(minA, a);
-    maxA = Math.max(maxA, a);
-    minB = Math.min(minB, b);
-    maxB = Math.max(maxB, b);
-  }
-  return maxA <= minB + EPS || maxB <= minA + EPS;
+const usesTyreContact = body => body.spec?.cityIntegrity === CITY_INTEGRITY_V1;
+
+function frontSteerAngles(body, dimensions) {
+  const max = dimensions.maxSteerRad;
+  const steer = Math.max(-max, Math.min(max, body.steer ?? 0));
+  if (Math.abs(steer) < 1e-10) return [0, 0];
+  // The same inner and outer Ackermann angles as the running-gear state.
+  const { wheelbaseM, trackM } = dimensions;
+  const radius = wheelbaseM / Math.tan(Math.abs(steer));
+  const inner = Math.atan(wheelbaseM / (radius - trackM / 2));
+  const outer = Math.atan(wheelbaseM / (radius + trackM / 2));
+  return steer > 0 ? [outer, inner] : [-inner, -outer];
 }
-export function overlaps(a, b, gap = 0) {
-  const ac = a.type === "pedestrian",
-    bc = b.type === "pedestrian";
-  const dx = a.x - b.x, dz = a.z - b.z;
-  // Only rule out distant pairs before the original radial and footprint tests.
-  const reach = (ac ? Math.abs(a.radius) : (Math.abs(a.length) + Math.abs(a.width)) / 2) +
-    (bc ? Math.abs(b.radius) : (Math.abs(b.length) + Math.abs(b.width)) / 2) + Math.abs(gap);
-  const bound = reach + EPS + reach * Number.EPSILON * 4;
-  if (Math.abs(dx) > bound || Math.abs(dz) > bound) return false;
-  const ra = ac ? a.radius : Math.hypot(a.length, a.width) / 2;
-  const rb = bc ? b.radius : Math.hypot(b.length, b.width) / 2;
-  const separation = Math.hypot(dx, dz);
-  if (separation >= ra + rb + gap) return false;
-  if (ac && bc) return separation < ra + rb + gap - CIRCULAR_CONTACT_TOLERANCE_M;
-  if (ac || bc) {
-    const circle = ac ? a : b,
-      rect = ac ? b : a,
-      h = rect.heading ?? 0;
-    const dx = circle.x - rect.x,
-      dz = circle.z - rect.z;
-    const localX = dx * Math.cos(h) - dz * Math.sin(h),
-      localZ = dx * Math.sin(h) + dz * Math.cos(h);
-    const ex = Math.max(0, Math.abs(localX) - rect.width / 2),
-      ez = Math.max(0, Math.abs(localZ) - rect.length / 2);
-    return Math.hypot(ex, ez) < circle.radius + gap - CIRCULAR_CONTACT_TOLERANCE_M;
+
+function tyreOutline(width, radius, section) {
+  const near = section.map(([across, radial]) => [width * across, radius * radial]);
+  const far = near.slice().reverse();
+  return [
+    ...near.map(([x, z]) => [-x, -z]), ...far.map(([x, z]) => [x, -z]),
+    ...near, ...far.map(([x, z]) => [-x, z]),
+  ];
+}
+
+// Plan silhouettes include the rounded shoulders and tread at any spin angle.
+const SUV_TYRE = tyreOutline(.25, PLAYER_VEHICLE.wheelRadiusM, [[.5, .955], [.36, 1.005]]);
+const MICROBUS_TYRE = tyreOutline(KING_LONG_MICROBUS.wheelWidthM, KING_LONG_MICROBUS.wheelRadiusM,
+  [[.5, .78], [.47, .92], [.38, .985], [.27, 1]]);
+
+function steeredTyrePolygons(body, pad = 0) {
+  const dimensions = playerVehicleDimensions(body);
+  const scale = body.giantScale ?? 1;
+  const halfTrack = dimensions.trackM * scale / 2;
+  const frontZ = (dimensions.wheelbaseM / 2 + (dimensions.axleCenterZM ?? 0)) * scale;
+  const outline = dimensions === KING_LONG_MICROBUS ? MICROBUS_TYRE : SUV_TYRE;
+  const chassisS = Math.sin(body.heading ?? 0), chassisC = Math.cos(body.heading ?? 0);
+  const tyres = [];
+  for (const [i, steer] of frontSteerAngles(body, dimensions).entries()) {
+    const sideX = i === 0 ? -halfTrack : halfTrack;
+    const s = Math.sin(steer), c = Math.cos(steer);
+    let contained = true;
+    const polygon = outline.map(([x, z]) => {
+      const tx = x * scale + Math.sign(x) * pad, tz = z * scale + Math.sign(z) * pad;
+      const localX = sideX + c * tx + s * tz, localZ = frontZ - s * tx + c * tz;
+      if (Math.abs(localX) > body.width / 2 + pad || Math.abs(localZ) > body.length / 2 + pad)
+        contained = false;
+      return {
+        x: body.x + chassisC * localX + chassisS * localZ,
+        z: body.z - chassisS * localX + chassisC * localZ,
+      };
+    });
+    if (!contained) tyres.push(polygon);
   }
+  return tyres;
+}
+
+function hasSteeredTyres(body) {
+  return body.type === "vehicle" && usesTyreContact(body) && Math.abs(body.steer ?? 0) >= 1e-10;
+}
+
+function polygonGap(a, b, normal = null) {
+  let separation = -Infinity;
+  for (const shape of [a, b]) {
+    for (let i = 0; i < shape.length; i++) {
+      const from = shape[i], to = shape[(i + 1) % shape.length];
+      const dx = to.x - from.x, dz = to.z - from.z, len = Math.hypot(dx, dz);
+      if (len <= EPS) continue;
+      const x = dz / len, z = -dx / len;
+      let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+      for (const p of a) {
+        const d = (p.x - from.x) * x + (p.z - from.z) * z;
+        aMin = Math.min(aMin, d); aMax = Math.max(aMax, d);
+      }
+      for (const p of b) {
+        const d = (p.x - from.x) * x + (p.z - from.z) * z;
+        bMin = Math.min(bMin, d); bMax = Math.max(bMax, d);
+      }
+      const forward = bMin - aMax, reverse = aMin - bMax;
+      const gap = Math.max(forward, reverse);
+      if (!normal && gap >= -EPS) return gap;
+      if (gap > separation) {
+        separation = gap;
+        if (normal) {
+          const sign = forward >= reverse ? 1 : -1;
+          normal.x = sign * x;
+          normal.z = sign * z;
+        }
+      }
+    }
+  }
+  return separation;
+}
+
+function tyreOverlapsCircle(tyre, circle, gap) {
+  const radius = circle.radius + gap - CIRCULAR_CONTACT_TOLERANCE_M;
+  if (radius <= 0) return false;
+  let inside = true;
+  for (let i = 0; i < tyre.length; i++) {
+    const from = tyre[i], to = tyre[(i + 1) % tyre.length];
+    const dx = to.x - from.x, dz = to.z - from.z;
+    const ox = circle.x - from.x, oz = circle.z - from.z;
+    if (dx * oz < dz * ox) inside = false;
+    const t = Math.max(0, Math.min(1, (ox * dx + oz * dz) / (dx * dx + dz * dz)));
+    if (Math.hypot(ox - t * dx, oz - t * dz) < radius) return true;
+  }
+  return inside;
+}
+
+export function tyreSteerTravelM(before, after) {
+  if (!usesTyreContact(after) || before.steer === after.steer) return 0;
+  const dimensions = playerVehicleDimensions(after);
+  const from = frontSteerAngles(before, dimensions), to = frontSteerAngles(after, dimensions);
+  const radius = Math.hypot(dimensions.wheelRadiusM * 1.005, (dimensions.wheelWidthM ?? .25) / 2);
+  return radius * (after.giantScale ?? 1) * Math.max(Math.abs(from[0] - to[0]), Math.abs(from[1] - to[1]));
+}
+
+export function tyreContactNormal(a, b) {
+  if (a.type === "pedestrian" || b.type === "pedestrian") return null;
+  const ta = hasSteeredTyres(a) ? steeredTyrePolygons(a) : [];
+  const tb = hasSteeredTyres(b) ? steeredTyrePolygons(b) : [];
+  if (!ta.length && !tb.length) return null;
+  const pa = [corners(a), ...ta], pb = [corners(b), ...tb];
+  const candidate = { x: 0, z: 0 };
+  let closestGap = polygonGap(pa[0], pb[0], candidate), normal = null;
+  // The closest pair in the union owns the contact, not the widest projection.
+  for (let i = 0; i < pa.length; i++) {
+    for (let j = i === 0 ? 1 : 0; j < pb.length; j++) {
+      const gap = polygonGap(pa[i], pb[j], candidate);
+      if (gap < closestGap) {
+        closestGap = gap;
+        normal = { ...candidate };
+      }
+    }
+  }
+  return normal;
+}
+
+function rectanglesOverlap(a, b, gap, dx, dz) {
   const ah = a.heading ?? 0, bh = b.heading ?? 0;
   const sa = ah === 0 ? 0 : Math.sin(ah), ca = ah === 0 ? 1 : Math.cos(ah);
   const sb = bh === 0 ? 0 : Math.sin(bh), cb = bh === 0 ? 1 : Math.cos(bh);
@@ -70,6 +171,48 @@ export function overlaps(a, b, gap = 0) {
   if (Math.abs(dx * sb + dz * cb) >= lb + wa * cross + la * dot - EPS) return false;
   if (Math.abs(dx * cb - dz * sb) >= wb + wa * dot + la * cross - EPS) return false;
   return true;
+}
+
+export function overlaps(a, b, gap = 0) {
+  const ac = a.type === "pedestrian", bc = b.type === "pedestrian";
+  const dx = a.x - b.x, dz = a.z - b.z;
+  // The steered tyres still fit within the chassis circumradius.
+  const reach = (ac ? Math.abs(a.radius) : (Math.abs(a.length) + Math.abs(a.width)) / 2) +
+    (bc ? Math.abs(b.radius) : (Math.abs(b.length) + Math.abs(b.width)) / 2) + Math.abs(gap);
+  const bound = reach + EPS + reach * Number.EPSILON * 4;
+  if (Math.abs(dx) > bound || Math.abs(dz) > bound) return false;
+  const ra = ac ? a.radius : Math.hypot(a.length, a.width) / 2;
+  const rb = bc ? b.radius : Math.hypot(b.length, b.width) / 2;
+  const separation = Math.hypot(dx, dz);
+  if (separation >= ra + rb + gap) return false;
+  if (ac && bc) return separation < ra + rb + gap - CIRCULAR_CONTACT_TOLERANCE_M;
+  if (ac || bc) {
+    const circle = ac ? a : b, rect = ac ? b : a;
+    const h = rect.heading ?? 0, dx = circle.x - rect.x, dz = circle.z - rect.z;
+    const localX = dx * Math.cos(h) - dz * Math.sin(h);
+    const localZ = dx * Math.sin(h) + dz * Math.cos(h);
+    const ex = Math.max(0, Math.abs(localX) - rect.width / 2);
+    const ez = Math.max(0, Math.abs(localZ) - rect.length / 2);
+    if (Math.hypot(ex, ez) < circle.radius + gap - CIRCULAR_CONTACT_TOLERANCE_M) return true;
+    return hasSteeredTyres(rect) && steeredTyrePolygons(rect).some(tyre => tyreOverlapsCircle(tyre, circle, gap));
+  }
+  if (rectanglesOverlap(a, b, gap, dx, dz)) return true;
+  const pad = gap / 2;
+  const ta = hasSteeredTyres(a) ? steeredTyrePolygons(a, pad) : null;
+  const tb = hasSteeredTyres(b) ? steeredTyrePolygons(b, pad) : null;
+  if (!ta?.length && !tb?.length) return false;
+  if (ta?.length) {
+    const bodyB = corners(b, pad);
+    for (const tyre of ta) {
+      if (polygonGap(tyre, bodyB) < -EPS) return true;
+      if (tb?.some(other => polygonGap(tyre, other) < -EPS)) return true;
+    }
+  }
+  if (tb?.length) {
+    const bodyA = corners(a, pad);
+    return tb.some(tyre => polygonGap(bodyA, tyre) < -EPS);
+  }
+  return false;
 }
 export const isDiagonalRoad = (road) => road?.axis === "diag";
 export function makeDiagonalRoad({
@@ -633,6 +776,12 @@ export function interpolate(a, b, t, pose = { ...b }) {
   pose.x = a.x + (b.x - a.x) * t;
   pose.z = a.z + (b.z - a.z) * t;
   pose.heading = (a.heading ?? 0) + angleDelta(b.heading ?? 0, a.heading ?? 0) * t;
+  if (usesTyreContact(b) || usesTyreContact(pose)) {
+    pose.spec = b.spec;
+    pose.vehicleModel = b.vehicleModel;
+    pose.giantScale = b.giantScale;
+    pose.steer = (a.steer ?? 0) + ((b.steer ?? 0) - (a.steer ?? 0)) * t;
+  }
   return pose;
 }
 export function sweepSafe(before, after, others, roads = null) {
@@ -642,15 +791,18 @@ export function sweepSafe(before, after, others, roads = null) {
   const travel =
     distance(before, after) +
     (Math.abs(turn) * Math.hypot(before.length ?? 1, before.width ?? 1)) /
-      2;
+      2 + tyreSteerTravelM(before, after);
   const steps = Math.max(1, Math.ceil(travel / 0.12));
+  const tagged = usesTyreContact(after);
   const pose = { x: 0, z: 0, heading: 0, type: after.type,
-    radius: after.radius, length: after.length, width: after.width };
+    radius: after.radius, length: after.length, width: after.width,
+    ...(tagged ? { spec: after.spec, vehicleModel: after.vehicleModel, giantScale: after.giantScale } : {}) };
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     pose.x = before.x + dx * t;
     pose.z = before.z + dz * t;
     pose.heading = heading + turn * t;
+    if (tagged) pose.steer = (before.steer ?? 0) + ((after.steer ?? 0) - (before.steer ?? 0)) * t;
     if (roads && !bodyOnRoad(pose, roads))
       return { safe: false, reason: "road-boundary" };
     for (const other of others)

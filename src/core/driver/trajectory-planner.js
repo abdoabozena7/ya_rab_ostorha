@@ -3,6 +3,7 @@ import { angleDelta, bodyOnRoad, overlaps } from "../geometry.js";
 import { integrateVehicle, nearestPathPoint, vehicleProbe } from "../vehicle.js";
 import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "../vehicle-spec.js";
 import { coordsOn, idealPathSpeed, zoneAheadM } from "../lane-geometry.js";
+import { policySpeed } from "../policy.js";
 import { HORIZON_S, TIMES } from "./perception.js";
 
 const driverStates = new WeakMap();
@@ -320,11 +321,12 @@ function nearParking(player, strategy) {
 }
 
 // Wanted pace before any hazard: path curvature, road limit, vehicle cap, junction gate and the base command.
-function cruiseSpeed(player, strategy, perception, baseCommand, state) {
+function cruiseSpeed(player, strategy, perception, baseCommand, state, policyCeiling) {
   const { gate, hold, road } = perception;
   let nominal = Math.min(idealPathSpeed(player, player.path, player.cursor ?? 0), road.limit, player.maxSpeed);
   // The base command slows a car that sits off its line; a deliberate sidestep must not inherit that.
   if (strategy.honorBaseSpeed && Math.abs(state.commandOffset) < 0.3 && Number.isFinite(baseCommand.targetSpeed)) nominal = Math.min(nominal, Math.max(0, baseCommand.targetSpeed));
+  nominal = Math.min(nominal, policyCeiling);
   let raw = nominal;
   if (gate) {
     // A junction ticket holds the car at its stop line; foresight/approach gates only ease down to a gentle roll.
@@ -356,12 +358,12 @@ function planHold(world, player, state, hold, hooks) {
   };
 }
 
-function evaluate(world, player, strategy, perception, state, vCruise, vNominal) {
+function evaluate(world, player, strategy, perception, state, vCruise, vNominal, policyCeiling) {
   const { gate, gateOnly, hold } = perception;
   state.lastEvalTick = world.tick;
   const { obstacles, lane } = perception.obstacles ? perception : perception.refresh();
   const ctx = {
-    player, path: player.path, cursor0: player.cursor ?? 0, vCruise: Math.max(vCruise, 2), obstacles,
+    player, path: player.path, cursor0: player.cursor ?? 0, vCruise: Math.min(Math.max(vCruise, 2), policyCeiling), obstacles,
     roads: world.roads, lane, roadMargin: strategy.allowCurbClearance ? -0.2 : 0.1,
     blockLookaheadM: strategy.blockLookaheadM, stopAtRouteEnd: strategy.stopRolloutAtRouteEnd, laneCrossMinWidthM: strategy.laneCrossMinRoadWidthM,
     routeSpeedAt: strategy.followRouteSpeedProfile ? routeSpeedProfile(player) : null, proactive: false, blocked: null,
@@ -483,20 +485,23 @@ function evaluate(world, player, strategy, perception, state, vCruise, vNominal)
 // Plans one tick of driving: where to aim (lateral offset on the route) and how fast to go.
 export function planTrajectory(world, player, perception, strategy, state, baseCommand, hooks = {}) {
   const { gate, hold } = perception;
-  const { nominal: vNominal, cruise: vCruise } = cruiseSpeed(player, strategy, perception, baseCommand, state);
+  // Isolate the selected policy ceiling from the base follower's lateral speed reduction.
+  const policyCeiling = world.config?.cityIntegrity === "city-integrity-v1" ? policySpeed(world, player, Infinity) : Infinity;
+  const { nominal: vNominal, cruise: vCruise } = cruiseSpeed(player, strategy, perception, baseCommand, state, policyCeiling);
   const atHold = Boolean(hold) && (vCruise < 0.5 || (player.speed ?? 0) < 0.5);
   state.stallTicks = (player.speed ?? 0) < 0.3 && !atHold ? state.stallTicks + 1 : 0;
   let report = null;
   if (atHold) report = planHold(world, player, state, hold, hooks);
   else if (world.tick - state.lastEvalTick >= strategy.evalEveryTicks)
-    report = evaluate(world, player, strategy, perception, state, vCruise, vNominal);
+    report = evaluate(world, player, strategy, perception, state, vCruise, vNominal, policyCeiling);
 
   // Clear road and on its line: the base command is already the best plan, so hand it back untouched.
   if (strategy.transparentWhenClear && state.clear && !gate && state.reaction === "cruising" && !state.pass &&
       state.offset === 0 && state.factor === 1 && Math.abs(state.commandOffset) < 0.02) {
     state.commandOffset = 0;
     state.speedTarget = null;
-    return { transparent: true, report, reaction: "cruising", threat: null, steer: baseCommand.steer, targetSpeed: baseCommand.targetSpeed };
+    const targetSpeed = baseCommand.targetSpeed > policyCeiling ? policyCeiling : baseCommand.targetSpeed;
+    return { transparent: true, report, reaction: "cruising", threat: null, steer: baseCommand.steer, targetSpeed };
   }
 
   const emergency = state.reaction === "emergency-brake";
@@ -521,6 +526,7 @@ export function planTrajectory(world, player, perception, strategy, state, baseC
     state.speedTarget = Number.isFinite(rate)
       ? Math.max(desired, Math.min(state.speedTarget, current + 1) - rate * STEP) : desired;
   }
+  if (state.speedTarget > policyCeiling) state.speedTarget = policyCeiling;
   const reaction = state.reaction;
   const shifted = Math.abs(state.commandOffset) >= 0.4 && reaction !== "junction-hold";
   // Parked off its line at a junction (after a sidestep) the car holds the wheel straight, so the safety

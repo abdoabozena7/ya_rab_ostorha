@@ -10,14 +10,21 @@ from urllib.request import Request, urlopen
 MODEL_URL = os.environ.get("OSTORHA_NLP_URL", "http://127.0.0.1:8081").rstrip("/")
 MODEL_ID = "Qwen3-4B-Instruct-2507-Q4_K_M"
 LOCK = threading.Lock()
+CITY_PLACES = {
+    "downtown": "وسط البلد: مركز المدينة والمكاتب والأعمال",
+    "market": "السوق: شراء الطعام والخضار والفاكهة والبقالة واحتياجات البيت والتسوق",
+    "station": "المحطة: ركوب القطارات والسفر بالسكك الحديدية واستقبال المسافرين",
+    "hospital": "المستشفى: الدكاترة والكشف الطبي والعلاج والرعاية الصحية",
+    "university": "الجامعة: الدراسة والمحاضرات والامتحانات والطلاب",
+    "corniche": "الكورنيش: التمشية بجانب النيل والهواء الطلق والترفيه والاسترخاء",
+}
 CATALOG = {
-    "city": {
-        "downtown": "وسط البلد: مركز المدينة والمكاتب والأعمال",
-        "market": "السوق: شراء الطعام والخضار والفاكهة والبقالة واحتياجات البيت والتسوق",
-        "station": "المحطة: ركوب القطارات والسفر بالسكك الحديدية واستقبال المسافرين",
-        "hospital": "المستشفى: الدكاترة والكشف الطبي والعلاج والرعاية الصحية",
-        "university": "الجامعة: الدراسة والمحاضرات والامتحانات والطلاب",
-        "corniche": "الكورنيش: التمشية بجانب النيل والهواء الطلق والترفيه والاسترخاء",
+    "city": CITY_PLACES,
+    "metro": {
+        **CITY_PLACES,
+        "district-bakery": "الفرن البلدي: شراء الخبز والعيش الطازج",
+        "district-school": "مدرسة الحي: المدرسة وتوصيل أو استقبال التلاميذ",
+        "district-workshop": "ورشة الحارة: إصلاح العربية أو صيانتها",
     },
     "lab": {
         "lab-north": "شمال الأوضة: northern test goal",
@@ -97,7 +104,9 @@ message جملة قصيرة للمستخدم باللغة الإنجليزية �
         if not isinstance(result, dict):
             raise ValueError("Model returned an invalid intent object")
         action, destination = result.get("action"), result.get("destination")
-        if action not in ACTIONS or (action == "navigate" and destination not in places) or (action != "navigate" and destination is not None):
+        if (action not in ACTIONS
+                or (action == "navigate" and (not isinstance(destination, str) or destination not in places))
+                or (action != "navigate" and destination is not None)):
             raise ValueError("Model returned an inconsistent intent")
         if (not isinstance(result.get("meaning"), str) or
                 len(result["meaning"]) > 160 or

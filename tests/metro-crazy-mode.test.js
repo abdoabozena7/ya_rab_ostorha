@@ -16,6 +16,7 @@ const config = {
   maxActivePatrols: 0,
 };
 const start = (world, config) => world.command({ type: "street-pursuit-start", level: 5, variant: "gta", config });
+const cityIntegrity = "city-integrity-v1";
 
 test("Crazy Mode routes original simulated cars and runners, and releases them in the same City", () => {
   const world = new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY, traffic: 12, pedestrians: 20 }, "metro");
@@ -136,4 +137,131 @@ test("a blocked departure stays parked and End Chase defers an occupied old slot
   Object.assign(world.player, pose);
   for (let i = 0; i < 30; i++) world.step();
   assert.ok(world.statics.includes(used), "return the same parked collider once the berth becomes free");
+});
+
+test("audit #27: unengaged tactical Dispatch times out instead of awarding a stationary escape", t => {
+  const run = (integrity, patrolCap) => {
+    const world = new World({ seed: "audit-27", cityVersion: 5, traffic: 0, pedestrians: 0,
+      ...(integrity ? { cityIntegrity } : {}) }, "metro");
+    world.command({ type: "street-pursuit-start", level: 1, variant: "gta", config: {
+      ruleset: "dispatch-v1", tacticalPursuit: TACTICAL_PURSUIT_MODE, wantedLevelMax: 1,
+      maxActivePatrols: patrolCap, npcSpeedMultiplier: .43, enableRoadblocks: false, episodeMaxSeconds: 12,
+    } });
+    world.command({ type: "pursuit-drive", action: { steer: 0, gear: 1, throttle: patrolCap, brake: 1 - patrolCap } });
+    const { pursuit } = world, { response, metrics } = pursuit;
+    const report = () => ({ tick: world.tick, phase: pursuit.phase, stars: pursuit.wantedLevel,
+      escaped: metrics.escape, distanceM: metrics.distanceM, collisions: metrics.collisions,
+      state: response.dispatch.state, qualified: response.dispatch.escapeEligible,
+      lastReport: response.lastSeen?.tick ?? null, progress: response.clearProgress });
+    let peakPatrols = pursuit.patrols.size, sightingTicks = 0, at419;
+    while (world.tick < 720 && pursuit.phase === "running") {
+      world.step();
+      peakPatrols = Math.max(peakPatrols, pursuit.patrols.size);
+      if (response.unitsInContact) sightingTicks++;
+      if (world.tick === 419) at419 = report();
+    }
+    return { world, at419, result: { ...report(), peakPatrols, sightingTicks, event: pursuit.events.at(-1)?.kind } };
+  };
+  const empty = run(true, 0), qualified = run(true, 1), historical = run(false, 0);
+  t.diagnostic(JSON.stringify({ at419: empty.at419, empty: empty.result,
+    qualified: qualified.result, historical: historical.result }));
+  assert.equal(empty.world.config.cityIntegrity, cityIntegrity);
+  assert.deepEqual(empty.at419, { tick: 419, phase: "running", stars: 1, escaped: false, distanceM: 0,
+    collisions: 0, state: "SEARCHING", qualified: false, lastReport: null, progress: 0 });
+  assert.deepEqual(empty.result, { ...empty.at419, tick: 720, phase: "timeout", peakPatrols: 0,
+    sightingTicks: 0, event: "timeout" });
+  assert.deepEqual(World.fromReplay(empty.world.replay()).snapshot(), empty.world.snapshot());
+  assert.equal(historical.result.tick, 419);
+  assert.equal(historical.result.phase, "escaped", "unmarked historical Worlds retain their replay outcome");
+  assert.equal(historical.result.qualified, false);
+  assert.equal(qualified.result.phase, "escaped");
+  assert.equal(qualified.result.event, "escaped");
+  assert.equal(qualified.result.escaped, true);
+  assert.equal(qualified.result.qualified, true);
+  assert.equal(qualified.result.peakPatrols, 1);
+  assert.ok(qualified.result.sightingTicks > 0 && qualified.result.lastReport > 0);
+  assert.ok(qualified.result.distanceM > 100 && qualified.result.collisions === 0);
+  assert.equal(qualified.result.stars, 0);
+  assert.equal(qualified.result.progress, 1);
+});
+
+test("audit #46: Crazy fleet re-admits one original berth after a blocked immediate retry", t => {
+  const fleet = { ...config, crazyMode: METRO_CRAZY_FLEET };
+  const occupiedAfterStop = () => {
+    const world = new World({ seed: "audit-46", cityVersion: 5, cityIntegrity, densityProfile: METRO_DENSE_CITY,
+      traffic: 0, pedestrians: 0 }, "metro");
+    const roster = world.statics.filter(site => site.kind === "parked-vehicle");
+    const berth = roster.find(site => site.id === "grand-parked-tahrir-boulevard-0");
+    start(world, fleet);
+    for (let i = 0; i < 600; i++) world.step();
+    const oldActor = world.actors.find(actor => actor.id === berth.id);
+    assert.ok(oldActor && distance(oldActor, berth) > 8, "use a physically vacated berth");
+    Object.assign(world.player, { x: berth.x, z: berth.z, heading: berth.heading, speed: 0 });
+    assert.ok(bodyOnRoad(world.player, world.roads));
+    world.command({ type: "street-pursuit-stop" });
+    return { world, berth, oldActor, originalCount: roster.length };
+  };
+  const assertRepresentation = (world, berth, body) => {
+    const check = (items, expected) => {
+      const matches = items.filter(actor => actor.id === berth.id);
+      assert.equal(matches.length, expected ? 1 : 0);
+      assert.equal(matches[0], expected);
+    };
+    const parked = body === berth ? berth : undefined, launched = body !== berth ? body : undefined;
+    check(world.statics, parked);
+    check(world.actors, launched);
+    check(world.staticIndex.near(berth, 0), parked);
+    check(world.actorIndex.snapshot, launched);
+  };
+  const clearBerth = (world, berth) => {
+    for (let i = 0; i < 25; i++) {
+      world.step();
+      assert.ok(overlaps(world.player, berth, .15));
+      assertRepresentation(world, berth);
+    }
+    world.command({ type: "manual", steer: 0, gear: 1, throttle: .65 });
+    for (let i = 0; i < 180 && overlaps(world.player, berth, .15); i++) {
+      world.step();
+      assertRepresentation(world, berth);
+    }
+    assert.ok(!overlaps(world.player, berth, .15), "the ego must physically clear the berth");
+    return world.tick;
+  };
+  const withoutRetry = occupiedAfterStop();
+  assertRepresentation(withoutRetry.world, withoutRetry.berth);
+  const controlClearedAt = clearBerth(withoutRetry.world, withoutRetry.berth);
+  for (let i = 0; i < 25 && !withoutRetry.world.statics.includes(withoutRetry.berth); i++) withoutRetry.world.step();
+  assertRepresentation(withoutRetry.world, withoutRetry.berth, withoutRetry.berth);
+
+  const { world, berth, oldActor, originalCount } = occupiedAfterStop();
+  assertRepresentation(world, berth);
+  start(world, fleet);
+  const parking = world.pursuit.crazy.parking, { district } = world;
+  const occupiedCount = parking.slots.size;
+  assert.equal(occupiedCount, originalCount - 1);
+  const clearedAt = clearBerth(world, berth);
+  assert.ok(!parking.slots.has(berth.id));
+  while (!parking.slots.has(berth.id) && world.tick - clearedAt < 24) world.step();
+  const admittedAt = world.tick, slot = parking.slots.get(berth.id);
+  t.diagnostic(JSON.stringify({ berth: berth.id, controlClearedAt, withoutRetryStaticAt: withoutRetry.world.tick,
+    occupiedCount, clearedAt, admittedAt, rosterAfterClear: parking.slots.size }));
+  assert.equal(parking.slots.size, originalCount, "the live retry must regain the full roster without another stop");
+  assert.equal(slot.site, berth);
+  assertRepresentation(world, berth, slot.actor ?? berth);
+  let launchedAt = slot.actor ? world.tick : null, braking = false;
+  for (let i = 0; i < 240 && (!slot.actor || distance(slot.actor, berth) <= 3); i++) {
+    if (!braking && distance(world.player, berth) > 9) {
+      world.command({ type: "manual", steer: 0, gear: 1, throttle: 0, brake: 1 });
+      braking = true;
+    }
+    world.step();
+    if (slot.actor) launchedAt ??= world.tick;
+    assertRepresentation(world, berth, slot.actor ?? berth);
+  }
+  assert.ok(slot.actor && slot.actor !== oldActor && distance(slot.actor, berth) > 3);
+  assert.equal(world.pursuit.metrics.collisions, 0);
+  t.diagnostic(JSON.stringify({ launchedAt, movedAt: world.tick, distanceM: distance(slot.actor, berth) }));
+  world.command({ type: "street-pursuit-stop" });
+  assertRepresentation(world, berth, berth);
+  assert.equal(world.district, district);
 });

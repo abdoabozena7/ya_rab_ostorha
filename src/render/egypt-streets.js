@@ -1680,7 +1680,7 @@ function buildV4StreetSurfaces(roads, sites, repairs, edging, counts, elevationA
         flush(curb, at(-.12), e, a, b, roadY + .0004, 0x282a27);
 
         curb.feature = 7;
-        const cap = avenue ? .058 : -.036;
+        const cap = avenue ? .058 : .125 - GROUND;
         // Continuous recessed dark mortar joint bed (0x1a1d1f) + rear concrete step to sidewalk
         strip(curb, at(.003), at(.106), a, b, roadY, cap - .0045, 0x1a1d1f, 2.7);
         strip(curb, at(.106), at(.276), a, b, cap - .0045, cap - .0045, 0x1a1d1f, 2.7);
@@ -1814,12 +1814,26 @@ function cellDistance2(cell, point) {
   return x * x + z * z;
 }
 
+function closestFootprint2(cell, point) {
+  let distance = Infinity;
+  for (const { site, cos, sin } of cell.sites) {
+    const dx = point.x - site.x, dz = point.z - site.z;
+    const x = Math.max(0, Math.abs(dx * cos - dz * sin) - site.width / 2);
+    const z = Math.max(0, Math.abs(dx * sin + dz * cos) - site.length / 2);
+    distance = Math.min(distance, x * x + z * z);
+  }
+  return distance;
+}
+
 function streamMetroSites(sites, roads, mapped, flat, diagnostics, attach, detach, market, grand = false, elevationAt = null) {
   const cells = new Map(), residents = new Set();
   const cellSpan = grand ? GRAND_STREAM_CELL : STREAM_CELL;
   const detailRadius = grand ? GRAND_DETAIL_RADIUS : DETAIL_RADIUS;
   const prewarmRadius = grand ? GRAND_PREWARM_RADIUS : PREWARM_RADIUS;
   const releaseRadius = grand ? GRAND_RELEASE_RADIUS : RELEASE_RADIUS;
+  const detailSq = detailRadius ** 2, prewarmSq = prewarmRadius ** 2, releaseSq = releaseRadius ** 2;
+  let warmCell = null;
+  const triangles = mesh => mesh.geometry.attributes.position.count / 3;
   for (const [index, site] of sites.entries()) {
     const key = `${Math.floor(site.x / cellSpan)}:${Math.floor(site.z / cellSpan)}`;
     let cell = cells.get(key);
@@ -1831,7 +1845,8 @@ function streamMetroSites(sites, roads, mapped, flat, diagnostics, attach, detac
     if (grand && elevationAt) {
       plan.info.roofY = plan.roof + GROUND + elevationAt(site.x, site.z);
     }
-    cell.sites.push({ site, index, plan });
+    const heading = site.heading ?? 0;
+    cell.sites.push({ site, index, plan, cos: Math.cos(heading), sin: Math.sin(heading) });
     diagnostics.sites.push(plan.info);
     includeFootprint(cell, site);
   }
@@ -1839,6 +1854,7 @@ function streamMetroSites(sites, roads, mapped, flat, diagnostics, attach, detac
     const batch = new Batch(`egypt-${cell.key}-skyline`, mapped);
     for (const { site, plan } of cell.sites) buildMetroProxy(site, plan, batch, elevationAt);
     cell.proxy = attach(batch.mesh());
+    cell.proxyTriangles = triangles(cell.proxy);
   }
   diagnostics.totalCells = cells.size;
   const featureKeys = Object.keys(diagnostics.counts).filter(key =>
@@ -1864,34 +1880,45 @@ function streamMetroSites(sites, roads, mapped, flat, diagnostics, attach, detac
         const { site, index, plan } = cell.sites[job.nextIdx++];
         buildMetroSite(site, index, job.atlas, job.solid, roads, job.counts, plan, market, elevationAt);
       }
-      if (maxSites < Infinity) return false;
+      if (job.nextIdx < cell.sites.length) return false;
     }
     job.builtMeshes = [job.atlas.mesh(), job.solid.mesh()].filter(Boolean);
+    job.atlas = job.solid = null;
+    cell.extraDraws = job.builtMeshes.length - 1;
+    cell.extraTriangles = job.builtMeshes.reduce((sum, mesh) => sum + triangles(mesh), 0) - cell.proxyTriangles;
     return true;
+  }
+  function cancelPrewarmJob(cell) {
+    const job = cell?.prewarmJob;
+    if (!job) return;
+    for (const mesh of job.builtMeshes ?? []) mesh.geometry.dispose();
+    cell.prewarmJob = null;
+    if (warmCell === cell) warmCell = null;
+    diagnostics.prewarmCanceled++;
   }
   function enter(cell) {
     advancePrewarmJob(cell, Infinity);
     const { builtMeshes, counts } = cell.prewarmJob;
     cell.prewarmJob = null;
+    if (warmCell === cell) warmCell = null;
     cell.details = builtMeshes.map(attach);
     cell.counts = counts;
     for (const key of featureKeys) diagnostics.counts[key] += counts[key];
     cell.proxy.removeFromParent();
     diagnostics.drawCalls--;
-    diagnostics.triangles -= cell.proxy.geometry.attributes.position.count / 3;
-    for (const mesh of cell.details) diagnostics.residentTriangles += mesh.geometry.attributes.position.count / 3;
+    diagnostics.triangles -= cell.proxyTriangles;
+    for (const mesh of cell.details) diagnostics.residentTriangles += triangles(mesh);
     residents.add(cell);
     diagnostics.residentSites += cell.sites.length;
     diagnostics.cellsBuilt++;
   }
   function leave(cell) {
     // Keep the low-cost coverage buffer so returning doesn't rebuild or re-upload it.
-    cell.prewarmJob = null;
     cell.parent.add(cell.proxy);
     diagnostics.drawCalls++;
-    diagnostics.triangles += cell.proxy.geometry.attributes.position.count / 3;
+    diagnostics.triangles += cell.proxyTriangles;
     for (const mesh of cell.details) {
-      diagnostics.residentTriangles -= mesh.geometry.attributes.position.count / 3;
+      diagnostics.residentTriangles -= triangles(mesh);
       detach(mesh);
     }
     for (const key of featureKeys) diagnostics.counts[key] -= cell.counts[key];
@@ -1901,51 +1928,114 @@ function streamMetroSites(sites, roads, mapped, flat, diagnostics, attach, detac
     diagnostics.cellsEvicted++;
   }
   for (const cell of cells.values()) cell.parent = cell.proxy.parent;
+  function updateGrand(anchors, lead) {
+    const nearest = anchors.map(() => ({ cell: null, distance: detailSq }));
+    const candidates = [];
+    for (const cell of cells.values()) {
+      let distance = Infinity, neighborhood = Infinity;
+      for (let i = 0; i < anchors.length; i++) {
+        const point = anchors[i], lowerBound = cellDistance2(cell, point);
+        if (lowerBound > prewarmSq) continue;
+        const exact = closestFootprint2(cell, point);
+        neighborhood = Math.min(neighborhood, lowerBound);
+        distance = Math.min(distance, exact);
+        if (exact < nearest[i].distance) nearest[i] = { cell, distance: exact };
+      }
+      const ahead = lead && cellDistance2(cell, lead) <= prewarmSq
+        ? Math.min(distance, closestFootprint2(cell, lead)) : distance;
+      if (ahead > prewarmSq) cancelPrewarmJob(cell);
+      else candidates.push({ cell, near: neighborhood <= detailSq, ahead });
+    }
+
+    let draws = diagnostics.drawCalls, tris = diagnostics.triangles;
+    for (const cell of residents) {
+      draws -= cell.extraDraws;
+      tris -= cell.extraTriangles;
+    }
+    const { maxDrawCalls, maxTriangles } = diagnostics.budget;
+    const chosen = new Set();
+    const fits = cell => draws + cell.extraDraws <= maxDrawCalls && tris + cell.extraTriangles <= maxTriangles;
+    const choose = cell => {
+      if (chosen.has(cell) || !fits(cell)) return;
+      chosen.add(cell);
+      draws += cell.extraDraws;
+      tris += cell.extraTriangles;
+    };
+
+    // Reserve real anchor footprints before spending the budget on neighbors or look-ahead.
+    for (const { cell } of nearest) {
+      if (!cell || chosen.has(cell) || (cell.extraDraws !== undefined && !fits(cell))) continue;
+      if (!cell.details) advancePrewarmJob(cell, Infinity);
+      choose(cell);
+      if (!chosen.has(cell)) cancelPrewarmJob(cell);
+    }
+    candidates.sort((a, b) => Number(b.near) - Number(a.near) || a.ahead - b.ahead);
+    for (const { cell, near, ahead } of candidates) {
+      if (ahead > releaseSq || chosen.has(cell)) continue;
+      if (near && !cell.details && draws < maxDrawCalls && tris < maxTriangles
+          && (cell.extraDraws === undefined || fits(cell))) {
+        advancePrewarmJob(cell, Infinity);
+      }
+      if (cell.details || cell.prewarmJob?.builtMeshes) choose(cell);
+      if (!chosen.has(cell) && warmCell !== cell) cancelPrewarmJob(cell);
+    }
+    for (const cell of residents) if (!chosen.has(cell)) leave(cell);
+    for (const cell of chosen) if (!cell.details) enter(cell);
+
+    const next = candidates.find(({ cell, near }) => !cell.details && !near)?.cell;
+    if (warmCell && warmCell !== next) cancelPrewarmJob(warmCell);
+    if (next) {
+      warmCell = next;
+      advancePrewarmJob(next, 3);
+    }
+    const job = warmCell?.prewarmJob;
+    diagnostics.prewarmJobs = job ? 1 : 0;
+    diagnostics.prewarmReady = Boolean(job?.builtMeshes);
+    // Report baked buffers exactly and estimate the raw numeric payload for partial jobs.
+    diagnostics.prewarmBytes = job?.builtMeshes
+      ? job.builtMeshes.reduce((total, mesh) => total + Object.values(mesh.geometry.attributes)
+          .reduce((sum, attribute) => sum + attribute.array.byteLength, 0), 0)
+      : job ? [job.atlas, job.solid].reduce((sum, batch) => sum + 8 *
+        (batch.positions.length + batch.normals.length + batch.uvs.length + batch.colors.length
+          + batch.sites.length + batch.features.length), 0) : 0;
+  }
   return {
     update(anchors, lead) {
       if (diagnostics.disposed) return;
-      let nextEnter = null, nextEnterDist = prewarmRadius ** 2;
-      let nextPrebuild = null, nextPrebuildDist = prewarmRadius ** 2;
-      let enteredSync = false;
-      for (const cell of cells.values()) {
-        let distance = Infinity;
-        for (const point of anchors) distance = Math.min(distance, cellDistance2(cell, point));
-        const ahead = lead ? Math.min(distance, cellDistance2(cell, lead)) : distance;
-        if (cell.details) {
-          if (ahead > releaseRadius ** 2) leave(cell);
-        } else if (distance <= detailRadius ** 2) {
-          enter(cell);
-          enteredSync = true;
-        } else {
-          if (ahead < nextEnterDist) {
+      if (grand) {
+        updateGrand(anchors, lead);
+      } else {
+        let nextEnter = null, nextEnterDist = prewarmSq;
+        let enteredSync = false;
+        for (const cell of cells.values()) {
+          let distance = Infinity;
+          for (const point of anchors) distance = Math.min(distance, cellDistance2(cell, point));
+          const ahead = lead ? Math.min(distance, cellDistance2(cell, lead)) : distance;
+          if (cell.details) {
+            if (ahead > releaseSq) leave(cell);
+          } else if (distance <= detailSq) {
+            enter(cell);
+            enteredSync = true;
+          } else if (ahead < nextEnterDist) {
             nextEnter = cell;
             nextEnterDist = ahead;
           }
-          if (!cell.prewarmJob?.builtMeshes && ahead < nextPrebuildDist) {
-            nextPrebuild = cell;
-            nextPrebuildDist = ahead;
-          }
         }
-      }
-      // Always slice CPU geometry pre-building in the outer 68..136 m ring (zero scene triangles/drawCalls!)
-      // so cells crossing detailRadius are already 100% built and swap in O(1) without synchronous hitches.
-      const withinSpeculativeBudget = !grand || (diagnostics.drawCalls < diagnostics.budget.maxDrawCalls
-        && diagnostics.triangles < diagnostics.budget.maxTriangles * 0.84);
-      if (!enteredSync) {
-        if (nextEnter && withinSpeculativeBudget) {
-          if (!grand || advancePrewarmJob(nextEnter, 3)) enter(nextEnter);
-        } else if (grand && nextPrebuild) {
-          advancePrewarmJob(nextPrebuild, 3);
-        }
+        if (!enteredSync && nextEnter) enter(nextEnter);
       }
       diagnostics.residentCells = residents.size;
       diagnostics.budget.withinBudget = diagnostics.drawCalls <= diagnostics.budget.maxDrawCalls
         && diagnostics.triangles <= diagnostics.budget.maxTriangles;
     },
     clear() {
+      if (warmCell) cancelPrewarmJob(warmCell);
       cells.clear();
       residents.clear();
       diagnostics.residentCells = diagnostics.residentSites = diagnostics.residentTriangles = 0;
+      if (grand) {
+        diagnostics.prewarmJobs = diagnostics.prewarmBytes = 0;
+        diagnostics.prewarmReady = false;
+      }
     },
   };
 }
@@ -1975,6 +2065,8 @@ export function createEgyptStreetLayer(world, { streamDetails } = {}) {
   };
   if (metro) Object.assign(diagnostics, { totalCells: 0, residentCells: 0, residentSites: 0,
     residentTriangles: 0, cellsBuilt: 0, cellsEvicted: 0 });
+  if (streaming && grandCity) Object.assign(diagnostics, { prewarmJobs: 0, prewarmBytes: 0,
+    prewarmReady: false, prewarmCanceled: 0 });
   const geometries = new Set(), materials = new Set(), textures = new Set();
   let residency;
   const dispose = () => {

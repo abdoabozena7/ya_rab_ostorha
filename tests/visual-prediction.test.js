@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { VisualCrossingPredictor, decideVisualBrake } from "../src/core/visual-prediction.js";
+import {
+  LEGACY_VISUAL_TRACKER_VERSION, VisualCrossingPredictor, decideVisualBrake,
+} from "../src/core/visual-prediction.js";
+import { decideDistrictVisualSpeed } from "../src/core/visual-speed-policy.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 
 // These are independent geometric fixtures, not detector/model acceptance.
@@ -45,8 +48,8 @@ function frame(t, frameId, positions, ego = egoAt(t), label = "person") {
     })),
   };
 }
-function predictor() {
-  const p = new VisualCrossingPredictor();
+function predictor(trackerVersion) {
+  const p = new VisualCrossingPredictor({ trackerVersion });
   p.reset(STREAM);
   return p;
 }
@@ -64,6 +67,183 @@ function assertFinite(value) {
   if (typeof value === "number") assert.ok(Number.isFinite(value));
   else if (value && typeof value === "object") Object.values(value).forEach(assertFinite);
 }
+
+test("audit #8: crossing the centerline is not clearance before ego arrival", (t) => {
+  const nowS = 0.3, speedMps = 8, arrivalS = 0.59, clearanceS = 1.02;
+  const ego = { ...egoAt(nowS, speedMps), z: 0 };
+  const laneHalf = ego.widthM / 2 + 0.35;
+  const sample = (times, { lateralM = laneHalf - clearanceS, forwardM = arrivalS * speedMps,
+    trackerVersion } = {}) => {
+    const p = predictor(trackerVersion);
+    times.forEach((timeS, i) => p.observe(frame(timeS, i,
+      [{ x: lateralM + timeS - nowS, z: forwardM }],
+      { ...ego, z: (timeS - nowS) * speedMps })));
+    return p.snapshot(nowS, ego);
+  };
+  const supported = sample([0, 0.1, 0.2, nowS]);
+  const twoPoints = sample([0.1, nowS]);
+  const passed = sample([0, 0.1, 0.2, nowS], { lateralM: 1.8 });
+  const late = sample([0, 0.1, 0.2, nowS], { forwardM: 16 });
+  const archived = sample([0, 0.1, 0.2, nowS], { trackerVersion: LEGACY_VISUAL_TRACKER_VERSION });
+  const choose = (visual, cityLead, trackerVersion) => decideDistrictVisualSpeed({
+    visual, ego, nowS, requestedSpeedMps: speedMps, visionRequired: true, cityLead, trackerVersion,
+  });
+  const track = supported.tracks[0], forecast = supported.forecasts[0];
+  assert.ok(track.position.x > 0 && track.velocity.x > 0);
+  near(track.position.z / speedMps, arrivalS);
+  near((laneHalf - track.position.x) / track.velocity.x, clearanceS);
+  t.diagnostic(JSON.stringify({ arrivalS, clearanceS, forecast: forecast.reason,
+    qualified: choose(supported, true).state, twoPoints: choose(twoPoints, true).state,
+    passed: choose(passed, true).state, late: choose(late, true).state }));
+  assert.equal(supported.decision.brake, true);
+  assert.equal(forecast.crossingTimeS, 0);
+  assert.ok(forecast.lateralOccupancyS[0] === 0 && forecast.lateralOccupancyS[1] > arrivalS);
+  assert.equal(twoPoints.decision.brake, false, "two points cannot qualify a hard stop");
+  assert.equal(archived.decision.reason, "moving-away-from-lane");
+  for (const cityLead of [false, true]) {
+    assert.equal(choose(supported, cityLead).state, "stop");
+    assert.equal(choose(archived, cityLead, LEGACY_VISUAL_TRACKER_VERSION).state, "clear");
+    const slow = choose(twoPoints, cityLead);
+    assert.equal(slow.state, "slow");
+    assert.ok(slow.targetSpeedMps > 0 && slow.targetSpeedMps < speedMps);
+    for (const clear of [passed, late]) {
+      assert.equal(clear.decision.brake, false);
+      assert.equal(choose(clear, cityLead).state, "clear");
+      assert.equal(choose(clear, cityLead).targetSpeedMps, null);
+    }
+  }
+});
+
+test("audit #9: 24 tracked vehicles cannot starve a fresh 0.98 crossing person", (t) => {
+  const p = predictor(), archived = predictor(LEGACY_VISUAL_TRACKER_VERSION);
+  const traffic = Array.from({ length: 24 }, (_, i) =>
+    ({ x: i % 2 ? 2 : -2, z: 2 + Math.floor(i / 2) * 2 }));
+  let state, firstTrackId, nearbyVehicleId;
+  for (let i = 0; i <= 3; i++) {
+    const nowS = i / 10, ego = egoAt(nowS);
+    const result = frame(nowS, i, i % 2 ? [...traffic].reverse() : traffic, ego, "vehicle");
+    result.detections.forEach((detection) => { detection.confidence = 0.99; });
+    if (i > 0) result.detections.push(
+      { label: "person", confidence: 0.54, box: physicalBox({ x: -0.5, z: 0 }, result.camera) },
+      { label: "person", confidence: 0.98, box: physicalBox({ x: -4.8 + 0.9 * nowS, z: 0 }, result.camera) },
+    );
+    p.observe(result);
+    archived.observe(result);
+    state = p.snapshot(nowS, ego);
+    assert.equal(state.detections, i ? 26 : 24);
+    assert.equal(state.projectedDetections, state.detections);
+    assert.equal(state.tracks.length, 24);
+    if (i === 0) nearbyVehicleId = state.tracks[0].id;
+    if (i === 1) firstTrackId = state.tracks.find((track) => track.label === "person")?.id;
+  }
+  const people = state.tracks.filter((track) => track.label === "person");
+  t.diagnostic(JSON.stringify({ detections: state.detections, tracks: state.tracks.length,
+    people: people.length, history: people[0]?.history.map(({ frameId }) => frameId),
+    brake: state.decision.brake }));
+  assert.equal(people.length, 1, "weak boxes cannot displace or masquerade as the measured person");
+  const [person] = people;
+  assert.equal(person.id, firstTrackId);
+  assert.equal(person.confidence, 0.98);
+  assert.deepEqual(person.history.map(({ frameId }) => frameId), [1, 2, 3]);
+  assert.equal(state.tracks.find((track) => track.id === nearbyVehicleId)?.observations, 4,
+    "make room without discarding the history of the relevant nearby vehicle");
+  assert.equal(state.decision.brake, true);
+  assert.equal(state.decision.trackId, person.id);
+  assert.ok(archived.snapshot(0.3, egoAt(0.3)).tracks.every((track) => track.label === "vehicle"),
+    "version 1 must replay the original saturated admission");
+});
+
+test("audit #11: physical camera pose matches Three and unsupported geometry preserves only raw evidence", (t) => {
+  const pixelErrors = [];
+  for (const [headingRad, pitchRad, rollRad] of [
+    [0.63, -0.19, 0.25], [Math.PI / 2, 0.18, -0.23], [-0.4, undefined, -0.42], [0.2, 0.21],
+  ]) {
+    const p = predictor(), ego = { ...egoAt(), headingRad };
+    const result = frame(0, 0, [], ego);
+    const camera = result.camera;
+    if (pitchRad !== undefined) camera.pitchRad = pitchRad;
+    if (rollRad !== undefined) camera.rollRad = rollRad;
+    if (pitchRad < 0) camera.geometrySupported = true;
+    camera.groundY = 3.12;
+    camera.position.y += 3;
+    const view = new THREE.PerspectiveCamera(camera.fovYDeg, camera.width / camera.height, 0.1, 250);
+    view.position.set(camera.position.x, camera.position.y, camera.position.z);
+    const forward = new THREE.Vector3(Math.sin(headingRad), Math.tan(pitchRad ?? 0), Math.cos(headingRad));
+    view.lookAt(view.position.clone().add(forward));
+    view.rotateOnAxis(new THREE.Vector3(0, 0, -1), rollRad ?? 0);
+    view.updateMatrixWorld(true);
+    const right = new THREE.Vector3().crossVectors(forward, view.up).normalize();
+    const target = view.position.clone().addScaledVector(forward, 16).addScaledVector(right, 3.2);
+    target.y = camera.groundY;
+    const pixels = (point) => {
+      const { x, y } = point.clone().project(view);
+      return [(x + 1) * camera.width / 2, (1 - y) * camera.height / 2];
+    };
+    const [u, v] = pixels(target);
+    if (pitchRad < 0) assert.ok(v < camera.height / 2, "below the tilted horizon need not mean below the image midline");
+    result.detections.push({ box: [u - 4, v - 20, u + 4, v], label: "person", confidence: 0.98 });
+    p.observe(result);
+    const [track] = p.snapshot(0, ego).tracks;
+    const [u2, v2] = pixels(new THREE.Vector3(track.position.x, camera.groundY, track.position.z));
+    const pixelError = Math.hypot(u - u2, v - v2);
+    pixelErrors.push(pixelError);
+    assert.ok(pixelError <= 1, `independent reprojection error: ${pixelError}px`);
+    assertFinite(track.positionCovarianceM2);
+  }
+  const personAt = (timeS) => ({ x: -4.8 + 0.9 * timeS, z: 0 });
+  const { p, state: before } = sequence(personAt, { count: 3 });
+  assert.equal(before.decision.brake, true);
+  const unsupported = frame(0.3, 3, [personAt(0.3)]);
+  Object.assign(unsupported.camera, { pitchRad: 0.1, rollRad: -0.05, geometrySupported: false });
+  unsupported.camera.position.y = unsupported.camera.groundY;
+  assert.throws(() => predictor().observe({ ...unsupported,
+    camera: { ...unsupported.camera, geometrySupported: true } }), /height above ground/);
+  const original = structuredClone(unsupported);
+  const receipt = p.observe(unsupported), raw = p.snapshot(0.3, unsupported.ego);
+  assert.deepEqual(unsupported, original);
+  assert.equal(receipt.accepted, true);
+  assert.equal(raw.available, true, "raw pixels/model evidence are still fresh");
+  assert.equal(raw.frameId, 3);
+  assert.equal(raw.model.id, unsupported.model.id);
+  assert.equal(raw.detections, 1);
+  assert.equal(raw.projectedDetections, 0);
+  assert.equal(raw.unprojectableDetections, 1);
+  assert.deepEqual(raw.tracks, []);
+  assert.deepEqual(raw.forecasts, []);
+  assert.equal(raw.decision.available, false);
+  assert.equal(raw.decision.brake, false);
+  const input = {
+    visual: raw, ego: unsupported.ego, nowS: 0.3, requestedSpeedMps: 4.5, visionRequired: true,
+  };
+  const degraded = decideDistrictVisualSpeed(input);
+  assert.equal(degraded.state, "unavailable");
+  assert.equal(degraded.available, false);
+  assert.equal(degraded.reason, "camera-geometry-unsupported");
+  assert.equal(degraded.targetSpeedMps, 0, "required vision uses a degraded cap, not an observed stop or clear");
+  assert.equal(decideDistrictVisualSpeed({ ...input, visionRequired: false }).targetSpeedMps, null);
+  let previousState = degraded.nextState;
+  for (const i of [4, 5]) {
+    const nowS = i / 10, ego = egoAt(nowS);
+    p.observe(frame(nowS, i, [personAt(nowS)], ego));
+    const recovered = p.snapshot(nowS, ego), [track] = recovered.tracks;
+    assert.notEqual(track.id, before.tracks[0].id);
+    assert.deepEqual(track.history.map(({ frameId }) => frameId), i === 4 ? [4] : [4, 5]);
+    assert.equal(track.stopEpisode, null);
+    assert.equal(recovered.decision.brake, false);
+    const policy = decideDistrictVisualSpeed({
+      visual: recovered, ego, nowS, requestedSpeedMps: 4.5, visionRequired: true, previousState,
+    });
+    assert.equal(policy.available, i === 5, "invalid geometry cannot count as a recovery frame");
+    previousState = policy.nextState;
+  }
+  for (const [key, value] of [["pitchRad", NaN], ["rollRad", null], ["geometrySupported", "false"]]) {
+    const malformed = frame(0, 0, []);
+    malformed.camera[key] = value;
+    assert.throws(() => predictor().observe(malformed), new RegExp(key));
+  }
+  t.diagnostic(JSON.stringify({ pixelErrors, rawDetections: raw.detections, projected: raw.projectedDetections,
+    requiredVision: degraded.state, targetSpeedMps: degraded.targetSpeedMps }));
+});
 
 test("no observation, reset and no projected track never claim an available crossing decision", () => {
   const p = predictor();

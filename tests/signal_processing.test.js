@@ -1,16 +1,168 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import {
   measureRanges,
   measureVehicleSensors,
   RangeSignalProcessor,
   SENSOR_MAX_M,
 } from "../src/signal_processing/range-sensors.js";
-import { getVehicleMounts, mountToWorld } from "../src/core/vehicle-spec.js";
+import { CITY_FLYOVER_PROFILE, FLYOVER_WALL } from "../src/core/city-flyover.js";
+import { createCityTerrain, sampleVehicleGround, terrainElevationAt } from "../src/core/city-surfaces.js";
+import {
+  getVehicleMounts, JETOUR_T2_ID, KING_LONG_MICROBUS_ID, mountToWorld,
+} from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
+import { createPlayerVehicle } from "../src/render/player-vehicle.js";
 
 const near = (actual, expected, tolerance = 1e-8) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+
+const flyoverWorld = (cityIntegrity) => new World({
+  cityVersion: 5, cityIntegrity, terrainProfile: CITY_FLYOVER_PROFILE, traffic: 0, pedestrians: 0,
+}, "metro");
+const vector = ({ x, y, z }) => new THREE.Vector3(x, y, z);
+const ramsesRise = (x) => {
+  const u = Math.min(1, (x - 38) / 19.5, (83 - x) / 19.5);
+  return u <= 0 ? 0 : 2.9 * (3 * u ** 2 - 2 * u ** 3);
+};
+
+test("audit #12: the SUV and microbus range beams follow all ten rendered lenses on ordinary grade and camber", (t) => {
+  const terrain = createCityTerrain();
+  const x = 54, z = 240.6, heading = 1.15;
+  const h = 0.001;
+  const slope = (dx, dz) => (terrainElevationAt(terrain, x + dx * h, z + dz * h) -
+    terrainElevationAt(terrain, x - dx * h, z - dz * h)) / (2 * h);
+  const grade = slope(Math.sin(heading), Math.cos(heading));
+  const camber = slope(Math.cos(heading), -Math.sin(heading));
+  assert.ok(Math.abs(grade) > 0.01 && Math.abs(camber) > 0.01);
+  for (const [vehicleModel, length, width] of [
+    [JETOUR_T2_ID, 4.2, 1.85], [KING_LONG_MICROBUS_ID, 4.84, 1.70],
+  ]) {
+    const car = { id: "player", type: "vehicle", vehicleModel, length, width, x, z, heading };
+    const rig = createPlayerVehicle(null, car);
+    t.after(() => rig.dispose());
+    const pose = new THREE.Group();
+    pose.position.set(x, 0.12 + terrainElevationAt(terrain, x, z), z);
+    pose.rotation.set(-Math.atan(grade), heading, Math.atan(camber), "YXZ");
+    pose.add(rig.root);
+    const sensors = measureVehicleSensors({ terrain, actors: [car] }, car);
+    rig.update(car, sensors);
+    assert.deepEqual(sensors.rawM, [35, 35, 35, 35, 35]);
+    assert.equal(sensors.rays.length, 10);
+    for (const ray of sensors.rays) {
+      const lens = rig.root.getObjectByName(`sensor-range-${ray.id}`);
+      const start = lens.getWorldPosition(new THREE.Vector3());
+      const axis = lens.getWorldDirection(new THREE.Vector3());
+      near(vector(ray.origin).distanceTo(start), 0);
+      near(vector(ray.end).distanceTo(start.addScaledVector(axis, 35)), 0, 1e-7);
+      const beam = rig.root.getObjectByName(`sensor-ray-${ray.id}`);
+      const tip = new THREE.Vector3().fromBufferAttribute(beam.geometry.attributes.position, 1);
+      near(beam.localToWorld(tip).distanceTo(vector(ray.end)), 0, 3e-6);
+      near(ray.rangeM, 35);
+      assert.equal(ray.hitId, null);
+    }
+    const flat = measureVehicleSensors({ actors: [car] }, car);
+    assert.deepEqual(flat.rawM, sensors.rawM);
+    for (const ray of flat.rays) {
+      near(ray.end.y, ray.origin.y);
+      near(vector(ray.end).distanceTo(vector(ray.origin)), 35);
+    }
+  }
+});
+
+test("audit #12: the uphill Ramses beam detects the lead's first face, not traffic on the lower layer", () => {
+  const placeLead = (world) => {
+    const car = world.player;
+    Object.assign(car, { x: 44, z: 240.6, heading: Math.PI / 2 });
+    car.ground = sampleVehicleGround(world.terrain, car);
+    const lead = Object.assign(world.makeVehicle("uphill-lead", "sedan", {
+      x: 54, z: 240.6, heading: car.heading,
+    }), { length: 5, height: 1.55 });
+    world.actors.push(lead);
+    return lead;
+  };
+  const legacy = flyoverWorld();
+  placeLead(legacy);
+  legacy.updateSensors();
+  assert.equal(legacy.sensors.rawM[2], 35, "unmarked replays retain the old horizontal ray");
+
+  const world = flyoverWorld("city-integrity-v1");
+  const lead = placeLead(world);
+  const below = { ...lead, id: "lower-road-traffic", x: 52, height: undefined, ground: { heightM: 0 } };
+  const pedestrian = { id: "lower-road-person", type: "pedestrian", x: 50, z: 240.6,
+    body: { heightM: 1.78 }, radius: 0.3, ground: { heightM: 0 } };
+  world.actors.push(below, pedestrian);
+  world.updateSensors();
+
+  const rear = ramsesRise(42.7), front = ramsesRise(45.3);
+  const slope = (front - rear) / 2.6;
+  const lengthFactor = Math.hypot(1, slope);
+  const originX = 44 + (2.14 - 0.54 * slope) / lengthFactor;
+  const originY = 0.12 + (rear + front) / 2 + (0.54 + 2.14 * slope) / lengthFactor;
+  const faceX = 54 - 2.5;
+  const hit = world.sensors.rays[2];
+  assert.equal(hit.hitId, lead.id);
+  near(hit.rangeM, (faceX - originX) * lengthFactor);
+  near(hit.end.x, faceX);
+  near(hit.end.y, originY + slope * (faceX - originX));
+  assert.equal(world.sensors.rawM[2], 5.59);
+  assert.equal(world.sensors.filteredM.length, 5);
+
+  world.actors.splice(world.actors.indexOf(lead), 1);
+  world.updateSensors();
+  assert.equal(world.sensors.rays[2].hitId, null);
+  assert.equal(world.sensors.rawM[2], 35);
+});
+
+test("audit #51: the first visible wall return is on the slope, not at the next box face", () => {
+  const world = flyoverWorld();
+  const north = world.statics.filter((body) => body.kind === FLYOVER_WALL && body.z > 238);
+  const statics = north.slice().reverse();
+  const top = (x) => 0.12 + 0.78 + ramsesRise(x);
+  const car = { ...world.player, x: 41.5, z: north[0].z, heading: Math.PI / 2,
+    ground: { heightM: top(49.1) - 0.66, pitchRad: 0, rollRad: 0 } };
+  const fixture = { terrain: world.terrain, actors: [car], statics };
+  const legacy = measureVehicleSensors({ ...fixture, config: {} }, car).rays[2];
+  near(legacy.rangeM, 9.36);
+  const first = measureVehicleSensors(fixture, car).rays[2];
+  assert.equal(first.hitId, "ramses-flyover-wall-north-1");
+  near(first.rangeM, 5.46);
+  near(first.end.x, 49.1);
+  near(first.end.y, top(49.1));
+
+  car.z += 0.3;
+  const beside = measureVehicleSensors(fixture, car).rays[2];
+  assert.equal(beside.hitId, null);
+  assert.equal(beside.rangeM, 35);
+  car.z = north[0].z;
+  car.ground.heightM = 4;
+  assert.equal(measureVehicleSensors(fixture, car).rays[2].rangeM, 35);
+});
+
+test("audit #51: a pitched beam returns the first of two wall crossings inside one footprint", () => {
+  const world = flyoverWorld("city-integrity-v1");
+  const wall = world.statics.find((body) => body.id === "ramses-flyover-wall-north-2");
+  const nearX = 53.6, farX = 55.55;
+  const top = (x) => 0.12 + 0.78 + ramsesRise(x);
+  const slope = (top(farX) - top(nearX)) / (farX - nearX);
+  const startX = 52.2, startY = top(nearX) - (nearX - startX) * slope;
+  const rayHeight = (x) => startY + (x - startX) * slope;
+  const start = wall.x - wall.length / 2, end = wall.x + wall.length / 2;
+  assert.ok(rayHeight(start) > top(start) && rayHeight(end) > top(end));
+  assert.ok(rayHeight((nearX + farX) / 2) < top((nearX + farX) / 2));
+  const lengthFactor = Math.hypot(1, slope);
+  const car = { ...world.player,
+    x: startX - (2.14 - 0.54 * slope) / lengthFactor, z: wall.z, heading: Math.PI / 2,
+    ground: { heightM: startY - 0.12 - (0.54 + 2.14 * slope) / lengthFactor,
+      pitchRad: -Math.atan(slope), rollRad: 0 } };
+  const measured = measureVehicleSensors({ config: world.config, terrain: world.terrain, statics: [wall] }, car);
+  const hit = measured.rays[2];
+  assert.equal(hit.hitId, wall.id);
+  near(hit.rangeM, (nearX - startX) * lengthFactor);
+  near(hit.end.x, nearX);
+  near(hit.end.y, top(nearX));
+});
 
 test("the forward range beam measures the visible box face in metres", () => {
   const car = {

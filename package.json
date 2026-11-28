@@ -7,13 +7,17 @@
     "start:check": "python -m backend.threejs.server --check",
     "build": "npm run build:dashboard",
     "build:dashboard": "node scripts/build-dashboard.js",
+    "check:dashboard": "node scripts/build-dashboard.js --check",
     "test": "node --test tests/*.test.js",
+    "test:standalone": "node --test --test-skip-pattern=\"spatial queries\" tests/core.test.js tests/city-controls.test.js tests/city-realism-physics.test.js tests/city-surfaces-physics.test.js tests/metro-dense-layout.test.js tests/embedded-pursuit-world.test.js",
+    "benchmark:standalone": "node --test --test-concurrency=1 --test-name-pattern=\"spatial queries|Performance benchmark\" tests/city-surfaces-physics.test.js tests/perf-scanner-and-surfaces.test.js",
     "train:policy": "node tools/train-policy.mjs"
   },
   "dependencies": {
     "three": "0.152.2"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright": "1.62.0"
   }
 }

@@ -1,16 +1,32 @@
-import { roadFrame, roadPointAt } from "./geometry.js";
+import { CITY_INTEGRITY_V1, roadFrame, roadPointAt, roadProject } from "./geometry.js";
 
 export const CITY_FLYOVER_PROFILE = "cairo-flyover-v2";
 export const FLYOVER_WALL = "flyover-wall";
 
-export function createRamsesFlyover(roads) {
+const WALL_WIDTH_M = .44;
+const WALL_OFFSET_M = .13;
+const LOWER_ROAD_CLEARANCE_M = .2;
+
+export function createRamsesFlyover(roads, cityIntegrity) {
   const road = roads.find(candidate => candidate.id === "clot-bey-avenue");
   if (road?.axis !== "x") throw new Error("The physical Ramses flyover needs the east-west Clot Bey Avenue");
-  return {
+  const deck = {
     id: "ramses-flyover", road, frame: roadFrame(road), min: 38, max: 83,
     rampM: 19.5, riseM: 2.9, halfDeck: road.width / 2 - .35, edgeM: .25,
     guardM: .78,
   };
+  if (cityIntegrity === CITY_INTEGRITY_V1) {
+    const lower = roads.find(candidate => candidate.id === "ramses-diagonal");
+    if (lower?.axis === "diag" && lower.ux > 0 && lower.uz > 0) {
+      // The southeast corner is closest to the diagonal. Set back the entire
+      // ramp nose, not just its railing, leaving both stretches of rail intact.
+      const halfEmbankment = deck.halfDeck + Math.max(deck.edgeM, WALL_OFFSET_M + WALL_WIDTH_M / 2);
+      const edge = roadProject(lower, { x: deck.max, z: road.fixed - halfEmbankment });
+      deck.max -= Math.max(0, lower.width / 2 + LOWER_ROAD_CLEARANCE_M - edge.leftOffset) / lower.uz;
+      deck.lowerRoad = lower;
+    }
+  }
+  return deck;
 }
 
 const smooth = u => u * u * (3 - 2 * u);
@@ -53,10 +69,10 @@ export function flyoverWalls(deck) {
     const crest = Math.min(along + length / 2, Math.max(along - length / 2, (deck.min + deck.max) / 2));
     const height = deck.guardM + flyoverRiseAt(deck, crest);
     return {
-      ...roadPointAt(deck.road, along, side * (deck.halfDeck + .13)),
+      ...roadPointAt(deck.road, along, side * (deck.halfDeck + WALL_OFFSET_M)),
       id: `${deck.id}-wall-${side < 0 ? "south" : "north"}-${i}`,
       type: "static", kind: FLYOVER_WALL, heading: deck.frame.heading,
-      width: .44, length, height, y: 0,
+      width: WALL_WIDTH_M, length, height, y: 0,
     };
   }));
 }

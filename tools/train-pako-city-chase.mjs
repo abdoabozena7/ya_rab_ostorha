@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Random } from "../src/core/random.js";
@@ -18,11 +18,16 @@ import { clamp } from "../src/core/config.js";
 import { PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === "--help") {
+  console.log("Development only: writes a new checkpoint and summary under output/pako-city-chase-development/.\n" +
+    "For read-only release admission, see node tools/evaluate-metro-pursuit.mjs --help.");
+  process.exit(0);
+}
+if (args.length || process.env.TRAINING_REPORT_PATH !== undefined)
+  throw new Error("Development training does not accept a release flag or a custom output path. Use --help.");
+
 const focusManifestPath = resolve(rootDir, "config/pursuit-rl-city-escape-focus.json");
-const outCheckpointPath = resolve(rootDir, "public/threejs/pako-chase-ppo.json");
-const outReportPath = process.env.TRAINING_REPORT_PATH
-  ? resolve(process.env.TRAINING_REPORT_PATH)
-  : resolve(rootDir, ".runtime-proof/pako-rl-curb-chase-20261122/training-summary.json");
 
 const manifestText = readFileSync(focusManifestPath, "utf8");
 const manifest = JSON.parse(manifestText);
@@ -208,10 +213,20 @@ assert.ok(bestCheckpoint && bestCheckpoint.updates >= 1);
 
 const serialized = JSON.stringify(bestCheckpoint) + "\n";
 const sha256 = createHash("sha256").update(serialized).digest("hex");
-mkdirSync(dirname(outCheckpointPath), { recursive: true });
-writeFileSync(outCheckpointPath, serialized);
-mkdirSync(dirname(outReportPath), { recursive: true });
+let developmentDir = realpathSync(rootDir);
+for (const part of ["output", "pako-city-chase-development"]) {
+  developmentDir = resolve(developmentDir, part);
+  mkdirSync(developmentDir, { recursive: true });
+  if (realpathSync(developmentDir) !== developmentDir)
+    throw new Error("Development output must not resolve through a symlink or junction.");
+}
+const runDir = resolve(developmentDir, `run-${Date.now()}-${randomUUID()}`);
+mkdirSync(runDir);
+const outCheckpointPath = resolve(runDir, "checkpoint.json");
+const outReportPath = resolve(runDir, "training-summary.json");
+writeFileSync(outCheckpointPath, serialized, { flag: "wx" });
 writeFileSync(outReportPath, JSON.stringify({
+  evidenceClass: "development-only",
   sha256,
   algorithm: bestCheckpoint.algorithm,
   observation: bestCheckpoint.observation,
@@ -222,5 +237,5 @@ writeFileSync(outReportPath, JSON.stringify({
   ppoClipEpsilon: 0.2,
   bestDevScore: bestScore,
   updateHistory,
-}, null, 2) + "\n");
-console.log(`Saved trained PPO checkpoint (${sha256}) to ${outCheckpointPath}`);
+}, null, 2) + "\n", { flag: "wx" });
+console.log(`Saved development PPO checkpoint (${sha256}) to ${outCheckpointPath}; not a release receipt.`);

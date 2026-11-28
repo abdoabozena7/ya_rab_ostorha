@@ -78,6 +78,8 @@ const supportsLiveReflections =
 const maxDisplayEdge = Math.min(renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
 const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
 const MAX_METRO_DISPLAY_PIXELS = 3840 * 2160;
+const CITY_INTEGRITY = "city-integrity-v1";
+const CRAZY_BACKLOG_SECONDS = 0.1;
 renderer.domElement.className = "scene";
 document.body.prepend(renderer.domElement);
 renderer.shadowMap.enabled = true;
@@ -127,7 +129,7 @@ const cinematicPost = createCinematicPost(renderer, {
 const metroReflections = createMetroPlanarReflections(renderer);
 let lastImpactWorld = null, lastImpactCount = 0, cameraImpactPulse = 0;
 const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY,
-  terrainProfile: CITY_FLYOVER_PROFILE }, "metro") };
+  terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: CITY_INTEGRITY }, "metro") };
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
 const views = new Map();
 const scenePauses = new WeakMap();
@@ -137,6 +139,7 @@ let learnedPolicy = null,
   useLearnedPolicy = false;
 let view,
   clock = new FixedClock(),
+  graphicsSuspended = false,
   paused = false,
   cameraMode = "chase",
   chaseCameraStyle = "follow",
@@ -209,6 +212,7 @@ const activeCinematic = () => world.pursuit?.response &&
   (world.pursuit.phase === "running" || (isPackPursuit(world.pursuit.variant) &&
     (world.pursuit.packLab || world.pursuit.reviewUntilTick))) ? world.pursuit : null;
 function previewVisible(pursuit = activeCinematic()) {
+  if (graphicsSuspended) return false;
   if (pursuit) return pursuitPreview?.run === pursuit && pursuitPreview.show;
   if (cityPerception?.open) return false;
   return showCamera;
@@ -583,7 +587,8 @@ function reset(options) {
     : null;
   const replacement = new World(environment === "metro"
     ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile,
-      terrainProfile: world.config.terrainProfile, ...options } : options, environment);
+      terrainProfile: world.config.terrainProfile, cityIntegrity: world.config.cityIntegrity,
+      ...options } : options, environment);
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   }
@@ -793,17 +798,19 @@ const graphics = mountGraphicsSettings(document, {
   },
 });
 const useFleetDisplayScale = () => hasMetroGraphics(world) && isIntegratedApu &&
-  graphics.value.preset === "auto" && Boolean(world.pursuit?.crazy?.parking);
+  graphics.value.preset === "auto" && world.pursuit?.phase === "running" &&
+  Boolean(world.pursuit.crazy?.parking);
 let fleetDisplayScale = false;
 function resize() {
+  if (graphicsSuspended) return;
   const bounds = renderer.domElement.getBoundingClientRect();
-  viewportWidth = Math.round(bounds.width);
-  viewportHeight = Math.round(bounds.height);
+  viewportWidth = Math.max(1, Math.round(bounds.width));
+  viewportHeight = Math.max(1, Math.round(bounds.height));
   const nativeRatio = Math.min(
     Math.round(devicePixelRatio * 1000) / 1000,
     isIntegratedApu ? 1.0 : 1.5,
   );
-  const width = Math.max(1, viewportWidth), height = Math.max(1, viewportHeight);
+  const width = viewportWidth, height = viewportHeight;
   fleetDisplayScale = useFleetDisplayScale();
   const scale = fleetDisplayScale ? Math.min(72, graphics.value.renderScale) : graphics.value.renderScale;
   const pixelRatio = hasMetroGraphics(world)
@@ -811,8 +818,7 @@ function resize() {
       maxDisplayEdge / Math.max(width, height), maxViewport[0] / width, maxViewport[1] / height,
       Math.sqrt(MAX_METRO_DISPLAY_PIXELS / (width * height)))
     : nativeRatio;
-  renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(viewportWidth, viewportHeight, false);
+  renderer.setDrawingBufferSize(width, height, pixelRatio);
   cinematicPost.setSize(viewportWidth, viewportHeight, pixelRatio);
   camera.aspect = viewportWidth / viewportHeight;
   camera.updateProjectionMatrix();
@@ -968,8 +974,9 @@ for (const [id, control] of [["pursuitTouchLeft", "ArrowLeft"], ["pursuitTouchRi
   ["pursuitTouchBrake", "Space"], ["pursuitTouchThrottle", "KeyW"], ["pursuitTouchReverse", "KeyS"]]) {
   const button = $(id);
   button.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || graphicsSuspended) return;
     event.preventDefault();
+    if (isEditing(document.activeElement)) document.activeElement.blur();
     button.setPointerCapture(event.pointerId);
     touchPursuit.set(event.pointerId, control);
   });
@@ -1005,7 +1012,7 @@ addEventListener("keydown", (event) => {
     $("inspectorPanel").hidden = true;
     $("inspectorBtn").setAttribute("aria-expanded", "false");
   }
-  if (inSettings || openTools || isEditing(event.target)) return;
+  if (graphicsSuspended || inSettings || openTools || isEditing(event.target)) return;
   if (event.code === "Space" && event.target.closest?.("button, summary, a[href]")) return;
   if (
     ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
@@ -1091,7 +1098,6 @@ function updatePursuitNavigation() {
 }
 $("pakoBtn").onclick = () => {
   if (environment !== "metro") return;
-  stopCairoChaos();
   streetPursuitOpen = !streetPursuitOpen || !pakoPanelOpen;
   pakoPanelOpen = true;
   updatePursuitNavigation();
@@ -1316,12 +1322,19 @@ function takeDispatchControl() {
   if (!driver || driver.status === "manual") return;
   driver.status = "manual";
   driver.policy = null;
+  recordFrozenActuator(world, world.pursuit);
   world.command({ type: "pursuit-drive", action: PURSUIT_STOP });
   lastInput = "";
   updateUI();
 }
 
 let cityTraceSequence = 0;
+function recordFrozenActuator(target, run) {
+  if (target.config.cityIntegrity !== CITY_INTEGRITY || !run.frozenDriver) return;
+  const active = run.frozenDriver.status === "active";
+  if (Boolean(run.frozenActuatorEnabled) !== active)
+    target.command({ type: "pursuit-driver-physics", active });
+}
 function currentPursuitDecision(run) {
   const driver = run.frozenDriver;
   if (driver && driver.status !== "manual") return driver.lastDecision;
@@ -1342,6 +1355,7 @@ function stepWorld() {
     const cameraStream = run.cityChase && !run.pako && visualClient.enabled && visualClient.status.status === "ready"
       ? visualClient.streamId : null;
     const faulted = applyFrozenDispatchAction(world, run.frozenDriver, cameraStream);
+    recordFrozenActuator(world, run);
     if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
     if (capture && !run.pendingTrace) {
       run.traceAction = run.manualAction;
@@ -1393,7 +1407,6 @@ async function loadDispatchCheckpoint(file, source = file?.name, isCustom = true
     const sha256 = [...digest].map(n => n.toString(16).padStart(2, "0")).join("");
     dispatchCheckpoint = { policy, sha256 };
     customCheckpoint = Boolean(isCustom);
-    pakoDriverMode = "rl";
     const mapCues = policy.observation === CLEARANCE_ROUTE_CONTEXT ? " · Extended map cues" :
       policy.observation === LEGACY_ROUTE_CONTEXT ? " · Static map cues" : "";
     checkpointStatus = `${source} · ${policy.updates} updates${mapCues} · SHA-256 ${sha256.slice(0, 12)}`;
@@ -1407,20 +1420,23 @@ async function loadDispatchCheckpoint(file, source = file?.name, isCustom = true
 async function loadDefaultChasePolicy() {
   try {
     const response = await fetch("/public/threejs/pako-chase-ppo.json");
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const bytes = await response.arrayBuffer();
     const raw = JSON.parse(new TextDecoder().decode(bytes));
     const policy = freezePursuitPolicy(raw);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     const sha256 = [...digest].map(n => n.toString(16).padStart(2, "0")).join("");
+    if (!pakoReleasePolicies.verified.some(entry => entry.sha256 === sha256 &&
+        entry.observation === policy.observation)) throw new Error("Checkpoint is not on the release allowlist.");
     if (!dispatchCheckpoint) {
       dispatchCheckpoint = { policy, sha256 };
       customCheckpoint = false;
-      pakoDriverMode = "rl";
       checkpointStatus = `Built-in RL PPO · ${formatPpoSummary(policy)} · SHA-256 ${sha256.slice(0, 12)}`;
     }
     if (!labPpoCheckpoints.has(raw.observation)) labPpoCheckpoints.set(raw.observation, raw);
   } catch (error) {
+    if (!dispatchCheckpoint && !checkpointStatus)
+      checkpointStatus = `Built-in RL unavailable: ${error.message}. Manual Chase is available.`;
     console.warn("Default Chase PPO policy could not be preloaded:", error);
   } finally {
     defaultChaseReady = true;
@@ -1680,7 +1696,6 @@ const pursuitPanel = mountPursuitPanel({
   onRun: async (learn, useLabPolicy, crazy = false) => {
     const active = world;
     if (active.environment === "metro") {
-      stopCairoChaos();
       const simple = pakoPanelOpen;
       const grandChase = simple && active.config.cityVersion >= 5;
       if (crazy && (!grandChase || !active.config.densityProfile))
@@ -1700,6 +1715,7 @@ const pursuitPanel = mountPursuitPanel({
       if (frozen && !dispatchCheckpoint) throw new Error("Load a compatible Metro PPO checkpoint to start.");
       if (!arcade && !gta && useLabPolicy && !labPackCheckpoint) throw new Error("Complete a learning run in the Lab first.");
       const checkpoint = arcade || gta ? null : useLabPolicy ? labPackCheckpoint : readCityPractice();
+      stopCairoChaos();
       active.command({ type: "street-pursuit-start", level,
         ...(gta ? { variant: "gta", ...(isDispatchStyle(style)
           ? { config: { ruleset: "dispatch-v1", damageFeedback: DISPATCH_DAMAGE_FEEDBACK,
@@ -1732,6 +1748,7 @@ const pursuitPanel = mountPursuitPanel({
         lastTick: -1, decisions: 0, recoverStale: simple || useEvasionPreview,
         evasion: pako ? release.evasionProfile === "bounded-recovery-v1" : useEvasionPreview,
         ...(simple ? { evasiveControl: SMART_ESCAPE_CONTROL } : {}) };
+      recordFrozenActuator(active, active.pursuit);
       if (isDispatchStyle(style)) active.pursuit.trace =
         new PursuitDecisionTrace(`city-${Date.now()}-${++cityTraceSequence}`);
       if (arcade || simple) void pursuitAudio.unlock();
@@ -2158,13 +2175,16 @@ const reasons = {
 function updateUI() {
   const drivingPursuit = world.pursuit?.phase === "running" ? world.pursuit : null;
   const dispatchDriving = drivingPursuit?.gta?.config.ruleset === "dispatch-v1";
-  const touchDriving = (drivingPursuit?.survival || dispatchDriving) &&
-    world.mode === "manual" && !paused && !isInspection() && !focusedPersonId;
+  const cairoState = currentCairoChaosState();
+  const cairoManual = cairoState?.active && cairoState.driverMode === "manual";
+  const touchDriving = (drivingPursuit?.survival || dispatchDriving || cairoManual) &&
+    world.mode === "manual" && !graphicsSuspended && !paused && !isInspection() && !focusedPersonId;
   const pursuitTouch = $("pursuitTouch");
   pursuitTouch.hidden = !touchDriving;
-  const touchLabel = dispatchDriving ? "Pursuit driving controls" : "Arcade steering";
+  const touchLabel = cairoManual ? "Cairo Traffic driving controls"
+    : dispatchDriving ? "Pursuit driving controls" : "Arcade steering";
   if (pursuitTouch.getAttribute("aria-label") !== touchLabel) pursuitTouch.setAttribute("aria-label", touchLabel);
-  $("pursuitTouchReverse").hidden = $("pursuitTouchThrottle").hidden = !dispatchDriving;
+  $("pursuitTouchReverse").hidden = $("pursuitTouchThrottle").hidden = !(dispatchDriving || cairoManual);
   if ($("touchNitro")) $("touchNitro").hidden = !dispatchDriving;
   if (!touchDriving) {
     touchPursuit.clear();
@@ -2174,7 +2194,6 @@ function updateUI() {
   if (pursuitPreview && pursuitPreview.run !== activeCinematic()) pursuitPreview = null;
   updatePreview();
   $("pauseBtn").textContent = paused ? "Resume" : "Pause";
-  const cairoState = currentCairoChaosState();
   cairoChaosHud?.update(cairoState);
   document.body.classList.toggle("cairo-active", Boolean(cairoState?.active));
   document.body.classList.toggle("chase-active", isPursuing());
@@ -2192,7 +2211,8 @@ function updateUI() {
     $("chaseCamBtn").textContent = chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car";
     $("chaseCamBtn").setAttribute("aria-pressed", String(chaseCameraStyle === "chasing"));
   }
-  $("safetyStatus").textContent = paused
+  $("safetyStatus").textContent = graphicsSuspended ? "Graphics lost · waiting for restoration"
+    : paused
     ? "Simulation paused"
     : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} · Take over with I`
     : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan"
@@ -2232,7 +2252,7 @@ function updateUI() {
   $("loadingStatus").textContent = view.status.failed.length
     ? `${view.status.failed.length} models failed to load · fallback shapes shown`
     : `${environment === "lab" ? "Test lab" : "City"} · ${world.config.seed} · ${world.capacity.traffic} vehicles · ${world.capacity.pedestrians} pedestrians`;
-  inspector.update(world, perceptionOverlay.latest);
+  inspector.update(world, perceptionOverlay.latest, { checkpointAvailable: Boolean(dispatchCheckpoint) });
   vehiclePanel?.update({
     world, actor: world.player, rig: view.playerRig,
     mode: cameraMode, cutaway, sensors: sensorView, sensorCamera,
@@ -2530,7 +2550,6 @@ const bridge = createBridge({
 const perceptionOverlay = createPerceptionOverlay({
   canvas: $("cameraOverlay"),
   status: $("cvStatus"),
-  bridge,
 });
 const inspector = createDecisionInspector();
 visualClient = createVisualClient({
@@ -2636,6 +2655,7 @@ let lastPreviewSensorCam = null;
 let lastPreviewRenderFrame = -999;
 function frame(time) {
   requestAnimationFrame(frame);
+  if (graphicsSuspended) return;
   const frameStartMs = performance.now();
   renderer.info.reset();
   const delta = lastTime === null ? 1 / 60 : Math.max(0, (time - lastTime) / 1000);
@@ -2645,8 +2665,11 @@ function frame(time) {
   if (!replayCity) input();
   const survivalReview = world.pursuit?.survival && world.pursuit.reviewUntilTick;
   const tickBeforeAdvance = world.tick;
+  const crazyBudget = world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
+  const backlogLimit = crazyBudget ? CRAZY_BACKLOG_SECONDS : Infinity;
+  if (clock.maxBacklogSeconds !== backlogLimit) clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
   if (!paused && !document.hidden) {
-    const frameSteps = world.pursuit?.crazy?.parking ? 2 : environment === "metro" ? 5 : Infinity;
+    const frameSteps = crazyBudget ? 2 : environment === "metro" ? 5 : Infinity;
     clock.advance(delta * (survivalReview && !reducedMotion.matches ? .33 : 1),
       stepWorld, frameSteps);
   }
@@ -2922,7 +2945,7 @@ function frame(time) {
       const pVis = playerRoot?.visible;
       if (playerRoot) playerRoot.visible = false;
       try {
-        visualClient.capture(view.scene, visionCamera, world.player, simSecNow);
+        visualClient.capture(view.scene, visionCamera, world.player, simSecNow, world.terrainElevationAt);
       } finally {
         if (playerRoot) playerRoot.visible = pVis;
       }
@@ -3043,8 +3066,10 @@ function frame(time) {
     frontPreviewFrames++;
     const { x, y, width, height } = previewViewport;
     let activePreviewTarget = frontPreviewTarget;
+    let displayedFrame = null;
     if (didVisionCaptureThisFrame && sensorCamera === "front" && visualClient?.previewTexture) {
       activePreviewTarget = visualClient.previewTarget;
+      displayedFrame = visualClient.previewFrame;
     } else {
       const shadowJustUpdated = lastShadowFrame === renderedFrames - 1;
       const forceFreshPreview =
@@ -3082,9 +3107,12 @@ function frame(time) {
     renderer.setViewport(x, y, width, height);
     renderer.clearDepth();
     renderer.render(previewBlitScene, previewBlitCam);
+    perceptionOverlay.setDisplayedFrame(displayedFrame);
     perceptionOverlay.setViewport(previewViewport);
     if (time - lastFrame > 1000) {
-      const asyncB64 = sensorCamera === "front" ? visualClient?.latestFrame?.imageJpegBase64 ?? null : null;
+      const asyncB64 = displayedFrame
+        ? visualClient.getFrame(displayedFrame.streamId, displayedFrame.frameId)?.imageJpegBase64 ?? null
+        : null;
       bridge.sendFrame(activePreviewTarget, asyncB64);
       lastFrame = time;
     }
@@ -3099,6 +3127,30 @@ function frame(time) {
   }
   lastFrameWorkMs = performance.now() - frameStartMs;
 }
+renderer.domElement.addEventListener("webglcontextlost", event => {
+  event.preventDefault();
+  graphicsSuspended = true;
+  keys.clear();
+  touchPursuit.clear();
+  touchNitroActive = false;
+  lastInput = "";
+  lastTime = null;
+  clock = new FixedClock();
+  world.command({ type: "visual-reset", streamId: visualClient.reset() });
+  perceptionOverlay.setExternal(null);
+  pursuitAudio.quiet();
+  updateUI();
+});
+renderer.domElement.addEventListener("webglcontextrestored", () => {
+  graphicsSuspended = false;
+  lastTime = null;
+  lastPreviewRenderFrame = lastVisionCaptureTick = -999;
+  lastShadowWorld = null;
+  metroReflections.clear();
+  cameraSnap = true;
+  resize();
+  updateUI();
+});
 activate("metro");
 if (isIntegratedApu && view?.scene) {
   const initNodes = getSceneOverlayNodes(view);
@@ -3202,7 +3254,7 @@ window.sim = {
   renderDiagnostics() {
     const gl = renderer.getContext();
     return {
-      renderedFrames, cameraMode, chaseCameraStyle, cameraFov: camera.fov, cutaway, sensorView, sensorCamera,
+      renderedFrames, graphicsSuspended, cameraMode, chaseCameraStyle, cameraFov: camera.fov, cutaway, sensorView, sensorCamera,
       width: renderer.domElement.width, height: renderer.domElement.height,
       pixelRatio: renderer.getPixelRatio(),
       renderCalls: totalFrameCalls,

@@ -51,7 +51,7 @@ fails visibly; the launcher never reuses or stops somebody else's server.
 | People | Inspect real human bodies and explicit world-reference walk/jog/stop controls |
 | Self Driving / Chase | Drive autonomously, or pick a pursuit difficulty (`Level 1` to `5 · Max`) and watch the preloaded RL PPO driver evade visible police across roads and clear curbs (or toggle `Manual` / press `I` to drive yourself) |
 | Chase → Crazy Mode | Start City-wide pursuit: traffic and tuktuks follow you, curbside vehicles pull out when clear, and runners converge ahead. Choose `RL AI` or `Manual` before starting. |
-| Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, off-lane straddlers, dynamic accidents ahead, and Defensive AI avoidance (with instant manual WASD takeover or `I` toggle) |
+| Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, off-lane straddlers, dynamic accidents ahead, and Defensive AI avoidance. Use `I` or WASD to take over, or select `Manual` to show the touch driving controls on touch-sized layouts. |
 | Car's view | See all-around virtual range returns, exact front-camera recognition and translucent pedestrian forecasts |
 | Tools | Open Settings, Decision lab, the Lab or the preserved experimental chase variants |
 | Tools → Settings → Graphics | Choose a quality preset or adjust Metro's display without restarting the current drive |
@@ -100,7 +100,8 @@ ray tracing or a change to tire grip. Select **Balanced** or
 
 ## Player car
 
-The default player vehicle is an original **matte, visibly faceted off-road SUV**, inspired by
+**King Long · Microbus** is selected on a fresh City load. The alternate player
+vehicle is an original **matte, visibly faceted off-road SUV**, inspired by
 the upright boxy proportions of Jetour T2 and styled to belong beside the
 game's existing low-poly traffic. It is not a branded replica or the earlier
 reflective sports-car model. Its body, cabin and running gear are authored
@@ -117,7 +118,7 @@ the hatch, and low segmented tail lamps above the white bumper. The virtual
 rear sensor mounts are still visible in **Car → Inspection**.
 Stop in a clear spot to switch; the same City, street position
 and ambient actors remain in place.
-Choose **Jetour T2 · SUV** to return to the original vehicle.
+Choose **Jetour T2 · SUV** to switch to the original vehicle.
 
 The microbus has a longer and narrower collision footprint (**4.84 × 1.70 m**),
 smaller tires (**0.315 m radius** versus the SUV's **0.35 m**), a heavier plant,
@@ -541,10 +542,13 @@ the game requests high performance but does not change Windows settings.
 ```powershell
 npm ci
 npm run build:dashboard
+npm run check:dashboard
 npm test
 python -S -m unittest discover -s tests -p 'test_threejs_*.py' -v
 node tools/evaluate-core.mjs
 node tools/verify-unified-city.mjs
+# The browser check uses the Chromium revision pinned by package-lock.json:
+npx --no-install playwright install chromium
 python scripts\verify_unified_city.py
 python scripts\verify_city_density.py
 node tools/verify-city-encounters.mjs
@@ -556,10 +560,23 @@ node --test tests/vehicle-quality.test.js tests/vehicle-presentation.test.js tes
 python scripts\verify_camera_people.py --browser
 ```
 
-The compatible `build:dashboard` command now also regenerates
+The compatible `build:dashboard` command regenerates
 `public/threejs/game.bundle.js` and `public/threejs/game.styles.css`.
+`check:dashboard` checks bundle parity without writing the files.
 Three.js **0.152.2** is pinned locally; the game needs no CDN. `npm run build`
 is an alias for the same build.
+
+The browser release check uses the shipped Metro profile, drives to the
+Bakery, transitions into Chase on the same City, and verifies a replay
+round-trip. Use `--headed` to exercise a desktop renderer or `--software`
+for a headless software run. `npm run benchmark:standalone` runs the separate
+timing benchmarks.
+
+New Metro sessions record `cityIntegrity: "city-integrity-v1"` so the repaired
+physics and routing replay under the rules they were driven with. A frozen
+Chase records applied controls, actuator ownership, the pedestrian nitro hold
+and changes to its selected route goal; replay does not rerun model inference. Older recordings keep their
+original rule selection.
 
 - `src/core/`: the authoritative seeded, fixed-step `World`, driving rules,
   navigation, pedestrians, collision checks and replay.

@@ -1,5 +1,6 @@
 import {
-  angleDelta, bodyOnRoad, distance, isDiagonalRoad, overlaps, roadIntersection, roadPointAt,
+  angleDelta, bodyOnRoad, distance, isDiagonalRoad, overlaps, pointOnRoad, roadIntersection,
+  roadPointAt, roadProject,
 } from "./geometry.js";
 import { SpatialIndex } from "./spatial-index.js";
 import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "./vehicle-spec.js";
@@ -11,6 +12,10 @@ const turnRadius = (body) => body.vehicleModel === KING_LONG_MICROBUS_ID ? MICRO
 const SAMPLE_M = 0.35;
 const EXIT_COMPENSATION_M = 0.5;
 const RECOVERY_M = 8;
+const CAP_REACH_M = 5;
+const CAP_JOIN_M = 1;
+const CAP_HEADING_RAD = 0.08;
+const CAP_LANE_ERROR_M = 0.35;
 const MAX_ROAD_GRAPHS = 32;
 const roadGraphCache = new Map();
 const roadTurnGeomCache = new Map();
@@ -497,9 +502,31 @@ function allowedTurn(district, body, incoming, outgoing, roadsSigHint = null, st
   return resolvedTurn;
 }
 
-function attachments(district, graph, pose, body, isGoal) {
+function forwardCapEntry(district, graph, link, body, along) {
+  const { road, sign } = link;
+  const yaw = angleDelta(body.heading, link.heading);
+  if (along < -CAP_REACH_M || link.length < CAP_JOIN_M || Math.abs(yaw) > CAP_HEADING_RAD ||
+      distance(link.from, roadPointAt(road, sign === 1 ? road.min : road.max)) > 0.35)
+    return null;
+
+  const direction = { x: Math.sin(body.heading), z: Math.cos(body.heading) };
+  const advance = (CAP_JOIN_M - along) / Math.cos(yaw);
+  const end = shift(body, direction, advance);
+  if (distance(end, laneAt(link, CAP_JOIN_M)) > CAP_LANE_ERROR_M ||
+      !pointOnRoad(end, [road], 0.12)) return null;
+
+  // Straight translation sweeps one longer rectangle, including the overhangs.
+  const sweep = { ...body, length: body.length + advance };
+  const center = shift(body, direction, advance / 2);
+  if (!clearRoadOnly(district.roads, sweep, center, body.heading) ||
+      !clearStaticsOnly(graph.staticEntry, sweep, center, body.heading)) return null;
+  return { body: { ...body, ...end }, advance };
+}
+
+function attachments(district, graph, pose, body, isGoal, integrity) {
   if (![pose.x, pose.z].every(Number.isFinite)
       || !clearPose(district, body, pose, pose.heading ?? body.heading ?? 0)) return [];
+  const checkedStart = integrity && !isGoal;
   const k = (Math.floor(pose.x * LINK_INV_CELL) << 16) ^ (Math.floor(pose.z * LINK_INV_CELL) & 0xffff);
   const candidates = graph.links.length > 16 ? (graph.linkCells.get(k) ?? []) : graph.links;
   const matches = [];
@@ -512,12 +539,30 @@ function attachments(district, graph, pose, body, isGoal) {
     const lateral = Math.abs(dx * link.normal.x + dz * link.normal.z);
     const attachWidth = district.metro && !isGoal
       ? Math.max(.65, link.road.width / 2 - body.width / 2) : .65;
-    if (along < -0.02 || along > link.length + 0.02 || lateral > attachWidth) continue;
+    const beforeLink = along < -0.02;
+    if ((beforeLink && !checkedStart) || along > link.length + 0.02 || lateral > attachWidth) continue;
     if (Number.isFinite(pose.heading)
         && Math.abs(angleDelta(pose.heading, link.heading)) > (isGoal ? 0.2 : 0.65)) continue;
-    matches.push({ link, along: Math.max(0, Math.min(link.length, along)), lateral });
+    if (checkedStart) {
+      if (!pointOnRoad(pose, [link.road], 0.12)) continue;
+      // Pavement clearance alone does not make the opposing travel lane legal.
+      if (!link.road.flow && link.offset &&
+          roadProject(link.road, pose).leftOffset * link.sign * Math.sign(link.offset) < -0.02) continue;
+    }
+    if (beforeLink) {
+      const entry = forwardCapEntry(district, graph, link, body, along);
+      if (entry) matches.push({ link, along: CAP_JOIN_M, lateral, entry });
+    } else {
+      matches.push({ link, along: Math.max(0, Math.min(link.length, along)), lateral });
+    }
   }
   return matches.sort((a, b) => a.lateral - b.lateral);
+}
+
+function rearPoint(body) {
+  const wheelbase = body.spec?.wheelbase ?? 2.6;
+  const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
+  return shift(body, { x: Math.sin(body.heading), z: Math.cos(body.heading) }, -wheelbase / 2 + axleCenterZ);
 }
 
 function routePath(district, graph, body, goal, links, startAlong, endAlong) {
@@ -531,9 +576,7 @@ function routePath(district, graph, body, goal, links, startAlong, endAlong) {
     return [];
   if (transitions.length && endAlong < transitions.at(-1).outset + 1)
     return [];
-  const wheelbase = body.spec?.wheelbase ?? 2.6;
-  const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
-  const rearStart = shift(body, { x: Math.sin(body.heading), z: Math.cos(body.heading) }, -wheelbase / 2 + axleCenterZ);
+  const rearStart = rearPoint(body);
   if (!transitions.length) {
     const singleKey = `${links[0].id}:${rearStart.x}:${rearStart.z}>${goal.x}:${goal.z}`;
     let single = graph.singleSegments.get(singleKey);
@@ -644,18 +687,20 @@ function heapPop(heap) {
 /**
  * Directed lane search with full-size turns. Support rectangles provide
  * physical turning room only; they never create a route across a courtyard.
+ * Untagged replays retain the original start-attachment rules.
  */
-export function planDistrictRoute(district, body, goal, actors = []) {
+export function planDistrictRoute(district, body, goal, actors = [], { cityIntegrity } = {}) {
   if (!district || !body || !goal || !Number.isFinite(body.heading)
       || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
   const graph = graphFor(district, body);
-  const starts = attachments(district, graph, body, body, false);
+  const starts = attachments(district, graph, body, body, false, cityIntegrity === "city-integrity-v1");
   const ends = attachments(district, graph, goal, body, true);
   if (!starts.length || !ends.length) return [];
   const endByLink = new Map(ends.map((end) => [end.link.id, end]));
   const open = [];
   for (let i = 0; i < starts.length; i++) {
-    heapPush(open, { link: starts[i].link, start: starts[i], parent: null, cost: 0 });
+    const start = starts[i];
+    heapPush(open, { link: start.link, start, parent: null, cost: start.entry?.advance ?? 0 });
   }
   const best = new Map();
   // Actors do not move during a synchronous search. The same outgoing link
@@ -673,8 +718,14 @@ export function planDistrictRoute(district, body, goal, actors = []) {
     if (end && (current.parent || end.along > current.start.along + 0.75)) {
       const links = [];
       for (let state = current; state; state = state.parent) links.push(state.link);
-      const path = routePath(district, graph, body, goal, links.reverse(), current.start.along, end.along);
-      if (path.length > 2) return path;
+      const { along, entry } = current.start;
+      const path = routePath(district, graph, entry?.body ?? body, goal, links.reverse(), along, end.along);
+      if (path.length > 2) {
+        if (!entry) return path;
+        const prefix = [rearPoint(body)];
+        append(prefix, path[0]);
+        return prefix.concat(path.slice(1));
+      }
     }
     for (const next of current.link.to.outgoing) {
       const turn = allowedTurn(district, body, current.link, next, graph.roadsSig, graph.staticEntry);

@@ -1,0 +1,70 @@
+name: Standalone Metro release gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      EVIDENCE: output/standalone-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.7'
+      - name: Install locked JavaScript dependencies
+        run: npm ci
+      - name: Compare checked-in assets with reproducible builds
+        run: |
+          mkdir -p "$EVIDENCE"
+          npm run check:dashboard 2>&1 | tee "$EVIDENCE/bundle-parity.log"
+        shell: bash
+      - name: Require rejection when the game bundle is missing
+        shell: bash
+        run: |
+          bundle=public/threejs/game.bundle.js
+          mv "$bundle" "$bundle.release-control"
+          trap 'mv "$bundle.release-control" "$bundle"' EXIT
+          parity_exit=0
+          parity=$(npm run check:dashboard 2>&1) || parity_exit=$?
+          server_exit=0
+          server=$(python -B -S -m backend.threejs.server --check 2>&1) || server_exit=$?
+          printf 'Build parity exit: %s\n%s\nServer preflight exit: %s\n%s\n' \
+            "$parity_exit" "$parity" "$server_exit" "$server" | tee "$EVIDENCE/missing-bundle.log"
+          test "$parity_exit" -eq 1
+          grep -Fq "Missing generated asset: $bundle" <<<"$parity"
+          test "$server_exit" -eq 2
+          grep -Fq "Missing game files: $bundle" <<<"$server"
+      - name: Check standalone HTTP and deterministic core behavior
+        run: |
+          python -B -S -m unittest discover -s tests -p 'test_threejs_*.py'
+          npm run test:standalone
+      - name: Install the Chromium revision selected by the lock
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Play the shipped Metro City
+        id: journey
+        run: python -B -S scripts/verify_unified_city.py --software --city-driver sensors-only --output "$EVIDENCE/journey"
+      - name: Require rejection of the old population in the live Settings
+        if: ${{ !cancelled() && (steps.journey.outcome == 'success' || steps.journey.outcome == 'failure') }}
+        run: python -B -S scripts/verify_unified_city.py --software --negative-control wrong-profile --output "$EVIDENCE/wrong-profile"
+      - name: Upload release evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-metro-release
+          path: output/standalone-release/
+          if-no-files-found: warn

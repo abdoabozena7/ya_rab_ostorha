@@ -345,6 +345,14 @@ function buildTValues(halfW, strips) {
 }
 
 function flyoverGrid(road, basis, sValues, tValues, flyover) {
+  if (road !== flyover?.road && road !== flyover?.lowerRoad) return { sValues, tValues };
+  const ordered = values => Float64Array.from([...values].sort((a, b) => a - b));
+  if (road === flyover?.lowerRoad && tValues.at(-1) > road.width / 2) {
+    // Keep an elevated sidewalk sample outside the lower asphalt from
+    // interpolating a false rise across its outer lane.
+    const halfRoad = road.width / 2;
+    return { sValues, tValues: ordered(new Set([...tValues, -halfRoad, halfRoad])) };
+  }
   if (road !== flyover?.road) return { sValues, tValues };
   const sections = new Set(sValues);
   const start = flyover.min - basis.sOrigin, end = flyover.max - basis.sOrigin;
@@ -356,7 +364,6 @@ function flyoverGrid(road, basis, sValues, tValues, flyover) {
     lanes.add(-w);
     lanes.add(w);
   }
-  const ordered = values => Float64Array.from([...values].sort((a, b) => a - b));
   return { sValues: ordered(sections), tValues: ordered(lanes) };
 }
 

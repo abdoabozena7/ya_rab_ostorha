@@ -1,4 +1,6 @@
-import { decideVisualBrake } from "./visual-prediction.js";
+import {
+  CAMERA_GEOMETRY_UNSUPPORTED, LEGACY_VISUAL_TRACKER_VERSION, VISUAL_TRACKER_VERSION, decideVisualBrake,
+} from "./visual-prediction.js";
 import { bodyPathAllowsLateralMotion } from "./body-path-evidence.js";
 
 const MAX_AGE_MS = 750;
@@ -92,7 +94,7 @@ export function createDistrictSpeedState() {
   };
 }
 
-function validateSnapshot(visual, nowS, ego) {
+function validateSnapshot(visual, nowS, ego, trackerVersion) {
   plain(visual, SNAPSHOT_KEYS, "visual snapshot");
   if (visual.source !== "visual-prediction") throw new TypeError("Expected pixel predictor snapshot");
   if (visual.streamId !== null) token(visual.streamId, "visual.streamId");
@@ -161,7 +163,7 @@ function validateSnapshot(visual, nowS, ego) {
     }
   }
   // Reuse the original strict nested track/episode/odometry validator and hard-stop rule.
-  const brake = decideVisualBrake({ tracks: visual.tracks, nowS, ego });
+  const brake = decideVisualBrake({ tracks: visual.tracks, nowS, ego, trackerVersion });
   const frameTimeS = finite(visual.ageMs) ? nowS - visual.ageMs / 1000 : null;
   const coherent = visual.frameId !== null && visual.streamId !== null &&
     frameTimeS !== null && frameTimeS >= -EPS &&
@@ -177,18 +179,27 @@ function validateSnapshot(visual, nowS, ego) {
 function supportAge(nowS, times, ages = []) {
   return Math.max(...times.map((time) => (nowS - time) * 1000), ...ages);
 }
-function recentMotion(track, nowS, ego) {
+function laneEgress(motion, trackerVersion) {
+  return trackerVersion !== LEGACY_VISUAL_TRACKER_VERSION && motion.lateralM * motion.lateralMps >= 0;
+}
+function recentMotion(track, nowS, ego, trackerVersion) {
   // Two points can bootstrap caution, but must not outvote available corroboration.
+  let egress = null;
   for (let count = Math.max(2, Math.min(3, track.history.length)); count <= track.history.length; count++) {
     const samples = track.history.slice(-count);
     const span = samples.at(-1).simulationTimeS - samples[0].simulationTimeS;
     if (span > MAX_AGE_MS / 1000 + EPS) break;
     if (count >= 3 && span < 0.2 - EPS) continue;
     const motion = fitRecentMotion(track, samples, nowS, ego);
-    if (motion && Math.abs(motion.lateralMps) - motion.lateralVelocityErrorMps >= 0.2)
-      return motion;
+    if (!motion || Math.abs(motion.lateralMps) - motion.lateralVelocityErrorMps < 0.2) continue;
+    if (!laneEgress(motion, trackerVersion)) return egress ?? motion;
+    // Let more fresh, same-direction evidence tighten an otherwise loose exit time.
+    if (!egress || (motion.ageMs <= MAX_AGE_MS + EPS &&
+        motion.lateralMps * egress.lateralMps > 0 &&
+        motion.lateralVelocityErrorMps < egress.lateralVelocityErrorMps))
+      egress = motion;
   }
-  return null;
+  return egress;
 }
 function fitRecentMotion(track, samples, nowS, ego) {
   if (samples.length < 2) return null;
@@ -217,11 +228,13 @@ function fitRecentMotion(track, samples, nowS, ego) {
     s * s * covariance.xx + 2 * c * s * covariance.xz + c * c * covariance.zz));
   // Two samples fit perfectly even when their measured position intervals overlap.
   const velocityErrorMps = Math.max(0.1 + 2 * residual / span, 2 * lateralPositionErrorM / span);
+  const lateralVelocityErrorMps = Math.max(0.1 + 2 * lateralResidual / span, 2 * lateralPositionErrorM / span);
+  const forwardVelocityErrorMps = Math.max(0.1 + 2 * forwardResidual / span, 2 * forwardPositionErrorM / span);
   return {
     lateralM: dx * c - dz * s, forwardM: dx * s + dz * c,
     lateralMps: vx * c - vz * s, forwardMps: vx * s + vz * c,
-    lateralVelocityErrorMps: Math.max(0.1 + 2 * lateralResidual / span, 2 * lateralPositionErrorM / span),
-    forwardVelocityErrorMps: Math.max(0.1 + 2 * forwardResidual / span, 2 * forwardPositionErrorM / span),
+    lateralVelocityErrorMps, forwardVelocityErrorMps,
+    lateralPositionErrorM: Math.max(0.08, lateralPositionErrorM) + ageS * lateralVelocityErrorMps,
     velocityErrorMps, positionErrorM: track.uncertaintyM + ageS * velocityErrorMps,
     supportTimeS: first.simulationTimeS,
     ageMs: supportAge(nowS, samples.map((p) => p.simulationTimeS), [track.ageMs]),
@@ -262,7 +275,7 @@ function cityApproach(track, motion, nowS, ego, requestedSpeedMps, currentFrameI
   };
 }
 
-function gradedCandidate(track, nowS, ego, requestedSpeedMps, forecast, currentFrameId, cityLead) {
+function gradedCandidate(track, nowS, ego, requestedSpeedMps, forecast, currentFrameId, cityLead, trackerVersion) {
   if (track.confidence < (track.label === "motion" ? 0.7 : 0.6)) return null;
   if (track.label === "vehicle") {
     // View caution is about current presence, not a velocity estimate.
@@ -280,25 +293,28 @@ function gradedCandidate(track, nowS, ego, requestedSpeedMps, forecast, currentF
     };
   }
   if (!track.reliable) return null;
-  const motion = recentMotion(track, nowS, ego);
+  const motion = recentMotion(track, nowS, ego, trackerVersion);
   if (!motion) return null;
   const { lateralM, forwardM, lateralMps, forwardMps, velocityErrorMps } = motion;
-  if (forwardM <= ego.lengthM / 2 || forwardM > 30) return null;
+  const outbound = laneEgress(motion, trackerVersion);
+  if (forwardM <= (outbound ? -ego.lengthM / 2 - 0.35 : ego.lengthM / 2) || forwardM > 30) return null;
   if (!bodyPathAllowsLateralMotion(track, motion, ego)) return null;
-  if (cityLead) return cityApproach(track, motion, nowS, ego, requestedSpeedMps, currentFrameId);
-  if (Math.abs(lateralMps) - motion.lateralVelocityErrorMps < 0.2 || lateralM * lateralMps >= 0)
+  if (cityLead && !outbound) return cityApproach(track, motion, nowS, ego, requestedSpeedMps, currentFrameId);
+  const outwardSpeedLow = Math.abs(lateralMps) - motion.lateralVelocityErrorMps;
+  if (outwardSpeedLow < 0.2 || (!outbound && lateralM * lateralMps >= 0))
     return null;
   const laneHalf = ego.widthM / 2 + 0.35;
-  const entryS = Math.max(0, (Math.abs(lateralM) - laneHalf) / Math.abs(lateralMps));
-  const exitS = (Math.abs(lateralM) + laneHalf) / Math.abs(lateralMps);
+  const entryS = outbound ? 0 : Math.max(0, (Math.abs(lateralM) - laneHalf) / Math.abs(lateralMps));
+  const exitS = outbound ? (laneHalf + motion.lateralPositionErrorM - Math.abs(lateralM)) / outwardSpeedLow
+    : (Math.abs(lateralM) + laneHalf) / Math.abs(lateralMps);
   const closingMps = ego.speedMps - forwardMps;
   if (closingMps - motion.forwardVelocityErrorMps <= 0.2 || entryS > 6) return null;
   const gapM = forwardM - ego.lengthM / 2 - 0.35;
   const egoEntryS = Math.max(0, gapM / closingMps);
   const egoExitS = (forwardM + ego.lengthM / 2 + 0.35) / closingMps;
-  if (egoEntryS > exitS + 0.25 || egoExitS < entryS - 0.25 || egoEntryS > 6) return null;
+  if (exitS <= 0 || egoEntryS > exitS + 0.25 || egoExitS < entryS - 0.25 || egoEntryS > 6) return null;
   const close = entryS < 1.4 || gapM < ego.speedMps ** 2 / 4 + ego.speedMps * 0.9 + 1.5;
-  const availableTimeS = Math.max(0, (Math.abs(lateralM) - laneHalf - motion.positionErrorM) /
+  const availableTimeS = outbound ? 0 : Math.max(0, (Math.abs(lateralM) - laneHalf - motion.positionErrorM) /
     (Math.abs(lateralMps) + velocityErrorMps));
   const availableDistanceM = Math.max(0, gapM - motion.positionErrorM);
   // v/a and v²/(2a) reserve ordinary stopping time and distance; only the qualified rule demands zero.
@@ -339,17 +355,18 @@ function gradedCandidate(track, nowS, ego, requestedSpeedMps, forecast, currentF
   }
   return {
     ...motion, track, supportTimeS, ageMs, decelerationMps2, state: close ? "slow" : "caution",
-    reason: close ? "observed-approach-slow" : "observed-approach-caution",
+    reason: outbound ? "observed-corridor-occupancy-slow"
+      : close ? "observed-approach-slow" : "observed-approach-caution",
     targetSpeedMps,
   };
 }
 
 /** Predictor snapshots and captured own odometry only; never accepts a World or map. */
 export function decideDistrictVisualSpeed(input = {}) {
-  plain(input, ["visual", "ego", "requestedSpeedMps", "nowS", "visionRequired", "previousState", "cityLead"],
-    "district visual input");
+  plain(input, ["visual", "ego", "requestedSpeedMps", "nowS", "visionRequired", "previousState",
+    "cityLead", "trackerVersion"], "district visual input");
   const { visual = null, ego, requestedSpeedMps, nowS, visionRequired,
-    previousState = createDistrictSpeedState(), cityLead = false } = input;
+    previousState = createDistrictSpeedState(), cityLead = false, trackerVersion = VISUAL_TRACKER_VERSION } = input;
   bounded(nowS, 0, 1e9, "nowS");
   bounded(requestedSpeedMps, 0, 55, "requestedSpeedMps");
   if (typeof visionRequired !== "boolean") throw new TypeError("visionRequired must be explicit");
@@ -358,8 +375,8 @@ export function decideDistrictVisualSpeed(input = {}) {
   if (previousState.lastTimeS !== null && nowS < previousState.lastTimeS - EPS)
     throw new TypeError("District visual time cannot go backwards");
   const checked = visual === null
-    ? { brake: decideVisualBrake({ tracks: [], nowS, ego }), frameTimeS: null, coherent: false }
-    : validateSnapshot(visual, nowS, ego);
+    ? { brake: decideVisualBrake({ tracks: [], nowS, ego, trackerVersion }), frameTimeS: null, coherent: false }
+    : validateSnapshot(visual, nowS, ego, trackerVersion);
   const next = { ...previousState, lastTimeS: nowS };
   const result = {
     source: "camera-pixels", available: false, state: "unavailable", targetSpeedMps: null,
@@ -396,6 +413,8 @@ export function decideDistrictVisualSpeed(input = {}) {
       (visual.availability !== undefined && visual.availability.status !== "ready") ||
       !finite(visual.ageMs) || visual.ageMs > MAX_AGE_MS + EPS)
     return unavailable("camera-evidence-unavailable");
+  if (visual.decision?.reason === CAMERA_GEOMETRY_UNSUPPORTED)
+    return unavailable(CAMERA_GEOMETRY_UNSUPPORTED);
 
   const key = `${visual.streamId.length}:${visual.streamId}:${visual.frameId}`;
   const sameStream = previousState.streamId === visual.streamId;
@@ -434,7 +453,7 @@ export function decideDistrictVisualSpeed(input = {}) {
   const candidates = visual.tracks.map((item) =>
     gradedCandidate(item, nowS, ego, requestedSpeedMps,
       visual.forecasts.find((forecast) => forecast.trackId === item.id && forecast.label === item.label),
-      visual.frameId, cityLead)).filter(Boolean)
+      visual.frameId, cityLead, trackerVersion)).filter(Boolean)
     .sort((a, b) => a.targetSpeedMps - b.targetSpeedMps || a.track.id.localeCompare(b.track.id));
   const candidate = candidates[0];
   if (candidate) {

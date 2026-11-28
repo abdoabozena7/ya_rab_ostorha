@@ -44,7 +44,9 @@ import { parkingBays, planArrival } from "./arrival.js";
 import { policySpeed, validatePolicy } from "./policy.js";
 import { trafficQueueStats } from "./queue-metrics.js";
 import { signalSpeedLimit } from "./signals.js";
-import { VisualCrossingPredictor } from "./visual-prediction.js";
+import {
+  LEGACY_VISUAL_TRACKER_VERSION, VISUAL_TRACKER_VERSION, VisualCrossingPredictor,
+} from "./visual-prediction.js";
 import { createVisionScenario, advanceVisionActor } from "./vision-scenarios.js";
 import { createEgyptDistrict } from "./egypt-district.js";
 import {
@@ -85,13 +87,16 @@ import {
 } from "./pako-curb.js";
 import {
   WHEEL_SCRUB_MODE,
+  computeWheelWorldPositions,
   computeCurbWheelScrub,
   consumeActorPendingLongDv,
   getActorImpactReaction,
   recordActorImpactReaction,
   stepActorImpactReaction,
 } from "./wheel-interaction-physics.js";
-import { createCityTerrain, sampleVehicleGround, sampleVehicleSurface, terrainElevationAt } from "./city-surfaces.js";
+import {
+  createCityTerrain, sampleCitySurface, sampleVehicleGround, sampleVehicleSurface, terrainElevationAt,
+} from "./city-surfaces.js";
 import { CITY_FLYOVER_PROFILE, FLYOVER_WALL, flyoverWalls } from "./city-flyover.js";
 import { canEndSurvival, isCityHunt, isSurvival, survivalGhostPair } from "./pursuit-survival.js";
 import { createPackLearner, starterPackPolicy, validatePackPolicy } from "./pack-driving.js";
@@ -146,6 +151,7 @@ export const VEHICLE_TEST_BARRIER = Object.freeze({
   height: 0.9,
 });
 const carKinds = ["sedan", "taxi", "suv", "van", "tuktuk", "tuktuk"];
+const CITY_INTEGRITY_V1 = "city-integrity-v1";
 const pose = (road, along, side = 1, offset = LANE_OFFSET) =>
   road.axis === "z"
     ? {
@@ -171,6 +177,9 @@ const copyPose = (a) => ({
   length: a.length,
   width: a.width,
   radius: a.radius,
+  ...(a.spec?.cityIntegrity === CITY_INTEGRITY_V1 ? {
+    steer: a.steer, vehicleModel: a.vehicleModel, giantScale: a.giantScale,
+  } : {}),
   ...(a.ground ? { ground: a.ground, y: a.y ?? 0 } : {}),
 });
 function freezePath(path) {
@@ -190,6 +199,7 @@ const worldRoadGridCache = new WeakMap();
 const isPlayerVehicleModel = (model) => model === JETOUR_T2_ID || model === KING_LONG_MICROBUS_ID;
 
 function cityPlayerSpec(config, model) {
+  const integrity = config.cityIntegrity === CITY_INTEGRITY_V1 ? { cityIntegrity: config.cityIntegrity } : {};
   if (model === KING_LONG_MICROBUS_ID) {
     const van = KING_LONG_MICROBUS;
     return {
@@ -198,6 +208,7 @@ function cityPlayerSpec(config, model) {
       realisticDynamics: true, tireGripMps2: van.tireGripMps2,
       contactResponse: "inelastic-slide-v1", massKg: van.massKg,
       ...(config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}),
+      ...integrity,
     };
   }
   return {
@@ -208,7 +219,54 @@ function cityPlayerSpec(config, model) {
       contactResponse: "inelastic-slide-v1", massKg: PLAYER_VEHICLE.massKg,
       ...(config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}),
     } : {}),
+    ...integrity,
   };
+}
+
+function contactStatics(world, point, reach) {
+  return world.config.cityIntegrity === CITY_INTEGRITY_V1
+    ? world.staticIndex.nearFootprints(point, reach)
+    : world.staticIndex.near(point, 11);
+}
+
+const surfacePriority = { asphalt: 0, cobble: 1, sand: 2, water: 3 };
+
+function sampleWorldVehicleSurface(world, pose, out) {
+  const { terrain } = world;
+  const surface = sampleVehicleSurface(terrain, pose, out);
+  if (world.config.cityIntegrity !== CITY_INTEGRITY_V1) return surface;
+  const wheelSamples = surface.wheelSamples ??= {};
+  let dominant = null;
+  let waterDepthM = 0, sandDepthM = 0;
+  let rollingDrag = 0, hydroDrag = 0, roughness = 0, frequency = 0;
+  for (const [wheel, { x, z }] of Object.entries(computeWheelWorldPositions(pose))) {
+    const sample = sampleCitySurface(terrain, x, z, pose.heading, wheelSamples[wheel] ??= {});
+    if (!dominant || surfacePriority[sample.surfaceKind] > surfacePriority[dominant.surfaceKind])
+      dominant = sample;
+    waterDepthM = Math.max(waterDepthM, sample.waterDepthM);
+    sandDepthM = Math.max(sandDepthM, sample.sandDepthM);
+    rollingDrag += sample.rollingDragMps2;
+    hydroDrag += sample.hydroDragCoeff;
+    roughness += sample.roughnessAmp;
+    frequency += sample.roughnessFreq;
+  }
+  const { frontLeft, frontRight, rearLeft, rearRight } = wheelSamples;
+  const axleGrip = (left, right) => {
+    const a = left.gripMultiplier, b = right.gripMultiplier;
+    // Reserve part of the axle's grip for stability when its tyres disagree.
+    return (a + b) / 2 - Math.abs(a - b) / 4;
+  };
+  return Object.assign(surface, {
+    surfaceKind: dominant.surfaceKind,
+    zoneId: dominant.zoneId,
+    gripMultiplier: (axleGrip(frontLeft, frontRight) + axleGrip(rearLeft, rearRight)) / 2,
+    waterDepthM,
+    sandDepthM,
+    rollingDragMps2: rollingDrag / 4,
+    hydroDragCoeff: hydroDrag / 4,
+    roughnessAmp: roughness / 4,
+    roughnessFreq: frequency / 4,
+  });
 }
 
 function localVehicleRoads(roads, body) {
@@ -266,9 +324,9 @@ function localVehicleRoads(roads, body) {
   return grid.map.get((cx << 16) ^ (cz & 0xffff)) ?? roads;
 }
 
-function bodyInsideSingleRoadFast(body, road) {
+function bodyInsideSingleRoadFast(body, road, margin) {
   if (!road) return false;
-  const h = (road.width ?? 0) * 0.5;
+  const h = (road.width ?? 0) * 0.5 - margin;
   if (h <= 0) return false;
   const heading = body.heading ?? 0;
   const s = Math.sin(heading);
@@ -312,6 +370,8 @@ export class World {
     const cityVersion = environment === "metro" ? options.cityVersion ?? 2 : null;
     const rush = cityVersion >= 4;
     const grand = cityVersion === 5;
+    if (options.cityIntegrity !== undefined && options.cityIntegrity !== CITY_INTEGRITY_V1)
+      throw new Error("Unsupported City integrity profile");
     if (environment === "metro" && options.densityProfile !== undefined &&
         (!grand || options.densityProfile !== METRO_DENSE_CITY))
       throw new Error("Unsupported Metro density profile");
@@ -331,6 +391,7 @@ export class World {
     );
     if (grand) {
       if (densityProfile) this.config.densityProfile = densityProfile;
+      if (options.cityIntegrity) this.config.cityIntegrity = options.cityIntegrity;
       if (options.cityPropProfile !== undefined && !["none", CITY_PROP_PROFILE].includes(options.cityPropProfile))
         throw new Error("Unsupported City prop profile");
       this.config.cityPropProfile = options.cityPropProfile ?? CITY_PROP_PROFILE;
@@ -384,7 +445,10 @@ export class World {
     this.visualPredictor = new VisualCrossingPredictor({
       allowLateClearance: this.district !== null,
       freshMotionSupport: this.district !== null,
+      trackerVersion: options.trackerVersion,
     });
+    if (this.visualPredictor.trackerVersion === VISUAL_TRACKER_VERSION)
+      this.config.trackerVersion = VISUAL_TRACKER_VERSION;
     this.visualMode = environment === "metro" ? "sensors-only" : "vision-first";
     this.visualDecision = null;
     this.visionLab = visualScene ? {
@@ -442,7 +506,8 @@ export class World {
           : []);
     this.terrain = grand && this.config.terrainProfile
       ? createCityTerrain(this.roads, { seed: this.config.seed,
-        physicalFlyover: this.config.terrainProfile === CITY_FLYOVER_PROFILE })
+        physicalFlyover: this.config.terrainProfile === CITY_FLYOVER_PROFILE,
+        cityIntegrity: this.config.cityIntegrity })
       : null;
     this.terrainElevationAt = this.terrain
       ? (x, z) => terrainElevationAt(this.terrain, x, z)
@@ -455,6 +520,7 @@ export class World {
       : null;
     this._activeJoltActors = new Set();
     this._surfaceScratch = {};
+    this._acceptedSurfaceScratch = this.config.cityIntegrity === CITY_INTEGRITY_V1 ? {} : this._surfaceScratch;
     this.metrics = {
       distance: 0,
       interventions: 0,
@@ -697,7 +763,7 @@ export class World {
       for (const data of encounter.traffic ?? []) {
         const car = this.makeVehicle(data.id, data.kind ?? "sedan", data);
         if (!data.goal) throw new Error(`District encounter traffic ${data.id} has no declared goal.`);
-        car.path = planDistrictRoute(district, car, data.goal, this.actors);
+        car.path = this.planDistrictTrip(car, data.goal);
         if (!car.path.length) throw new Error(`District encounter traffic ${data.id} has no legal route.`);
         car.parking = { ...data.goal };
         car.districtTripCompleted = false;
@@ -972,6 +1038,16 @@ export class World {
       if (record) this.events.push({ tick: this.tick, command: { type: "pursuit-use" } });
       return true;
     }
+    if (command.type === "pursuit-driver-physics") {
+      if (typeof command.active !== "boolean" ||
+          Object.keys(command).some((key) => key !== "type" && key !== "active"))
+        throw new TypeError("Pursuit driver physics requires an explicit active boolean");
+      if (this.environment !== "metro" || this.pursuit?.phase !== "running")
+        throw new Error("Driver physics is only available during a running City pursuit");
+      this.pursuit.frozenActuatorEnabled = command.active;
+      if (record) this.events.push({ tick: this.tick, command: { type: command.type, active: command.active } });
+      return true;
+    }
     if (["pursuit-run", "pursuit-drive", "pursuit-policy"].includes(command.type)) {
       if (!this.pursuit) throw new Error("Pursuit controls are only available in the pursuit mode");
       if (this.environment === "metro" &&
@@ -986,7 +1062,20 @@ export class World {
         }
         this.pursuit.phase = "running";
       } else if (command.type === "pursuit-drive") {
-        this.pursuit.manualAction = { ...validatePursuitAction(command.action) };
+        const action = validatePursuitAction(command.action);
+        const hasGoal = Object.hasOwn(command, "sensorEscapeGoal");
+        const hasHold = Object.hasOwn(command, "pedestrianNitroHold");
+        if (hasGoal || hasHold) {
+          if (this.config.cityIntegrity !== CITY_INTEGRITY_V1 ||
+              this.pursuit.gta?.config.ruleset !== "dispatch-v1")
+            throw new Error("Recorded planner state requires a versioned City Dispatch run");
+          if (hasHold && typeof command.pedestrianNitroHold !== "boolean")
+            throw new TypeError("Recorded pedestrian nitro hold must be boolean");
+          if (hasGoal)
+            this.pursuit.gta.escapeGoal = validateRecordedSensorEscapeGoal(command.sensorEscapeGoal, this.tick);
+          if (hasHold) this.player.nitroSuppressedByPedestrian = command.pedestrianNitroHold;
+        }
+        this.pursuit.manualAction = { ...action };
       } else {
         this.pursuit.policy = command.weights === null ? null : structuredClone(validatePursuitPolicy(command.weights));
         this.pursuit.nextDecisionTick = 0;
@@ -997,7 +1086,7 @@ export class World {
     if (command.type === "district-run") {
       if (!this.districtCase || this.districtCase.id === "ambient" || this.districtCase.phase !== "ready")
         throw new Error("Select and reset a district encounter before running it.");
-      const path = planDistrictRoute(this.district, this.player, this.districtCase.goal, this.actors);
+      const path = this.planDistrictTrip(this.player, this.districtCase.goal);
       if (!path.length) throw new Error("The district encounter goal is not reachable.");
       this.player.path = path;
       this.player.cursor = 0;
@@ -1247,7 +1336,7 @@ export class World {
       const path =
         arrival?.path ??
         (this.district
-          ? planDistrictRoute(this.district, this.player, command.place, this.actors)
+          ? this.planDistrictTrip(this.player, command.place)
           : this.environment === "lab"
           ? planNavigation(this.graph, this.player, command.place, this.actors)
           : []);
@@ -1273,6 +1362,12 @@ export class World {
   pedestrianMotion(p) {
     return pedestrianMotion(this, p);
   }
+  planDistrictTrip(body, goal) {
+    const district = this.config.cityIntegrity === CITY_INTEGRITY_V1 && this.district.statics !== this.statics
+      ? { ...this.district, statics: this.statics }
+      : this.district;
+    return planDistrictRoute(district, body, goal, this.actors, this.config);
+  }
   districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
     const behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
     const previousState = this.districtSpeedState;
@@ -1282,6 +1377,7 @@ export class World {
         visual: this.visualState, ego: ownMotion, requestedSpeedMps: Math.max(0, behavior.targetSpeed),
         nowS, visionRequired: this.visualMode === "vision-first", previousState,
         cityLead: this.config.cityVersion >= 3,
+        trackerVersion: this.visualPredictor.trackerVersion,
       }),
       map: mappedDistrictSpeed({ zones: this.district.cautionZones, ego: ownMotion }),
       dt: STEP, previousState,
@@ -1306,8 +1402,7 @@ export class World {
     this.mode = this.pursuit.resumeMode;
     this.input = { targetSpeed: 0, steer: 0 };
     const goal = this.destination;
-    const path = goal && this.pursuit.resumeTrip
-      ? planDistrictRoute(this.district, this.player, goal, this.actors) : [];
+    const path = goal && this.pursuit.resumeTrip ? this.planDistrictTrip(this.player, goal) : [];
     this.player.path = path;
     this.player.cursor = 0;
     this.player.parking = path.length ? { ...goal } : null;
@@ -1394,13 +1489,14 @@ export class World {
       : undefined;
     const pxPursuit = this.player?.x ?? 0;
     const pzPursuit = this.player?.z ?? 0;
+    const cityIntegrity = this.config.cityIntegrity === CITY_INTEGRITY_V1;
     stepPursuit(this, action, {
       pedestrianMotion: actor => {
         if (pursuit.crazy) {
           const motion = crazyPedestrianMotion(this, actor);
           if (motion) return motion;
         }
-        if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, actor, true);
+        if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, cityIntegrity ? { ...actor } : actor, true);
         if (metroV5PursuitLod) {
           const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
           if (distSq > 65 * 65 && actor.motionMode !== "stop") {
@@ -1458,6 +1554,8 @@ export class World {
     if (this.visionLab && this.visionLab.phase !== "running") return;
     if (this.districtCase && this.districtCase.id !== "ambient" && this.districtCase.phase !== "running") return;
     const nowS = this.tick * STEP;
+    const cityIntegrity = this.config.cityIntegrity === CITY_INTEGRITY_V1;
+    const singleRoadMargin = cityIntegrity ? 0.08 : 0;
     const ownMotion = {
       x: this.player.x, z: this.player.z, headingRad: this.player.heading,
       speedMps: this.player.speed, lengthM: this.player.length, widthM: this.player.width,
@@ -1490,7 +1588,7 @@ export class World {
           const movesAwayOrClear =
             !overlaps(cand, this.player, 0.13) ||
             (distance(cand, this.player) >= distance(jolted, this.player) && !overlaps(cand, this.player, 0.01));
-          const nearStatics = this.staticIndex.near(cand, 11);
+          const nearStatics = contactStatics(this, cand, Math.hypot(cand.width, cand.length) / 2);
           const clearStatics = !nearStatics.some((s) => s !== jolted && overlaps(cand, s));
           const clearActors = !this.actors.some((a) =>
             a !== this.player && overlaps(cand, a, a.type === "pedestrian" ? 0.35 : 0),
@@ -1566,6 +1664,11 @@ export class World {
         dst.length = src.length;
         dst.width = src.width;
         dst.radius = src.radius;
+        if (cityIntegrity) {
+          dst.steer = src.steer;
+          dst.vehicleModel = src.vehicleModel;
+          dst.giantScale = src.giantScale;
+        }
       }
       reservedInput = pool;
     } else {
@@ -1587,6 +1690,7 @@ export class World {
       let manualActionForNitro = null;
       let pedSuppressedNitro = false;
       let contact = null;
+      let commitImpact;
       const actorDistSq = ambientMetroV5 && actor !== this.player
         ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2
         : 0;
@@ -1650,7 +1754,7 @@ export class World {
                 z: actor.z,
                 radius: (actor.radius ?? 0.38) + 1.38,
               };
-              const candStatics = this.staticIndex.near(actor, 11);
+              const candStatics = contactStatics(this, actor, probe.radius + 0.12);
               const closeStatics = [];
               for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
                 if (overlaps(probe, candStatics[sIdx], 0.12)) {
@@ -1794,7 +1898,11 @@ export class World {
           if (this.district) freezePath(actor.path);
           command = followPath(actor, actor.path, actor.cursor, false, remCap);
           actor.cursor = command.cursor;
-          if (actor.parking && (!this.district || (distance(actor, actor.parking) < 14
+          const parkingDistance = actor.parking ? distance(actor, actor.parking) : Infinity;
+          // Remaining is measured from the tracked rear axle plus the body-to-path offset.
+          const finalApproach = !cityIntegrity || actor !== this.player ||
+            command.remaining <= parkingDistance + actor.spec.wheelbase + 1;
+          if (actor.parking && finalApproach && (!this.district || (parkingDistance < 14
               && Math.abs(angleDelta(actor.heading, actor.parking.heading)) < 0.35))) {
             const toStop =
               (actor.parking.x - actor.x) * Math.sin(actor.parking.heading) +
@@ -1808,8 +1916,8 @@ export class World {
           if (
             actor.path.length &&
             (actor.parking
-              ? Math.abs(actor.speed) < 0.05 &&
-                distance(actor, actor.parking) < 0.8 &&
+              ? finalApproach && Math.abs(actor.speed) < 0.05 &&
+                parkingDistance < 0.8 &&
                 (!this.district || Math.abs(angleDelta(actor.heading, actor.parking.heading)) <= 0.2)
               : command.remaining < 1.5)
           ) {
@@ -1845,7 +1953,7 @@ export class World {
         if (actor === this.player && this.districtCase && this.districtCase.id !== "ambient")
           command.targetSpeed = this.districtCase.error ? 0
             : Math.min(command.targetSpeed, this.districtCase.requestedSpeedMps);
-        let usePlannedPath = true;
+        let usePlannedPath = !(cityIntegrity && actor === this.player && this.mode === "manual");
         let chaosPipeline;
         if (chaosOn && actor.type === "vehicle") {
           if (actor === this.player) {
@@ -1933,7 +2041,7 @@ export class World {
           }
         }
         if (this.terrain && actor === this.player) {
-          const surface = sampleVehicleSurface(this.terrain, actor, this._surfaceScratch);
+          const surface = sampleWorldVehicleSurface(this, actor, this._surfaceScratch);
           command = { ...command, surface };
         }
         appliedCommand = command;
@@ -1982,7 +2090,7 @@ export class World {
             z: actor.z,
             radius: (actor.radius ?? 0.38) + 1.38,
           };
-          const candStatics = this.staticIndex.near(actor, 11);
+          const candStatics = contactStatics(this, actor, probe.radius + 0.12);
           const closeStatics = [];
           for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
             if (overlaps(probe, candStatics[sIdx], 0.12)) {
@@ -2034,7 +2142,7 @@ export class World {
             z: actor.z,
             radius: selfHalfDiag + 1.45,
           };
-          const candStatics = this.staticIndex.near(actor, 11);
+          const candStatics = contactStatics(this, actor, probe.radius + 0.14);
           const closeStatics = [];
           for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
             if (overlaps(probe, candStatics[sIdx], 0.14)) {
@@ -2067,7 +2175,8 @@ export class World {
         nearby = reserved
           .near(actor, 8)
           .filter((a) => a.id !== actor.id)
-          .concat(this.staticIndex.near(actor, 11))
+          .concat(contactStatics(this, actor,
+            Math.hypot(actor.width, actor.length) / 2 + distance(actor, next) + 0.3))
           .filter(
             (a) => !physicalBarrier || a.id !== this.vehicleTest.barrierId,
           );
@@ -2088,15 +2197,14 @@ export class World {
         }
         if (contact) {
           next = contact.body;
+          const previousHitId = actor.vehicle?.contact?.hitId;
           const liveObstacle =
             hitObstacle && hitObstacle.type !== "static"
               ? this.actors.find((a) => a.id === hitObstacle.id) ?? hitObstacle
               : hitObstacle;
-          recordCityPropImpact(this, liveObstacle, contact);
-          if (
-            liveObstacle &&
-            (liveObstacle.type === "vehicle" || liveObstacle.kind === "parked-vehicle")
-          ) {
+          commitImpact = () => {
+            recordCityPropImpact(this, liveObstacle, contact);
+            if (!liveObstacle || (liveObstacle.type !== "vehicle" && liveObstacle.kind !== "parked-vehicle")) return;
             // contact.normal points from player toward liveObstacle (direction of push ON liveObstacle)
             const tSlipSign = Math.sign(contact.scraping?.tangentialSlipSignedMps ?? 1) || 1;
             const tx = contact.normal.z * tSlipSign;
@@ -2115,19 +2223,19 @@ export class World {
               tick: this.tick,
             });
             this._activeJoltActors?.add(liveObstacle);
-          }
-          if (
-            liveObstacle &&
-            (liveObstacle.type === "vehicle" || liveObstacle.kind === "parked-vehicle") &&
-            (contact.closingSpeedMps >= 1.2 || (contact.scraping?.tangentialSpeedMps ?? 0) >= 3.2) &&
-            actor.vehicle?.contact?.hitId !== contact.hitId
-          ) {
-            recordActorVisualCrash(
-              liveObstacle,
-              hitObstacle,
-              next,
-              Math.max(contact.closingSpeedMps, (contact.scraping?.tangentialSpeedMps ?? 0) * 0.35),
-            );
+            if ((contact.closingSpeedMps >= 1.2 || (contact.scraping?.tangentialSpeedMps ?? 0) >= 3.2) &&
+                previousHitId !== contact.hitId) {
+              recordActorVisualCrash(
+                liveObstacle,
+                hitObstacle,
+                next,
+                Math.max(contact.closingSpeedMps, (contact.scraping?.tangentialSpeedMps ?? 0) * 0.35),
+              );
+            }
+          };
+          if (!cityIntegrity) {
+            commitImpact();
+            commitImpact = null;
           }
         }
       }
@@ -2166,13 +2274,14 @@ export class World {
         actor.heading === next.heading;
       if (metroV5 && !stationaryAmbientVehicle && actor !== this.player && actor.type === "vehicle") {
         let entry = vehicleSingleRoadCache.get(actor);
-        if (entry?.road && bodyInsideSingleRoadFast(actor, entry.road) && bodyInsideSingleRoadFast(next, entry.road)) {
+        if (entry?.road && bodyInsideSingleRoadFast(actor, entry.road, singleRoadMargin) &&
+            bodyInsideSingleRoadFast(next, entry.road, singleRoadMargin)) {
           guardRoads = entry.arr;
         } else if (!entry || this.tick >= entry.retryTick) {
           let matched = null;
           for (let rIdx = 0; rIdx < this.drivingRoads.length; rIdx++) {
             const r = this.drivingRoads[rIdx];
-            if (bodyInsideSingleRoadFast(actor, r) && bodyInsideSingleRoadFast(next, r)) {
+            if (bodyInsideSingleRoadFast(actor, r, singleRoadMargin) && bodyInsideSingleRoadFast(next, r, singleRoadMargin)) {
               matched = { road: r, arr: [r], retryTick: 0 };
               break;
             }
@@ -2281,6 +2390,12 @@ export class World {
           next.y = next.supportHeightM = 0;
           next.curbSupportId = null;
         }
+        if (cityIntegrity && next.steer !== actor.steer) {
+          // A stopped chassis can still sweep a steerable tyre into a nearby solid.
+          const withoutSteering = { ...next, steer: actor.steer };
+          if (nearby.some(body => overlaps(next, body) && !overlaps(withoutSteering, body)))
+            next.steer = actor.steer;
+        }
         const latchedId = actor.vehicle?.contact?.hitId;
         const latchedObstacle = latchedId ? nearby.find(a => a.id === latchedId) : null;
         // Keep numerical zero-gap scraping in one episode; leaving the actual
@@ -2289,7 +2404,7 @@ export class World {
           latchedId != null && contact?.hitId !== latchedId &&
           (!latchedObstacle || !overlaps(next, latchedObstacle, .002));
         const playerSurface = this.terrain
-          ? sampleVehicleSurface(this.terrain, next, this._surfaceScratch)
+          ? sampleWorldVehicleSurface(this, next, this._acceptedSurfaceScratch)
           : null;
         if (this.terrain?.flyover) next.ground = playerSurface.ground;
         const needNitroStep = Boolean(
@@ -2325,6 +2440,10 @@ export class World {
           scraping: contact?.scraping ?? null,
           driverCommand: this.mode === "manual" && !controlledTest ? this.input : null,
         });
+        if (playerSurface?.wheelSamples) {
+          for (const [wheel, sample] of Object.entries(playerSurface.wheelSamples))
+            next.vehicle.interaction.wheels[wheel].surfaceKind = sample.surfaceKind;
+        }
         if (terrainOffsets) {
           const suspension = next.vehicle.suspension;
           const { wheelOffsetsM } = suspension;
@@ -2355,6 +2474,7 @@ export class World {
         distance: actor.distance + moved,
         wait: moved < 0.001 ? actor.wait + STEP : 0,
       });
+      if (contact) commitImpact?.();
       if (moved > 0) reserved.add(
         metroV5
           ? {
@@ -2370,6 +2490,9 @@ export class World {
               length: actor.length,
               width: actor.width,
               radius: actor.radius,
+              ...(actor.spec?.cityIntegrity === CITY_INTEGRITY_V1 ? {
+                steer: actor.steer, vehicleModel: actor.vehicleModel, giantScale: actor.giantScale,
+              } : {}),
             }
           : copyPose(actor),
       );
@@ -2593,6 +2716,7 @@ export class World {
           "district-run",
           "pursuit-run",
           "pursuit-drive",
+          "pursuit-driver-physics",
           "pursuit-use",
           "pursuit-policy",
           "street-pursuit-start",
@@ -2609,20 +2733,24 @@ export class World {
             !["run", "reset"].includes(event.command.operation) ||
             (event.command.heavy !== undefined && typeof event.command.heavy !== "boolean"))) ||
         (event.command.type === "player-vehicle" &&
-          (data.environment !== "metro" || !isPlayerVehicleModel(event.command.model)))
+          (data.environment !== "metro" || !isPlayerVehicleModel(event.command.model))) ||
+        (event.command.type === "pursuit-driver-physics" &&
+          (data.environment !== "metro" || typeof event.command.active !== "boolean"))
       )
         throw new Error("Invalid replay event");
       lastTick = event.tick;
     }
-    const options = data.environment === "metro" && data.config?.cityVersion === 5
-      ? {
-          ...data.config,
+    const options = {
+      ...data.config,
+      trackerVersion: data.config?.trackerVersion === undefined ? LEGACY_VISUAL_TRACKER_VERSION : data.config.trackerVersion,
+      ...(data.environment === "metro" && data.config?.cityVersion === 5
+        ? {
           ...(data.config.vehicleDynamics === undefined ? { vehicleDynamics: "legacy" } : {}),
           ...(data.config.terrainProfile === undefined ? { terrainProfile: "flat" } : {}),
           ...(data.config.interactionProfile === undefined ? { interactionProfile: "none" } : {}),
           ...(data.config.cityPropProfile === undefined ? { cityPropProfile: "none" } : {}),
-        }
-      : data.config;
+        } : {}),
+    };
     const world = new World(options, data.environment);
     const applyCommand = ({ command }) => {
       const result = world.command(command);
@@ -2652,6 +2780,20 @@ export class World {
     while (!result.done) result = steps.next();
     return result.value;
   }
+}
+
+function validateRecordedSensorEscapeGoal(goal, tick) {
+  const keys = ["id", "roadId", "x", "z", "heading", "sensorPlanned", "selectedTick", "routeLengthM", "observedThreats"];
+  if (!goal || typeof goal !== "object" || Object.keys(goal).length !== keys.length ||
+      !keys.every(key => Object.hasOwn(goal, key)) || goal.sensorPlanned !== true ||
+      !["x", "z", "heading", "routeLengthM"].every(key => Number.isFinite(goal[key])) ||
+      goal.routeLengthM <= 0 ||
+      !Number.isSafeInteger(goal.selectedTick) || goal.selectedTick < 0 || goal.selectedTick > tick ||
+      !Number.isSafeInteger(goal.observedThreats) || goal.observedThreats < 0 ||
+      typeof goal.roadId !== "string" || !goal.roadId || goal.roadId.length > 128 ||
+      goal.id !== `sensor-escape:${goal.selectedTick}:${goal.roadId}`)
+    throw new TypeError("Invalid recorded sensor escape goal");
+  return Object.freeze({ ...goal });
 }
 
 function validatePracticeCommand(command, canLearn, canLoad) {

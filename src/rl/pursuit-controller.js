@@ -83,14 +83,20 @@ export function applyFrozenDispatchAction(world, driver, cameraStream = null) {
     const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? planSmartEscapeAction
       : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction
       : driver.evasion ? planDispatchEvasion : null;
+    const previousGoalId = world.pursuit?.gta?.escapeGoal?.id;
     const guarded = selectDispatchMovement(world, action, alternate);
     const cameraBrake = ignorePedCol ? null : visualCrossingBrake(world.visualState, cameraStream, guarded);
     const submitted = cameraBrake
       ? { ...stripNitro(guarded.action), throttle: 0, brake: 1 }
       : guarded.action;
-    setPedestrianNitroHold(world.player, Boolean(cameraBrake || guarded.planner?.nitroSuppressedByPedestrian));
+    const pedestrianNitroHold = Boolean(cameraBrake || guarded.planner?.nitroSuppressedByPedestrian);
+    const recordState = world.config?.cityIntegrity === "city-integrity-v1";
+    if (!recordState) setPedestrianNitroHold(world.player, pedestrianNitroHold);
     driver.inferenceMs = performance.now() - start;
-    world.command({ type: "pursuit-drive", action: dispatchCommandAction(submitted) });
+    const goal = world.pursuit?.gta?.escapeGoal;
+    world.command({ type: "pursuit-drive", action: dispatchCommandAction(submitted),
+      ...(recordState ? { pedestrianNitroHold,
+        ...(goal?.sensorPlanned && goal.id !== previousGoalId ? { sensorEscapeGoal: goal } : {}) } : {}) });
     const resumed = driver.status === "waiting-for-scan";
     driver.status = "active";
     driver.scanDeadline = null;

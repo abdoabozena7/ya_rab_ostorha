@@ -101,7 +101,7 @@ function fixture(t, { webgl2 = true, respond = () => ready() } = {}) {
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const request = { url, options };
     requests.push(request);
-    const data = await respond(request);
+    const data = url === "/api/vision/stream" ? JSON.parse(options.body) : await respond(request);
     return { ok: true, json: async () => data };
   });
   const renderer = {
@@ -180,7 +180,8 @@ test("WebGL2 yields for the fence, then encodes and publishes the original sampl
   const frame = h.client.latestFrame;
   assert.deepEqual(JSON.parse(JSON.stringify(frame)), {
     schema: 1, streamId: h.client.streamId, frameId: 1, simulationTimeS: 0.1,
-    camera: { width: 640, height: 360, fovYDeg: 76, position: { x: 1, y: 1.58, z: 2 }, headingRad: 0, groundY: 0.12 },
+    camera: { width: 640, height: 360, fovYDeg: 76, position: { x: 1, y: 1.58, z: 2 },
+      headingRad: 0, groundY: 0.12, pitchRad: 0, rollRad: 0, geometrySupported: true },
     ego: { x: 1, z: 2, headingRad: 0, speedMps: 8, lengthM: 4.2, widthM: 1.85 },
     imageJpegBase64: "/9j/2Q==",
   });
@@ -268,6 +269,7 @@ test("reset and disposal revoke pending fences and obsolete POST acknowledgement
   assert.equal(h.frames.length, 0);
   h.capture(0.1);
   h.signalFence();
+  await flush();
   const post = h.requests.find(({ url }) => url === "/api/vision/frame");
   const frame = h.client.latestFrame;
   assert.equal(post.options.body, JSON.stringify(frame));

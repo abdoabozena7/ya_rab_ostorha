@@ -15,13 +15,15 @@ import { safeSpeed } from "../src/core/traffic-control.js";
 import { STEP } from "../src/core/config.js";
 import { Random } from "../src/core/random.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { angleDelta, bodyOnRoad, distance, overlaps, sweepSafe } from "../src/core/geometry.js";
+import { angleDelta, bodyOnRoad, distance, overlaps, pointOnRoad, sweepSafe } from "../src/core/geometry.js";
 import { followPath, integrateVehicle } from "../src/core/vehicle.js";
 import { walkSegmentClear } from "../src/core/walk-route.js";
 import { createEgyptDistrict } from "../src/core/egypt-district.js";
 import { planDistrictRoute } from "../src/core/district-navigation.js";
-import { PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
+import { KING_LONG_MICROBUS_ID, PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
+import { CITY_FLYOVER_PROFILE } from "../src/core/city-flyover.js";
+import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import {
   createDistrictSpeedState, mappedDistrictSpeed, composeDistrictSpeed, attributeDistrictApplied,
 } from "../src/core/visual-speed-policy.js";
@@ -34,6 +36,8 @@ function vehicle(id, pose = {}) {
     ...pose,
   };
 }
+
+const CITY_INTEGRITY = "city-integrity-v1";
 
 function districtFixture(seed = "district-dev-a") {
   const road = {
@@ -368,6 +372,81 @@ test("Egypt-only non-yielding curb profile actually enters while a yielding twin
   assert.ok(positions[1] > positions[0] + 0.6);
 });
 
+test("audit #24: curb yielding responds to a moving conflict, not a nearby road or receding car", () => {
+  const run = (integrity, kind, ticks) => {
+    const world = districtFixture(), p = walker(world);
+    if (integrity) world.config.cityIntegrity = CITY_INTEGRITY;
+    p.district = { caseId: "curb-control", yieldAtCurb: true, holdAtTarget: true };
+    const sideRoad = { id: "parallel-to-walk", axis: "x", fixed: 3.6,
+      min: -50, max: 50, width: 3, speedLimitMps: 4.5 };
+    world.roads.push(sideRoad);
+    const car = vehicle("moving", { speed: 3, ...{
+      "different-road": { x: -8.7, z: 3.6, heading: Math.PI / 2 },
+      "receding": { x: -1.5, z: 0.8, heading: 0 },
+      "crossing-conflict": { x: -1.5, z: -5, heading: 0 },
+    }[kind] });
+    world.actors = [p, car];
+    const history = [];
+    for (; world.tick < ticks; world.tick++) {
+      acceptPerson(world, p);
+      history.push([p.reason, p.distance]);
+      acceptCar(world, car, { targetSpeed: 3, steer: 0 });
+    }
+    return history;
+  };
+  for (const kind of ["different-road", "receding"]) {
+    const legacy = run(false, kind, 60), current = run(true, kind, 60);
+    assert.deepEqual(legacy[0], ["looking", 0], kind);
+    assert.notEqual(current[0][0], "looking", kind);
+    assert.ok(current.at(-1)[1] > 0.75, `${kind}: walker must actually advance`);
+  }
+  const current = run(true, "crossing-conflict", 200);
+  assert.deepEqual(current[0], ["looking", 0]);
+  assert.ok(current.at(-1)[1] > 1, "an actual approaching car only delays the crossing until clear");
+});
+
+test("audit #24: an after-entry reaction uses an accepted crossing, not progress along the curb", () => {
+  for (const integrity of [false, true]) {
+    const world = districtFixture();
+    if (integrity) world.config.cityIntegrity = CITY_INTEGRITY;
+    const p = walker(world, { heading: 0, target: { x: 4.2, z: 2 },
+      walkRoute: [{ x: -4.2, z: 2 }, { x: 4.2, z: 2 }],
+      walkGoal: "4.2,2", walkPlanTick: 0,
+      district: { pattern: "hesitant", stage: "moving", holdS: 0.6, routeConstrained: true,
+        yieldAtCurb: true, startedDistanceM: 0, origin: { x: -4.2, z: 0 } },
+    });
+    const road = p.road;
+    world.actors = [p];
+    while (p.distance < 0.8 && world.tick < 120) {
+      acceptPerson(world, p);
+      world.tick++;
+    }
+    assert.ok(p.distance >= 0.8);
+    assert.equal(pointOnRoad(p, [road]), false, "accepted motion so far has stayed on the sidewalk");
+    const car = vehicle("arriving-car", { x: -1.5, z: p.z - 2.8, speed: 3 });
+    world.actors.push(car);
+    acceptPerson(world, p);
+    world.tick++;
+    assert.equal(p.district.stage, integrity ? "moving" : "hesitating");
+    assert.equal(world.districtBehavior.events.some(e => e.trigger === "vehicle-approach-after-entry"),
+      !integrity);
+    if (!integrity) continue;
+
+    world.actors.pop();
+    while (!pointOnRoad(p, [road]) && world.tick < 360) {
+      acceptPerson(world, p);
+      world.tick++;
+    }
+    assert.ok(pointOnRoad(p, [road]), "untampered walking must produce an accepted entry");
+    car.z = p.z - 2.8;
+    world.actors.push(car);
+    acceptPerson(world, p);
+    assert.equal(p.district.stage, "hesitating");
+    assert.ok(world.districtBehavior.events.some(e => e.trigger === "vehicle-approach-after-entry" &&
+      e.triggerActorId === car.id));
+  }
+});
+
 test("hesitation and retreat are triggered by actual approaching traffic, with bounded resume", () => {
   for (const [choice, expected] of [[0.2, "hesitating"], [0.35, "retreating"]]) {
     const world = districtFixture();
@@ -639,6 +718,91 @@ test("a junction waiter leaves the occupied owner's actual turning corridor clea
     behavior: districtBehaviorDiagnostics(world),
   }));
   assert.equal(world.districtBehavior.metrics.peakBlockingCycles, 0);
+});
+
+test("audit #26: same-tick junction grants ignore actor order and earlier eligible arrivals retain priority", () => {
+  const fixture = ({ integrity = true, reverse = false, early = false, tie = false } = {}) => {
+    const world = districtFixture();
+    world.roads[0].width = 38;
+    if (integrity) world.config.cityIntegrity = CITY_INTEGRITY;
+    world.mode = "auto";
+    const zone = { id: "crossroads", kind: "junction", minX: -2, maxX: 2,
+      minZ: -2, maxZ: 2, approachM: 9 };
+    world.district.conflictZones = [zone];
+    const long = vehicle("long", { x: tie ? -7 : -10, heading: Math.PI / 2,
+      path: Array.from({ length: 60 }, (_, i) => ({ x: (tie ? -7 : -10) + i / 2, z: 0 })) });
+    const z = early ? -14 : -7;
+    const short = vehicle("short", { z, path: Array.from({ length: 70 }, (_, i) => ({ x: 0, z: z + i / 2 })) });
+    world.actors = reverse ? [short, long] : [long, short];
+    return { world, zone, long, short };
+  };
+  const grant = (options) => {
+    const { world, zone } = fixture(options);
+    updateDistrictTraffic(world);
+    const arrivals = world.districtBehavior.events.filter(event => event.kind === "resource-arrival");
+    assert.equal(arrivals.length, 2);
+    assert.equal(arrivals[0].tick, arrivals[1].tick);
+    return world.districtBehavior.reservations[zone.id];
+  };
+  assert.equal(grant({ integrity: false }).ownerId, "long");
+  assert.equal(grant({ integrity: false, reverse: true }).ownerId, "short");
+  const current = grant({});
+  assert.equal(current.ownerId, "short");
+  assert.deepEqual(current, grant({ reverse: true }));
+  assert.deepEqual(grant({ tie: true }), grant({ tie: true, reverse: true }));
+
+  const { world, zone, long, short } = fixture({ early: true, reverse: true });
+  const occupant = vehicle("actual-occupant", { heading: -Math.PI / 4 });
+  world.actors.push(occupant);
+  updateDistrictTraffic(world);
+  assert.deepEqual(world.districtBehavior.queues[zone.id].map(e => e.actorId), [long.id]);
+  while (world.tick < 120 && !world.districtBehavior.approaches[short.id]) {
+    acceptCar(world, short, { targetSpeed: 3, steer: 0 });
+    world.tick++;
+    updateDistrictTraffic(world);
+  }
+  const [older, newer] = world.districtBehavior.queues[zone.id];
+  assert.equal(newer.actorId, short.id);
+  assert.ok(newer.arrivedTick > older.arrivedTick);
+  assert.equal(world.districtBehavior.reservations[zone.id].ownerId, occupant.id);
+  while (world.tick < 360 && world.districtBehavior.reservations[zone.id]?.ownerId === occupant.id) {
+    acceptCar(world, occupant, { targetSpeed: 3, steer: 0 });
+    world.tick++;
+    updateDistrictTraffic(world);
+  }
+  assert.equal(world.districtBehavior.reservations[zone.id]?.ownerId, long.id);
+  assert.equal(world.districtBehavior.reservations[zone.id].ticket, older.ticket);
+
+  const blocked = fixture();
+  const stopped = vehicle("real-exit-obstruction", { x: 6.6, heading: Math.PI / 2 });
+  blocked.world.actors = [blocked.long, stopped];
+  updateDistrictTraffic(blocked.world);
+  assert.equal(blocked.world.districtBehavior.reservations[blocked.zone.id], undefined);
+  assert.equal(blocked.world.districtBehavior.holds[blocked.long.id].blockedBy, stopped.id);
+  assert.equal(blocked.world.districtBehavior.holds[blocked.long.id].reason, "district-exit-storage");
+});
+
+test("audit #26: an independent approach can pass an occupied junction only with real exit storage", () => {
+  for (const blocked of [true, false]) {
+    const world = districtFixture();
+    world.config.cityIntegrity = CITY_INTEGRITY;
+    world.roads[0].width = 16;
+    const zone = { id: "two-lanes", kind: "junction", minX: -7, maxX: 7,
+      minZ: -3, maxZ: 3, approachM: 8 };
+    world.district.conflictZones = [zone];
+    const path = (x, z) => Array.from({ length: 60 }, (_, i) => ({ x, z: z + i / 2 }));
+    const owner = vehicle("owner-left-lane", { x: -5, path: path(-5, 0) });
+    const waiter = vehicle("waiter-right-lane", { x: 5, z: -6.5, path: path(5, -6.5) });
+    world.actors = [waiter, owner];
+    if (blocked) world.actors.push(vehicle("parked-in-exit", { x: 5, z: 8 }));
+    for (; world.tick < 75; world.tick++) {
+      updateDistrictTraffic(world);
+      assert.equal(world.districtBehavior.reservations[zone.id].ownerId, owner.id);
+      acceptCar(world, waiter, { targetSpeed: 3, steer: 0 });
+    }
+    if (blocked) assert.equal(waiter.distance, 0);
+    else assert.ok(waiter.distance > 1, "disjoint lane motion must not require cancelling occupancy");
+  }
 });
 
 test("resource diagnostics detect a genuine stopped blocking cycle, including the player", () => {
@@ -1611,6 +1775,54 @@ for (const caseId of ["stationary-curb", "parallel-away"])
       person: { x: person.x, z: person.z, speed: person.speed, reason: person.reason },
     }));
   });
+
+test("audit #45: the fresh public Cairo-42 City clears the reserved turn and its long-wait tail", (t) => {
+  const run = (integrity) => {
+    const world = new World({ seed: "cairo-42", cityVersion: 5, densityProfile: METRO_DENSE_CITY,
+      terrainProfile: CITY_FLYOVER_PROFILE, ...(integrity ? { cityIntegrity: CITY_INTEGRITY } : {}),
+    }, "metro");
+    assert.deepEqual(world.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID }),
+      { ok: true, changed: true });
+    assert.deepEqual(world.capacity, { traffic: 128, pedestrians: 280 });
+    assert.equal(world.mode, "manual");
+    const actors = world.actors.slice();
+    const owner = actors.find(a => a.id === "traffic-55"), waiter = actors.find(a => a.id === "traffic-99");
+    assert.ok(owner && waiter);
+    let waited = false, mutualStop = false, peakStopped = 0;
+    for (let tick = 0; tick < 30 / STEP; tick++) {
+      const before = [owner, waiter].map(({ x, z, speed }) => ({ x, z, speed }));
+      world.step();
+      assert.ok(world.actors.includes(owner) && world.actors.includes(waiter));
+      const hold = world.districtBehavior.holds[waiter.id];
+      waited ||= hold?.blockedBy === owner.id &&
+        world.districtBehavior.reservations[hold.zoneId]?.ownerId === owner.id;
+      mutualStop ||= owner.speed === 0 && waiter.speed === 0 &&
+        owner.blockedBy === waiter.id && waiter.blockedBy === owner.id;
+      for (const [i, car] of [owner, waiter].entries())
+        assert.ok(distance(before[i], car) <= Math.max(Math.abs(car.speed), Math.abs(before[i].speed)) * STEP + 1e-8);
+      assert.equal(overlaps(owner, waiter, 0.12), false);
+      peakStopped = Math.max(peakStopped, world.metrics.trafficStoppedOver20);
+      if (world.tick % 60 === 0) assert.deepEqual(world.audit(), []);
+    }
+    assert.equal(world.actors.length, actors.length);
+    assert.ok(actors.every((actor, index) => world.actors[index] === actor));
+    assert.equal(world.player.distance, 0, "the density regression is an untouched public opening");
+    assert.equal(waited, true, "the actual waiter must queue behind the reported owner");
+    const stopped = actors.filter(a => a.type === "vehicle" && a !== world.player && a.speed < 0.15 && a.wait >= 20);
+    assert.equal(world.metrics.trafficStoppedOver20, stopped.length);
+    return { stopped, mutualStop, peakStopped, owner, waiter };
+  };
+  const legacy = run(false);
+  assert.equal(legacy.mutualStop, true);
+  assert.equal(legacy.stopped.length, 11);
+  const current = run(true);
+  assert.equal(current.mutualStop, false);
+  assert.ok(current.owner.distance > legacy.owner.distance + 8, "owner advances through the conflict");
+  assert.ok(current.waiter.distance > legacy.waiter.distance + 8, "waiter advances through the conflict");
+  assert.deepEqual(current.stopped.map(a => [a.id, a.reason, a.blockedBy]), []);
+  t.diagnostic(`At 30s: stopped ≥20s ${legacy.stopped.length} → ${current.stopped.length}; ` +
+    `current peak ${current.peakStopped}; owner/waiter ${current.owner.distance.toFixed(2)}m / ${current.waiter.distance.toFixed(2)}m`);
+});
 
 test("the default public cairo-42 first goal progresses after the integrated control prefix", () => {
   const world = new World({ seed: "cairo-42" }, "egypt");

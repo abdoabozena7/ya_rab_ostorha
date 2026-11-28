@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { STEP } from "../src/core/config.js";
 import { overlaps } from "../src/core/geometry.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { integrateVehicle, resolveVehicleContact, vehicleProbe, vehicleVelocity } from "../src/core/vehicle.js";
+import {
+  clearVehicleMotion, copyVehicleMotion, integrateVehicle, resolveVehicleContact, vehicleProbe, vehicleVelocity,
+} from "../src/core/vehicle.js";
+import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { advanceVehicleState, createVehicleState } from "../src/core/vehicle-state.js";
 import { World } from "../src/core/world.js";
 
@@ -14,6 +17,74 @@ const car = (overrides = {}) => ({ type: "vehicle", x: 0, z: 0, heading: 0,
   speed: 30, steer: .62, length: 4.2, width: 1.85, maxSpeed: 40,
   spec, vehicle: createVehicleState(), ...overrides });
 const wall = { id: "wall", type: "static", x: 3, z: 0, width: .2, length: 100, heading: 0 };
+const integritySpec = profile => ({ ...profile, cityIntegrity: "city-integrity-v1" });
+const stepVelocity = (before, after) => ({
+  x: (after.x - before.x) / STEP, z: (after.z - before.z) / STEP,
+});
+const acceleration = (before, after) => Math.hypot(after.x - before.x, after.z - before.z) / STEP;
+
+for (const [label, model, grip] of [["SUV", null, 8], ["Microbus", KING_LONG_MICROBUS_ID, 7]]) {
+  test(`audit #3 ${label} full-lock braking bounds consecutive displacement acceleration`, () => {
+    const world = new World({ cityVersion: 5, vehicleDynamics: "city-realism-v1",
+      traffic: 0, pedestrians: 0 }, "metro");
+    if (model) assert.equal(world.selectPlayerVehicle(model).changed, true);
+    const steer = world.player.spec.maxSteer;
+    let body = { ...world.player, x: 0, z: 0, heading: 0, speed: 8, steer,
+      spec: integritySpec(world.player.spec) };
+    let previous;
+    for (let i = 0; i < 120; i++) {
+      const next = integrateVehicle(body, { targetSpeed: 8, steer }, STEP);
+      previous = stepVelocity(body, next);
+      body = next;
+    }
+    near(Math.hypot(previous.x, previous.z), 8, .01);
+    for (let i = 0; i < 120; i++) {
+      const next = integrateVehicle(body, { targetSpeed: 0, steer }, STEP);
+      const current = stepVelocity(body, next);
+      const measured = acceleration(previous, current);
+      assert.ok(measured <= grip + 1e-6,
+        `braking tick ${i + 1}: ${measured.toFixed(5)} m/s² exceeds ${grip} m/s²`);
+      if (i === 0) assert.ok(Math.hypot(current.x, current.z) < Math.hypot(previous.x, previous.z));
+      previous = current;
+      body = next;
+    }
+    assert.equal(body.speed, 0);
+    assert.deepEqual(previous, { x: 0, z: 0 });
+  });
+}
+
+test("audit #3 straight reverse braking keeps the explicit longitudinal actuator", () => {
+  const body = car({ speed: -1.5, heading: .4, steer: 0, spec: integritySpec(spec) });
+  const brake = { targetSpeed: 0, steer: 0, decelerationMps2: 4 };
+  const first = integrateVehicle(body, brake, STEP);
+  const second = integrateVehicle(first, brake, STEP);
+  assert.ok(body.speed < first.speed && first.speed < second.speed && second.speed < 0);
+  near(first.speed, body.speed + 4 * STEP);
+  near(acceleration(stepVelocity(body, first), stepVelocity(first, second)), 4);
+});
+
+test("audit #3 discarded proposals do not change accepted motion or the probe seed", () => {
+  const actor = car({ speed: 8, spec: integritySpec(spec) });
+  const first = integrateVehicle(actor, { targetSpeed: 8, steer: actor.steer }, STEP);
+  const acceptedVelocity = stepVelocity(actor, first);
+  copyVehicleMotion(first, actor);
+  Object.assign(actor, first);
+
+  const probe = vehicleProbe(actor, actor.speed);
+  const brake = { targetSpeed: 0, steer: actor.steer };
+  integrateVehicle(probe, brake, 0, probe);
+  assert.deepEqual(vehicleVelocity(probe), acceptedVelocity);
+  const rejected = integrateVehicle(actor, brake, STEP);
+  assert.deepEqual(vehicleVelocity(actor), acceptedVelocity);
+  assert.notDeepEqual(vehicleVelocity(rejected), acceptedVelocity);
+  integrateVehicle(probe, brake, STEP, probe);
+  assert.deepEqual(vehicleVelocity(probe), stepVelocity(actor, rejected));
+  for (const key of ["x", "z", "heading", "speed", "steer"]) near(probe[key], rejected[key]);
+
+  clearVehicleMotion(actor);
+  near(vehicleVelocity(actor).x, Math.sin(actor.heading) * actor.speed);
+  near(vehicleVelocity(actor).z, Math.cos(actor.heading) * actor.speed);
+});
 
 test("explicit City grip bounds high-speed turns and reserves grip for braking and acceleration", () => {
   for (const targetSpeed of [0, 30, 40]) {

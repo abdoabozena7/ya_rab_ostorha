@@ -1,6 +1,11 @@
 import { VEHICLE } from "./config.js";
 import { bodyPathAllowsLateralMotion } from "./body-path-evidence.js";
 
+// Replay owners must select the same version for the tracker and speed policy.
+export const LEGACY_VISUAL_TRACKER_VERSION = 1;
+export const VISUAL_TRACKER_VERSION = 2;
+export const CAMERA_GEOMETRY_UNSUPPORTED = "camera-geometry-unsupported";
+
 const SOURCE = "visual-prediction";
 const PIXELS = "camera-pixels";
 const MAX_AGE_S = 0.75;
@@ -17,6 +22,8 @@ const RESULT_KEYS = [
   "streamId", "frameId", "simulationTimeS", "camera", "ego", "width",
   "height", "latencyMs", "model", "detections", "observations", "status",
 ];
+const LEGACY_CAMERA_KEYS = ["width", "height", "fovYDeg", "position", "headingRad", "groundY"];
+const CAMERA_KEYS = [...LEGACY_CAMERA_KEYS, "pitchRad", "rollRad", "geometrySupported"];
 const TRACK_KEYS = [
   "id", "source", "streamId", "label", "confidence", "frameId",
   "firstSeenS", "lastSeenS", "observations", "spanS", "position",
@@ -77,8 +84,12 @@ function odometry(ego) {
   number(ego.lengthM, 1, 10, "ego.lengthM");
   number(ego.widthM, 0.5, 4, "ego.widthM");
 }
-function calibration(camera) {
-  object(camera, ["width", "height", "fovYDeg", "position", "headingRad", "groundY"], "camera");
+function checkTrackerVersion(version) {
+  if (version !== LEGACY_VISUAL_TRACKER_VERSION && version !== VISUAL_TRACKER_VERSION)
+    throw new TypeError("Unsupported visual tracker version");
+}
+function calibration(camera, trackerVersion) {
+  object(camera, trackerVersion === LEGACY_VISUAL_TRACKER_VERSION ? LEGACY_CAMERA_KEYS : CAMERA_KEYS, "camera");
   number(camera.width, 160, 1920, "camera.width", true);
   number(camera.height, 90, 1080, "camera.height", true);
   number(camera.fovYDeg, 20, 140, "camera.fovYDeg");
@@ -87,7 +98,12 @@ function calibration(camera) {
     number(camera.position[key], -100000, 100000, `camera.position.${key}`);
   number(camera.headingRad, -100000, 100000, "camera.headingRad");
   number(camera.groundY, -100, 100, "camera.groundY");
-  number(camera.position.y - camera.groundY, 0.2, 8, "camera height above ground");
+  if (Object.hasOwn(camera, "pitchRad")) number(camera.pitchRad, -Math.PI / 2, Math.PI / 2, "camera.pitchRad");
+  if (Object.hasOwn(camera, "rollRad")) number(camera.rollRad, -Math.PI, Math.PI, "camera.rollRad");
+  if (Object.hasOwn(camera, "geometrySupported") && typeof camera.geometrySupported !== "boolean")
+    throw new TypeError("camera.geometrySupported must be boolean");
+  if (camera.geometrySupported !== false)
+    number(camera.position.y - camera.groundY, 0.2, 8, "camera height above ground");
 }
 function box(value, width, height) {
   if (!Array.isArray(value) || value.length !== 4)
@@ -113,13 +129,13 @@ function qualityMetadata(value, depth = 0) {
   } else if (value != null && typeof value !== "boolean")
     throw new TypeError("observations must contain only serializable pixel quality metadata");
 }
-function resultData(result) {
+function resultData(result, trackerVersion) {
   object(result, RESULT_KEYS, "result");
   token(result.streamId, "streamId");
   number(result.frameId, 0, Number.MAX_SAFE_INTEGER, "frameId", true);
   number(result.simulationTimeS, 0, 1e9, "simulationTimeS");
   if (result.status !== "ready") throw new TypeError("result is not a ready pixel observation");
-  calibration(result.camera);
+  calibration(result.camera, trackerVersion);
   odometry(result.ego);
   if (result.width !== result.camera.width || result.height !== result.camera.height)
     throw new TypeError("result dimensions must match the captured camera");
@@ -145,28 +161,58 @@ function resultData(result) {
   }
 }
 
-function project(detection, camera) {
-  const focal = camera.height / (2 * Math.tan(camera.fovYDeg * Math.PI / 360));
-  const belowHorizon = detection.box[3] - camera.height / 2;
-  if (belowHorizon < 2 || detection.box[3] >= camera.height - 1) return null;
-  const depth = (camera.position.y - camera.groundY) * focal / belowHorizon;
-  if (depth < 0.5 || depth > 60) return null;
-  const side = ((detection.box[0] + detection.box[2]) / 2 - camera.width / 2) * depth / focal;
-  const sine = Math.sin(camera.headingRad), cosine = Math.cos(camera.headingRad);
-  const offsetX = sine * depth - cosine * side, offsetZ = cosine * depth + sine * side;
-  const duX = -cosine * depth / focal, duZ = sine * depth / focal;
-  const dvX = -offsetX / belowHorizon, dvZ = -offsetZ / belowHorizon;
+function projectedFoot(camera, offsetX, offsetZ, duX, duZ, dvX, dvZ) {
   const projectionCovarianceM2 = {
     xx: 0.25 * (duX * duX + dvX * dvX),
     xz: 0.25 * (duX * duZ + dvX * dvZ),
     zz: 0.25 * (duZ * duZ + dvZ * dvZ),
   };
-  // A Three.js camera looking +Z with +Y up has image-right along world -X.
   return {
     x: camera.position.x + offsetX,
     z: camera.position.z + offsetZ,
     projectionCovarianceM2,
     sigmaM: Math.max(0.08, Math.sqrt(projectionCovarianceM2.xx + projectionCovarianceM2.zz)),
+  };
+}
+function projectLevel(detection, camera, focal, sine, cosine) {
+  const belowHorizon = detection.box[3] - camera.height / 2;
+  if (belowHorizon < 2 || detection.box[3] >= camera.height - 1) return null;
+  const depth = (camera.position.y - camera.groundY) * focal / belowHorizon;
+  if (depth < 0.5 || depth > 60) return null;
+  const side = ((detection.box[0] + detection.box[2]) / 2 - camera.width / 2) * depth / focal;
+  const offsetX = sine * depth - cosine * side, offsetZ = cosine * depth + sine * side;
+  const duX = -cosine * depth / focal, duZ = sine * depth / focal;
+  const dvX = -offsetX / belowHorizon, dvZ = -offsetZ / belowHorizon;
+  return projectedFoot(camera, offsetX, offsetZ, duX, duZ, dvX, dvZ);
+}
+function groundProjector(camera) {
+  if (camera.geometrySupported === false) return null;
+  const { pitchRad = 0, rollRad = 0 } = camera;
+  const focal = camera.height / (2 * Math.tan(camera.fovYDeg * Math.PI / 360));
+  const s = Math.sin(camera.headingRad), c = Math.cos(camera.headingRad);
+  if (pitchRad === 0 && rollRad === 0)
+    return (detection) => projectLevel(detection, camera, focal, s, c);
+  // Heading is unchanged. Pitch raises forward; right-hand roll about local -Z lowers image-right.
+  const sp = Math.sin(pitchRad), cp = Math.cos(pitchRad);
+  const sr = Math.sin(rollRad), cr = Math.cos(rollRad);
+  const right = { x: -c * cr + s * sp * sr, y: -cp * sr, z: s * cr + c * sp * sr };
+  const up = { x: -s * sp * cr - c * sr, y: cp * cr, z: -c * sp * cr + s * sr };
+  const heightM = camera.position.y - camera.groundY;
+  return ({ box: [left, , rightPx, bottom] }) => {
+    if (bottom >= camera.height - 1) return null;
+    const u = ((left + rightPx) / 2 - camera.width / 2) / focal;
+    const v = (bottom - camera.height / 2) / focal;
+    const down = -sp - u * right.y + v * up.y;
+    if (down <= 0 || down * focal < 2 * cp) return null;
+    const depth = heightM / down;
+    if (depth < 0.5 || depth > 60) return null;
+    const x = s * cp + u * right.x - v * up.x;
+    const z = c * cp + u * right.z - v * up.z;
+    const scale = depth / focal;
+    // Differentiate the ground intersection, not just the camera ray, for pixel covariance.
+    return projectedFoot(camera, x * depth, z * depth,
+      scale * (right.x + x * right.y / down), scale * (right.z + z * right.y / down),
+      -scale * (up.x + x * up.y / down), -scale * (up.z + z * up.y / down));
   };
 }
 function fit(history) {
@@ -373,7 +419,7 @@ function occupiedInterval(position, velocity, halfExtent, positionError, velocit
   }
   return leave >= enter ? [enter, leave] : null;
 }
-function forecast(track, nowS, ego) {
+function forecast(track, nowS, ego, trackerVersion = VISUAL_TRACKER_VERSION) {
   const ageS = nowS - track.lastSeenS;
   const c = Math.cos(ego.headingRad), s = Math.sin(ego.headingRad);
   const dx = track.position.x + track.velocity.x * Math.max(0, ageS) - ego.x;
@@ -420,7 +466,8 @@ function forecast(track, nowS, ego) {
   prediction.qualified = true;
   if (Math.abs(lateralSpeedMps) - lateralVelocityUncertaintyMps < 0.2)
     return reject("no-confident-lateral-motion");
-  if (!(lateralM * lateralSpeedMps < 0 || (held && Math.abs(lateralM) <= band)))
+  if (!(lateralM * lateralSpeedMps < 0 ||
+      (Math.abs(lateralM) <= band && (held || trackerVersion !== LEGACY_VISUAL_TRACKER_VERSION))))
     return reject("moving-away-from-lane");
   if (longitudinalM < -ego.lengthM / 2 - 0.35) return reject("behind-ego");
   const possibleLateral = interval(lateralM, lateralSpeedMps, band);
@@ -592,8 +639,9 @@ function stopEpisodeDecision(track, prediction, nowS, ego) {
 
 /** Pure decision over this module's observed, source-qualified track snapshots. */
 export function decideVisualBrake(input = {}) {
-  object(input, ["tracks", "nowS", "ego", "enabled"], "visual decision");
-  const { tracks = [], nowS, ego, enabled = true } = input;
+  object(input, ["tracks", "nowS", "ego", "enabled", "trackerVersion"], "visual decision");
+  const { tracks = [], nowS, ego, enabled = true, trackerVersion = VISUAL_TRACKER_VERSION } = input;
+  checkTrackerVersion(trackerVersion);
   number(nowS, 0, 1e9, "nowS");
   odometry(ego);
   if (typeof enabled !== "boolean") throw new TypeError("enabled must be boolean");
@@ -602,7 +650,7 @@ export function decideVisualBrake(input = {}) {
   tracks.forEach(validateTrack);
   if (!enabled) return decision("disabled");
   if (!tracks.length) return decision("no-visual-tracks");
-  const predictions = tracks.map((track) => ({ track, value: forecast(track, nowS, ego) }));
+  const predictions = tracks.map((track) => ({ track, value: forecast(track, nowS, ego, trackerVersion) }));
   const episodes = predictions.map(({ track, value }) =>
     stopEpisodeDecision(track, value, nowS, ego)).filter(Boolean);
   const committed = episodes.find((value) => value.available && value.brake);
@@ -629,9 +677,40 @@ export function decideVisualBrake(input = {}) {
   return decision(latest.value.reason, latest.value.qualified, latest.track, nowS);
 }
 
+function selectTrackCapacity(tracks, observed, assignments, timeS, ego) {
+  if (tracks.length + observed.length - assignments.size <= MAX_TRACKS) return null;
+  const c = Math.cos(ego.headingRad), s = Math.sin(ego.headingRad);
+  const matched = new Map(Array.from(assignments, ([index, track]) => [track, observed[index]]));
+  const rank = (track, item) => {
+    const sample = item?.projected ?? track.history.at(-1);
+    const dx = sample.x - ego.x, dz = sample.z - ego.z;
+    const forwardM = dx * s + dz * c;
+    const sideGapM = Math.max(0, Math.abs(dx * c - dz * s) - ego.widthM / 2 - 0.35);
+    const age = item ? 0 : timeS - track.lastSeenS;
+    const canCross = (item?.detection.label ?? track.label) !== "vehicle" &&
+      forwardM >= -ego.lengthM / 2 - 0.35 && sideGapM <= MAX_WALK_SPEED * HORIZON_S;
+    const priorStop = track?.stopEpisode && track.stopEpisode.phase !== "cleared";
+    const priority = age > MAX_AGE_S ? 0 : priorStop ? 3 : canCross ? 2 : 1;
+    const confidence = item?.detection.confidence ?? track.confidence;
+    const cost = (1 + Math.hypot(forwardM, sideGapM)) * (1 + sample.sigmaM) / Math.max(0.01, confidence);
+    return { key: track ?? item, priority, age, cost };
+  };
+  // Preserve live stop identities, then favor reachable crossing classes. Within a tier, favor fresh,
+  // nearby, well-localized observations; identical scores retain the existing association.
+  const candidates = tracks.map((track) => rank(track, matched.get(track)));
+  observed.forEach((item, index) => {
+    if (!assignments.has(index)) candidates.push(rank(null, item));
+  });
+  candidates.sort((a, b) => b.priority - a.priority || a.age - b.age || a.cost - b.cost);
+  return new Set(candidates.slice(0, MAX_TRACKS).map(({ key }) => key));
+}
+
 /** Only detector pixels, captured calibration/time, and own odometry enter here. */
 export class VisualCrossingPredictor {
-  constructor({ allowLateClearance = false, freshMotionSupport = false } = {}) {
+  constructor({ allowLateClearance = false, freshMotionSupport = false,
+    trackerVersion = VISUAL_TRACKER_VERSION } = {}) {
+    checkTrackerVersion(trackerVersion);
+    this.trackerVersion = trackerVersion;
     this.allowLateClearance = allowLateClearance;
     this.freshMotionSupport = freshMotionSupport;
     this.streamId = null;
@@ -652,7 +731,7 @@ export class VisualCrossingPredictor {
   }
   observe(result) {
     try {
-      resultData(result);
+      resultData(result, this.trackerVersion);
       if (!this.streamId || result.streamId !== this.streamId)
         throw new TypeError("result stream does not match the explicitly reset stream");
       if (this.latest && (result.frameId <= this.latest.frameId ||
@@ -663,10 +742,12 @@ export class VisualCrossingPredictor {
       if (result.latencyMs > MAX_AGE_S * 1000)
         throw new TypeError("visual inference result exceeds the stale latency bound");
       const timeS = result.simulationTimeS;
-      this.tracks = this.tracks.filter((track) => timeS - track.lastSeenS <= 2);
-      const projected = result.detections.map((detection) => ({
-        detection, projected: project(detection, result.camera),
-      })).filter((item) => item.projected);
+      const project = groundProjector(result.camera);
+      // Unsupported geometry is a break in metric identity, not a missed detection.
+      this.tracks = project ? this.tracks.filter((track) => timeS - track.lastSeenS <= 2) : [];
+      const projected = project ? result.detections.map((detection) => ({
+        detection, projected: project(detection),
+      })).filter((item) => item.projected) : [];
       // Weak boxes remain raw/projected evidence, but cannot take part in actionable association.
       const observed = projected.filter(({ detection }) => detection.label === "vehicle" ||
         detection.confidence >= (detection.label === "motion" ? MOTION_CONFIDENCE : PERSON_CONFIDENCE));
@@ -710,8 +791,13 @@ export class VisualCrossingPredictor {
         assignments.set(index, track);
         used.add(track);
       }
-      observed.forEach(({ detection, projected }, index) => {
+      const retained = this.trackerVersion === LEGACY_VISUAL_TRACKER_VERSION ? null
+        : selectTrackCapacity(this.tracks, observed, assignments, timeS, result.ego);
+      if (retained) this.tracks = this.tracks.filter((track) => retained.has(track));
+      observed.forEach((item, index) => {
+        const { detection, projected } = item;
         let track = assignments.get(index);
+        if (retained && !retained.has(track ?? item)) return;
         if (!track) {
           if (this.tracks.length >= MAX_TRACKS) return;
           track = {
@@ -736,6 +822,7 @@ export class VisualCrossingPredictor {
         latencyMs: result.latencyMs, model: { ...result.model },
         detections: result.detections.length, projectedDetections: projected.length,
         unprojectableDetections: result.detections.length - projected.length,
+        geometrySupported: project !== null,
       };
       this.error = null;
       return { accepted: true, streamId: this.streamId, frameId: result.frameId,
@@ -755,16 +842,18 @@ export class VisualCrossingPredictor {
     const snapshotTracks = () => this.tracks.map((track) => publicTrack(track, nowS, ego, this.freshMotionSupport));
     let tracks = snapshotTracks();
     const available = status === "ready";
+    const metricAvailable = available && this.latest.geometrySupported;
     for (const track of tracks) {
       if (!track.stopEpisode) continue;
       const internal = this.tracks.find((item) => item.id === track.id);
-      internal.stopEpisode = advanceStopEpisode(track, nowS, ego, available, this.allowLateClearance);
+      internal.stopEpisode = advanceStopEpisode(track, nowS, ego, metricAvailable, this.allowLateClearance);
     }
     tracks = snapshotTracks();
-    let result = available ? decideVisualBrake({ tracks, nowS, ego, enabled: true })
-      : decision(this.error ? "invalid-visual-result" : status === "stale"
+    const trackerVersion = this.trackerVersion;
+    const result = metricAvailable ? decideVisualBrake({ tracks, nowS, ego, trackerVersion })
+      : decision(available ? CAMERA_GEOMETRY_UNSUPPORTED : this.error ? "invalid-visual-result" : status === "stale"
         ? "stale-visual-result" : status === "error" ? "future-visual-result" : "no-visual-evidence");
-    if (!available) {
+    if (!metricAvailable) {
       result.ageMs = ageMs === null ? null : Math.max(0, ageMs);
       result.evidenceFrameId = this.latest?.frameId ?? null;
     }
@@ -773,7 +862,7 @@ export class VisualCrossingPredictor {
       const track = this.tracks.find((item) => item.id === result.trackId);
       const observed = tracks.find((item) => item.id === result.trackId);
       if (ego.speedMps >= 0.2 && (!track.stopEpisode || track.stopEpisode.phase === "cleared"))
-        track.stopEpisode = beginStopEpisode(observed, forecast(observed, nowS, ego), nowS, ego);
+        track.stopEpisode = beginStopEpisode(observed, forecast(observed, nowS, ego, trackerVersion), nowS, ego);
       if (track.conflictFrameId !== track.frameId) {
         const heldSpeed = track.holdUntilS !== null && nowS <= track.holdUntilS
           ? track.holdSpeedMps : 0;
@@ -795,7 +884,7 @@ export class VisualCrossingPredictor {
       projectedDetections: this.latest?.projectedDetections ?? 0,
       unprojectableDetections: this.latest?.unprojectableDetections ?? 0,
       tracks,
-      forecasts: available ? tracks.map((track) => forecast(track, nowS, ego)) : [],
+      forecasts: metricAvailable ? tracks.map((track) => forecast(track, nowS, ego, trackerVersion)) : [],
       decision: result,
     };
   }

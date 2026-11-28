@@ -2,10 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { makeDiagonalRoad, roadPointAt } from "../src/core/geometry.js";
+import {
+  CITY_INTEGRITY_V1, corners, makeDiagonalRoad, overlaps, roadPointAt, roadPoseAt, roadProject,
+  sweepSafe,
+} from "../src/core/geometry.js";
+import { SpatialIndex } from "../src/core/spatial-index.js";
 import { createUnifiedCity } from "../src/core/unified-city.js";
-import { createVehicleState } from "../src/core/vehicle-state.js";
+import { resolveVehicleContact } from "../src/core/vehicle.js";
+import { advanceVehicleState, createVehicleState } from "../src/core/vehicle-state.js";
+import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
 import { CITY_FLYOVER_PROFILE, FLYOVER_WALL } from "../src/core/city-flyover.js";
+import { sampleVehicleGround } from "../src/core/city-surfaces.js";
 import { World } from "../src/core/world.js";
 import {
   MARKING_TOP_OFFSET_M,
@@ -15,6 +22,8 @@ import {
   buildElevatedRoadMeshes,
   buildTerrainRoadParts,
 } from "../src/render/elevated-roads.js";
+import { createKingLongModel } from "../src/render/king-long-model.js";
+import { createSuvModel } from "../src/render/suv-model.js";
 import {
   describeRoadSurface,
   mountVehiclePanel,
@@ -36,6 +45,189 @@ test("the visible Ramses retaining face sits on its collider and the raised lane
   assert.ok(crest.point.y > 2.95 && ground.point.y < .15);
   assert.ok(Math.abs(crest.point.y - (world.terrainElevationAt(x, road.fixed + 2.6) + ROAD_TOP_OFFSET_M)) < .025);
   built.dispose();
+});
+
+function outerTyrePoint(rig, wheel, sign, casingOnly = false) {
+  let outer = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  for (const spin of [0, Math.PI / 32]) {
+    wheel.spin.rotation.x = spin;
+    rig.root.updateMatrixWorld(true);
+    for (const mesh of wheel.spin.children) {
+      if (!mesh.name.endsWith("-tire") && (casingOnly || !mesh.name.endsWith("-tread"))) continue;
+      const positions = mesh.geometry.getAttribute("position");
+      for (let i = 0; i < positions.count; i++) {
+        point.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
+        if (sign * point.x > sign * outer.x) outer.copy(point);
+      }
+    }
+  }
+  return outer;
+}
+
+test("audit #28: Ackermann tyres make hard contact at either lock without widening the rear or straight chassis", t => {
+  for (const [dimensions, vehicleModel, createModel, casingProtrusion] of [
+    [PLAYER_VEHICLE, undefined, createSuvModel, .154],
+    [KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, createKingLongModel, .110],
+  ]) {
+    const body = {
+      type: "vehicle", vehicleModel, x: 0, z: 0, heading: 0, steer: 0, speed: 0,
+      width: dimensions.widthM, length: dimensions.lengthM,
+      spec: { cityIntegrity: CITY_INTEGRITY_V1, contactResponse: "inelastic-slide-v1", massKg: dimensions.massKg },
+    };
+    const rig = createModel(body);
+    t.after(() => {
+      for (const group of Object.values(rig.resources)) for (const resource of group) resource.dispose();
+    });
+    const halfWidth = body.width / 2;
+    for (const lock of [-1, 1]) {
+      const steered = { ...body, steer: lock * dimensions.maxSteerRad };
+      const { wheelAngles } = advanceVehicleState(body, steered, {}, 1 / 60);
+      for (const wheel of rig.wheels.filter(wheel => wheel.axle > 0)) {
+        const side = wheel.key === "frontLeft" ? -1 : 1;
+        wheel.pivot.rotation.y = wheelAngles[wheel.key];
+        const casing = outerTyrePoint(rig, wheel, side, true);
+        if (side === lock) assert.ok(Math.abs(Math.abs(casing.x) - halfWidth - casingProtrusion) < .002);
+        const tip = outerTyrePoint(rig, wheel, side);
+        const obstacle = { id: "tyre-bollard", type: "static", x: tip.x, z: tip.z,
+          width: .018, length: .08, heading: 0, height: .75 };
+        assert.ok(overlaps(steered, obstacle) && overlaps(obstacle, steered));
+        assert.ok(!overlaps(body, obstacle));
+        const legacy = { ...steered, spec: {} };
+        assert.ok(!overlaps(legacy, obstacle));
+        assert.ok(!overlaps(steered, { ...obstacle, z: -tip.z }));
+        assert.ok(!overlaps(steered, { ...obstacle, x: tip.x + side * .04 }));
+        assert.equal(sweepSafe(body, steered, [obstacle]).actor, obstacle.id);
+
+        const start = { ...steered, x: -side * .045 };
+        const hit = resolveVehicleContact(start, steered, obstacle);
+        assert.equal(hit?.hitId, obstacle.id);
+        assert.ok(hit.closingSpeedMps > 0 && !overlaps(hit.body, obstacle));
+        assert.equal(resolveVehicleContact({ ...start, spec: {} }, legacy, obstacle), null);
+
+        if (side === lock) {
+          const forwardStart = { ...steered, z: -.7 };
+          const strike = resolveVehicleContact(forwardStart, steered, obstacle);
+          assert.ok(strike?.hitId === obstacle.id);
+          // A forward approach to a tyre-only bollard meets the tyre shoulder,
+          // not the entirely separate, parallel chassis side.
+          assert.ok(strike.normal.z > .3 && strike.closingSpeedMps > 0);
+          assert.ok(!overlaps(strike.body, obstacle));
+        }
+      }
+    }
+    const rails = [-1, 1].map(side => ({
+      id: `alley-${side}`, type: "static", x: side * (halfWidth + .18), z: 0,
+      width: .1, length: 10, heading: 0,
+    }));
+    assert.ok(sweepSafe({ ...body, z: -3 }, { ...body, z: 3 }, rails).safe);
+  }
+});
+
+test("audit #28: World steering at rest cannot turn a tyre through a close bollard", () => {
+  const world = new World({ cityVersion: 5, cityIntegrity: CITY_INTEGRITY_V1, traffic: 0, pedestrians: 0 }, "metro");
+  const { player } = world, { x, z, heading } = player;
+  const c = Math.cos(heading), s = Math.sin(heading);
+  const bollard = { id: "steering-only-bollard", type: "static",
+    x: x + c * 1.089178 + s * 1.46259, z: z - s * 1.089178 + c * 1.46259,
+    heading, length: .08, width: .018, height: .75 };
+  world.statics.push(bollard);
+  world.staticIndex = new SpatialIndex(world.statics);
+  world.command({ type: "manual", steer: 1, throttle: 0, brake: 1 });
+  for (let i = 0; i < 65; i++) {
+    world.step();
+    assert.ok(!overlaps(player, bollard), `tyre penetrated at tick ${world.tick}`);
+  }
+  assert.ok(player.steer > .4 && player.steer < PLAYER_VEHICLE.maxSteerRad);
+  assert.deepEqual([player.x, player.z, player.speed], [x, z, 0]);
+
+  world.statics.splice(world.statics.indexOf(bollard), 1);
+  world.staticIndex = new SpatialIndex(world.statics);
+  for (let i = 0; i < 15; i++) world.step();
+  assert.equal(player.steer, PLAYER_VEHICLE.maxSteerRad);
+});
+
+function makeFlyoverCity(cityIntegrity) {
+  const world = new World({ cityVersion: 5, terrainProfile: CITY_FLYOVER_PROFILE,
+    traffic: 0, pedestrians: 0, cityIntegrity }, "metro");
+  assert.ok(world.selectPlayerVehicle(KING_LONG_MICROBUS_ID).ok);
+  return world;
+}
+
+function driveFlyover(world, pose, done, speed = 8) {
+  const { player } = world;
+  Object.assign(player, pose, { speed, steer: 0, vehicle: createVehicleState(player) });
+  player.ground = sampleVehicleGround(world.terrain, player);
+  world.command({ type: "drive", targetSpeed: 10, steer: 0 });
+  let peak = 0, climb = 0, descent = 0, fastest = 0, finished = false;
+  for (let i = 0; i < 360; i++) {
+    world.step();
+    peak = Math.max(peak, player.ground.heightM);
+    climb = Math.max(climb, player.vehicle.surface.gradeSin);
+    descent = Math.min(descent, player.vehicle.surface.gradeSin);
+    fastest = Math.max(fastest, player.speed);
+    if (player.vehicle.contact) break;
+    if (done(player)) {
+      finished = true;
+      break;
+    }
+  }
+  return { peak, climb, descent, fastest, finished, hit: player.vehicle.contact?.hitId,
+    energyJ: player.vehicle.damage.lastImpact?.energyJ };
+}
+
+test("audit #50: the legal Ramses Diagonal stays clear in both directions and the deck keeps its guards", t => {
+  const world = makeFlyoverCity(CITY_INTEGRITY_V1);
+  const legacy = makeFlyoverCity();
+  const lower = world.drivingRoads.find(road => road.id === "ramses-diagonal");
+  const auditStart = { ...roadPoseAt(lower, 0, -1), x: 106.7, z: 248.9 };
+  const along = roadProject(lower, auditStart).along;
+  const legacyHit = driveFlyover(legacy, auditStart, pose => roadProject(lower, pose).along < along - 46);
+  assert.ok(legacyHit.hit?.startsWith("ramses-flyover-wall-south"));
+  assert.ok(Math.abs(legacyHit.energyJ - 112500) < 1);
+  assert.ok(world.statics.filter(body => body.kind === FLYOVER_WALL).every(wall =>
+    corners(wall).every(point => roadProject(lower, point).leftOffset > lower.width / 2)));
+
+  const edge = (lower.width - world.player.width) / 2 - .09;
+  for (const side of [-1, 1]) {
+    for (const offset of [-edge, -2.6, 0, 2.6, 5.5, edge]) {
+      const start = side < 0 && offset === 5.5 ? auditStart : roadPoseAt(lower, side < 0 ? along : along - 46, side, offset);
+      // These endpoints bracket the whole rail conflict zone, not the next junction.
+      const passed = driveFlyover(world, start, pose => {
+        const position = roadProject(lower, pose).along;
+        return side < 0 ? position < along - 46 : position > along - 26;
+      });
+      assert.ok(passed.finished && !passed.hit && passed.peak < .02,
+        `diagonal direction ${side}, offset ${offset}: ${JSON.stringify(passed)}`);
+    }
+  }
+
+  const deck = world.terrain.flyover;
+  for (const side of [-1, 1]) {
+    const entry = side > 0 ? 32 : 88;
+    const beyondExit = pose => side > 0 ? pose.x > 87 : pose.x < 34;
+    const raised = driveFlyover(world, roadPoseAt(deck.road, entry, side), beyondExit, 10);
+    assert.ok(raised.finished && !raised.hit && raised.peak > 2.85 && raised.fastest >= 10);
+    assert.ok(raised.climb > .16 && raised.descent < -.16 && world.player.ground.heightM < .02);
+    for (const offset of [-5.48, 5.48]) {
+      const nose = driveFlyover(world, roadPoseAt(deck.road, entry, side, offset), beyondExit, 10);
+      const wall = world.statics.find(actor => actor.id === nose.hit);
+      assert.equal(wall?.kind, FLYOVER_WALL);
+      assert.equal(Math.sign(wall.z - deck.road.fixed), Math.sign(offset));
+      assert.ok(nose.energyJ > 1000 && !overlaps(world.player, wall));
+    }
+    const perimeter = driveFlyover(world, { x: 58.2, z: deck.road.fixed + side * 3.2,
+      heading: side > 0 ? 0 : Math.PI }, () => false);
+    assert.ok(perimeter.hit?.startsWith("ramses-flyover-wall-") && perimeter.peak > 2.85);
+  }
+
+  const built = buildElevatedRoadMeshes(world);
+  t.after(() => built.dispose());
+  const asphaltEdge = roadPointAt(lower, 225.5, 6.4);
+  const ray = new THREE.Raycaster(new THREE.Vector3(asphaltEdge.x, 6, asphaltEdge.z), new THREE.Vector3(0, -1, 0));
+  assert.equal(ray.intersectObject(built.retainingMesh).length, 0);
+  assert.ok(Math.abs(ray.intersectObject(built.roadMesh)[0].point.y - ROAD_TOP_OFFSET_M) < .001);
+  assert.ok(Math.abs(ray.intersectObject(built.pavementMesh)[0].point.y - PAVEMENT_TOP_OFFSET_M) < .001);
 });
 
 function makeHillWorld(elevationAt) {

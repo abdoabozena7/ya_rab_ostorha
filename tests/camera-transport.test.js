@@ -2,28 +2,56 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { createVisualClient } from "../src/integration/bridge.js";
+import { createPerceptionOverlay } from "../src/ui/perception-overlay.js";
 
-function harness(t, respond = () => ({ available: true, status: "ready", result: null })) {
-  const requests = [], frames = [], statuses = [];
+const ready = (result = null) => ({ available: true, status: "ready", result });
+const flush = () => new Promise(setImmediate);
+const jpegFor = (color) => Buffer.from([255, 216, 255, color, 255, 217]).toString("base64");
+const body = ({ options }) => JSON.parse(options.body);
+function responseFor(url, options) {
+  if (url === "/api/vision/stream") return JSON.parse(options.body);
+  if (url === "/api/vision/frame") {
+    const { streamId, frameId } = JSON.parse(options.body);
+    return { accepted: true, streamId, frameId };
+  }
+  return ready();
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+async function until(predicate) {
+  const deadline = Date.now() + 1000;
+  while (!predicate() && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(predicate(), "camera state did not update");
+}
+
+function harness(t, respond = responseFor) {
+  const requests = [], frames = [], statuses = [], results = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push({ url, options });
     const data = await respond(url, options);
-    return { ok: true, json: async () => data };
+    return data instanceof Response ? data : { ok: true, json: async () => data };
   });
   const originalDocument = globalThis.document;
+  let color = 0, renders = 0, encodes = 0;
   globalThis.document = {
     createElement() {
       return { getContext: () => ({
         createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
-        putImageData() {},
-      }), toDataURL: () => "data:image/jpeg;base64,dW5pdC10cmFuc3BvcnQtZml4dHVyZQ==" };
+        putImageData({ data }) { color = data[0]; },
+      }), toDataURL: () => {
+        encodes++;
+        return "data:image/jpeg;base64," + jpegFor(color);
+      } };
     },
   };
   t.after(() => {
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;
   });
-  let renders = 0;
   const renderer = {
     getRenderTarget: () => null,
     getViewport: (value) => value.set(0, 0, 1365, 900),
@@ -31,7 +59,7 @@ function harness(t, respond = () => ({ available: true, status: "ready", result:
     getScissorTest: () => false,
     setRenderTarget() {}, setScissorTest() {}, setViewport() {}, setScissor() {},
     render() { renders++; },
-    readRenderTargetPixels(target, x, y, width, height, pixels) { pixels.fill(127); },
+    readRenderTargetPixels(target, x, y, width, height, pixels) { pixels.fill(renders); },
   };
   const camera = new THREE.PerspectiveCamera(76, 16 / 9, 0.1, 250);
   camera.position.set(0, 1.58, 0.72);
@@ -39,10 +67,16 @@ function harness(t, respond = () => ({ available: true, status: "ready", result:
   camera.updateMatrixWorld();
   const ego = { x: 0, z: 0, heading: 0, speed: 0, length: 4.2, width: 1.85 };
   const client = createVisualClient({ renderer, onFrame: (frame) => frames.push(frame),
-    onStatus: (status) => statuses.push(status), onResult() {} });
+    onStatus: (status) => statuses.push(status), onResult: (result) => results.push(result) });
   t.after(() => client.dispose());
-  return { client, requests, frames, statuses, capture: (time) => client.capture(new THREE.Scene(), camera, ego, time),
-    renderCount: () => renders };
+  const scene = new THREE.Scene();
+  return {
+    client, requests, frames, statuses, results, camera, ego,
+    capture: (time, terrainElevationAt) => client.capture(scene, camera, ego, time, terrainElevationAt),
+    renderCount: () => renders, encodeCount: () => encodes,
+    registrations: () => requests.filter(({ url }) => url === "/api/vision/stream"),
+    posts: () => requests.filter(({ url }) => url === "/api/vision/frame"),
+  };
 }
 
 test("raw camera preview stays local and retains only exact immutable current-stream frames", (t) => {
@@ -66,6 +100,7 @@ test("raw camera preview stays local and retains only exact immutable current-st
   h.client.reset();
   assert.notEqual(h.client.streamId, previous);
   assert.equal(h.client.latestFrame, null);
+  assert.equal(h.client.previewFrame, null);
   assert.equal(h.client.getFrame(previous, frame.frameId), null);
   h.client.setPreviewEnabled(false);
   h.capture(2);
@@ -76,8 +111,8 @@ test("explicit model start submits the same cached pixel envelope, and stop revo
   const h = harness(t);
   assert.equal((await h.client.start()).ok, true);
   h.capture(0.1);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const request = h.requests.find(({ url }) => url === "/api/vision/frame");
+  await flush();
+  const [request] = h.posts();
   assert.ok(request);
   const submitted = JSON.parse(request.options.body);
   assert.equal(request.options.body,
@@ -111,20 +146,17 @@ test("an older asynchronous start cannot re-enable inference after an explicit s
 
 test("accepted NN results remain exactly pairable while a newer result awaits the next physical step", async (t) => {
   let resultFrame = 1, h;
-  h = harness(t, (url) => ({
-    available: true, status: "ready",
-    result: url.startsWith("/api/vision/state")
-      ? { streamId: h.client.streamId, frameId: resultFrame, simulationTimeS: resultFrame / 10 }
-      : null,
-  }));
-  await h.client.start();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  h = harness(t, (url, options) => url.startsWith("/api/vision/state")
+    ? ready({ streamId: h.client.streamId, frameId: resultFrame, simulationTimeS: resultFrame / 10 })
+    : responseFor(url, options));
+  assert.equal((await h.client.start()).ok, true);
+  h.capture(0.1);
+  await until(() => h.client.status.result?.frameId === 1);
   const stream = h.client.streamId;
   assert.equal(h.client.getResult(stream, 1).frameId, 1);
   resultFrame = 2;
-  const deadline = Date.now() + 1000;
-  while (h.client.status.result?.frameId !== 2 && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  h.capture(0.2);
+  await until(() => h.client.status.result?.frameId === 2);
   assert.equal(h.client.status.result.frameId, 2);
   assert.equal(h.client.getResult(stream, 1).frameId, 1);
   assert.equal(h.client.getResult(stream, 2).frameId, 2);
@@ -135,11 +167,11 @@ test("accepted NN results remain exactly pairable while a newer result awaits th
 });
 
 test("model stop failure is explicit while locally revoking visual evidence", async (t) => {
-  const h = harness(t, (url) => {
+  const h = harness(t, (url, options) => {
     if (url === "/api/vision/stop") throw new Error("Owned camera service unreachable");
-    return { available: true, status: "ready", result: null };
+    return responseFor(url, options);
   });
-  await h.client.start();
+  assert.equal((await h.client.start()).ok, true);
   const result = await h.client.stop();
   assert.equal(result.ok, false);
   assert.match(result.error, /unreachable/);
@@ -147,4 +179,242 @@ test("model stop failure is explicit while locally revoking visual evidence", as
   assert.equal(h.client.status.available, false);
   assert.equal(h.client.status.status, "error");
   assert.equal(h.client.status.result, null);
+});
+
+test("audit #30: only the current acknowledged generation can release captured pixels", async (t) => {
+  t.mock.method(performance, "now", () => 500);
+  const acks = [];
+  const h = harness(t, (url, options) => {
+    if (url !== "/api/vision/stream") return responseFor(url, options);
+    const ack = deferred();
+    acks.push(ack);
+    return ack.promise;
+  });
+  const starting = h.client.start();
+  await flush();
+  const [original] = h.registrations();
+  assert.equal(original.options.method, "POST");
+  assert.equal(original.options.headers["Content-Type"], "application/json");
+  const first = body(original);
+  assert.deepEqual(Object.keys(first).sort(), ["generation", "streamId"]);
+  assert.equal(first.streamId, h.client.streamId);
+  assert.ok(Number.isSafeInteger(first.generation));
+  assert.ok(first.generation >= Math.floor((performance.timeOrigin + 500) * 1000));
+  h.capture(0.1);
+  assert.equal(h.client.latestFrame.frameId, 1);
+  assert.equal(h.posts().length, 0);
+
+  const replacement = h.client.reset();
+  const second = body(h.registrations()[1]);
+  assert.deepEqual(second, { streamId: replacement, generation: first.generation + 1 });
+  assert.notEqual(replacement, first.streamId);
+  assert.equal(original.options.signal.aborted, true);
+  h.capture(0.1);
+  h.capture(0.2);
+  assert.equal(h.posts().length, 0);
+  acks[1].resolve(second);
+  await flush();
+  const [post] = h.posts();
+  assert.equal(body(post).streamId, replacement);
+  assert.equal(body(post).frameId, 2);
+  acks[0].resolve(first);
+  assert.equal((await starting).ok, false);
+  assert.equal(h.client.enabled, true);
+  assert.equal(h.client.streamId, replacement);
+  assert.equal(h.posts().length, 1);
+  assert.ok(!h.statuses.some(({ status }) => status === "error"));
+});
+
+test("audit #30: wrong or failed registration is explicit and never submits a frame", async (t) => {
+  for (const [label, invalidAck, message] of [
+    ["wrong stream", (pair) => ({ ...pair, streamId: "another-stream" }), /acknowledge/],
+    ["wrong generation", (pair) => ({ ...pair, generation: pair.generation + 1 }), /acknowledge/],
+    ["HTTP error", () => new Response('{"error":"registration rejected"}', { status: 409 }), /registration rejected/],
+  ]) {
+    await t.test(label, async (t) => {
+      const ack = deferred();
+      const h = harness(t, (url, options) =>
+        url === "/api/vision/stream" ? ack.promise.then(() => invalidAck(JSON.parse(options.body))) : responseFor(url, options));
+      h.client.setPreviewEnabled(true);
+      const starting = h.client.start();
+      await flush();
+      h.capture(0);
+      assert.equal(h.client.latestFrame.frameId, 1);
+      ack.resolve();
+      const result = await starting;
+      assert.equal(result.ok, false);
+      assert.match(result.error, message);
+      assert.equal(h.client.enabled, false);
+      assert.equal(h.client.status.status, "error");
+      h.capture(0.2);
+      assert.equal(h.client.latestFrame.frameId, 2, "registration errors must not stop the local preview");
+      assert.equal(h.posts().length, 0);
+    });
+  }
+});
+
+test("audit #31: held upload does not stall render or JPEG, and only the newest queued frame resumes", async (t) => {
+  let clock = 0, original;
+  t.mock.method(performance, "now", () => clock);
+  const firstAck = deferred(), newAck = deferred();
+  const h = harness(t, (url, options) => {
+    if (url !== "/api/vision/frame") return responseFor(url, options);
+    const frame = JSON.parse(options.body);
+    if (frame.streamId === original && frame.frameId === 1) return firstAck.promise;
+    if (frame.streamId === original && frame.frameId === 5) return newAck.promise;
+    return responseFor(url, options);
+  });
+  assert.equal((await h.client.start()).ok, true);
+  original = h.client.streamId;
+  h.capture(0);
+  for (let i = 1; i < 5; i++) {
+    clock += 100;
+    h.capture(i / 10);
+  }
+  assert.equal(h.renderCount(), 5);
+  assert.equal(h.encodeCount(), 5);
+  assert.deepEqual(h.frames.map(({ frameId }) => frameId), [1, 2, 3, 4, 5]);
+  assert.deepEqual(h.frames.map(({ imageJpegBase64 }) => imageJpegBase64), [1, 2, 3, 4, 5].map(jpegFor));
+  assert.deepEqual(h.client.previewFrame, { streamId: h.client.streamId, frameId: 5 });
+  assert.deepEqual(h.posts().map((post) => body(post).frameId), [1]);
+  firstAck.resolve({ accepted: true, streamId: original, frameId: 1 });
+  await flush();
+  assert.deepEqual(h.posts().map((post) => body(post).frameId), [1, 5]);
+  assert.equal(h.posts()[1].options.body, JSON.stringify(h.frames[4]));
+
+  h.capture(0.5); // queued behind frame 5, to be discarded on reset
+  const replacement = h.client.reset();
+  assert.equal(h.posts()[1].options.signal.aborted, true);
+  assert.equal(h.client.getFrame(original, 5), null);
+  assert.equal(h.client.previewFrame, null);
+  h.capture(0.1);
+  newAck.resolve({ accepted: true, streamId: original, frameId: 5 });
+  await flush();
+  assert.deepEqual(h.posts().map((post) => [body(post).streamId, body(post).frameId]),
+    [[original, 1], [original, 5], [replacement, 1]]);
+  assert.ok(!h.statuses.some(({ status }) => status === "error"));
+});
+
+test("audit #31: missing evidence is withheld, and a stalled state poll cannot keep old evidence current", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 0, serverResult = null, blockState = false;
+  t.mock.method(performance, "now", () => clock);
+  const tick = (ms) => { clock += ms; t.mock.timers.tick(ms); };
+  const heldState = deferred(), heldUpload = deferred();
+  const h = harness(t, (url, options) => {
+    if (url.startsWith("/api/vision/state")) return blockState ? heldState.promise : ready(serverResult);
+    if (url === "/api/vision/frame" && JSON.parse(options.body).frameId === 1) return heldUpload.promise;
+    return responseFor(url, options);
+  });
+  assert.equal((await h.client.start()).ok, true);
+  const streamId = h.client.streamId;
+  serverResult = { streamId, frameId: 1, simulationTimeS: 0 };
+  tick(0);
+  await flush();
+  assert.equal(h.client.status.result, null, "an unposted frame cannot become detector evidence");
+  assert.equal(h.results.length, 0);
+  h.capture(0);
+  tick(80);
+  await flush();
+  assert.equal(h.client.status.result?.frameId, 1);
+  h.capture(0.1);
+  blockState = true;
+  tick(80);
+  await flush();
+  tick(751);
+  assert.equal(h.client.status.status, "stale");
+  assert.equal(h.client.status.result, null);
+  heldUpload.resolve({ accepted: true, streamId, frameId: 1 });
+  heldState.resolve(ready(serverResult));
+  await flush();
+  assert.equal(h.client.status.result, null);
+  assert.deepEqual(h.posts().map((post) => body(post).frameId), [1], "expired queued JPEG is not uploaded");
+  h.capture(0.2);
+  await flush();
+  assert.deepEqual(h.posts().map((post) => body(post).frameId), [1, 3]);
+});
+
+test("audit #16: raw inset only paints evidence for its admitted pixels across stale, paired and reset transitions", async (t) => {
+  const legacy = deferred();
+  t.mock.method(globalThis, "fetch", () => legacy.promise);
+  t.mock.method(globalThis, "setInterval", () => 0);
+  const boxes = [];
+  let clears = 0;
+  const canvas = {
+    width: 640, height: 360, style: {},
+    getContext: () => ({
+      clearRect() { clears++; boxes.length = 0; },
+      strokeRect(...rect) { boxes.push(rect); },
+      fillRect() {}, fillText() {}, measureText: () => ({ width: 80 }),
+    }),
+  };
+  const status = { textContent: "" };
+  const overlay = createPerceptionOverlay({ canvas, status });
+  const detected = {
+    streamId: "original", frameId: 7, width: 640, height: 360, latencyMs: 120,
+    detections: [{ label: "person", confidence: 0.9, box: [45, 70, 60, 110] }],
+  };
+  overlay.setExternal(detected);
+  assert.deepEqual(boxes, [], "unidentified pixels cannot show even a valid result");
+  overlay.setDisplayedFrame({ streamId: "original", frameId: 7 });
+  assert.deepEqual(boxes, [[45, 70, 15, 40]]);
+  const afterPaint = clears;
+  overlay.setDisplayedFrame({ streamId: "original", frameId: 7 });
+  assert.equal(clears, afterPaint, "unchanged admission does not touch the canvas");
+
+  overlay.setDisplayedFrame({ streamId: "original", frameId: 8 });
+  overlay.setExternal(detected);
+  assert.deepEqual(boxes, [], "inference for frame 7 cannot label frame 8");
+  assert.match(status.textContent, /no exact-frame observations/);
+  overlay.setDisplayedFrame({ streamId: "original", frameId: 7 });
+  assert.equal(boxes.length, 1);
+  overlay.setVisible(false);
+  overlay.setDisplayedFrame(detected);
+  overlay.setVisible(true);
+  assert.deepEqual(boxes, [], "leaving the paired workspace must not reuse a hidden inset identity");
+
+  overlay.setDisplayedFrame({ streamId: "replacement", frameId: 7 });
+  assert.deepEqual(boxes, [], "recycled numeric ID is not a match after stream reset");
+  overlay.setExternal({ ...detected, streamId: "replacement" });
+  assert.equal(boxes.length, 1);
+  legacy.resolve({ ok: true, json: async () => ({ available: true, status: "ready", result: detected }) });
+  await flush();
+  assert.equal(boxes.length, 1, "an older legacy poll cannot overwrite exact external evidence");
+  overlay.setDisplayedFrame(null);
+  assert.deepEqual(boxes, [], "fallback thumbnail has no admitted identity");
+});
+
+test("camera calibration uses actual world camera rotation and rejects nonlevel or unverifiable ground", (t) => {
+  const h = harness(t);
+  const parent = new THREE.Group();
+  parent.rotation.y = 0.4;
+  parent.position.set(1, 2, 3);
+  parent.add(h.camera);
+  h.camera.rotation.set(0, 0, 0);
+  h.camera.rotateX(0.12);
+  h.camera.rotateZ(-0.2); // local negative Z is the optical forward direction
+  h.camera.up.set(1, 0, 0); // lookAt setting, not the camera's rendered roll
+  h.ego.ground = { heightM: 2, pitchRad: 0, rollRad: 0, twistM: 0 };
+  h.ego.heading = -1;
+  h.ego.otherActors = [{ x: 99 }];
+  h.client.setPreviewEnabled(true);
+  h.capture(0, () => 2);
+  const { camera, ego } = h.client.latestFrame;
+  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-10, `${value} != ${expected}`);
+  near(camera.headingRad, 0.4 - Math.PI);
+  near(camera.pitchRad, 0.12);
+  near(camera.rollRad, 0.2);
+  near(camera.position.y, 3.58);
+  near(camera.groundY, 2.12);
+  assert.equal(camera.geometrySupported, true);
+  assert.deepEqual(Object.keys(ego).sort(), ["headingRad", "lengthM", "speedMps", "widthM", "x", "z"]);
+
+  h.ego.ground.pitchRad = -0.07;
+  h.capture(0.1);
+  assert.equal(h.client.latestFrame.camera.geometrySupported, false);
+  assert.equal(h.client.latestFrame.camera.groundY, 2.12);
+  h.ego.ground.pitchRad = 0;
+  h.capture(0.2, (_x, z) => 2 + 0.05 * z * z);
+  assert.equal(h.client.latestFrame.camera.geometrySupported, false, "local flatness alone is insufficient on a grade");
+  assert.equal(camera.geometrySupported, true, "an admitted frame retains its original geometry");
 });

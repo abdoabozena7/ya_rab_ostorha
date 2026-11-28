@@ -991,7 +991,7 @@ function zoneBlendWeight(zone, x, z) {
 }
 
 export function createCityTerrain(roads = [], options = {}) {
-  const flyover = options.physicalFlyover ? createRamsesFlyover(roads) : null;
+  const flyover = options.physicalFlyover ? createRamsesFlyover(roads, options.cityIntegrity) : null;
   const hillDefs = Array.isArray(options.hills) ? options.hills :
     flyover ? DEFAULT_HILLS.filter(hill => hill.id !== flyover.id) : DEFAULT_HILLS;
   const puddleDefs = Array.isArray(options.waterPuddles)

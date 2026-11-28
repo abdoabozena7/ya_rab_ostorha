@@ -1,5 +1,7 @@
 import { STEP, VEHICLE, clamp } from "./config.js";
-import { angleDelta, corners, distance, interpolate, overlaps } from "./geometry.js";
+import {
+  angleDelta, corners, distance, interpolate, overlaps, tyreContactNormal, tyreSteerTravelM,
+} from "./geometry.js";
 import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, playerVehicleDimensions } from "./vehicle-spec.js";
 import {
   WHEEL_SCRUB_MODE,
@@ -14,20 +16,64 @@ import {
 const approach = (a, b, amount) => a + clamp(b - a, -amount, amount);
 const fixedPathGeometry = new WeakMap();
 const immutablePaths = new WeakSet();
+const CITY_INTEGRITY = "city-integrity-v1";
+const translationMotion = new WeakMap();
+
+function getTranslationMotion(body) {
+  const motion = translationMotion.get(body);
+  // A teleport or a probe with overridden speed must seed a new velocity.
+  return motion && motion.endX === body.x && motion.endZ === body.z &&
+    motion.heading === body.heading && motion.speed === body.speed ? motion : null;
+}
+
+function copyTranslationMotion(source, target) {
+  const motion = getTranslationMotion(source);
+  if (motion) translationMotion.set(target, motion);
+  else translationMotion.delete(target);
+}
 
 export function copyVehicleMotion(source, target) {
+  copyTranslationMotion(source, target);
   return copyContactSlide(source, target);
 }
 
 export function clearVehicleMotion(body) {
+  translationMotion.delete(body);
   deleteContactSlide(body);
 }
 
 export function vehicleVelocity(body) {
+  if (body.spec?.cityIntegrity === CITY_INTEGRITY) {
+    const motion = getTranslationMotion(body);
+    if (motion) return { x: motion.x, z: motion.z };
+  }
   const s = Math.sin(body.heading ?? 0), c = Math.cos(body.heading ?? 0);
   const lateral = getContactSlide(body);
   return { x: s * (body.speed ?? 0) + c * lateral,
     z: c * (body.speed ?? 0) - s * lateral };
+}
+
+function limitTranslation(result, x, z, previous, dt, maxChange) {
+  const vx = (result.x - x) / dt, vz = (result.z - z) / dt;
+  if (Math.hypot(vx - previous.x, vz - previous.z) > maxChange) {
+    const priorSpeed = Math.hypot(previous.x, previous.z);
+    const speed = approach(priorSpeed, Math.hypot(vx, vz), maxChange);
+    let direction = Math.atan2(vx, vz);
+    if (priorSpeed > 0 && speed > 0) {
+      // Prioritize achievable braking/drive speed, then spend the rest on
+      // turning the velocity vector (including any change in beta or slip).
+      const chord = Math.max(0, maxChange ** 2 - (speed - priorSpeed) ** 2);
+      const turn = 2 * Math.asin(Math.min(1, Math.sqrt(chord / (4 * priorSpeed * speed))));
+      const priorDirection = Math.atan2(previous.x, previous.z);
+      direction = priorDirection + clamp(angleDelta(direction, priorDirection), -turn, turn);
+    }
+    result.x = x + Math.sin(direction) * speed * dt;
+    result.z = z + Math.cos(direction) * speed * dt;
+  }
+  translationMotion.set(result, {
+    x: (result.x - x) / dt, z: (result.z - z) / dt, endX: result.x, endZ: result.z,
+    heading: result.heading, speed: result.speed,
+  });
 }
 
 export function markImmutablePath(path) {
@@ -305,9 +351,12 @@ export function integrateVehicle(body, command, dt, out = null) {
     ? body.heading + (yawRate * dt) / 2 + beta + slip + nextChaseSlip
     : body.heading + (yawRate * dt) / 2 + beta + slip;
   const midHeading = body.heading + yawRate * dt / 2;
+  const boundedTranslation = rawSpec?.cityIntegrity === CITY_INTEGRITY && Number.isFinite(grip) && grip > 0;
+  const previous = boundedTranslation && dt > 0 ? vehicleVelocity(body) : null;
+  const x = body.x, z = body.z;
   const result = out ?? { ...body };
-  result.x = body.x + Math.sin(middle) * average * dt;
-  result.z = body.z + Math.cos(middle) * average * dt;
+  result.x = x + Math.sin(middle) * average * dt;
+  result.z = z + Math.cos(middle) * average * dt;
   result.heading = body.heading + yawRate * dt;
   result.steer = steer;
   result.speed = speed;
@@ -321,6 +370,9 @@ export function integrateVehicle(body, command, dt, out = null) {
     if (slide) setContactSlide(result, slide);
     else deleteContactSlide(result);
   }
+  if (previous) limitTranslation(result, x, z, previous, dt, grip * dt);
+  else if (boundedTranslation) copyTranslationMotion(body, result);
+  else if (out) translationMotion.delete(result);
   return result;
 }
 
@@ -346,7 +398,8 @@ export function resolveVehicleContact(before, proposed, obstacle, dt = STEP) {
   const travel =
     distance(before, proposed) +
     Math.abs(angleDelta(proposed.heading, before.heading)) *
-      Math.hypot(before.length, before.width) / 2;
+      Math.hypot(before.length, before.width) / 2 +
+    tyreSteerTravelM(before, proposed);
   if (travel + obsTravel < 1e-10) return null;
   const obsAt = (t) => (obsEnd === obstacle ? obstacle : interpolate(obstacle, obsEnd, t));
   const steps = Math.max(1, Math.ceil((travel + obsTravel) / 0.04));
@@ -390,6 +443,7 @@ export function resolveVehicleContact(before, proposed, obstacle, dt = STEP) {
       }
     }
   }
+  normal = tyreContactNormal(body, touchObstacle) ?? normal;
   const forward = normal.x * Math.sin(body.heading) + normal.z * Math.cos(body.heading);
   const right = normal.x * Math.cos(body.heading) - normal.z * Math.sin(body.heading);
   const side = Math.abs(forward) >= Math.abs(right)

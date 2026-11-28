@@ -1,18 +1,20 @@
 import { STEP, VEHICLE, clamp } from "./config.js";
 import {
+  CITY_INTEGRITY_V1,
   angleDelta,
   bodyOnRoad,
   distance,
   isDiagonalRoad,
   makeDiagonalRoad,
   overlaps,
+  pointOnRoad,
   roadFrame,
   roadIntersection,
   roadPointAt,
   roadProject,
 } from "./geometry.js";
-import { pedestrianMotion } from "./pedestrian.js";
-import { canLeaveWalkMargin, planWalk, walkSegmentClear } from "./walk-route.js";
+import { approachingWalkVehicle, pedestrianMotion } from "./pedestrian.js";
+import { canLeaveWalkMargin, planWalk, walkSegmentBlocker, walkSegmentClear } from "./walk-route.js";
 import {
   hasImmutablePathPoints, integrateVehicle, markImmutablePath, nearestPathPoint, vehicleProbe,
 } from "./vehicle.js";
@@ -21,6 +23,7 @@ import { SpatialIndex } from "./spatial-index.js";
 
 const HISTORY_LIMIT = 96;
 const WALK_TARGET_GAP = 0.12;
+const JUNCTION_CORRIDOR_GAP = 0.65;
 const PROFILE = Object.freeze({
   cautious: { headwayS: 2.2, speedFactor: 0.88 },
   ordinary: { headwayS: 1.6, speedFactor: 1 },
@@ -323,6 +326,12 @@ export function nextDistrictWalk(world, person) {
 }
 
 function approachingVehicle(world, person, range = 15) {
+  if (world.config?.cityIntegrity === CITY_INTEGRITY_V1) {
+    const target = person.walkRoute?.[0] ?? person.target;
+    const car = approachingWalkVehicle(person, target,
+      world.actorIndex?.near(person, range) ?? world.actors, range);
+    return car ? { triggerActorId: car.id, distanceM: distance(person, car), speedMps: car.speed } : null;
+  }
   let nearest = null, best = range;
   for (const car of world.actors ?? []) {
     if (car.type !== "vehicle" || car.speed < 0.35) continue;
@@ -353,6 +362,23 @@ function copyWalker(person) {
   };
 }
 
+function escapeStoppedVehicle(person, obstacles) {
+  if (!person.crossing || person.speed > 0.1 ||
+      walkSegmentBlocker(person, person, person.target, obstacles, 0.16)?.type !== "vehicle")
+    return [];
+  const desired = Math.atan2(person.target.x - person.x, person.target.z - person.z);
+  for (const turn of [-0.55, 0.55, -0.95, 0.95, -1.6, 1.6, Math.PI]) {
+    const heading = desired + turn;
+    const waypoint = { x: person.x + Math.sin(heading) * 1.6, z: person.z + Math.cos(heading) * 1.6 };
+    // At a bumper the route planner's padding can be tighter than physical
+    // clearance. Take a clear first leg out of the padding, then rejoin.
+    if (!walkSegmentClear(person, person, waypoint, obstacles, 0.12)) continue;
+    const tail = planWalk({ ...person, ...waypoint }, person.target, obstacles);
+    if (tail.length) return [waypoint, ...tail];
+  }
+  return [];
+}
+
 function prepareWalkRoute(world, person) {
   const key = `${person.target.x},${person.target.z}`;
   if (person.walkGoal !== key || !person.walkRoute ||
@@ -373,8 +399,11 @@ function prepareWalkRoute(world, person) {
     const first = person.walkRoute?.[0];
     const allowMarginExit = canLeaveWalkMargin(world, person);
     if (person.walkGoal !== key || !first ||
-        !walkSegmentClear(person, person, first, obstacles, 0.12, allowMarginExit))
+        !walkSegmentClear(person, person, first, obstacles, 0.12, allowMarginExit)) {
       person.walkRoute = planWalk(person, person.target, obstacles, allowMarginExit);
+      if (!person.walkRoute.length && world.config?.cityIntegrity === CITY_INTEGRITY_V1)
+        person.walkRoute = escapeStoppedVehicle(person, obstacles);
+    }
     person.walkGoal = key;
     person.walkPlanTick = world.tick;
   }
@@ -458,7 +487,10 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
     nextDistrictWalk(world, working);
   }
   if (!state.caseId && !state.reactionDone && progressed > 0.55 &&
-      (state.pattern === "hesitant" || state.pattern === "retreat")) {
+      (state.pattern === "hesitant" || state.pattern === "retreat") &&
+      (world.config?.cityIntegrity !== CITY_INTEGRITY_V1 ||
+        (person.crossing && person.road && state.origin &&
+          !pointOnRoad(state.origin, [person.road]) && pointOnRoad(person, [person.road])))) {
     if (!approachChecked) vehicle = approachingVehicle(world, working);
     if (vehicle) {
       state.reactionDone = true;
@@ -689,6 +721,48 @@ function routeThroughZone(car, zone, path, geometry = zoneGeometry(zone), approa
       exitSamples.at(-1).alongM - exitedAtM >= car.length + 0.35,
     entryCount, entryPath: path, exitSamples,
   };
+}
+
+function junctionCorridor(car, route) {
+  if (!route?.hasExit) return null;
+  if (route.junctionCorridor) return route.junctionCorridor;
+  const { points, distances } = route.entryPath;
+  const end = route.exitSamples.at(-1).alongM;
+  const bodies = [];
+  for (let i = 0; i < points.length && distances[i] <= end; i++)
+    bodies.push({ ...points[i], type: "vehicle", length: car.length, width: car.width });
+  return route.junctionCorridor = { bodies, index: new SpatialIndex(bodies, 6) };
+}
+
+function clearOfCorridor(body, corridor) {
+  const radius = Math.hypot(body.length, body.width) / 2 + corridor.index.maxHalfDiag + JUNCTION_CORRIDOR_GAP;
+  return !corridor.index.near(body, radius).some(other => overlaps(body, other, JUNCTION_CORRIDOR_GAP));
+}
+
+function junctionQueueClearance(world, car, zone, route, corridors) {
+  const normal = queueClearance(world, car, zone);
+  if (!route || !corridors) return normal;
+  const approach = route.entryPath;
+  const waiting = { length: car.length, width: car.width };
+  for (let i = 0; i < route.entryCount; i++) {
+    const setback = route.distanceM - approach.distances[i];
+    if (setback < normal - 0.35) break;
+    Object.assign(waiting, approach.points[i]);
+    // A diagonal exit can cross the queue's stop line outside the resource box.
+    if (corridors.some(corridor => corridor && !clearOfCorridor(waiting, corridor)))
+      return Math.max(normal, setback + 0.9);
+  }
+  return normal;
+}
+
+function compareJunctionApproaches(a, b, zone, routes) {
+  const routeA = routes.get(`${zone.id}:${a.id}`), routeB = routes.get(`${zone.id}:${b.id}`);
+  const exitA = Math.round((routeA?.exitDistanceM ?? Infinity) * 1e6);
+  const exitB = Math.round((routeB?.exitDistanceM ?? Infinity) * 1e6);
+  if (exitA !== exitB) return exitA < exitB ? -1 : 1;
+  return (routeA?.distanceM ?? 0) - (routeB?.distanceM ?? 0) ||
+    a.x - b.x || a.z - b.z || a.heading - b.heading ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 function approachBlocker(world, car, route, actorIndex) {
@@ -1187,6 +1261,7 @@ export function updateDistrictTraffic(world) {
     return;
   }
   state.lastTick = world.tick;
+  const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
   const actorIndex = world.config?.densityProfile
     ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors)
     : null;
@@ -1245,6 +1320,7 @@ export function updateDistrictTraffic(world) {
     }
   }
   for (const { zone } of zoneRows) {
+    const junction = integrity && zone.kind === "junction";
     let reservation = state.reservations[zone.id];
     const occupants = occupantsByZone.get(zone.id) ?? [];
     if (reservation) {
@@ -1280,7 +1356,9 @@ export function updateDistrictTraffic(world) {
     // an idle manual player. No lease can make an occupied resource empty.
     if (occupants.length && (!reservation ||
         !occupants.some((car) => car.id === reservation.ownerId))) {
-      const occupant = occupants[0];
+      const occupant = junction
+        ? occupants.sort((a, b) => compareJunctionApproaches(a, b, zone, routes))[0]
+        : occupants[0];
       reservation = {
         ownerId: occupant.id, ticket: state.nextTicket++,
         sinceTick: world.tick, entered: true, lastProgressTick: world.tick,
@@ -1291,7 +1369,9 @@ export function updateDistrictTraffic(world) {
     }
     const previousQueue = state.queues[zone.id] ?? [];
     const queue = [];
-    for (const car of approachesByZone.get(zone.id) ?? []) {
+    const arrivals = approachesByZone.get(zone.id) ?? [];
+    if (junction) arrivals.sort((a, b) => compareJunctionApproaches(a, b, zone, routes));
+    for (const car of arrivals) {
       if (!activeVehicle(world, car) || reservation?.ownerId === car.id) continue;
       const earlier = previousQueue.find((entry) => entry.actorId === car.id);
       const entry = earlier ?? {
@@ -1314,6 +1394,8 @@ export function updateDistrictTraffic(world) {
     const queuedAt = (entry) => entry.arrivedTick - (egoBonusTicks && entry.actorId === world.player.id ? egoBonusTicks : 0);
     queue.sort((a, b) => {
       const arrival = queuedAt(a) - queuedAt(b);
+      if (!arrival && junction)
+        return compareJunctionApproaches(byId.get(a.actorId), byId.get(b.actorId), zone, routes);
       if (arrival || zone.kind !== "single-lane") return arrival || a.ticket - b.ticket;
       // Simultaneous arrivals should not inherit an actor-array priority.
       const aExit = routes.get(`${zone.id}:${a.actorId}`).exitDistanceM;
@@ -1363,14 +1445,38 @@ export function updateDistrictTraffic(world) {
         break;
       }
     }
+    const owner = junction && reservation && queue.length ? byId.get(reservation.ownerId) : null;
+    const ownerCorridor = owner && junctionCorridor(owner, routes.get(`${zone.id}:${owner.id}`));
+    const corridors = ownerCorridor ? [ownerCorridor] : null;
+    let admitted;
+    if (ownerCorridor && world.pursuit?.phase !== "running" && !world.streetChaos?.active) {
+      // The first eligible ticket owns the junction. Other legs may proceed
+      // only with disjoint body corridors and real entry/exit storage; include
+      // each newly admitted leg before considering the next ticket.
+      for (const car of occupants)
+        if (car !== owner) corridors.push(junctionCorridor(car, routes.get(`${zone.id}:${car.id}`)));
+      const alreadyOwns = new Set(Object.values(state.reservations).map(lease => lease.ownerId));
+      for (const { actorId } of queue) {
+        const car = byId.get(actorId);
+        if (occupants.includes(car) || state.holds[car.id] || alreadyOwns.has(car.id)) continue;
+        const route = routes.get(`${zone.id}:${car.id}`);
+        const corridor = junctionCorridor(car, route);
+        if (corridor && corridors.every(other => other && corridor.bodies.every(body => clearOfCorridor(body, other))) &&
+            !approachBlocker(world, car, route, actorIndex) && !storageBlocker(world, car, route, zone, actorIndex)) {
+          corridors.push(corridor);
+          (admitted ??= new Set()).add(car);
+        }
+      }
+    }
     for (const entry of queue) {
       const car = byId.get(entry.actorId);
-      if (occupants.includes(car)) continue;
+      if (occupants.includes(car) || admitted?.has(car)) continue;
+      const route = routes.get(`${zone.id}:${car.id}`);
       state.holds[car.id] ??= {
         zoneId: zone.id, blockedBy: reservation?.ownerId ?? zone.id,
         reason: zone.kind === "single-lane" ? "district-single-lane" : "district-merge",
         distanceM: state.approaches[car.id].distanceM,
-        stopBeforeM: queueClearance(world, car, zone),
+        stopBeforeM: junctionQueueClearance(world, car, zone, route, corridors),
         ticket: entry.ticket, waitS: entry.waitS,
       };
       const grandTacticalChase =
@@ -1389,7 +1495,7 @@ export function updateDistrictTraffic(world) {
           world.tick >= (car.district.nextReplanTick ?? 0)) {
         car.district.nextReplanTick = world.tick + Math.ceil(6 / STEP);
         const previousPath = car.path;
-        if (replanQueuedVehicle(world, car, zone, routes.get(`${zone.id}:${car.id}`), entry.waitS)) {
+        if (replanQueuedVehicle(world, car, zone, route, entry.waitS)) {
           car.district.reroutedTicket = entry.ticket;
           const changed = routeChanged(previousPath, car.path);
           state.metrics.replans++;

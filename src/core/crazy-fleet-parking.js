@@ -7,12 +7,28 @@ import { markImmutablePath } from "./vehicle.js";
 const pendingParking = new WeakMap();
 const LAUNCH_STRIDE = 24;
 const LAUNCH_BATCH = 4;
+const carriesPendingParking = world => world.config?.cityIntegrity === "city-integrity-v1";
+
+function replaceStatics(world, statics) {
+  world.statics = statics;
+  world.staticIndex = new SpatialIndex(statics);
+  if (carriesPendingParking(world) && world.pursuit?.patrolMap)
+    world.pursuit.patrolMap.statics = statics;
+}
 
 export function createCrazyParking(world) {
   const roads = new Map(world.drivingRoads.map(r => [r.id, r]));
   const slots = new Map();
-  for (const [i, site] of world.statics.entries()) {
-    if (site.kind !== "parked-vehicle") continue;
+  const record = carriesPendingParking(world) ? pendingParking.get(world) : null;
+  const reserved = new Set(record?.pending.map(slot => slot.site));
+  let layout = world.statics.slice();
+  if (record) {
+    // Keep occupied berths in the layout without enrolling or placing them yet.
+    const remaining = new Set([...layout, ...reserved]);
+    layout = record.layout.filter(site => remaining.delete(site)).concat([...remaining]);
+  }
+  for (const [i, site] of layout.entries()) {
+    if (site.kind !== "parked-vehicle" || reserved.has(site)) continue;
     const road = roads.get(site.roadId) ?? [...roads.values()].filter(r => {
       const { along, absLateral } = roadProject(r, site);
       return along >= r.min && along <= r.max && absLateral <= r.width / 2 + 5 &&
@@ -20,7 +36,7 @@ export function createCrazyParking(world) {
     }).sort((a, b) => roadProject(a, site).absLateral - roadProject(b, site).absLateral)[0];
     slots.set(site.id, { site, road, phase: (i * .23) % 1, retry: world.tick, actor: null });
   }
-  return { slots, layout: world.statics.slice(), nextWave: world.tick, released: 0 };
+  return { slots, layout, nextWave: world.tick, released: 0 };
 }
 
 function laneExit(world, slot, span) {
@@ -75,8 +91,16 @@ function orderDepartures(parking, player, tick) {
 }
 
 export function launchCrazyParking(world, run, parking) {
-  if (world.tick < parking.nextWave || parking.released === parking.slots.size) return;
+  if (world.tick < parking.nextWave) return;
+  const record = carriesPendingParking(world) ? pendingParking.get(world) : null;
+  if (!record && parking.released === parking.slots.size) return;
   parking.nextWave = world.tick + LAUNCH_STRIDE;
+  if (record) {
+    for (const slot of restoreParking(world, record)) {
+      parking.slots.set(slot.site.id, { ...slot, actor: null, retry: world.tick });
+    }
+    if (!record.pending.length) pendingParking.delete(world);
+  }
   const newActors = [];
   for (const slot of orderDepartures(parking, world.player, world.tick)) {
     slot.retry = world.tick + 92;
@@ -95,27 +119,27 @@ export function launchCrazyParking(world, run, parking) {
   }
   if (!newActors.length) return;
   const vacated = new Set(newActors.map(actor => actor.id));
-  world.statics = world.statics.filter(site => !vacated.has(site.id));
-  world.staticIndex = new SpatialIndex(world.statics);
+  replaceStatics(world, world.statics.filter(site => !vacated.has(site.id)));
   world.actors.push(...newActors);
   world.actorIndex = new SpatialIndex(world.actors);
   parking.released += newActors.length;
 }
 
 function restoreParking(world, record, patrols) {
-  const restored = new Set();
+  const restored = [];
   for (const slot of record.pending) {
     const site = slot.site;
     if (world.actors.some(a => !patrols?.has(a) && overlaps(site, a, .15))) continue;
     if (world.staticIndex.near(site, world.staticIndex.maxHalfDiag + 5).some(a => overlaps(site, a, .12))) continue;
-    restored.add(site);
+    restored.push(slot);
   }
-  if (!restored.size) return;
-  record.pending = record.pending.filter(slot => !restored.has(slot.site));
-  const present = new Set([...world.statics, ...restored]);
+  if (!restored.length) return restored;
+  const sites = new Set(restored.map(slot => slot.site));
+  record.pending = record.pending.filter(slot => !sites.has(slot.site));
+  const present = new Set([...world.statics, ...sites]);
   const known = new Set(record.layout);
-  world.statics = record.layout.filter(site => present.has(site)).concat(world.statics.filter(site => !known.has(site)));
-  world.staticIndex = new SpatialIndex(world.statics);
+  replaceStatics(world, record.layout.filter(site => present.has(site)).concat(world.statics.filter(site => !known.has(site))));
+  return restored;
 }
 
 export function endCrazyParking(world, run, parking) {
@@ -126,6 +150,7 @@ export function endCrazyParking(world, run, parking) {
   world.actors = world.actors.filter(actor => !converted.has(actor));
   const waiting = pendingParking.get(world);
   const record = waiting ?? { layout: parking.layout, pending: [] };
+  if (waiting && carriesPendingParking(world)) record.layout = parking.layout;
   record.pending.push(...departed);
   restoreParking(world, record, run.patrols);
   if (record.pending.length) pendingParking.set(world, record);

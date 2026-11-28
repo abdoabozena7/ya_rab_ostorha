@@ -24,15 +24,21 @@ const plainKeys = (value, keys) => value && typeof value === "object" && !Array.
   Reflect.ownKeys(value).every((key) => keys.includes(key) &&
     !Object.getOwnPropertyDescriptor(value, key).get && !Object.getOwnPropertyDescriptor(value, key).set);
 const equal = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 1e-8;
+const OPTIONAL_ORIENTATION = { pitchRad: Math.PI / 2, rollRad: Math.PI };
 
 function cameraValid(camera) {
-  return plainKeys(camera, ["width", "height", "fovYDeg", "position", "headingRad", "groundY"]) &&
+  return plainKeys(camera, ["width", "height", "fovYDeg", "position", "headingRad", "groundY",
+    ...Object.keys(OPTIONAL_ORIENTATION), "geometrySupported"]) &&
     Number.isSafeInteger(camera.width) && camera.width >= 160 && camera.width <= 1920 &&
     Number.isSafeInteger(camera.height) && camera.height >= 90 && camera.height <= 1080 &&
     finite(camera.fovYDeg) && camera.fovYDeg >= 20 && camera.fovYDeg <= 140 &&
     plainKeys(camera.position, ["x", "y", "z"]) && point(camera.position) &&
     finite(camera.position.y) && finite(camera.headingRad) && finite(camera.groundY) &&
-    camera.position.y - camera.groundY >= 0.2 && camera.position.y - camera.groundY <= 8;
+    Object.entries(OPTIONAL_ORIENTATION).every(([key, bound]) =>
+      !Object.hasOwn(camera, key) || finite(camera[key]) && Math.abs(camera[key]) <= bound) &&
+    (!Object.hasOwn(camera, "geometrySupported") || typeof camera.geometrySupported === "boolean") &&
+    (camera.geometrySupported === false ||
+      camera.position.y - camera.groundY >= 0.2 && camera.position.y - camera.groundY <= 8);
 }
 
 export function cameraFrameKey(frame) {
@@ -50,6 +56,9 @@ function frameValid(frame) {
 function sameCamera(a, b) {
   return cameraValid(a) && cameraValid(b) &&
     ["width", "height", "fovYDeg", "headingRad", "groundY"].every((key) => equal(a[key], b[key])) &&
+    Object.keys(OPTIONAL_ORIENTATION).every((key) =>
+      !Object.hasOwn(a, key) && !Object.hasOwn(b, key) || equal(a[key], b[key])) &&
+    a.geometrySupported === b.geometrySupported &&
     ["x", "y", "z"].every((key) => equal(a.position[key], b.position[key]));
 }
 
@@ -121,7 +130,8 @@ export function pairCameraEvidence({ frame = null, result = null, visual = null,
       !sameCamera(frame.camera, result.camera) || !sameEgo(frame.ego, result.ego))
     return reject("mismatch", "Frame / stream / calibration mismatch · raw preview only; no overlay is shown.");
   pair.result = result;
-  if (visual) {
+  const metricSupported = frame.camera.geometrySupported !== false;
+  if (visual && metricSupported) {
     if (!plainKeys(visual, VISUAL_KEYS) || visual.source !== "visual-prediction" ||
         visual.streamId !== result.streamId || visual.frameId !== result.frameId)
       return reject("mismatch", "Motion evidence does not match this camera frame · no overlay is shown.");
@@ -139,21 +149,27 @@ export function pairCameraEvidence({ frame = null, result = null, visual = null,
   }
   return {
     ...pair, canAnalyze: true, status: "matched",
-    reason: visual ? "Exact front-camera frame · detector boxes and image-derived motion."
-      : "Exact front-camera frame · detector boxes; fitted motion unavailable.",
+    reason: !metricSupported ? "Exact front-camera frame · detector boxes; road geometry does not support metric motion."
+      : visual ? "Exact front-camera frame · detector boxes and image-derived motion."
+        : "Exact front-camera frame · detector boxes; fitted motion unavailable.",
   };
 }
 
 export function projectCameraPoint(position, camera) {
-  if (!point(position) || !cameraValid(camera)) return null;
+  if (!point(position) || !cameraValid(camera) || camera.geometrySupported === false) return null;
   const dx = position.x - camera.position.x, dz = position.z - camera.position.z;
   const sine = Math.sin(camera.headingRad), cosine = Math.cos(camera.headingRad);
-  const depth = dx * sine + dz * cosine;
+  const along = dx * sine + dz * cosine;
+  const dy = camera.groundY - camera.position.y;
+  const pitch = camera.pitchRad ?? 0, roll = camera.rollRad ?? 0;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  const depth = along * cp + dy * sp;
   if (depth <= 0.05) return null;
   const side = -dx * cosine + dz * sine;
+  const upright = dy * cp - along * sp;
   const focal = camera.height / (2 * Math.tan(camera.fovYDeg * Math.PI / 360));
-  const x = camera.width / 2 + side * focal / depth;
-  const y = camera.height / 2 + (camera.position.y - camera.groundY) * focal / depth;
+  const x = camera.width / 2 + (side * cr - upright * sr) * focal / depth;
+  const y = camera.height / 2 - (upright * cr + side * sr) * focal / depth;
   return finite(x) && finite(y) ? [x, y] : null;
 }
 

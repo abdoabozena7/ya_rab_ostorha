@@ -69,7 +69,7 @@ a substitute for the complete current public positive/noncrossing matrix.
 YOLOX still misses some traffic/small people. A missed or stale result is not
 a guaranteed clear road.
 
-The selected local file is `.cache/models/cv/yolox_tiny.onnx`, SHA-256
+The selected file is checked in at `.cache/models/cv/yolox_tiny.onnx`, SHA-256
 `427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7`.
 The existing `.venv-perception` provides OpenCV, NumPy and ONNX Runtime. The
 ordinary Python HTTP server stays standard-library-safe; the explicitly started
@@ -94,6 +94,78 @@ parallel and stationary controls none entered the driving corridor. This
 small result does not establish a reliable brake threshold or universal
 superiority of either forecaster. The live controller uses the shorter
 history when supported, with explicit uncertainty and stopping-room checks.
+
+## Held-out Metro measurement (audit #38)
+
+**No current held-out rendered-pixel and brake dataset has been scored.**
+The retained City and Vision lab examples above are development evidence.
+An installed CPU worker can still be checked without a browser:
+
+```powershell
+node .\tools\verify-metro-audit-models.mjs probe-retained
+node .\tools\verify-metro-audit-models.mjs identity
+```
+
+The probe runs the actual pinned worker five times on the **same historical
+640×360 rendered JPEG** and reports worker latency and box counts. It is not
+camera-to-controller latency, class accuracy, or a fresh driving run. The
+worker receives only image bytes, calibration, frame identity/time and ego
+odometry. Offline truth must not be sent to it or to the controller.
+
+For a real score, have a custodian freeze the case manifest and externally
+record its SHA-256 before capture. Freeze the map/vehicle/camera and detector
+preprocessing with `identity` (which includes current source, bundle and asset
+hashes). Use withheld seeds and specify the scenario, target motion, duration,
+and planned sample ticks before either arm drives. Capture paired
+`camera-first` and `sensors-only` runs with identical initial conditions and
+stimulus, and keep the independent guard enabled in both. The matrix requires:
+
+- Left-to-right and right-to-left lane entries in the current public
+  `king-long-microbus` City, including flat, sloped and occluded sites.
+- A lighter-density Metro v5 control, plus parallel, stationary and empty
+  controls that do not enter the ego lane. Positives must actually enter the
+  lane in **both** arms; spawning people ahead is not lane-entry evidence.
+- Missing and stale streams with actual crossing stimuli and separate
+  unavailable holds. Do not treat either hold as a visual prediction.
+
+Export the `metro-vision-frozen-v1` manifest with `origin: "live-rendered-metro"`,
+the identity JSON and cases keyed by unique `id` and `seed`. Each case records
+`kind`, `population` (`public` or `lighter-control`), `tags`, `stimulusSha256`,
+`durationTicks` and ordered `sampleTicks`. Export `metro-vision-pairs-v1` with
+the same origin and identity, `manifestSha256`, and matching cases with both
+arms. Each arm records its measured opening hash, frozen stimulus hash,
+population, target ID (null when empty) and tick-by-tick physical trace. Trace
+samples preserve `targetInLane`, `bumperClearanceM`, simulation `tick`, monotonic
+wall time (`atMs`), actual `speedMps`, `appliedBrake`, `guardWouldBrake`, and
+the applied source (`camera`, `guard`, `route`, `unavailable-hold`, or `none`).
+For camera attribution include the exact stream/frame and `boxIndex`. Clearance
+is the measured bumper-to-target gap, not the forecast's distance estimate.
+
+Keep the camera arm's unannotated JPEG bytes, hash, stream/frame ID, capture
+tick and monotonic capture time (`capturedMs`). Attach independently reviewed
+visible truth boxes (`person`/`vehicle`, plus the scoring target's `actorId`) and
+`selected`/`comparison` results with exact frame identity and `publishedMs`.
+An undelivered result is null, not an omitted frame. The comparison is
+the same installed YOLOX weights evaluated full-frame-only on **those same
+pixels**, not a comparison of detections from diverged driving paths.
+Archive raw capture/actuation streams and independently review the computed
+opening/stimulus hashes, actual lane occupancy and evidence origin before
+providing the two expected digests:
+
+```powershell
+node .\tools\verify-metro-audit-models.mjs score --manifest .\frozen-manifest.json --manifestSha $manifestSha --recording .\paired-capture.json --recordingSha $recordingSha
+```
+
+The scorer uses one-to-one same-class IoU ≥ 0.5 matches and reports recall,
+precision and false positives per frame, plus capture-to-publication p95 and
+undelivered/stale counts for each detector path. Negative and missed cases remain
+visible. Lead requires a fresh same-target person box and an applied brake
+followed by actual slowing. It is measured against actual lane entry and the
+matched sensors-only guard brake, with actual minimum clearance reported per
+arm. Guard-mediated braking is credited separately; a missing timestamp gives
+no lead, not zero lead. Synthetic fixtures exercise only the measurements and
+never satisfy this gate. Digests bind bytes; the external capture review, not
+an origin string by itself, establishes that those bytes came from the live City.
 
 ## Early slowing in City
 
@@ -139,7 +211,7 @@ detector-only evidence until matching motion exists.
 The separate **People** inspector exposes simulation body/motion reference
 values and bounded public motion controls. They are never supplied to camera
 recognition or the predictor. Following a person changes the main display
-camera, not the physical SUV-mounted front inference camera.
+camera, not the selected vehicle's mounted front inference camera.
 
 The main City's **Car's view** keeps two sources visible together. The
 ego-centered 360-degree map displays current virtual first returns,
@@ -186,9 +258,11 @@ rendered feed but never swaps the dedicated front RGB inference input.
 
 ## Appearance and car scope
 
-The original unbranded faceted SUV follows the user's tall boxy off-road
-direction, not the rejected reflective sports car. Its steering/running gear,
-cabin instruments, actual bounded contact damage and pristine repair are retained.
+Grand Metro v5 boots with the procedural King Long microbus and retains the
+locally authored Jetour-inspired SUV as a selectable alternative. The public
+`cairo-dense-v1` profile starts with 128 vehicles and 280 pedestrians; earlier
+Grand Metro v5 captures at 68/190 are not that default profile. See the
+[runtime model and asset ledger](threejs/MODELS.md) for visual provenance.
 Egyptian street appearance is locally authored from registered building sites:
 plaster/brick facades, Arabic shopfronts and supported balconies/roof details.
 Visual decoration must not alter navigation or introduce invisible lane blockers.
@@ -208,8 +282,9 @@ python scripts\verify_camera_people.py --browser
 python scripts\verify_camera_people.py --negative-control
 ```
 
-The model check uses an actual current camera sample retained by the public
-journey. The negative control intentionally returns exit code 3 after detecting
+The older model check uses a camera sample retained by its public journey; it
+does not replace the independently frozen Metro measurement above. The negative
+control intentionally returns exit code 3 after detecting
 the injected visual-input failure. Private raw frames, traces, failed attempts
 and independent reviews remain under `.runtime-proof/`; they are not model
 weights or assets to publish.

@@ -1,7 +1,10 @@
 import { pairCameraEvidence, projectPixelTrack } from "./camera-evidence.js";
-import { forecastPursuitSurface, PURSUIT_SCAN_TICKS } from "../signal_processing/pursuit-scanner.js";
+import {
+  forecastPursuitSurface, PURSUIT_SCAN_RANGE_M, PURSUIT_SCAN_RAYS, PURSUIT_SCAN_TICKS,
+} from "../signal_processing/pursuit-scanner.js";
 
 const hues = { static: "#657870", civilian: "#b2d0c6", police: "#ff8f86", pedestrian: "#ffca83" };
+const rayStep = 2 * Math.PI / PURSUIT_SCAN_RAYS;
 const labels = { matched: "Camera recognition live", off: "Detector off", waiting: "Waiting for recognition",
   stale: "Camera result expired", starting: "Starting detector", mismatch: "Image does not match result",
   unavailable: "Detector unavailable", error: "Detector error" };
@@ -33,34 +36,35 @@ export function pedestrianForecasts({ scan, tick, pair }) {
 
 function drawRange(ctx, scan) {
   const { width, height } = ctx.canvas, size = Math.min(width, height), center = width / 2, y = height / 2;
-  const radius = size * .451, scale = radius / 48;
+  const scale = size * .451 / PURSUIT_SCAN_RANGE_M;
   ctx.fillStyle = "#14251f";
   ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = "#3e584f";
   ctx.lineWidth = 1;
-  for (const m of [12, 24, 36, 48]) {
+  for (let ring = 1; ring <= 4; ring++) {
     ctx.beginPath();
-    ctx.arc(center, y, m * scale, 0, Math.PI * 2);
+    ctx.arc(center, y, ring * PURSUIT_SCAN_RANGE_M * scale / 4, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (scan) {
-    ctx.fillStyle = "#304d3e";
+    const returns = [];
+    ctx.strokeStyle = "#8faf9f";
     ctx.beginPath();
     for (const [i, ray] of scan.rays.entries()) {
-      const angle = i * 2 * Math.PI / scan.rays.length, extent = ray.rangeM * scale;
-      ctx[i ? "lineTo" : "moveTo"](center + Math.sin(angle) * extent, y - Math.cos(angle) * extent);
+      const angle = i * rayStep, extent = ray.rangeM * scale;
+      const x = center + Math.sin(angle) * extent, endY = y - Math.cos(angle) * extent;
+      ctx.moveTo(center, y);
+      ctx.lineTo(x, endY);
+      if (ray.kind !== "none") returns.push({ x, y: endY, kind: ray.kind });
     }
-    ctx.closePath();
-    ctx.fill();
-    for (const [i, ray] of scan.rays.entries()) {
-      if (ray.kind === "none") continue;
-      const angle = i * 2 * Math.PI / scan.rays.length, extent = ray.rangeM * scale;
-      ctx.fillStyle = hues[ray.kind] ?? hues.static;
+    ctx.stroke();
+    for (const { x, y: endY, kind } of returns) {
+      ctx.fillStyle = hues[kind] ?? hues.static;
       ctx.beginPath();
-      ctx.arc(center + Math.sin(angle) * extent, y - Math.cos(angle) * extent, ray.kind === "pedestrian" ? 3.3 : 2.4, 0, Math.PI * 2);
+      ctx.arc(x, endY, kind === "pedestrian" ? 3.3 : 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Fine pedestrian beams can resolve people between the primary range rays.
+    // Fine pedestrian observations provide return points, not another clearance scan.
     ctx.fillStyle = hues.pedestrian;
     for (const track of scan.tracks) {
       if (track.kind !== "pedestrian" || track.ageS !== 0) continue;
@@ -78,13 +82,17 @@ function drawRange(ctx, scan) {
   ctx.fill();
   ctx.font = "13px system-ui";
   ctx.fillStyle = "#c1d3c8";
-  ctx.fillText("48 m", 9, height - 8);
+  ctx.fillText(`${PURSUIT_SCAN_RANGE_M} m`, 9, height - 8);
   ctx.fillText("Front", center - 16, 15);
 }
 
 export function mountCityPerception(get, { onVisibility, onDetector }) {
   const panel = get("driveSense"), toggle = get("driveSenseBtn"), detector = get("driveSenseDetector");
-  const image = get("driveSenseImage"), camera = image.getContext("2d"), range = get("driveSenseMap").getContext("2d");
+  const image = get("driveSenseImage"), camera = image.getContext("2d");
+  const rangeMap = get("driveSenseMap"), range = rangeMap.getContext("2d"), rangeStatus = get("driveSenseRangeStatus");
+  rangeMap.setAttribute("aria-label", "Virtual range map. Lines stop at the first return or sensor limit. "
+    + "Dots mark returns, including fine pedestrian returns. Rings mark distance.");
+  rangeMap.setAttribute("aria-describedby", "driveSenseRangeStatus");
   const empty = get("driveSenseEmpty"), status = get("driveSenseRecognition");
   let key = null, rendered = null, generation = 0, drawingScan, busy = false;
   let report = null;
@@ -132,7 +140,8 @@ export function mountCityPerception(get, { onVisibility, onDetector }) {
       drawRange(range, sensed);
       drawingScan = sensed;
     }
-    text(get("driveSenseRangeStatus"), sensed ? "Current virtual range returns" : "Waiting for a current scan");
+    text(rangeStatus, sensed ? `${PURSUIT_SCAN_RAYS} sampled rays · gaps and behind hits: unknown`
+      : "Waiting for a current scan · range unknown");
     const ageS = evidence.frame ? tick / 60 - evidence.frame.simulationTimeS : 0;
     const pair = pairCameraEvidence(ageS > .75 || ageS < -.00001
       ? { ...evidence, availability: { status: "stale" } } : evidence);
