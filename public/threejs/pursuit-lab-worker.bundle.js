@@ -3718,9 +3718,13 @@
   var TACTICAL_PURSUIT_MODE = "gta-tactical-v1";
   var CITY_FAIR_POLICE = "city-fair-v1";
   var CITY_PACK_PRESSURE = "metro-pack-pressure-v1";
+  var CITY_SUSTAINED_PACK = "metro-pack-pressure-v2";
   var CITY_FAIR_POLICE_SPEED_MPS = 28;
   function isFairCityPolice(state) {
     return (state?.gta?.config ?? state)?.policeFairness === CITY_FAIR_POLICE;
+  }
+  function isSustainedCityPack(state) {
+    return (state?.gta?.config ?? state)?.cityPackPressure === CITY_SUSTAINED_PACK;
   }
   var SQUAD_BY_STAR = Object.freeze([0, 4, 6, 8, 11, 14]);
   var SEARCH_FAN_ANGLES = Object.freeze([0, 0.58, -0.58, 1.15, -1.15, 1.75, -1.75, Math.PI]);
@@ -5074,10 +5078,10 @@
     const local2 = gtaLocal(car, player);
     return local2.forward > -1.5 && Math.abs(Math.atan2(local2.right, Math.max(0.1, local2.forward))) <= 1.15;
   }
-  function gtaDeploymentHidden(world, from, body) {
+  function gtaDeploymentHidden(world, from, body, visibilityM = 55) {
     const radius = Math.hypot(body.width, body.length) / 2;
     const range = distance(from, body);
-    if (range - radius > 55) return true;
+    if (range - radius > visibilityM) return true;
     const { boxes, reach } = staticGeometry(world);
     const midpoint = { x: (from.x + body.x) / 2, z: (from.z + body.z) / 2 };
     const footprint = corners(body);
@@ -6075,9 +6079,9 @@
       throw new TypeError(`tacticalPursuit requires "${TACTICAL_PURSUIT_MODE}" and ruleset "${DISPATCH_RULESET}"`);
     if (Object.hasOwn(config, "policeFairness") && (config.ruleset !== DISPATCH_RULESET || config.tacticalPursuit !== TACTICAL_PURSUIT_MODE || config.policeFairness !== CITY_FAIR_POLICE))
       throw new TypeError(`policeFairness requires "${CITY_FAIR_POLICE}" with Dispatch tactical pursuit`);
-    if (Object.hasOwn(config, "cityPackPressure") && (config.cityPackPressure !== CITY_PACK_PRESSURE || !isFairCityPolice(config) || config.wantedLevelStart < 4))
-      throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" with fair tactical Dispatch at Level 4 or 5`);
-    if (Object.hasOwn(config, "routeMemory") && (config.routeMemory !== OBSERVED_CORRIDOR_MEMORY || config.cityPackPressure !== CITY_PACK_PRESSURE))
+    if (Object.hasOwn(config, "cityPackPressure") && (!isFairCityPolice(config) || !(config.cityPackPressure === CITY_PACK_PRESSURE && config.wantedLevelStart >= 4 || isSustainedCityPack(config) && config.wantedLevelStart >= 3)))
+      throw new TypeError(`cityPackPressure requires "${CITY_PACK_PRESSURE}" at Level 4 or 5 or "${CITY_SUSTAINED_PACK}" at Level 3 to 5 with fair tactical Dispatch`);
+    if (Object.hasOwn(config, "routeMemory") && (config.routeMemory !== OBSERVED_CORRIDOR_MEMORY || !config.cityPackPressure))
       throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure`);
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
@@ -6103,7 +6107,7 @@
   }
   function initializeGtaPursuit(state, player, config) {
     const dispatch = config.ruleset === DISPATCH_RULESET;
-    const fairPatrolMaxSpeedMps = config.policeFairness === CITY_FAIR_POLICE ? playerVehicleDimensions(player).chaseMaxSpeedMps : void 0;
+    const fairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) ? playerVehicleDimensions(player).chaseMaxSpeedMps : void 0;
     state.wantedLevel = config.wantedLevelStart;
     state.stepEvents = [];
     state.gta = {
@@ -6119,13 +6123,34 @@
       nextRoadblockTick: 0,
       nextSquadTick: 0,
       ...fairPatrolMaxSpeedMps === void 0 ? {} : { fairPatrolMaxSpeedMps },
-      ...config.cityPackPressure ? { pressure: { contactTicks: 0, stage: 0, relays: /* @__PURE__ */ new Map() } } : {}
+      ...config.cityPackPressure ? { pressure: {
+        contactTicks: 0,
+        stage: 0,
+        relays: /* @__PURE__ */ new Map(),
+        ...isSustainedCityPack(config) ? { arrivals: 0 } : {}
+      } } : {}
     };
     if (state.gta.pressure) state.metrics.civilianVehicleContacts = 0;
     if (dispatch) state.response.dispatch = createDispatchResponse();
   }
   function initializeGtaDurability(actor, maxHealth, massKg) {
     Object.assign(actor, { health: maxHealth, maxHealth, gtaMassKg: massKg, gtaSlipMps: 0, gtaYawRate: 0 });
+  }
+  function dispatchPatrolSpec(state, unitType) {
+    const { config, fairPatrolMaxSpeedMps } = state.gta;
+    const sustained = isSustainedCityPack(config);
+    const spec = tacticalPatrolSpec(
+      unitType,
+      state.wantedLevel,
+      config.npcSpeedMultiplier,
+      sustained ? void 0 : config.policeFairness
+    );
+    return {
+      ...spec,
+      maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (sustained ? 36 : Infinity)),
+      acceleration: spec.acceleration * (sustained ? 1.18 : 1),
+      braking: spec.braking * (sustained ? 1.1 : 1)
+    };
   }
   function initializeGtaPatrol(car, unitType, state) {
     const profile = GTA_PATROL_PROFILES[unitType];
@@ -6143,7 +6168,7 @@
       car.width = 2.1;
     }
     if (tactical) {
-      const spec = tacticalPatrolSpec(unitType, state.wantedLevel, config.npcSpeedMultiplier, config.policeFairness);
+      const spec = dispatchPatrolSpec(state, unitType);
       car.spec = {
         acceleration: spec.acceleration,
         braking: spec.braking,
@@ -6151,9 +6176,9 @@
         wheelbase: spec.wheelbase,
         reverseSpeed: spec.reverseSpeed,
         realisticDynamics: true,
-        ...fairPatrolMaxSpeedMps === void 0 ? {} : { hardSpeedCap: true }
+        ...fairPatrolMaxSpeedMps !== void 0 || isSustainedCityPack(config) ? { hardSpeedCap: true } : {}
       };
-      car.maxSpeed = Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? Infinity);
+      car.maxSpeed = spec.maxSpeed;
     } else {
       car.spec = {
         acceleration: faster?.acceleration ?? profile.acceleration,
@@ -6167,10 +6192,9 @@
   }
   function refreshTacticalPatrolSpecs(state) {
     if (!isTacticalPursuit(state)) return;
-    const mult = state.gta.config.npcSpeedMultiplier;
     for (const car of state.patrols) {
       if (car.aiState === "WRECKED") continue;
-      const spec = tacticalPatrolSpec(car.unitType, state.wantedLevel, mult, state.gta.config.policeFairness);
+      const spec = dispatchPatrolSpec(state, car.unitType);
       car.spec = {
         ...car.spec,
         acceleration: spec.acceleration,
@@ -6178,7 +6202,7 @@
         steerRate: spec.steerRate,
         reverseSpeed: spec.reverseSpeed
       };
-      car.maxSpeed = Math.min(spec.maxSpeed, state.gta.fairPatrolMaxSpeedMps ?? Infinity);
+      car.maxSpeed = spec.maxSpeed;
     }
   }
   function gtaOffset(from, forward2, right = 0) {
@@ -6368,7 +6392,10 @@
     const fair = isFairCityPolice(s);
     const tracked = fair ? seen : dispatch ? isDispatchTracked(s.response) : seen;
     const pressure = s.gta.pressure;
-    const radioAim = !seen && s.response.unitsInContact > 0 && s.response.lastSeen?.tick === tick ? pressure?.relays.get(car) : null;
+    const sustained = isSustainedCityPack(config);
+    const currentReport = s.response.unitsInContact > 0 && s.response.lastSeen?.tick === tick;
+    const radioAim = !seen && currentReport ? ai.packEntry?.untilTick > tick ? ai.packEntry.aim : pressure?.relays.get(car) : null;
+    if (ai.packEntry && (seen || !currentReport || ai.packEntry.untilTick <= tick)) ai.packEntry = null;
     if (radioAim) {
       if (car.aiState !== "RADIO_SUPPORT") {
         car.path = [];
@@ -6377,14 +6404,15 @@
       }
       ai.commitUntil = null;
       car.aiState = "RADIO_SUPPORT";
+      const pace2 = Math.min(car.maxSpeed, sustained ? 27 : 14);
       return { ...routeCommand(
         world,
         car,
         radioAim,
-        Math.min(car.maxSpeed, 14),
+        pace2,
         planRoute,
         steerBias,
-        0,
+        sustained && ai.packEntry ? 8 : 0,
         false,
         false
       ), reason: "RADIO_SUPPORT" };
@@ -6809,7 +6837,7 @@
     if (aggressive) {
       const closeUnit = nearby.some((unit2) => distance(unit2, player) <= 7.5);
       const heldStill = (player.wait ?? 0) >= 0.25 || Math.hypot(player.speed, player.gtaSlipMps) < 0.28 && Math.abs(player.gtaYawRate ?? 0) < 0.16 && !player.curbSupportId;
-      if (heldStill && (boxed || closeUnit && (player.wait ?? 0) >= 0.65)) {
+      if (heldStill && (boxed || !isSustainedCityPack(s) && closeUnit && (player.wait ?? 0) >= 0.65)) {
         gta.pinnedTicks = Math.min(pinLimit, gta.pinnedTicks + 1);
       } else {
         const decay = (player.wait ?? 0) === 0 && Math.hypot(player.speed, player.gtaSlipMps) >= 0.6 ? 4 : 1;
@@ -19024,29 +19052,88 @@
   function updateCityPackPressure(world, reassign) {
     const { pursuit: s, tick } = world, { pressure } = s.gta;
     if (!pressure) return;
+    const sustained = isSustainedCityPack(s);
     const { unitsInContact, lastSeen, sightedBy } = s.response;
-    if (!unitsInContact || lastSeen?.tick !== tick || s.wantedLevel < 4) {
+    if (!unitsInContact || lastSeen?.tick !== tick || s.wantedLevel < (sustained ? 3 : 4)) {
       pressure.contactTicks = pressure.stage = 0;
       pressure.relays.clear();
       return;
     }
     pressure.contactTicks++;
-    const stage = s.wantedLevel === 5 && pressure.contactTicks >= ticks3(5) ? 2 : pressure.contactTicks >= ticks3(1.25) ? 1 : 0;
+    const stage = sustained && s.wantedLevel === 5 && pressure.contactTicks >= ticks3(4) ? 3 : s.wantedLevel >= (sustained ? 4 : 5) && pressure.contactTicks >= ticks3(sustained ? 2 : 5) ? 2 : pressure.contactTicks >= ticks3(sustained ? 0.55 : 1.25) ? 1 : 0;
     if (!reassign && stage === pressure.stage) return;
     pressure.stage = stage;
     const { relays } = pressure;
     relays.clear();
     if (!stage) return;
-    const candidates2 = [...s.patrols].filter((unit2) => !sightedBy.has(unit2) && !isGtaStationary(unit2) && unit2.aiState !== "RECOVER" && distance(unit2, lastSeen) <= 120);
+    const candidates2 = [...s.patrols].filter((unit2) => !sightedBy.has(unit2) && !isGtaStationary(unit2) && unit2.aiState !== "RECOVER" && distance(unit2, lastSeen) <= (sustained ? 155 : 120));
     candidates2.sort((a, b) => distance(a, lastSeen) - distance(b, lastSeen) || a.gtaAI.order - b.gtaAI.order);
-    const slots = [4, 5, 3, 6];
+    const slots = sustained ? [1, 2, 4, 5, 0, 3] : [4, 5, 3, 6];
     for (const slot of slots.slice(0, stage * 2)) {
-      const side = slot === 4 || slot === 6 ? -1 : 1;
+      const side = slot === 1 || slot === 4 || slot === 6 ? -1 : 1;
       const match = candidates2.findIndex((unit3) => gtaLocal2(lastSeen, unit3).right * side > 0);
       const [unit2] = candidates2.splice(Math.max(0, match), 1);
       if (!unit2) break;
       const aim = planTacticalInterceptAim(world, unit2, lastSeen, slot);
       relays.set(unit2, aim);
+    }
+  }
+  function addSustainedPackArrival(world, report) {
+    const { pursuit: s, tick, player } = world;
+    const { gta } = s;
+    if (!s.response.unitsInContact || report?.tick !== tick || s.wantedLevel < 3 || tick - s.startedTick < ticks3(4) || tick < gta.nextDispatchTick) return;
+    gta.nextDispatchTick = tick + ticks3(1.5);
+    const sectors = [0, 0, 0, 0];
+    let local2 = 0, retiring = null, retireRange = 140;
+    for (const unit2 of s.patrols) {
+      const range = distance(unit2, report);
+      if (!isGtaStationary(unit2) && range <= 50) {
+        local2++;
+        sectors[huntSector(unit2, report)]++;
+      }
+      if (!s.response.sightedBy.has(unit2) && range > retireRange && distance(unit2, player) > 140 && (unit2.aiState !== "WRECKED" || unit2.wreckUntilTick <= tick)) {
+        retiring = unit2;
+        retireRange = range;
+      }
+    }
+    const limit = gtaPatrolTarget(s), needsSlot = s.patrols.size >= limit;
+    if (!limit || local2 >= (s.wantedLevel === 5 ? 7 : s.wantedLevel + 1) || needsSlot && !retiring) return;
+    const car = newGtaPatrol(world, s, s.wantedLevel >= 4 ? "interceptor" : "patrol");
+    const lanes = car.gtaAI.lanes.filter((lane2) => lane2.high - lane2.low >= 22);
+    const slots = deploymentSlots({ lanes }, report, "flank", 62, 137);
+    const ahead = gtaOffset(report, clamp(Math.abs(report.speed) * 1.05, 10, 23));
+    const rearEye = { ...gtaOffset(player, -24), height: 22 };
+    const highEye = { x: player.x, z: player.z, height: 22 };
+    for (const slot of slots) {
+      const { position: position2 } = slot;
+      const rel = gtaLocal2(report, position2);
+      const sector2 = huntSector(position2, report);
+      const toward = Math.abs(angleDelta(headingTo4(position2, ahead), position2.heading));
+      slot.score = distance(position2, report) + 35 * toward + 14 * sectors[sector2] + (sector2 === 2 ? 19 : 0);
+      if (toward > 1.32 || rel.forward < -22 && Math.abs(rel.right) < 14 && sectors[2]) slot.score = Infinity;
+    }
+    slots.sort((a, b) => a.score - b.score);
+    let routesTried = 0;
+    for (const { lane: lane2, position: position2, score } of slots) {
+      if (!Number.isFinite(score) || routesTried >= 5) break;
+      Object.assign(car, position2);
+      const rel = gtaLocal2(player, car);
+      const behindCamera = rel.forward <= -65 && Math.abs(rel.right) < -rel.forward * 0.9;
+      const hidden = behindCamera || gtaDeploymentHidden(world, highEye, car, Infinity) && gtaDeploymentHidden(world, rearEye, car, Infinity);
+      if (!hidden || distance(player, car) < 62 || !isFree(world, car, 1.1) || !bodyOnRoad(car, world.drivingRoads) || patrolReach(lane2, car) < 12 || [...s.patrols].some((other) => distance(other, car) < 14)) continue;
+      const rollout2 = { ...car, ...lanePoint(lane2, roadAlong(lane2.road, car) + lane2.sign * 10) };
+      const rolloutBlockers = world.actorIndex.near(car, 17).concat(world.staticIndex.near(car, 45));
+      if (!sweepSafe(car, rollout2, rolloutBlockers, world.drivingRoads).safe) continue;
+      routesTried++;
+      if (!setStreetPatrolPath(s, car, ahead, null, lanes)) continue;
+      if (needsSlot) removeGtaPatrol(world, s, retiring);
+      car.aiState = "RADIO_SUPPORT";
+      car.speed = Math.min(10, car.maxSpeed);
+      car.gtaAI.nextPlan = tick + ticks3(1);
+      car.gtaAI.packEntry = { aim: ahead, untilTick: tick + ticks3(5) };
+      gta.pressure.arrivals++;
+      registerGtaPatrol(world, s, car);
+      return;
     }
   }
   function maintainGtaSquad(world) {
@@ -19058,6 +19145,7 @@
         gta.nextSquadTick = tick + ticks3(0.5);
       }
       updateCityPackPressure(world, reassign);
+      if (isSustainedCityPack(s)) addSustainedPackArrival(world, s.response.lastSeen);
       return;
     }
     const coordinated = gta.config.ruleset === "dispatch-v1";
@@ -19739,7 +19827,7 @@
     route.cursor = cursor;
     if (remaining < 2) return null;
     car.aiState = route.role;
-    const speedCap = tactical ? Math.min(car.maxSpeed, Math.max(24, targetSpeed * 2.15)) : Math.min(12.5, targetSpeed);
+    const speedCap = isSustainedCityPack(s) ? Math.min(car.maxSpeed, Math.max(12, targetSpeed * 1.7), Math.sqrt(8.8 * car.spec.wheelbase / Math.abs(Math.tan(steer)))) : tactical ? Math.min(car.maxSpeed, Math.max(24, targetSpeed * 2.15)) : Math.min(12.5, targetSpeed);
     return { steer, targetSpeed: speedCap, reason: route.role };
   }
   function gtaDirectApproach(world, car, aim, requireClearLane = false) {
@@ -20689,7 +20777,8 @@
           const longitudinal2 = patrolChainYield(world, actor, command, lead, relative, gtaRearPushSpeed);
           command = longitudinal2 === command && world.pursuit.gta.config.patrolChainYield === PATROL_LATERAL_YIELD ? patrolLateralYield(world, actor, command, lead, relative, projectGtaVehicle, previewLateralPush) : longitudinal2;
         }
-        if (gta && isFairCityPolice(world.pursuit) && world.pursuit.response.sightedBy.has(actor)) {
+        const sustainedPack = gta && isSustainedCityPack(world.pursuit);
+        if (gta && isFairCityPolice(world.pursuit) && (world.pursuit.response.sightedBy.has(actor) || sustainedPack && world.pursuit.response.unitsInContact > 0 && world.pursuit.response.lastSeen?.tick === world.tick)) {
           const report = world.pursuit.response.lastSeen;
           if (report) {
             const egoDimensions = playerVehicleDimensions(world.player);
@@ -20697,10 +20786,12 @@
             const fairApproachWidth = (actor.width + egoDimensions.widthM) / 2 + 4.5 + Math.max(0, actor.speed) * 0.08;
             if (relative.forward > 0 && Math.abs(relative.right) < fairApproachWidth) {
               const braking = actor.spec?.braking ?? VEHICLE.braking;
-              const leadSpeed = Math.max(0, (report.vx ?? 0) * Math.sin(actor.heading) + (report.vz ?? 0) * Math.cos(actor.heading));
+              const signedLeadSpeed = (report.vx ?? 0) * Math.sin(actor.heading) + (report.vz ?? 0) * Math.cos(actor.heading);
+              const leadSpeed = Math.max(0, signedLeadSpeed);
               const gap = relative.forward - (actor.length + egoDimensions.lengthM) / 2;
-              const desiredGap = 5.5 + Math.max(0, actor.speed) * 0.42;
-              const room = Math.max(0, gap - desiredGap);
+              const desiredGap = sustainedPack ? 3.8 + Math.max(0, actor.speed) * 0.28 : 5.5 + Math.max(0, actor.speed) * 0.42;
+              const opposingReserve = sustainedPack && signedLeadSpeed < -1 && Math.abs(relative.right) < (actor.width + egoDimensions.widthM) / 2 + 1 ? Math.min(20, -signedLeadSpeed * (0.5 + Math.max(0, actor.speed) / braking)) : 0;
+              const room = Math.max(0, gap - desiredGap - opposingReserve);
               const compressed = Math.max(0, desiredGap - gap);
               const safeLeadSpeed = Math.max(0, leadSpeed - compressed * 1.35);
               const pace = Math.sqrt(safeLeadSpeed * safeLeadSpeed + 2 * braking * room);
@@ -21321,7 +21412,8 @@
           pinnedRatio: s.gta.pinnedTicks * STEP / GTA_PIN_SECONDS,
           ...s.gta.pressure ? { packPressure: {
             stage: liveRadio ? s.gta.pressure.stage : 0,
-            radioUnits: liveRadio ? [...s.patrols].filter((unit2) => unit2.aiState === "RADIO_SUPPORT").length : 0
+            radioUnits: liveRadio ? [...s.patrols].filter((unit2) => unit2.aiState === "RADIO_SUPPORT").length : 0,
+            ...isSustainedCityPack(s) ? { arrivals: s.gta.pressure.arrivals } : {}
           } } : {},
           ...s.gta.curb ? { curbSupport: {
             version: s.gta.config.curbSupport,
@@ -35881,6 +35973,13 @@
   function forwardPoliceBlocker(scan) {
     return scan?.tracks?.filter((t) => t.kind === "police" && t.ageS <= 0.3 && t.forwardM > 8 && t.forwardM < 65 && Math.abs(t.rightM) < 6).sort((a, b) => a.forwardM - b.forwardM)[0] ?? null;
   }
+  function escapeCorridorBlocker(world, scan) {
+    const { player } = world;
+    if (!isSustainedCityPack(world.pursuit)) {
+      return player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+    }
+    return scan.tracks.filter((t) => t.kind === "police" && t.ageS === 0 && t.forwardM > 8 && t.forwardM < 38 && Math.abs(t.rightM) <= player.width / 2 + 2.4 && t.motionKnown && t.forwardMps < -Math.max(1.6, player.speed * 0.24)).sort((a, b) => a.forwardM - b.forwardM)[0] ?? null;
+  }
   function selectSensorEscapeGoal(world, scan, previous = null, pocket = null) {
     const { player, district } = world;
     if (!district) return null;
@@ -35891,7 +35990,7 @@
       awayX += (player.x - threat.x) / (d * d);
       awayZ += (player.z - threat.z) / (d * d);
     }
-    const blocker = player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+    const blocker = escapeCorridorBlocker(world, scan);
     const norm = Math.hypot(awayX, awayZ);
     let hx = norm > 1e-3 ? awayX / norm : Math.sin(player.heading);
     let hz = norm > 1e-3 ? awayZ / norm : Math.cos(player.heading);
@@ -35924,7 +36023,7 @@
       }
     }
     candidates2.sort((a, b) => b.score - a.score);
-    const observed = world.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE ? collectObstacleModel(player, scan) : null;
+    const observed = world.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE || isSustainedCityPack(world.pursuit) ? collectObstacleModel(player, scan) : null;
     let best = null, bestScore = -Infinity, routesCompared = 0;
     for (const candidate of candidates2.slice(0, 24)) {
       if (candidate.score <= bestScore || routesCompared >= 6) break;
@@ -36728,7 +36827,7 @@
       memory.bestDistanceM = remaining;
       memory.progressTick = world.tick;
     }
-    const corridorBlocker = player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+    const corridorBlocker = escapeCorridorBlocker(world, scan);
     const newlyBlockedCorridor = Boolean(corridorBlocker) && !memory.corridorBlocked;
     memory.corridorBlocked = Boolean(corridorBlocker);
     if (!memory.goal || remaining < 18 || newlyBlockedCorridor || leftFailedPrefix || world.tick - memory.progressTick > Math.round(14 / STEP)) {

@@ -56,7 +56,7 @@ export function createPursuitCamera() {
   function update(camera, {
     position, heading, speedMps, streetWidthM, staticIndex, deltaS, snap,
     pack = false, packLab = false, cityChase = false, impactReview = false,
-    trailingVehicles = null, cameraStyle = "auto",
+    trailingVehicles = null, cameraStyle = "auto", showChasePack = false,
     cinematicMotion = false, accelMps2, slipRad = 0, surfaceRoughness = 0.2, impactPulse = 0,
   }) {
     const jumped = initialized && Math.hypot(position.x - lastClearPivot.x, position.z - lastClearPivot.z) > 28;
@@ -157,6 +157,7 @@ export function createPursuitCamera() {
     let shoulder = pack ? 1.4 + 1.25 * room
       : chasingShoulder * chasingMix + autoShoulder * (cityChaseMix + autoMix);
     const aspect = camera.aspect || 1.25;
+    const packFrame = showChasePack ? chasingMix * (1 - reviewMix) : 0;
     const labFraming = pack && packLab;
     const narrowScreen = pack ? MathUtils.clamp((labFraming ? 1.57 : 1.25) / aspect, 1, 1.27) : 1;
     const followRise = 3.25 + 0.85 * stretch;
@@ -165,6 +166,8 @@ export function createPursuitCamera() {
     const autoRise = 3.8 + 1.9 * stretch;
     let rise = pack ? (31 + 1.8 * stretch) * narrowScreen
       : followRise * followMix + chasingRise * chasingMix + cityChaseRise * cityChaseMix + autoRise * autoMix;
+    back += 2.5 * packFrame;
+    rise += (8.7 + 4 * MathUtils.clamp(1.25 - aspect, 0, .8)) * packFrame;
     // The full junction needs room below the nav and left of the drill card.
     if (labFraming) rise += 10.5 * narrowScreen;
     if (reviewMix) {
@@ -210,7 +213,7 @@ export function createPursuitCamera() {
       }
     }
     let tether = sweepFraction(pivot, ideal, sites);
-    if ((pack || reviewMix) && tether < 1) {
+    if ((pack || reviewMix || packFrame > .5) && tether < 1) {
       // Shorten the boom horizontally before dropping into the street.
       // This keeps the SUV's surroundings in frame beside tall walls.
       proposal.set(pivot.x, ideal.y, pivot.z);
@@ -264,7 +267,7 @@ export function createPursuitCamera() {
       const gForceDelta = 1.35 * MathUtils.clamp(dampedAccel / 6.5, 0, 1)
         - 1.75 * MathUtils.clamp(-dampedAccel / 8.0, 0, 1);
       const dynamicDelta = (styleGain + gForceDelta) * (reduceMotion ? 0.3 : 1) * (1 - reviewMix);
-      const targetFov = baseFov + dynamicDelta;
+      const targetFov = baseFov + dynamicDelta + 8 * packFrame;
       const nextFov = reset ? targetFov : MathUtils.damp(camera.fov, targetFov, 6.5, dt);
       if (Math.abs(camera.fov - nextFov) > 1e-4) {
         camera.fov = nextFov;
@@ -300,7 +303,7 @@ export function createPursuitCamera() {
     const eyeBack = (position.x - eye.x) * sin + (position.z - eye.z) * cos;
     const foreground = avenue * (0.7 + 5.25 * stretch) * MathUtils.smoothstep(eyeBack, 5, back * 0.9);
     const followWideLead = FOLLOW_BUMPER_OFFSET_M + 4.8;
-    const chasingWideLead = 3.6 - 3.8 * stretch - foreground * 0.65;
+    const chasingWideLead = MathUtils.lerp(3.6 - 3.8 * stretch - foreground * 0.65, 1.8, packFrame);
     const autoWideLead = 4.1 - 4.65 * stretch - foreground;
     const wideLead = pack ? (labFraming ? 0.4 : -3.4 + 0.9 * pace)
       : followWideLead * followMix + chasingWideLead * chasingMix + autoWideLead * (cityChaseMix + autoMix);

@@ -18,10 +18,15 @@ import { integrateVehicle, vehicleProbe } from "./vehicle.js";
 export const TACTICAL_PURSUIT_MODE = "gta-tactical-v1";
 export const CITY_FAIR_POLICE = "city-fair-v1";
 export const CITY_PACK_PRESSURE = "metro-pack-pressure-v1";
+export const CITY_SUSTAINED_PACK = "metro-pack-pressure-v2";
 export const CITY_FAIR_POLICE_SPEED_MPS = 28;
 
 export function isFairCityPolice(state) {
   return (state?.gta?.config ?? state)?.policeFairness === CITY_FAIR_POLICE;
+}
+
+export function isSustainedCityPack(state) {
+  return (state?.gta?.config ?? state)?.cityPackPressure === CITY_SUSTAINED_PACK;
 }
 
 const SQUAD_BY_STAR = Object.freeze([0, 4, 6, 8, 11, 14]);

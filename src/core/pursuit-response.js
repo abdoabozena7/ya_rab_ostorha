@@ -91,10 +91,10 @@ export function gtaInSight(world, car, player) {
   return local.forward > -1.5 && Math.abs(Math.atan2(local.right, Math.max(0.1, local.forward))) <= 1.15;
 }
 
-export function gtaDeploymentHidden(world, from, body) {
+export function gtaDeploymentHidden(world, from, body, visibilityM = 55) {
   const radius = Math.hypot(body.width, body.length) / 2;
   const range = distance(from, body);
-  if (range - radius > 55) return true;
+  if (range - radius > visibilityM) return true;
   const { boxes, reach } = staticGeometry(world);
   const midpoint = { x: (from.x + body.x) / 2, z: (from.z + body.z) / 2 };
   const footprint = corners(body);

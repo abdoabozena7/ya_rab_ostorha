@@ -45,16 +45,14 @@ try {
       contactSamples: 0, peakMobileLocal: 0, safetyActions: 0, nitroViolations: 0,
       maxPatrolStepM: 0, trace: [],
     };
-    if (negative) {
-      const command = world.command;
-      world.command = function (event, ...rest) {
-        if (event.type === "street-pursuit-start") {
-          const { cityPackPressure, routeMemory, ...config } = event.config;
-          return command.call(this, { ...event, config }, ...rest);
-        }
-        return command.call(this, event, ...rest);
-      };
-    }
+    const command = world.command;
+    world.command = function (event, ...rest) {
+      if (event.type !== "street-pursuit-start") return command.call(this, event, ...rest);
+      const { cityPackPressure, routeMemory, ...config } = event.config;
+      return command.call(this, { ...event, config: negative ? config : {
+        ...config, cityPackPressure: "metro-pack-pressure-v1", ...(routeMemory ? { routeMemory } : {}),
+      } }, ...rest);
+    };
   }, negative);
   await wait(() => window.sim.view.actorDiagnostics().ready);
   await id("pakoBtn").click();

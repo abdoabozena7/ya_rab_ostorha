@@ -5,9 +5,10 @@ import { planDistrictRoute } from "../src/core/district-navigation.js";
 import { distance } from "../src/core/geometry.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
-import { CITY_FAIR_POLICE, CITY_PACK_PRESSURE, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
+import { CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
 import { gtaPatrolCommand } from "../src/core/pursuit-gta.js";
 import { OBSERVED_CORRIDOR_MEMORY } from "../src/core/pursuit-controls.js";
+import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
 import { selectSensorEscapeGoal } from "../src/rl/pako-smart-escape.js";
@@ -123,4 +124,46 @@ test("the observed route-memory flag is explicitly scoped to versioned Metro Pac
   const recording = world.replay();
   assert.equal(recording.events[0].command.config.routeMemory, OBSERVED_CORRIDOR_MEMORY);
   assert.equal(World.fromReplay(recording).pursuit.gta.config.routeMemory, OBSERVED_CORRIDOR_MEMORY);
+});
+
+test("sustained backup needs a current sighting, enters via a moving road path and replaces only a distant unit", () => {
+  const world = new World({ cityVersion: 5, traffic: 0, pedestrians: 0 }, "metro");
+  world.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
+  start(world, { ...config, cityPackPressure: CITY_SUSTAINED_PACK, maxActivePatrols: 4 });
+  const { pursuit: run, player } = world, opening = [...run.patrols];
+  assert.ok(opening.every(unit => unit.maxSpeed > player.maxSpeed && unit.maxSpeed <= 36),
+    "sustained arcade units can close on the original microbus");
+
+  const [watcher, ...distant] = opening;
+  for (const [i, unit] of distant.entries()) Object.assign(unit, { x: -475 + i * 10, z: player.z });
+  Object.assign(watcher, { x: player.x - 22, z: player.z, heading: -Math.PI / 2, speed: 0 });
+  world.tick = run.startedTick + 240;
+  updatePursuitResponse(world);
+  assert.equal(run.response.unitsInContact, 0);
+  world.step();
+  assert.deepEqual([...run.patrols], opening, "no reinforcements while the only nearby patrol faces away");
+  assert.equal(run.gta.pressure.arrivals, 0);
+
+  watcher.heading = Math.PI / 2;
+  updatePursuitResponse(world);
+  assert.ok(run.response.sightedBy.has(watcher));
+  world.step();
+  const arrival = [...run.patrols].find(unit => !opening.includes(unit));
+  assert.ok(arrival, "a real sighting and an empty sector activate a new rolling unit");
+  assert.ok(distance(arrival.previous, player) >= 61.5 && distance(arrival, arrival.previous) > .05);
+  assert.equal(run.patrols.size, opening.length);
+  assert.ok(run.patrols.has(watcher) && distant.some(unit => !run.patrols.has(unit)));
+  assert.ok(world.actors.includes(player));
+});
+
+test("including sustained pressure in a new recording never adds it to older or low difficulty commands", () => {
+  const world = new World({ cityVersion: 5, traffic: 0, pedestrians: 0 }, "metro");
+  const next = { ...config, cityPackPressure: CITY_SUSTAINED_PACK, routeMemory: OBSERVED_CORRIDOR_MEMORY };
+  assert.throws(() => start(world, next, 2), /Level 3 to 5/);
+  start(world, next, 3);
+  world.command({ type: "pursuit-drive", action: { steer: 0, throttle: .5, brake: 0, gear: 1 } });
+  for (let i = 0; i < 80; i++) world.step();
+  const replay = World.fromReplay(world.replay());
+  assert.equal(replay.pursuit.gta.config.cityPackPressure, CITY_SUSTAINED_PACK);
+  assert.deepEqual(replay.snapshot(), world.snapshot());
 });

@@ -281,7 +281,7 @@ function buildChaseBarStatusText(status) {
       (Object.hasOwn(PHASES, status.phase) ? PHASES[status.phase] : "In pursuit");
   const patrol = status.patrolStatus;
   const patrolPart = finite(patrol?.active) && patrol.active > 0
-    ? `${patrol.active} ${patrol.active === 1 ? "patrol" : "patrols"}${
+    ? `${finite(patrol.nearby) ? `${patrol.nearby} nearby` : `${patrol.active} ${patrol.active === 1 ? "patrol" : "patrols"}`}${
         finite(patrol.nearestM) && patrol.nearestM >= 0 ? ` · ${Math.round(patrol.nearestM)} m` : ""
       }`
     : "";
@@ -1103,7 +1103,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
         : rlMode && state.checkpointReady
           ? state.customCheckpoint === true && !state.pakoAvailable
             ? `PPO test · Development checkpoint (${state.ppoSummary || "custom weights"}), not release-verified.`
-            : `RL PPO drives (${state.ppoSummary || "ε = 0.20 · Curb & path evasion"}).${state.cityPackPressureAvailable ? " Coordinated patrol pack." : ""}`
+            : `RL PPO drives (${state.ppoSummary || "ε = 0.20 · Curb & path evasion"}).${state.cityPackPressureAvailable ? " Fast patrols and rolling backup." : ""}`
           : "You drive · Switch to RL AI or load a PPO checkpoint."
       : frozenSelected && !running && ["ready", "stopped"].includes(state.phase)
         ? "Experimental. Runs a frozen model; escape and civilian safety are not validated."

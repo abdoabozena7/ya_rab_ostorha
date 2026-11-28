@@ -3,7 +3,7 @@ import { planDistrictRoute } from "../core/district-navigation.js";
 import { SOLID_PROP_KINDS } from "../core/driver/perception.js";
 import { angleDelta, bodyOnRoad, distance, overlaps, roadFrame, roadPoseAt } from "../core/geometry.js";
 import { METRO_CITY_CURBS, isPoseSupportedWithCurbs } from "../core/pako-curb.js";
-import { CITY_PACK_PRESSURE } from "../core/pako-tactical-police.js";
+import { CITY_PACK_PRESSURE, isSustainedCityPack } from "../core/pako-tactical-police.js";
 import { OBSERVED_CORRIDOR_MEMORY, pursuitCommand } from "../core/pursuit-controls.js";
 import { integrateVehicle, vehicleProbe } from "../core/vehicle.js";
 import { CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "./pursuit-route-context.js";
@@ -83,6 +83,17 @@ function forwardPoliceBlocker(scan) {
     .sort((a, b) => a.forwardM - b.forwardM)[0] ?? null;
 }
 
+function escapeCorridorBlocker(world, scan) {
+  const { player } = world;
+  if (!isSustainedCityPack(world.pursuit)) {
+    return player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+  }
+  return scan.tracks.filter(t => t.kind === "police" && t.ageS === 0 &&
+    t.forwardM > 8 && t.forwardM < 38 && Math.abs(t.rightM) <= player.width / 2 + 2.4 &&
+    t.motionKnown && t.forwardMps < -Math.max(1.6, player.speed * .24))
+    .sort((a, b) => a.forwardM - b.forwardM)[0] ?? null;
+}
+
 export function selectSensorEscapeGoal(world, scan, previous = null, pocket = null) {
   const { player, district } = world;
   if (!district) return null;
@@ -93,7 +104,7 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
     awayX += (player.x - threat.x) / (d * d);
     awayZ += (player.z - threat.z) / (d * d);
   }
-  const blocker = player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+  const blocker = escapeCorridorBlocker(world, scan);
   const norm = Math.hypot(awayX, awayZ);
   let hx = norm > .001 ? awayX / norm : Math.sin(player.heading);
   let hz = norm > .001 ? awayZ / norm : Math.cos(player.heading);
@@ -126,7 +137,7 @@ export function selectSensorEscapeGoal(world, scan, previous = null, pocket = nu
     }
   }
   candidates.sort((a, b) => b.score - a.score);
-  const observed = world.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE
+  const observed = world.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE || isSustainedCityPack(world.pursuit)
     ? collectObstacleModel(player, scan) : null;
   let best = null, bestScore = -Infinity, routesCompared = 0;
   for (const candidate of candidates.slice(0, 24)) {
@@ -955,7 +966,7 @@ export function planSmartEscapeAction(world, requestedAction) {
     memory.bestDistanceM = remaining;
     memory.progressTick = world.tick;
   }
-  const corridorBlocker = player.vehicleModel === "king-long-microbus" ? null : forwardPoliceBlocker(scan);
+  const corridorBlocker = escapeCorridorBlocker(world, scan);
   const newlyBlockedCorridor = Boolean(corridorBlocker) && !memory.corridorBlocked;
   memory.corridorBlocked = Boolean(corridorBlocker);
   if (!memory.goal || remaining < 18 || newlyBlockedCorridor || leftFailedPrefix ||

@@ -32,7 +32,7 @@ import { pursuitSnapshot } from "./core/pursuit-world.js";
 import { streetChaosSnapshot } from "./core/street-chaos.js";
 import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "./core/pursuit-gta.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "./core/pako-aggressive-police.js";
-import { CITY_PACK_PRESSURE, TACTICAL_PURSUIT_MODE } from "./core/pako-tactical-police.js";
+import { CITY_SUSTAINED_PACK, isSustainedCityPack, TACTICAL_PURSUIT_MODE } from "./core/pako-tactical-police.js";
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT } from "./core/pako-curb.js";
 import { PATROL_LATERAL_YIELD } from "./core/pako-patrol-yield.js";
 import { SURVIVAL_GIANT_PHYSICS } from "./core/pursuit-survival.js";
@@ -158,6 +158,7 @@ let senseScan = null, senseWorld = null, senseForecasts = [];
 let selectedPersonId = null, focusedPersonId = null, cameraScreenVisible = false;
 let visionCaseId = "cross-left", visionMode = "vision-first", pendingVisionRun = false;
 let districtCaseId = "ambient", streetPursuitOpen = false, streetPursuitLevel = 3, streetPursuitStyle = "survival";
+let grandCityChaseLevel = 5;
 let pakoPanelOpen = false, useEvasionPreview = false, useSurveyedCurb = false;
 let pakoDriverMode = "rl", customCheckpoint = false, defaultChaseReady = false;
 const isDispatchStyle = style => style === "dispatch" || style === "dispatch-ppo" || style === "pako";
@@ -1292,8 +1293,10 @@ function rememberPackPractice(target) {
 
 function packPatrolStatus(state) {
   const patrols = [...state.patrols].filter(car => !state.gta || car.aiState !== "WRECKED");
-  const nearestM = Math.min(...patrols.map(car => distance(car, world.player)));
-  return { active: patrols.length, target: state.targetPatrols, nearestM, sectors: state.metrics.surroundSectors };
+  const ranges = patrols.map(car => distance(car, world.player));
+  const nearestM = Math.min(...ranges);
+  return { active: patrols.length, target: state.targetPatrols, nearestM, sectors: state.metrics.surroundSectors,
+    ...(isSustainedCityPack(state) ? { nearby: ranges.filter(range => range <= 45).length } : {}) };
 }
 
 function takeDispatchControl() {
@@ -1667,6 +1670,8 @@ const pursuitPanel = mountPursuitPanel({
     if (active.environment === "metro") {
       stopCairoChaos();
       const simple = pakoPanelOpen;
+      const grandChase = simple && active.config.cityVersion >= 5;
+      const level = grandChase ? grandCityChaseLevel : streetPursuitLevel;
       const microbus = active.player.vehicleModel === KING_LONG_MICROBUS_ID;
       if (microbus && !simple) throw new Error("Use Chase for the microbus. Experimental pursuit modes require the SUV.");
       const simpleRl = simple && pakoDriverMode !== "manual" && Boolean(dispatchCheckpoint);
@@ -1681,7 +1686,7 @@ const pursuitPanel = mountPursuitPanel({
       if (frozen && !dispatchCheckpoint) throw new Error("Load a compatible Metro PPO checkpoint to start.");
       if (!arcade && !gta && useLabPolicy && !labPackCheckpoint) throw new Error("Complete a learning run in the Lab first.");
       const checkpoint = arcade || gta ? null : useLabPolicy ? labPackCheckpoint : readCityPractice();
-      active.command({ type: "street-pursuit-start", level: streetPursuitLevel,
+      active.command({ type: "street-pursuit-start", level,
         ...(gta ? { variant: "gta", ...(isDispatchStyle(style)
           ? { config: { ruleset: "dispatch-v1", damageFeedback: DISPATCH_DAMAGE_FEEDBACK,
             ...(simple ? {
@@ -1691,9 +1696,9 @@ const pursuitPanel = mountPursuitPanel({
               chasePresence: AGGRESSIVE_CHASE_PRESENCE,
               tacticalPursuit: TACTICAL_PURSUIT_MODE,
               policeFairness: "city-fair-v1",
-              ...(active.config.cityVersion >= 5 && streetPursuitLevel >= 4 ? {
-                cityPackPressure: CITY_PACK_PRESSURE,
-                ...(release ? { routeMemory: OBSERVED_CORRIDOR_MEMORY } : {}),
+              ...(grandChase && level >= 3 ? {
+                cityPackPressure: CITY_SUSTAINED_PACK,
+                ...(release && level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_MEMORY } : {}),
               } : {}),
               patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW,
               patrolChainYield: PATROL_LATERAL_YIELD,
@@ -1761,10 +1766,11 @@ const pursuitPanel = mountPursuitPanel({
     } else if (world.pursuit) reset(world.config);
   },
   onOpenLab: () => {
+    const level = pakoPanelOpen && world.config.cityVersion >= 5 ? grandCityChaseLevel : streetPursuitLevel;
     activate("lab");
     settingsOpen(true, true);
     $("metroPpoLab").open = true;
-    $("metroPpoStage").value = `chase-level-${streetPursuitLevel}`;
+    $("metroPpoStage").value = `chase-level-${level}`;
     $("pakoTrainingSpeed").value = "fast";
     showLabPpoCheckpoint();
     $("pakoTrain").focus();
@@ -1783,7 +1789,8 @@ const pursuitPanel = mountPursuitPanel({
   },
   onLevel: (level) => {
     if (environment === "metro") {
-      streetPursuitLevel = level;
+      if (pakoPanelOpen && world.config.cityVersion >= 5) grandCityChaseLevel = level;
+      else streetPursuitLevel = level;
       updateUI();
     } else if (world.pursuit) reset({ ...world.config, pursuitLevel: level });
   },
@@ -2280,6 +2287,7 @@ function updateUI() {
       $("tripLabel").textContent = "Trip paused · choose a destination";
     $("pursuitPanelHost").hidden = !streetPursuitOpen;
     const rushCity = (world.config.cityVersion ?? 0) >= 4;
+    const selectedLevel = pako && world.config.cityVersion >= 5 ? grandCityChaseLevel : streetPursuitLevel;
     const metroSnapshot = result && (!pako || result.cityChase || result.pako) ? pursuitSnapshot(world) : null;
     const metroPatrolStatus = dispatch || result?.reviewUntilTick || result?.gta ? packPatrolStatus(result) : null;
     pursuitStrobe.update(metroSnapshot ? { ...metroSnapshot, patrolStatus: metroPatrolStatus } : null);
@@ -2310,7 +2318,7 @@ function updateUI() {
       cityPursuitStyle: rushCity ? streetPursuitStyle : null,
       pako, pakoAvailable: Boolean(approvedPakoPolicy()), pakoBestS,
       pakoDriverMode, chaseCameraStyle, customCheckpoint, ppoSummary: formatPpoSummary(dispatchCheckpoint?.policy),
-      cityPackPressureAvailable: world.config.cityVersion >= 5 && streetPursuitLevel >= 4,
+      cityPackPressureAvailable: world.config.cityVersion >= 5 && selectedLevel >= 3,
       microbus: world.player.vehicleModel === KING_LONG_MICROBUS_ID,
       checkpointStatus, checkpointReady: dispatchCheckpoint !== null,
       surface: world.player?.vehicle?.surface ?? null,
@@ -2328,7 +2336,7 @@ function updateUI() {
       patrolStatus: metroPatrolStatus,
       appliedSpeedMps: world.player.districtSources?.finalMps,
       appliedSource: world.player.districtSources?.appliedSource,
-      level: result?.phase === "running" ? result.level : streetPursuitLevel,
+      level: result?.phase === "running" ? result.level : selectedLevel,
     } : null, chaseWorldState);
   } else if (world.district) {
     const state = world.districtCase;
@@ -2759,6 +2767,7 @@ function frame(time) {
       packLab: Boolean(pursuitShot?.packLab && pursuitShot.patrols.size >= 3),
       cityChase: Boolean(pursuitShot?.cityChase),
       cameraStyle: packActive ? "auto" : chaseCameraStyle,
+      showChasePack: isSustainedCityPack(pursuitShot),
       trailingVehicles: pursuitShot?.gta?.config.ruleset === "dispatch-v1" ? pursuitShot.patrols : null,
       impactReview: Boolean(pursuitShot && (pursuitShot.metrics.terminalCause === "pedestrian-impact" || Boolean(survivalReview && !reducedMotion.matches))),
       cinematicMotion: grandCityMetro && !packActive,
@@ -3184,6 +3193,7 @@ window.sim = {
       graphicsAdapter,
       discardedSimSeconds: clock.discardedSeconds,
       cameraPosition: camera.position.toArray(),
+      cameraViewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(),
       sensorCameraPosition: frontCamera.position.toArray(),
       sensorCameraDirection: frontCamera.getWorldDirection(new THREE.Vector3()).toArray(),
       vehicle: view.playerRig?.diagnostics ?? null,
