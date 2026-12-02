@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { distance } from "../src/core/geometry.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set a new proof output directory");

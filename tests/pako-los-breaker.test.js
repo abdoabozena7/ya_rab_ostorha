@@ -16,8 +16,8 @@ import {
   detectClosingPursuersFromScan,
   planPakoEvasiveAction,
   segmentIntersectsOrientedBox,
-} from "../src/rl/pako-evasive-control.js";
-import { selectDispatchMovement } from "../src/rl/pursuit-shield.js";
+} from "../src/reinforcement/pako-evasive-control.js";
+import { selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
 import {
   PURSUIT_SCAN_RAYS,
   PURSUIT_SCAN_RANGE_M,
@@ -26,7 +26,7 @@ import {
 } from "../src/signal_processing/pursuit-scanner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const EVASIVE_CONTROL_PATH = path.resolve(__dirname, "../src/rl/pako-evasive-control.js");
+const EVASIVE_CONTROL_PATH = path.resolve(__dirname, "../src/reinforcement/pako-evasive-control.js");
 const STRAIGHT_GUIDE = Object.freeze({ steer: 0, throttle: 0.86, brake: 0, gear: 1 });
 
 function boxToCircleGap(box, circle) {
@@ -304,7 +304,7 @@ test("Test 1: source-level & runtime sensor-boundary audit + detectClosingPursue
     assert.equal(
       source.includes(forbidden),
       false,
-      `Forbidden private simulator token "${forbidden}" found in src/rl/pako-evasive-control.js`,
+      `Forbidden private simulator token "${forbidden}" found in src/reinforcement/pako-evasive-control.js`,
     );
   }
   assert.equal(choosePakoEvasiveAction, planPakoEvasiveAction);

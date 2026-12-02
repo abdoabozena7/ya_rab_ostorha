@@ -15,9 +15,9 @@ import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pu
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
 import { TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
 import { createPedestrianRig } from "../src/render/pedestrian-rig.js";
 
 const mode = process.argv[2] || "benchmark";

@@ -53,6 +53,7 @@ fails visibly; the launcher never reuses or stops somebody else's server.
 | Chase → Crazy Mode | Start City-wide pursuit: traffic and tuktuks follow you, curbside vehicles pull out when clear, and runners converge ahead. Choose `RL AI` or `Manual` before starting. |
 | Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, off-lane straddlers, dynamic accidents ahead, and Defensive AI avoidance. Use `I` or WASD to take over, or select `Manual` to show the touch driving controls on touch-sized layouts. |
 | Car's view | See all-around virtual range returns, exact front-camera recognition and translucent pedestrian forecasts |
+| Neural Net / U | Inspect the live neural network activation and synaptic-flux graph (`RL ? PPO Network` 24-`tanh` hidden layer, `RL ? Q-Policy` 14-action Q-table, and `CV ? Vision Net` YOLOX-Tiny FPN + Kalman crossing pipeline) in real time without altering vehicle physics or camera inputs |
 | Tools | Open Settings, Decision lab, the Lab or the preserved experimental chase variants |
 | Tools → Settings → Graphics | Choose a quality preset or adjust Metro's display without restarting the current drive |
 | Return to city | Resume the same City after a Lab or inspection visit |
@@ -455,7 +456,7 @@ Resume or switch scenes to cancel. A failed import keeps the current City.
 ### Headless GTA Chase
 
 ```js
-import { GtaPursuitEnv, GTA_OBSERVATION_SCHEMA } from "./src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv, GTA_OBSERVATION_SCHEMA } from "./src/reinforcement/gta-pursuit-env.js";
 
 const env = new GtaPursuitEnv();
 const initial = env.reset({ seed: "cairo-42", config: { wantedLevelStart: 2 } });
@@ -584,10 +585,19 @@ keep their original rule selection.
 
 - `src/core/`: the authoritative seeded, fixed-step `World`, driving rules,
   navigation, pedestrians, collision checks and replay.
+- `src/reinforcement/`: standalone Reinforcement Learning environments, PPO actor-critic
+  (`pursuit-ppo.js`), tabular/pack Q-policies (`policy.js`, `pack-driving.js`),
+  rollouts, curriculum drills and read-only forward-pass neural telemetry.
+- `src/computer_vision/`: strict pixel-only Computer Vision camera readback,
+  frame-result pairing (`camera-evidence.js`), ground projection, Kalman crossing
+  prediction (`visual-prediction.js`, `visual-speed-policy.js`) and vision telemetry.
 - `src/render/`: the Three.js world, player/traffic models, materials and animation.
-- `src/ui/`, `src/signal_processing/`: controls, phone, inspectors and virtual ranges.
-- `backend/threejs/`: isolated standard-library HTTP/telemetry server and the
-  recovered optional model adapters. Native backend modules are not imported.
+- `src/ui/`, `src/signal_processing/`: controls, phone, live Neural Network canvas
+  visualizer (`neural-network-panel.js`), inspectors and virtual ranges.
+- `backend/threejs/`: isolated standard-library HTTP/telemetry server with separated
+  `backend/threejs/reinforcement/` (`training.py`) and `backend/threejs/computer_vision/`
+  (`detector.py`, `vision.py`, `vision_tracking.py`) subpackages (`backend/reinforcement/`
+  and `backend/computer_vision/` mirror the separation for legacy research suites).
 - `assets/models/`, `assets/textures/`, `assets/lighting/`: recovered local runtime
   assets; preserve [their licenses](assets/LICENSES.md).
 - `tests/`, `tools/evaluate-core.mjs`, `tools/fuzz-core.mjs`: the recovered

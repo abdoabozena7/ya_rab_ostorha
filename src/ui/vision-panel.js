@@ -1,4 +1,4 @@
-import { VISION_CASES } from "../core/vision-scenarios.js";
+import { VISION_CASES } from "../computer_vision/vision-scenarios.js";
 
 const MODES = [
   ["vision-first", "Vision-first + safety"],

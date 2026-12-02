@@ -8,7 +8,7 @@ import { createPedestrianBody } from "../src/core/pedestrian-body.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
-import { GtaPursuitEnv, getDispatchObservation } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv, getDispatchObservation } from "../src/reinforcement/gta-pursuit-env.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const openRoad = { steer: 0, throttle: 1, brake: 0, gear: 1 };

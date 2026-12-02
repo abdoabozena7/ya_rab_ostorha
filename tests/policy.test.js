@@ -6,7 +6,7 @@ import {
   policyAction,
   policySpeed,
   validatePolicy,
-} from "../src/core/policy.js";
+} from "../src/reinforcement/policy.js";
 
 const weights = {
   schemaVersion: 1,

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { beginPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { createPursuitSession } from "../src/rl/pursuit-session.js";
-import { createActorRecorder, createActorPlayback } from "../src/rl/pursuit-actor-recording.js";
+import { beginPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { createPursuitSession } from "../src/reinforcement/pursuit-session.js";
+import { createActorRecorder, createActorPlayback } from "../src/reinforcement/pursuit-actor-recording.js";
 
 const manifest = JSON.parse(await readFile(new URL("../config/pursuit-rl-city-escape-focus.json", import.meta.url)));
 const stage = { ...manifest.stages[2], episodeSeconds: 3 };

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
-import { VisualCrossingPredictor } from "../src/core/visual-prediction.js";
+import { VisualCrossingPredictor } from "../src/computer_vision/visual-prediction.js";
 import {
   createDistrictSpeedState, decideDistrictVisualSpeed, mappedDistrictSpeed,
   composeDistrictSpeed, attributeDistrictApplied,
-} from "../src/core/visual-speed-policy.js";
+} from "../src/computer_vision/visual-speed-policy.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 import { safeSpeed } from "../src/core/traffic-control.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";

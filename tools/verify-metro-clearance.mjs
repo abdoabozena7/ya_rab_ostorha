@@ -6,8 +6,8 @@ import { clamp } from "../src/core/config.js";
 import { followPath } from "../src/core/vehicle.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA, GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA, GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
 
 const version = CLEARANCE_ROUTE_OBSERVATION_SCHEMA.version;
 const seed = "route-train-00";

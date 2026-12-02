@@ -9,11 +9,11 @@ import { districtRoadPose } from "../src/core/egypt-district.js";
 import { angleDelta, bodyOnRoad, distance, overlaps } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { CLEAN_ESCAPE_REWARD, GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { measureConnectedEndpoint } from "../src/rl/pako-curve-observation.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
+import { CLEAN_ESCAPE_REWARD, GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { measureConnectedEndpoint } from "../src/reinforcement/pako-curve-observation.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import { followConnectedReference, makeParallelPath } from "./pako-reference-route.mjs";
 

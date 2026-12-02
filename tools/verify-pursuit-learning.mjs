@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 import { collectUpdate, curriculum, runEpisode, scripted } from "./train-metro-pursuit.mjs";
 
 const stage = curriculum.stages[0], model = new PursuitPpo("ppo-integrated-development");

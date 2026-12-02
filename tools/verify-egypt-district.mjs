@@ -10,7 +10,7 @@ import {
 } from "./district-case-analysis.mjs";
 import {
   decideDistrictVisualSpeed, mappedDistrictSpeed, composeDistrictSpeed,
-} from "../src/core/visual-speed-policy.js";
+} from "../src/computer_vision/visual-speed-policy.js";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");

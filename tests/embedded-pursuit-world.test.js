@@ -12,7 +12,7 @@ import { beginStreetPursuit, endStreetPursuit, pursuitSnapshot, stepPursuit } fr
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { followPath } from "../src/core/vehicle.js";
 import { World } from "../src/core/world.js";
-import { resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const DRIVE = { steer: 0, throttle: 1, brake: 0, gear: 1 };
 const lane = { id: "local", axis: "z", fixed: 0, min: -50, max: 60, width: 3.6,

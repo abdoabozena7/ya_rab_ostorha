@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clamp } from "../src/core/config.js";
 import { angleDelta, bodyOnRoad } from "../src/core/geometry.js";
 import { followPath } from "../src/core/vehicle.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 
 const stop = { steer: 0, brake: 1, throttle: 0, gear: 1 };
 const windowTicks = 1080;

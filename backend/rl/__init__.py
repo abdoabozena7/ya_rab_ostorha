@@ -1,1 +1,1 @@
-"""Compatibility import; implementation lives in backend.learning.rl."""
+"""Compatibility import; implementation lives in backend.reinforcement."""

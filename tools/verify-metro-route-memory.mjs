@@ -12,9 +12,9 @@ import { OBSERVED_CORRIDOR_MEMORY } from "../src/core/pursuit-controls.js";
 import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
-import { SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set PROVE_IT_OUTPUT_DIR to a fresh evidence directory.");

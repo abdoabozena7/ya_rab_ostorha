@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { angleDelta } from "../src/core/geometry.js";
-import { GtaPursuitEnv, getDispatchObservation, ROUTE_OBSERVATION_SCHEMA } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { pursuitStageVariants, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { GtaPursuitEnv, getDispatchObservation, ROUTE_OBSERVATION_SCHEMA } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { pursuitStageVariants, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import { routeCurriculum, scripted } from "./train-metro-pursuit.mjs";
 import { routeDemonstration } from "./metro-route-demonstrations.mjs";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
 
 const checkpointPath = process.env.METRO_ROUTE_CHECKPOINT || process.argv[2];
 if (!checkpointPath) throw new Error("Supply the frozen post-PPO checkpoint path as METRO_ROUTE_CHECKPOINT or argv[2]");

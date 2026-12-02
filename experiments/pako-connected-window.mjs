@@ -11,9 +11,9 @@ import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { createDispatchResponse } from "../src/core/pursuit-dispatch.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { requireDispatchScan } from "../src/rl/pursuit-shield.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { requireDispatchScan } from "../src/reinforcement/pursuit-shield.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import { followConnectedReference, referenceTune as tune } from "./pako-reference-route.mjs";
 

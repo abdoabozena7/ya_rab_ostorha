@@ -13,12 +13,12 @@ import { TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
-import { planSmartEscapeAction, selectSensorEscapeGoal, SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { runSmartEscapeTrial } from "../src/rl/smart-escape-trials.js";
-import { smartEscapeCurriculum, SMART_ESCAPE_SCENARIOS } from "../src/rl/smart-escape-curriculum.js";
-import { pursuitStageVariants } from "../src/rl/pursuit-rollouts.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { planSmartEscapeAction, selectSensorEscapeGoal, SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { runSmartEscapeTrial } from "../src/reinforcement/smart-escape-trials.js";
+import { smartEscapeCurriculum, SMART_ESCAPE_SCENARIOS } from "../src/reinforcement/smart-escape-curriculum.js";
+import { pursuitStageVariants } from "../src/reinforcement/pursuit-rollouts.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 
 const config = { ruleset: "dispatch-v1", tacticalPursuit: "gta-tactical-v1",
   policeFairness: "city-fair-v1", surveillanceZones: [], maxActivePatrols: 4 };

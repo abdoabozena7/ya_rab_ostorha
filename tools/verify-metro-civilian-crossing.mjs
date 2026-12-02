@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set a new proof output directory");

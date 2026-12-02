@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
   LEGACY_VISUAL_TRACKER_VERSION, VisualCrossingPredictor, decideVisualBrake,
-} from "../src/core/visual-prediction.js";
-import { decideDistrictVisualSpeed } from "../src/core/visual-speed-policy.js";
+} from "../src/computer_vision/visual-prediction.js";
+import { decideDistrictVisualSpeed } from "../src/computer_vision/visual-speed-policy.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 
 // These are independent geometric fixtures, not detector/model acceptance.

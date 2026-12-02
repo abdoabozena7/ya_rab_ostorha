@@ -8,9 +8,9 @@ import { bodyOnRoad, overlaps } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema, GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema, GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

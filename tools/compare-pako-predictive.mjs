@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { PATROL_CHAIN_YIELD } from "../src/core/pako-patrol-yield.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

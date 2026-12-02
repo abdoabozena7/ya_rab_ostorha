@@ -3,8 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { STEP } from "../src/core/config.js";
 import { gtaLocal } from "../src/core/pursuit-gta.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { isDispatchIncident } from "../src/rl/pursuit-rollouts.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { isDispatchIncident } from "../src/reinforcement/pursuit-rollouts.js";
 
 const seed = "city-route-dev-eval-00";
 const horizonTicks = 840;

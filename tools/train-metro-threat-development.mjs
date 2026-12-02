@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 import { clamp } from "../src/core/config.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { Random } from "../src/core/random.js";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 const priorPath = new URL("../.runtime-proof/pursuit-rl-dense-learning-20261120/corrective-trial-20261120-221352/checkpoint-1.json", import.meta.url);

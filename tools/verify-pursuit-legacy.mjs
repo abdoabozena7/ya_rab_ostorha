@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 
 const traces = {};
 const explicitLegacy = process.argv.includes("--explicit-legacy");

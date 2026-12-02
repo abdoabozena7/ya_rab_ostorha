@@ -24,7 +24,8 @@
         ><button id="selfDrivingBtn" type="button">Self Driving</button
         ><button id="pakoBtn" type="button" aria-expanded="false" aria-controls="pursuitPanelHost">Chase</button
         ><button id="cairoChaosBtn" type="button" aria-expanded="false" aria-controls="chaosBar">Cairo Traffic</button
-        ><button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button>
+        ><button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button
+        ><button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" title="Live Neural Network (U)">Neural Net</button>
         <details id="cityTools">
           <summary>Tools</summary>
           <div id="cityToolItems">
@@ -87,6 +88,7 @@
     </section>
     <div id="loadingStatus" role="status">Loading scene…</div>
     <aside id="pursuitPanelHost" hidden></aside>
+    <aside id="neuralNetPanel" hidden aria-label="Live neural network visualizer"></aside>
     <aside id="driveSense" aria-labelledby="driveSenseTitle" hidden>
       <header>
         <h2 id="driveSenseTitle">What the car sees</h2>

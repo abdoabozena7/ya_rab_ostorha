@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ObservedCorridorMemory } from "../src/rl/observed-corridor-memory.js";
+import { ObservedCorridorMemory } from "../src/reinforcement/observed-corridor-memory.js";
 import { PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 function approach() {

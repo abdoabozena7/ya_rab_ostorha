@@ -5,7 +5,7 @@ import { clamp } from "../src/core/config.js";
 import { initializeDistrictActor } from "../src/core/district-behavior.js";
 import { angleDelta, bodyOnRoad, overlaps } from "../src/core/geometry.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 function run(sign, shield, width = 2) {

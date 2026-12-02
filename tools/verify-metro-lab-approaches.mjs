@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bodyOnRoad, overlaps } from "../src/core/geometry.js";
 import { gtaLocal } from "../src/core/pursuit-gta.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 
 const seed = "metro-approaches-production-fixture";
 const drive = { steer: 0, throttle: 1, brake: 0, gear: 1 };

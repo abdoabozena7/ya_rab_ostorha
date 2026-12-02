@@ -38,7 +38,10 @@ export async function metroVisionIdentity() {
   const files = tree.filter(entry => entry.isFile()).map(entry => relative(root, join(entry.parentPath, entry.name)));
   files.push("package-lock.json", "public/threejs/game.bundle.js", "tools/verify-metro-audit-models.mjs",
     "backend/threejs/requirements-perception.txt", "backend/threejs/server.py", "backend/threejs/vision.py",
-    "backend/threejs/vision_tracking.py", "backend/threejs/detector.py", "assets/lighting/urban_alley_01_1k.hdr",
+    "backend/threejs/vision_tracking.py", "backend/threejs/detector.py",
+    "backend/threejs/computer_vision/requirements-perception.txt", "backend/threejs/computer_vision/vision.py",
+    "backend/threejs/computer_vision/vision_tracking.py", "backend/threejs/computer_vision/detector.py",
+    "assets/lighting/urban_alley_01_1k.hdr",
     "assets/models/props/market-produce.glb", "assets/models/props/roof-water-tank.glb",
     ...PEOPLE_MODELS.map(name => `assets/models/people/${name}.glb`));
   for (const dir of ["assets/models/buildings", "assets/textures/roads"]) {

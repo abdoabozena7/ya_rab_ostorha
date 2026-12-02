@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Random } from "../src/core/random.js";
-import { MEASURED_QUEUE_DETOUR } from "../src/rl/pako-measured-detour.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { isDispatchIncident, joinPursuitRollout, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { MEASURED_QUEUE_DETOUR } from "../src/reinforcement/pako-measured-detour.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { isDispatchIncident, joinPursuitRollout, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Use a new PROVE_IT_OUTPUT_DIR for the measured City continuation");

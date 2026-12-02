@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { run } from "./pako-connected-window.mjs";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

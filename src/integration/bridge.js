@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createCameraReadback } from "./camera-readback.js";
+import { createCameraReadback } from "../computer_vision/camera-readback.js";
 
 export function createBridge({ renderer, readState }) {
   let enabled = false, lastFrameId = 0, framePending = false;

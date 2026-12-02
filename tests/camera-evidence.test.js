@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { cameraFrameKey, pairCameraEvidence, projectCameraPoint, projectPixelTrack } from "../src/ui/camera-evidence.js";
+import { cameraFrameKey, pairCameraEvidence, projectCameraPoint, projectPixelTrack } from "../src/computer_vision/camera-evidence.js";
 import { pedestrianForecasts } from "../src/ui/city-perception.js";
-import { VisualCrossingPredictor } from "../src/core/visual-prediction.js";
+import { VisualCrossingPredictor } from "../src/computer_vision/visual-prediction.js";
 
 function fixture() {
   const camera = {

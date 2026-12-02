@@ -8,8 +8,8 @@ import { angleDelta } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { Random } from "../src/core/random.js";
 import { getVehicleMounts, PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { run, training, validation } from "./train-metro-lateral-development.mjs";
 import { createThreatContext, createThreatLearner, loadThreatPrior, threatFeatureNames,
   threatPriorSha256 } from "./train-metro-threat-development.mjs";

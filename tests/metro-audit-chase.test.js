@@ -8,11 +8,11 @@ import { SpatialIndex } from "../src/core/spatial-index.js";
 import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
-import { getDispatchObservation } from "../src/rl/gta-pursuit-env.js";
-import { cityPursuitRolloutPose, planPakoEvasiveAction, stepCityPursuitPose } from "../src/rl/pako-evasive-control.js";
-import { planSmartEscapeAction, selectSensorEscapeGoal, SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { getDispatchObservation } from "../src/reinforcement/gta-pursuit-env.js";
+import { cityPursuitRolloutPose, planPakoEvasiveAction, stepCityPursuitPose } from "../src/reinforcement/pako-evasive-control.js";
+import { planSmartEscapeAction, selectSensorEscapeGoal, SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { PursuitScanner, PURSUIT_LONG_RANGE_M } from "../src/signal_processing/pursuit-scanner.js";
 
 const cityIntegrity = "city-integrity-v1";

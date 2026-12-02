@@ -1,4 +1,4 @@
-"""Compatibility import; implementation lives in backend.learning.rl.reward."""
+"""Compatibility import; implementation lives in backend.reinforcement.reward."""
 import sys
 from importlib import import_module
-sys.modules[__name__] = import_module("backend.learning.rl.reward")
+sys.modules[__name__] = import_module("backend.reinforcement.reward")

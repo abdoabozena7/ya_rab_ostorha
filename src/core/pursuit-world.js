@@ -3,9 +3,9 @@ import { sampleCitySurface, sampleVehicleGround, sampleVehicleSurface } from "./
 import { recordCityPropImpact } from "./city-props.js";
 import { arcadePatrolLimit, initializeDistrictActor, isPackPursuit, isRushPack, rushRoadLimit, usesRushPace } from "./district-behavior.js";
 import { planDistrictRoute } from "./district-navigation.js";
-import { createPackDrill, PACK_DRILLS } from "./pack-drills.js";
+import { createPackDrill, PACK_DRILLS } from "../reinforcement/pack-drills.js";
 import { assignGtaSquad, gtaSpacingSteer, packApproach, packRamAim, packSpawnBias, packTactic } from "./pack-patrol.js";
-import { packCommand, PACK_PENALTIES, pedestrianImpactCost } from "./pack-driving.js";
+import { packCommand, PACK_PENALTIES, pedestrianImpactCost } from "../reinforcement/pack-driving.js";
 import { districtRoadPose } from "./egypt-district.js";
 import {
   angleDelta, bodyOnRoad, corners, distance, interpolate, isDiagonalRoad, overlaps,

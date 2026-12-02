@@ -3,6 +3,7 @@
 @import "./camera-screen.css";
 @import "./people.css";
 @import "./pursuit.css";
+@import "./neural-network.css";
 
 :root {
   font-family: Tahoma, Arial, sans-serif;

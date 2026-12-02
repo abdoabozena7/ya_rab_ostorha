@@ -29,7 +29,7 @@ import {
   ROUTE_NAVIGATION_FIELDS,
   dispatchRouteGuide,
   sampleRouteNavigation,
-} from "../src/rl/pursuit-route-context.js";
+} from "../src/reinforcement/pursuit-route-context.js";
 
 const CAR_SHAPE = Object.freeze({
   type: "vehicle",

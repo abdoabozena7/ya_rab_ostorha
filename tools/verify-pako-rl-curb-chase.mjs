@@ -12,12 +12,12 @@ import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js
 import { PATROL_TRAFFIC_PREVIEW, DISPATCH_DAMAGE_FEEDBACK, initializeGtaPatrol } from "../src/core/pursuit-gta.js";
 import { initializeDistrictActor } from "../src/core/district-behavior.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
-import { CLEAN_ESCAPE_REWARD, CLEARANCE_ROUTE_OBSERVATION_SCHEMA, GtaPursuitEnv, getDispatchObservation } from "../src/rl/gta-pursuit-env.js";
-import { PAKO_EVASIVE_CONTROL, planPakoEvasiveAction } from "../src/rl/pako-evasive-control.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { selectDispatchMovement } from "../src/rl/pursuit-shield.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { CLEAN_ESCAPE_REWARD, CLEARANCE_ROUTE_OBSERVATION_SCHEMA, GtaPursuitEnv, getDispatchObservation } from "../src/reinforcement/gta-pursuit-env.js";
+import { PAKO_EVASIVE_CONTROL, planPakoEvasiveAction } from "../src/reinforcement/pako-evasive-control.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { PursuitScanner, PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");

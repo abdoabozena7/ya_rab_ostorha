@@ -16,7 +16,7 @@ const jobs = [
   ["frontend/gta-live.js", "frontend/gta-live.bundle.js", script],
   ["frontend/dashboard-theme.css", "frontend/dashboard.styles.css", { external: ["/public/*"] }],
   ["src/main.js", "public/threejs/game.bundle.js", script],
-  ["src/rl/pursuit-lab-worker.js", "public/threejs/pursuit-lab-worker.bundle.js", script],
+  ["src/reinforcement/pursuit-lab-worker.js", "public/threejs/pursuit-lab-worker.bundle.js", script],
   ["src/ui/styles.css", "public/threejs/game.styles.css"],
 ];
 let checked = 0;

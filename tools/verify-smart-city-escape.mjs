@@ -6,9 +6,9 @@ import { World } from "../src/core/world.js";
 import { overlaps } from "../src/core/geometry.js";
 import { vehicleProbe } from "../src/core/vehicle.js";
 import { cityPropImpactTargets } from "../src/core/city-props.js";
-import { runSmartEscapeTrial } from "../src/rl/smart-escape-trials.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { collectPursuitRollout, pursuitStageVariants, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { runSmartEscapeTrial } from "../src/reinforcement/smart-escape-trials.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { collectPursuitRollout, pursuitStageVariants, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set PROVE_IT_OUTPUT_DIR to a fresh evidence directory.");

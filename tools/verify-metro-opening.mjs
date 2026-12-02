@@ -10,10 +10,10 @@ import { gtaLineClear } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { followPath } from "../src/core/vehicle.js";
 import { World } from "../src/core/world.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { guardDispatchAction } from "../src/rl/pursuit-shield.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { guardDispatchAction } from "../src/reinforcement/pursuit-shield.js";
 
 const drive = { steer: 0, throttle: 1, brake: 0, gear: 1 };
 const hold = { ...drive, throttle: 0, brake: 1 };

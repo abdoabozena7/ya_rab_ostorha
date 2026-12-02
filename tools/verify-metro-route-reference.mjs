@@ -8,7 +8,7 @@ import { planDistrictRoute } from "../src/core/district-navigation.js";
 import { bodyOnRoad, distance } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { followPath } from "../src/core/vehicle.js";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { summarizeMetroArm } from "./evaluate-metro-pursuit.mjs";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

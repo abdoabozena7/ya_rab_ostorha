@@ -1,4 +1,4 @@
-"""Compatibility import; implementation lives in backend.learning.rl.runtime."""
+"""Compatibility import; implementation lives in backend.reinforcement.runtime."""
 import sys
 from importlib import import_module
-sys.modules[__name__] = import_module("backend.learning.rl.runtime")
+sys.modules[__name__] = import_module("backend.reinforcement.runtime")

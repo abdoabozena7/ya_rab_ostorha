@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STEP } from "../src/core/config.js";
 import { angleDelta, distance } from "../src/core/geometry.js";
-import { CLEAN_ESCAPE_REWARD } from "../src/rl/gta-pursuit-env.js";
+import { CLEAN_ESCAPE_REWARD } from "../src/reinforcement/gta-pursuit-env.js";
 import { PURSUIT_TRACK_TTL_S } from "../src/signal_processing/pursuit-scanner.js";
 import { fit, run } from "./pako-connected-window.mjs";
 

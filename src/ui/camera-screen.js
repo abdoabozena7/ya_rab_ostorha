@@ -1,4 +1,4 @@
-import { cameraFrameKey, pairCameraEvidence, projectPixelTrack } from "./camera-evidence.js";
+import { cameraFrameKey, pairCameraEvidence, projectPixelTrack } from "../computer_vision/camera-evidence.js";
 
 const finite = Number.isFinite;
 const now = () => globalThis.performance?.now() ?? Date.now();

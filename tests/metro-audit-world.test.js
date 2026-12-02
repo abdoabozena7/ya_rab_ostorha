@@ -9,7 +9,7 @@ import { getPatrolVisualDamage } from "../src/core/pursuit-world.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { followPath, integrateVehicle } from "../src/core/vehicle.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
-import { LEGACY_VISUAL_TRACKER_VERSION, VISUAL_TRACKER_VERSION } from "../src/core/visual-prediction.js";
+import { LEGACY_VISUAL_TRACKER_VERSION, VISUAL_TRACKER_VERSION } from "../src/computer_vision/visual-prediction.js";
 import { computeWheelWorldPositions, getActorImpactReaction } from "../src/core/wheel-interaction-physics.js";
 import { World } from "../src/core/world.js";
 

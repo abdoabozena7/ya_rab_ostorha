@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { Random } from "../src/core/random.js";
 import { clamp } from "../src/core/config.js";
 import { angleDelta, bodyOnRoad } from "../src/core/geometry.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { PAKO_JUNCTION_TRAIN, PAKO_JUNCTION_VALIDATE } from "../src/rl/pako-junction-course.js";
-import { measureJunctionIntent, PAKO_JUNCTION_OBSERVATION } from "../src/rl/pako-junction-observation.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { PAKO_JUNCTION_TRAIN, PAKO_JUNCTION_VALIDATE } from "../src/reinforcement/pako-junction-course.js";
+import { measureJunctionIntent, PAKO_JUNCTION_OBSERVATION } from "../src/reinforcement/pako-junction-observation.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set PROVE_IT_OUTPUT_DIR to a new output directory");

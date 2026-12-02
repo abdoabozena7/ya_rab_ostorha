@@ -4,8 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clamp } from "../src/core/config.js";
 import { Random } from "../src/core/random.js";
-import { measureConnectedEndpoint, PAKO_ENDPOINT_OBSERVATION } from "../src/rl/pako-curve-observation.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { measureConnectedEndpoint, PAKO_ENDPOINT_OBSERVATION } from "../src/reinforcement/pako-curve-observation.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 import { prior, run } from "./pako-connected-window.mjs";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

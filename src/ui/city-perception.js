@@ -1,4 +1,4 @@
-import { pairCameraEvidence, projectPixelTrack } from "./camera-evidence.js";
+import { pairCameraEvidence, projectPixelTrack } from "../computer_vision/camera-evidence.js";
 import {
   forecastPursuitSurface, PURSUIT_SCAN_RANGE_M, PURSUIT_SCAN_RAYS, PURSUIT_SCAN_TICKS,
 } from "../signal_processing/pursuit-scanner.js";

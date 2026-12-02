@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Random } from "../src/core/random.js";
-import { measureConnectedCurve, PAKO_CURVE_OBSERVATION } from "../src/rl/pako-curve-observation.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { measureConnectedCurve, PAKO_CURVE_OBSERVATION } from "../src/reinforcement/pako-curve-observation.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 import { fit, prior, run } from "./pako-connected-window.mjs";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

@@ -15,7 +15,7 @@ import {
   planPakoEvasiveAction,
   poseInSingleRoadRect,
   poseOnRoadOrCurb,
-} from "../src/rl/pako-evasive-control.js";
+} from "../src/reinforcement/pako-evasive-control.js";
 import { PursuitScanner, PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 const POLICY_FORWARD = Object.freeze({ steer: 0, throttle: 0.82, brake: 0, gear: 1 });

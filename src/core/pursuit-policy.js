@@ -5,7 +5,7 @@ import { planDistrictRoute } from "./district-navigation.js";
 import { isPackPursuit, onRoadLimit, rushRoadLimit } from "./district-behavior.js";
 import { followPath, integrateVehicle } from "./vehicle.js";
 import { pursuitCommand, PURSUIT_STOP } from "./pursuit-controls.js";
-import { PACK_ACTIONS as PURSUIT_ACTIONS, packCommand } from "./pack-driving.js";
+import { PACK_ACTIONS as PURSUIT_ACTIONS, packCommand } from "../reinforcement/pack-driving.js";
 import { Random } from "./random.js";
 
 export const PURSUIT_POLICY_VERSION = 2;

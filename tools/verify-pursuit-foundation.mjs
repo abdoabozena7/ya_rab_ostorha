@@ -11,9 +11,9 @@ import { World } from "../src/core/world.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import {
   DISPATCH_OBSERVATION_SCHEMA as schema, getDispatchObservation, GtaPursuitEnv,
-} from "../src/rl/gta-pursuit-env.js";
-import { guardDispatchAction } from "../src/rl/pursuit-shield.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
+} from "../src/reinforcement/gta-pursuit-env.js";
+import { guardDispatchAction } from "../src/reinforcement/pursuit-shield.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
 
 const SEED = "dispatch-development";
 const DRIVE = { steer: 0, throttle: 1, brake: 0, gear: 1 };

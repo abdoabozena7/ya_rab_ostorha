@@ -6,7 +6,7 @@ import {
 } from "../tools/district-case-analysis.mjs";
 import {
   createDistrictSpeedState, decideDistrictVisualSpeed, mappedDistrictSpeed, composeDistrictSpeed,
-} from "../src/core/visual-speed-policy.js";
+} from "../src/computer_vision/visual-speed-policy.js";
 
 // Hand-authored kinematic traces and synthetic frame metadata test the evaluator, not NN/product acceptance.
 const DT = 1 / 60, HASH = "a".repeat(64);

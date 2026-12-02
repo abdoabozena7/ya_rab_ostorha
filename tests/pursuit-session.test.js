@@ -17,14 +17,14 @@ import { Random } from "../src/core/random.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
-import { CLEAN_ESCAPE_REWARD, GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { CLEAN_ESCAPE_REWARD, GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { measureConnectedCurve, measureConnectedEndpoint, PAKO_CURVE_OBSERVATION,
-  PAKO_ENDPOINT_OBSERVATION } from "../src/rl/pako-curve-observation.js";
+  PAKO_ENDPOINT_OBSERVATION } from "../src/reinforcement/pako-curve-observation.js";
 import { measureQueueBranchIntent, measureQueueIntent, PAKO_QUEUE_BRANCH_OBSERVATION,
-  PAKO_QUEUE_OBSERVATION } from "../src/rl/pako-queue-observation.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { collectPursuitRollout, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { createPursuitSession } from "../src/rl/pursuit-session.js";
+  PAKO_QUEUE_OBSERVATION } from "../src/reinforcement/pako-queue-observation.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { collectPursuitRollout, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { createPursuitSession } from "../src/reinforcement/pursuit-session.js";
 
 const load = path => readFile(new URL(path, import.meta.url), "utf8").then(JSON.parse);
 const curriculum = await load("../config/pursuit-rl-development.json");
@@ -112,7 +112,7 @@ test("queue research observes actual scan and public branch intent without readi
 });
 
 const { outputFiles: [bundle] } = await build({
-  entryPoints: [fileURLToPath(new URL("../src/rl/pursuit-lab-worker.js", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../src/reinforcement/pursuit-lab-worker.js", import.meta.url))],
   bundle: true, format: "iife", platform: "browser", target: "es2022", write: false,
 });
 // Exercise the real worker entrypoint and structured-clone boundary, without starting a browser.

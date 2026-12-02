@@ -10,10 +10,10 @@ import {
   TACTICAL_PURSUIT_MODE,
   planTacticalInterceptAim,
 } from "../src/core/pako-tactical-police.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
 import { PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 const chaseConfig = level => ({

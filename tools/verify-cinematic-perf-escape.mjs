@@ -15,9 +15,9 @@ import { TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
 import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
 import { selectFarEscapeGoal } from "../src/core/pursuit-escape-goal.js";
-import { PAKO_EVASIVE_CONTROL } from "../src/rl/pako-evasive-control.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { PAKO_EVASIVE_CONTROL } from "../src/reinforcement/pako-evasive-control.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");

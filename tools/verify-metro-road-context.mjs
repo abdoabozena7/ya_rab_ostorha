@@ -8,9 +8,9 @@ import { angleDelta, bodyOnRoad, distance, roadRect, sweepSafe } from "../src/co
 import { pursuitCommand } from "../src/core/pursuit-controls.js";
 import { Random } from "../src/core/random.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Run this experiment in a new proof output directory");

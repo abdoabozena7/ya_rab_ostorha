@@ -8,7 +8,7 @@ import { CITY_FAIR_POLICE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE } from "..
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { World } from "../src/core/world.js";
-import { selectSensorEscapeGoal } from "../src/rl/pako-smart-escape.js";
+import { selectSensorEscapeGoal } from "../src/reinforcement/pako-smart-escape.js";
 
 const config = {
   ruleset: "dispatch-v1", chasePresence: AGGRESSIVE_CHASE_PRESENCE, cityPackPressure: CITY_SUSTAINED_PACK,

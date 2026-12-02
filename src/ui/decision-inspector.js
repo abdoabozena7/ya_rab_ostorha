@@ -3,7 +3,7 @@ import {
   policyAction,
   policyObservation,
   SPEED_ACTIONS,
-} from "../core/policy.js";
+} from "../reinforcement/policy.js";
 
 const $ = (id) => document.getElementById(id);
 const readable = value => typeof value === "string" ? value.replace(/[-_]/g, " ").toLowerCase() : null;

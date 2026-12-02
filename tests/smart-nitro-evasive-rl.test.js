@@ -20,16 +20,16 @@ import {
   GtaPursuitEnv,
   SMOOTH_SMART_ESCAPE_REWARD,
   getDispatchObservation,
-} from "../src/rl/gta-pursuit-env.js";
+} from "../src/reinforcement/gta-pursuit-env.js";
 import {
   LOCAL_NITRO_SPEC,
   PAKO_EVASIVE_CONTROL,
   evaluateNitroSafetyAndOpportunity,
   planPakoEvasiveAction,
-} from "../src/rl/pako-evasive-control.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { guardDispatchAction, selectDispatchMovement } from "../src/rl/pursuit-shield.js";
+} from "../src/reinforcement/pako-evasive-control.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { guardDispatchAction, selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
 import {
   PURSUIT_SCAN_RAYS,
   PURSUIT_SCAN_RANGE_M,
@@ -182,9 +182,9 @@ function worldOffset(pose, forward, right = 0) {
 
 test("1. Strict sensor-only compliance: source audit & missing/trapped world.actors execution across planner, shield, and controller", () => {
   const rlFiles = [
-    "src/rl/pako-evasive-control.js",
-    "src/rl/pursuit-shield.js",
-    "src/rl/pursuit-controller.js",
+    "src/reinforcement/pako-evasive-control.js",
+    "src/reinforcement/pursuit-shield.js",
+    "src/reinforcement/pursuit-controller.js",
   ];
   for (const rel of rlFiles) {
     const src = fs.readFileSync(path.resolve(ROOT_DIR, rel), "utf8");

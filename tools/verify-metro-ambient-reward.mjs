@@ -9,7 +9,7 @@ import { bodyOnRoad, overlaps } from "../src/core/geometry.js";
 import { createPedestrianBody } from "../src/core/pedestrian-body.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { run } from "./train-metro-lateral-development.mjs";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR, mode = process.argv[2];

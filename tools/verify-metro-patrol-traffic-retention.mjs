@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
-import { runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Use a fresh proof output directory");

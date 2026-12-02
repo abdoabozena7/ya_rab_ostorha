@@ -8,7 +8,7 @@ import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const lateralProfile = "indirect-pedestrian-yield-v2";

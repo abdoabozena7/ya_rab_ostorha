@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/rl/gta-pursuit-env.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/reinforcement/gta-pursuit-env.js";
 import { run } from "./train-metro-lateral-development.mjs";
 import { createFrozenThreatDriver, createThreatContext, loadThreatPrior } from "./train-metro-threat-development.mjs";
 

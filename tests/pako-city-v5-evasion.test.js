@@ -33,8 +33,8 @@ import {
   planPakoEvasiveAction,
   poseInSingleRoadRect,
   poseOnRoadOrCurb,
-} from "../src/rl/pako-evasive-control.js";
-import { selectDispatchMovement } from "../src/rl/pursuit-shield.js";
+} from "../src/reinforcement/pako-evasive-control.js";
+import { selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
 import { PursuitScanner, PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 
 const POLICY_FORWARD = Object.freeze({ steer: 0, throttle: 0.84, brake: 0, gear: 1 });

@@ -8,9 +8,9 @@ import { districtRoadPose } from "../src/core/egypt-district.js";
 import { bodyOnRoad, distance } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { followPath } from "../src/core/vehicle.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
-import { isDispatchIncident } from "../src/rl/pursuit-rollouts.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
+import { isDispatchIncident } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set a new proof output directory");

@@ -6,11 +6,11 @@ import { clamp } from "../src/core/config.js";
 import { districtRoadPose } from "../src/core/egypt-district.js";
 import { angleDelta, bodyOnRoad, distance } from "../src/core/geometry.js";
 import { planDistrictRoute } from "../src/core/district-navigation.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { getDispatchObservation } from "../src/rl/gta-pursuit-env.js";
-import { MEASURED_QUEUE_CORRIDOR, MEASURED_QUEUE_DETOUR } from "../src/rl/pako-measured-detour.js";
-import { CLEARANCE_CORRIDOR, dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { getDispatchObservation } from "../src/reinforcement/gta-pursuit-env.js";
+import { MEASURED_QUEUE_CORRIDOR, MEASURED_QUEUE_DETOUR } from "../src/reinforcement/pako-measured-detour.js";
+import { CLEARANCE_CORRIDOR, dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Run through the sealed collector or set a fresh PROVE_IT_OUTPUT_DIR");

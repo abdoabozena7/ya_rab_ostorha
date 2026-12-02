@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import {
   admitMetroHoldout, admitMetroReleaseSplit, inspectMetroReleaseReceipt, publicMetroReleaseProfile, runPublicMetroChase,
   scoreMetroReleaseRows,

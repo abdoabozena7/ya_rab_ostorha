@@ -3,8 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { collectPursuitRollout, runPursuitEpisode, pursuitStageVariants } from "../src/rl/pursuit-rollouts.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { collectPursuitRollout, runPursuitEpisode, pursuitStageVariants } from "../src/reinforcement/pursuit-rollouts.js";
 import { routeDemonstration } from "./metro-route-demonstrations.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

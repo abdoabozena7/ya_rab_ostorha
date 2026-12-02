@@ -6,10 +6,10 @@ import { districtRoadPose } from "../src/core/egypt-district.js";
 import { bodyOnRoad, overlaps } from "../src/core/geometry.js";
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
 import { PursuitDecisionTrace, finishPursuitDecision, observePursuitDecision,
-  startPursuitDecision } from "../src/rl/pursuit-diagnostics.js";
+  startPursuitDecision } from "../src/reinforcement/pursuit-diagnostics.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const go = { ...PURSUIT_STOP, brake: 0, throttle: 0.8 };

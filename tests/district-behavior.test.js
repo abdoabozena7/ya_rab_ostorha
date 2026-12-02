@@ -26,7 +26,7 @@ import { CITY_FLYOVER_PROFILE } from "../src/core/city-flyover.js";
 import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import {
   createDistrictSpeedState, mappedDistrictSpeed, composeDistrictSpeed, attributeDistrictApplied,
-} from "../src/core/visual-speed-policy.js";
+} from "../src/computer_vision/visual-speed-policy.js";
 
 function vehicle(id, pose = {}) {
   return {

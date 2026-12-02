@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STEP } from "../src/core/config.js";
 import { gtaLocal, gtaVelocity } from "../src/core/pursuit-gta.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { forecastPursuitSurface } from "../src/signal_processing/pursuit-scanner.js";
 
 const env = new GtaPursuitEnv();

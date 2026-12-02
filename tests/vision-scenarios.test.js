@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { VISION_CASES, createVisionScenario, advanceVisionActor } from "../src/core/vision-scenarios.js";
-import { VisualCrossingPredictor } from "../src/core/visual-prediction.js";
+import { VISION_CASES, createVisionScenario, advanceVisionActor } from "../src/computer_vision/vision-scenarios.js";
+import { VisualCrossingPredictor } from "../src/computer_vision/visual-prediction.js";
 import { World } from "../src/core/world.js";
 
 const near = (a, b, epsilon = 1e-7) =>

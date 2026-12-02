@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CIVILIAN_TIMED_YIELD } from "../src/core/pursuit-gta.js";
-import { MEASURED_QUEUE_DETOUR } from "../src/rl/pako-measured-detour.js";
-import { isDispatchIncident, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { MEASURED_QUEUE_DETOUR } from "../src/reinforcement/pako-measured-detour.js";
+import { isDispatchIncident, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { prior } from "./pako-connected-window.mjs";
 import { evaluateChoice, fitStarts, obstructions } from "./pako-onward-choice.mjs";
 

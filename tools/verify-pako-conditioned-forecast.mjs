@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gtaLocal } from "../src/core/pursuit-gta.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { PAKO_JUNCTION_TRAIN, PAKO_JUNCTION_VALIDATE } from "../src/rl/pako-junction-course.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { PAKO_JUNCTION_TRAIN, PAKO_JUNCTION_VALIDATE } from "../src/reinforcement/pako-junction-course.js";
 import { createForecastInputs, fitSurfaceResponse, predictSurfaceResponse }
   from "../src/signal_processing/pako-conditioned-forecast.js";
 

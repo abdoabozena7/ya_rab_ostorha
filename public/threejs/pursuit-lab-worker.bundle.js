@@ -10851,7 +10851,7 @@
     return null;
   }
 
-  // src/core/policy.js
+  // src/reinforcement/policy.js
   var POLICY_VERSION = 1;
   var SPEED_ACTIONS = Object.freeze([0.35, 0.6, 0.8, 1]);
   function policyObservation(world, car) {
@@ -10945,7 +10945,7 @@
     };
   }
 
-  // src/core/body-path-evidence.js
+  // src/computer_vision/body-path-evidence.js
   function bodyPathAllowsLateralMotion(track2, motion2, ego) {
     const c = Math.cos(ego.headingRad), s = Math.sin(ego.headingRad);
     const lateralVariance = (matrix) => Math.max(
@@ -10980,7 +10980,7 @@
     return track2.lastSeenS - firstOutsideS >= 0.1 - 1e-8;
   }
 
-  // src/core/visual-prediction.js
+  // src/computer_vision/visual-prediction.js
   var LEGACY_VISUAL_TRACKER_VERSION = 1;
   var VISUAL_TRACKER_VERSION = 2;
   var CAMERA_GEOMETRY_UNSUPPORTED = "camera-geometry-unsupported";
@@ -11933,7 +11933,7 @@
     }
   };
 
-  // src/core/vision-scenarios.js
+  // src/computer_vision/vision-scenarios.js
   var VISION_CASES = Object.freeze([
     { id: "cross-left", label: "Crossing from left", description: "A visible walker starts across after a short pause." },
     { id: "cross-right", label: "Crossing from right", description: "The mirrored actual crossing, with the same walker and speed." },
@@ -17583,7 +17583,7 @@
     return grid2;
   }
 
-  // src/core/pack-drills.js
+  // src/reinforcement/pack-drills.js
   var PACK_DRILLS = Object.freeze([
     {
       id: "pack-dodge",
@@ -17846,7 +17846,7 @@
     return clamp(bias, -0.19, 0.19);
   }
 
-  // src/core/pack-driving.js
+  // src/reinforcement/pack-driving.js
   var PACK_ACTIONS = Object.freeze([
     "follow",
     "forward",
@@ -27571,7 +27571,7 @@
     };
   }
 
-  // src/core/visual-speed-policy.js
+  // src/computer_vision/visual-speed-policy.js
   var MAX_AGE_MS = 750;
   var RELEASE_MPS2 = 2.4;
   var ORDINARY_DECEL_MPS2 = 2;
@@ -30980,7 +30980,7 @@
     }
   }
 
-  // src/rl/pursuit-shield.js
+  // src/reinforcement/pursuit-shield.js
   var kinds = /* @__PURE__ */ new Set(["static", "civilian", "pedestrian", "police"]);
   var verifiedFrames = /* @__PURE__ */ new WeakSet();
   var trafficHistory = /* @__PURE__ */ new WeakMap();
@@ -31428,7 +31428,7 @@
     return { ...guarded, planner };
   }
 
-  // src/rl/pursuit-evasion.js
+  // src/reinforcement/pursuit-evasion.js
   var angleStep2 = 2 * Math.PI / PURSUIT_SCAN_RAYS;
   var beams2 = Array.from({ length: PURSUIT_SCAN_RAYS }, (_, i) => [Math.sin(i * angleStep2), Math.cos(i * angleStep2)]);
   var holdTicks = 45;
@@ -31748,7 +31748,7 @@
     return result(selected.action, "PREDICTIVE_RECOVERY", candidates2);
   }
 
-  // src/rl/pursuit-route-context.js
+  // src/reinforcement/pursuit-route-context.js
   var LEGACY_ROUTE_CONTEXT = "dispatch-route-v1";
   var CLEARANCE_ROUTE_CONTEXT = "dispatch-route-v2";
   var CLEARANCE_CORRIDOR = "clearance-corridor-v1";
@@ -32152,7 +32152,7 @@
     );
   }
 
-  // src/rl/pako-evasive-control.js
+  // src/reinforcement/pako-evasive-control.js
   var PAKO_EVASIVE_CONTROL = "pako-evasive-v2";
   var LOCAL_NITRO_SPEC2 = Object.freeze({
     durationS: 4.6,
@@ -37663,7 +37663,7 @@
     });
   }
 
-  // src/rl/observed-corridor-memory.js
+  // src/reinforcement/observed-corridor-memory.js
   var ticks4 = (seconds2) => Math.round(seconds2 / STEP);
   var HISTORY_TICKS = ticks4(20);
   var REVISIT_TICKS = ticks4(7);
@@ -37746,7 +37746,7 @@
     }
   };
 
-  // src/rl/pako-smart-escape.js
+  // src/reinforcement/pako-smart-escape.js
   var SMART_ESCAPE_CONTROL = "pako-smart-escape-v3";
   var memories = /* @__PURE__ */ new WeakMap();
   var RAY_STEP2 = Math.PI * 2 / PURSUIT_SCAN_RAYS;
@@ -39145,7 +39145,7 @@
     };
   }
 
-  // src/rl/pako-measured-detour.js
+  // src/reinforcement/pako-measured-detour.js
   var MEASURED_QUEUE_DETOUR = "measured-queue-detour-v1";
   var MEASURED_QUEUE_CORRIDOR = "measured-queue-corridor-v1";
   var sessions = /* @__PURE__ */ new WeakMap();
@@ -39303,7 +39303,7 @@
     return roadStopEnvelope(ego, route.road, action) ? result(run.phase, action) : result("yield", PURSUIT_STOP, "unsupported-stop");
   }
 
-  // src/rl/pursuit-diagnostics.js
+  // src/reinforcement/pursuit-diagnostics.js
   var copy = (value) => value == null ? null : { ...value };
   var isContact = (event2) => event2.type === "patrol_collision" || event2.type === "static_or_civilian_hit";
   var reasons = {
@@ -39436,7 +39436,7 @@
     };
   }
 
-  // src/rl/pursuit-pocket-scenario.js
+  // src/reinforcement/pursuit-pocket-scenario.js
   var sites = Object.freeze({
     "civic-souq": ["civic-avenue", "souq-collector", 1, 1, 6.7],
     "gateway-station": ["gateway-avenue", "station-avenue", 1, -1, 7.35],
@@ -39506,7 +39506,7 @@
     });
   }
 
-  // src/rl/pursuit-reverse-scenario.js
+  // src/reinforcement/pursuit-reverse-scenario.js
   var EAST = Math.PI / 2;
   var RESET_GAP_M = 0.15;
   function stageReverseCourse(world, id) {
@@ -39559,7 +39559,7 @@
     });
   }
 
-  // src/rl/pako-junction-course.js
+  // src/reinforcement/pako-junction-course.js
   var courses = {
     "train-civic": ["civic-avenue", 1, "station-avenue", 1],
     "train-gateway": ["gateway-avenue", 1, "station-avenue", -1],
@@ -39643,7 +39643,7 @@
     });
   }
 
-  // src/rl/smart-escape-scenarios.js
+  // src/reinforcement/smart-escape-scenarios.js
   function stageSmartEscapeScenario(world, id) {
     const road4 = world.drivingRoads.find((r) => r.id === "tahrir-boulevard");
     if (!road4) throw new Error("Smart escape practice requires the existing City boulevard");
@@ -39687,7 +39687,7 @@
     return Object.freeze({ id, roadId: road4.id, crossingCarId: car.id });
   }
 
-  // src/rl/pursuit-lab-scenarios.js
+  // src/reinforcement/pursuit-lab-scenarios.js
   var crossingCases = Object.freeze({ L09: 1, L10: -1, L12: 1, "L12-control": 1 });
   var turnCases = Object.freeze({ "tail-civic-eastbound": 1, "tail-civic-westbound": -1 });
   var approachCases = Object.freeze({ L01: 1, "L01-control": 0, L03: 2, "L03-control": 2 });
@@ -39856,7 +39856,7 @@
     return Object.freeze({ id, walkerId: person.id, roadId: road4.id });
   }
 
-  // src/rl/gta-pursuit-env.js
+  // src/reinforcement/gta-pursuit-env.js
   var K = 8;
   var M = 4;
   var UNIT_TYPES = Object.freeze([...GTA_UNIT_TYPES, "wrecked"]);
@@ -40405,7 +40405,7 @@
     }
   };
 
-  // src/rl/pako-junction-observation.js
+  // src/reinforcement/pako-junction-observation.js
   var fields = Object.freeze([
     "approachM",
     "exitM",
@@ -40432,7 +40432,7 @@
     navigation: Object.freeze({ offset: 0, fields })
   });
 
-  // src/rl/pako-queue-observation.js
+  // src/reinforcement/pako-queue-observation.js
   var fields2 = Object.freeze([
     "laneError",
     "heading",
@@ -40468,7 +40468,7 @@
     navigation: Object.freeze({ offset: 0, fields: branchFields })
   });
 
-  // src/rl/pako-curve-observation.js
+  // src/reinforcement/pako-curve-observation.js
   var motionFields = [
     "speed",
     "steer",
@@ -40510,13 +40510,14 @@
     navigation: Object.freeze({ offset: motionFields.length, fields: Object.freeze([...routeFields, ...endFields]) })
   });
 
-  // src/rl/pursuit-ppo.js
+  // src/reinforcement/pursuit-ppo.js
   var HIDDEN = 24;
   var ACTIONS = 3;
   var HEADS = ACTIONS + 1;
   var POLICY_ID = "metro-dispatch-ppo-v2";
   var GAUSS_CONSTANT = Math.log(2 * Math.PI) / 2;
   var normal = (rng) => Math.sqrt(-2 * Math.log(1 - rng.next())) * Math.cos(2 * Math.PI * rng.next());
+  var policyInternals = /* @__PURE__ */ new WeakMap();
   var layouts = new Map([
     DISPATCH_OBSERVATION_SCHEMA,
     ROUTE_OBSERVATION_SCHEMA,
@@ -40561,10 +40562,12 @@
     const { INPUT, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS } = layout2;
     if (!(obs instanceof Float32Array) || obs.length !== INPUT || !obs.every(Number.isFinite))
       throw new TypeError(`Expected a finite ${layout2.schema.version} observation`);
+    const preHidden = new Float64Array(HIDDEN);
     const hidden = new Float64Array(HIDDEN);
     for (let h = 0; h < HIDDEN; h++) {
       let sum = weights[HIDDEN_BIAS + h], offset2 = h * INPUT;
       for (let j = 0; j < INPUT; j++) sum += obs[j] * weights[offset2 + j];
+      preHidden[h] = sum;
       hidden[h] = Math.tanh(sum);
     }
     const out = new Float64Array(HEADS);
@@ -40573,7 +40576,7 @@
       for (let h = 0; h < HIDDEN; h++) sum += hidden[h] * weights[offset2 + h];
       out[head] = sum;
     }
-    return { hidden, out };
+    return { preHidden, hidden, out };
   }
   var validCounter = (value) => Number.isSafeInteger(value) && value >= 0;
   function readCheckpoint(checkpoint, optimizerRequired) {
@@ -40594,13 +40597,15 @@
       throw new TypeError("No learning updates are recorded in this Metro checkpoint");
     const weights = Float64Array.from(model.weights);
     const layout2 = layouts.get(model.observation);
-    return Object.freeze({
+    const frozen = Object.freeze({
       algorithm: POLICY_ID,
       observation: model.observation,
       updates: model.updates,
       transitions: model.transitions,
       action: (obs) => actionFor(forward(layout2, weights, obs).out)
     });
+    policyInternals.set(frozen, { layout: layout2, weights, algorithm: POLICY_ID, observation: model.observation, updates: model.updates, transitions: model.transitions });
+    return frozen;
   }
   function accumulate({ INPUT, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS }, weights, grad, obs, hidden, derivatives) {
     const hiddenGrad = new Float64Array(HIDDEN);
@@ -40781,7 +40786,7 @@
     }
   };
 
-  // src/rl/pursuit-rollouts.js
+  // src/reinforcement/pursuit-rollouts.js
   var isDispatchIncident = (event2) => event2.type === "patrol_collision" || event2.type === "static_or_civilian_hit" || event2.type === "near_miss" || event2.type === "ambient_collision";
   function resetPursuitEpisode(stage, seed) {
     const env = new GtaPursuitEnv();
@@ -40906,7 +40911,7 @@
     return workload.scenarios ? workload.scenarios.map((scenario) => ({ ...workload, scenario })) : [workload];
   }
 
-  // src/rl/pursuit-actor-recording.js
+  // src/reinforcement/pursuit-actor-recording.js
   var STRIDE2 = 5;
   var SCHEMA2 = "pako-accepted-actors-v1";
   function createActorRecorder() {
@@ -40945,7 +40950,7 @@
     };
   }
 
-  // src/rl/pursuit-session.js
+  // src/reinforcement/pursuit-session.js
   var MAX_PATH_SAMPLES = 128;
   var MAX_COLLISION_MARKERS = 32;
   var PROGRESS_INTERVAL_MS = 250;
@@ -41225,7 +41230,7 @@
     };
   }
 
-  // src/rl/smart-escape-curriculum.js
+  // src/reinforcement/smart-escape-curriculum.js
   var SMART_ESCAPE_SCENARIOS = Object.freeze([
     "smart-gap-crowd",
     "smart-crossing-traffic",
@@ -41244,7 +41249,7 @@
     };
   }
 
-  // src/rl/pursuit-lab-worker.js
+  // src/reinforcement/pursuit-lab-worker.js
   var smartChaseCurriculum = smartEscapeCurriculum(pursuit_rl_city_escape_focus_default);
   var commissioned = false;
   var active2 = null;

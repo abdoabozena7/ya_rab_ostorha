@@ -5,7 +5,7 @@
       __defProp(target2, name, { get: all[name], enumerable: true });
   };
 
-  // node_modules/three/build/three.module.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/build/three.module.js
   var three_module_exports = {};
   __export(three_module_exports, {
     ACESFilmicToneMapping: () => ACESFilmicToneMapping,
@@ -35004,7 +35004,7 @@
     return null;
   }
 
-  // src/core/policy.js
+  // src/reinforcement/policy.js
   var POLICY_VERSION = 1;
   var SPEED_ACTIONS = Object.freeze([0.35, 0.6, 0.8, 1]);
   function policyObservation(world2, car2) {
@@ -35098,7 +35098,7 @@
     };
   }
 
-  // src/core/body-path-evidence.js
+  // src/computer_vision/body-path-evidence.js
   function bodyPathAllowsLateralMotion(track2, motion2, ego) {
     const c = Math.cos(ego.headingRad), s = Math.sin(ego.headingRad);
     const lateralVariance = (matrix) => Math.max(
@@ -35133,7 +35133,7 @@
     return track2.lastSeenS - firstOutsideS >= 0.1 - 1e-8;
   }
 
-  // src/core/visual-prediction.js
+  // src/computer_vision/visual-prediction.js
   var LEGACY_VISUAL_TRACKER_VERSION = 1;
   var VISUAL_TRACKER_VERSION = 2;
   var CAMERA_GEOMETRY_UNSUPPORTED = "camera-geometry-unsupported";
@@ -36086,7 +36086,7 @@
     }
   };
 
-  // src/core/vision-scenarios.js
+  // src/computer_vision/vision-scenarios.js
   var VISION_CASES = Object.freeze([
     { id: "cross-left", label: "Crossing from left", description: "A visible walker starts across after a short pause." },
     { id: "cross-right", label: "Crossing from right", description: "The mirrored actual crossing, with the same walker and speed." },
@@ -43048,7 +43048,7 @@
     return grid3;
   }
 
-  // src/core/pack-drills.js
+  // src/reinforcement/pack-drills.js
   var PACK_DRILLS = Object.freeze([
     {
       id: "pack-dodge",
@@ -47344,7 +47344,7 @@
     return clamp2(bias, -0.19, 0.19);
   }
 
-  // src/core/pack-driving.js
+  // src/reinforcement/pack-driving.js
   var PACK_ACTIONS = Object.freeze([
     "follow",
     "forward",
@@ -57069,7 +57069,7 @@
     };
   }
 
-  // src/core/visual-speed-policy.js
+  // src/computer_vision/visual-speed-policy.js
   var MAX_AGE_MS = 750;
   var RELEASE_MPS2 = 2.4;
   var ORDINARY_DECEL_MPS2 = 2;
@@ -60508,7 +60508,7 @@
     }
   };
 
-  // node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
   function mergeGeometries(geometries, useGroups = false) {
     const isIndexed = geometries[0].index !== null;
     const attributesUsed = new Set(Object.keys(geometries[0].attributes));
@@ -60695,7 +60695,7 @@
     }
   }
 
-  // node_modules/three/examples/jsm/loaders/GLTFLoader.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/GLTFLoader.js
   var GLTFLoader = class extends Loader {
     constructor(manager) {
       super(manager);
@@ -63033,7 +63033,7 @@
     });
   }
 
-  // node_modules/three/examples/jsm/loaders/RGBELoader.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/RGBELoader.js
   var RGBELoader = class extends DataTextureLoader {
     constructor(manager) {
       super(manager);
@@ -63283,7 +63283,7 @@
     }
   };
 
-  // node_modules/three/examples/jsm/utils/SkeletonUtils.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/SkeletonUtils.js
   function clone(source) {
     const sourceLookup = /* @__PURE__ */ new Map();
     const cloneLookup = /* @__PURE__ */ new Map();
@@ -83787,7 +83787,7 @@ void main() {
     };
   }
 
-  // node_modules/three/examples/jsm/objects/Reflector.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/objects/Reflector.js
   var Reflector = class _Reflector extends Mesh {
     constructor(geometry, options2 = {}) {
       super(geometry);
@@ -84570,7 +84570,7 @@ void main() {
     };
   }
 
-  // node_modules/three/examples/jsm/controls/OrbitControls.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/controls/OrbitControls.js
   var _changeEvent = { type: "change" };
   var _startEvent = { type: "start" };
   var _endEvent = { type: "end" };
@@ -85359,7 +85359,7 @@ void main() {
     return { reset: reset2 };
   }
 
-  // src/integration/camera-readback.js
+  // src/computer_vision/camera-readback.js
   var FENCE_POLL_MS = 8;
   var FENCE_TIMEOUT_MS = 250;
   function createCameraReadback(renderer2, pixels) {
@@ -87590,7 +87590,7 @@ void main() {
     };
   }
 
-  // src/ui/camera-evidence.js
+  // src/computer_vision/camera-evidence.js
   var MAX_AGE_MS2 = 750;
   var FRAME_KEYS = ["schema", "streamId", "frameId", "simulationTimeS", "camera", "ego", "imageJpegBase64"];
   var RESULT_KEYS2 = [
@@ -89158,7 +89158,7 @@ void main() {
     crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS,
     now: now4 = Date.now
   }) {
-    const setText2 = (element, value) => {
+    const setText3 = (element, value) => {
       if (element && element.textContent !== value) element.textContent = value;
     };
     let chaseBar = findElementById("chaseBar", doc, chaseBarHost, root, doc?.body);
@@ -89191,22 +89191,22 @@ void main() {
       if (justBlockedUntilMs > now4()) {
         clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
         setDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked", "true");
-        setText2(spawnCrowdAheadBtn, "No Open Road Ahead");
+        setText3(spawnCrowdAheadBtn, "No Open Road Ahead");
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked");
       if (justSpawnedUntilMs > now4()) {
         setDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned", "true");
-        setText2(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
+        setText3(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
       if (latestCrowdAheadCount > 0) {
         setDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count", String(latestCrowdAheadCount));
-        setText2(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
+        setText3(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
       } else {
         clearDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count");
-        setText2(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
+        setText3(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
       }
     }
     function flashCrowdBlocked() {
@@ -89294,7 +89294,7 @@ void main() {
         setDataAttr(chaseNitroMeter, "nitroState", "data-nitro-state", hud.nitroState);
       }
       if (chaseNitroLabel) {
-        setText2(chaseNitroLabel, hud.label);
+        setText3(chaseNitroLabel, hud.label);
       }
       if (chaseNitroFill) {
         const widthCss = `${hud.chargePercent}%`;
@@ -89337,14 +89337,14 @@ void main() {
             setDataAttr(chaseBar, "cooling", "data-cooling", cooling ? "true" : "false");
           }
           if (chaseStars) {
-            setText2(chaseStars, starsString);
+            setText3(chaseStars, starsString);
             setDataAttr(chaseStars, "level", "data-level", String(wanted));
             setDataAttr(chaseStars, "cooling", "data-cooling", cooling ? "true" : "false");
             chaseStars.setAttribute?.("aria-label", `Wanted level ${wanted} of 5`);
           }
         }
         if (chaseStatusText && (hasPhase || typeof status.statusText === "string")) {
-          setText2(chaseStatusText, buildChaseBarStatusText(status));
+          setText3(chaseStatusText, buildChaseBarStatusText(status));
         }
       }
       return hud;
@@ -89358,7 +89358,7 @@ void main() {
         setDataAttr(chaseBar, "level", "data-level", "0");
       }
       if (chaseStars) {
-        setText2(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
+        setText3(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
         setDataAttr(chaseStars, "cooling", "data-cooling", "false");
         setDataAttr(chaseStars, "level", "data-level", "0");
         chaseStars.setAttribute?.("aria-label", "Wanted level 0 of 5");
@@ -90403,7 +90403,7 @@ void main() {
     return { update, format: () => current };
   }
 
-  // src/rl/pursuit-actor-recording.js
+  // src/reinforcement/pursuit-actor-recording.js
   var STRIDE2 = 5;
   var SCHEMA2 = "pako-accepted-actors-v1";
   var lerp5 = (a, b, t) => a + (b - a) * t;
@@ -90979,7 +90979,697 @@ void main() {
     }
   };
 
-  // src/rl/pursuit-shield.js
+  // src/ui/neural-network-panel.js
+  var LOGICAL_WIDTH = 520;
+  var LOGICAL_HEIGHT = 540;
+  var VALID_TABS = Object.freeze(["ppo", "q-policy", "cv-vision"]);
+  var TAB_SPECS = Object.freeze([
+    { id: "ppo", label: "RL \xB7 PPO Network" },
+    { id: "q-policy", label: "RL \xB7 Q-Policy" },
+    { id: "cv-vision", label: "CV \xB7 Vision Net" }
+  ]);
+  var COL_X = Object.freeze([122, 208, 290, 366]);
+  var clamp10 = (value, low, high) => Math.min(high, Math.max(low, value));
+  function formatSigned(value, digits = 2) {
+    if (!Number.isFinite(value)) return "0.00";
+    if (Math.abs(value) < 0.5 * 10 ** -digits) return 0 .toFixed(digits);
+    return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
+  }
+  function setText2(el, nextText) {
+    if (el && el.textContent !== nextText) {
+      el.textContent = nextText;
+    }
+  }
+  function authorityBadgeText(frame2) {
+    if (!frame2) return { text: "Standby", state: "standby" };
+    if (!frame2.available) {
+      return {
+        text: frame2.kind === "cv-vision" ? "Detector standby" : "Standby",
+        state: "standby"
+      };
+    }
+    switch (frame2.mode) {
+      case "active-control":
+        return { text: "Active RL control", state: "active" };
+      case "active-brake":
+        return { text: "Visual brake active", state: "alert" };
+      case "live-perception":
+        return { text: "Live perception", state: "active" };
+      case "manual-shadow":
+        return { text: "Manual \xB7 Shadow net", state: "shadow" };
+      default:
+        return { text: "Shadow forward pass", state: "shadow" };
+    }
+  }
+  function defaultSummaryText(frame2) {
+    if (!frame2) return "Waiting for live telemetry frame\u2026";
+    const meta = frame2.meta ?? {};
+    if (frame2.kind === "ppo") {
+      const params = Number.isFinite(meta.parameterCount) ? meta.parameterCount.toLocaleString("en-US") : "13,708";
+      const updates = Number.isFinite(meta.updates) ? `${meta.updates} upd` : "";
+      const extra = meta.checkpointLabel ? ` \xB7 ${meta.checkpointLabel}` : "";
+      return `${meta.inputCount ?? 567} obs \u2192 24 tanh \u2192 4 heads \xB7 ${params} params${updates ? ` \xB7 ${updates}` : ""}${extra} \xB7 Hover or click any neuron`;
+    }
+    if (frame2.kind === "q-policy") {
+      return `${meta.stateCount ?? 135} states \xD7 ${meta.actionCount ?? 14} maneuvers \xB7 Chosen: ${meta.selectedAction ?? "follow"} \xB7 Hover or click any node`;
+    }
+    if (frame2.kind === "cv-vision") {
+      if (!frame2.available) {
+        return "Pixel YOLOX-Tiny 416\xB2 FPN + Ground Kalman idle \xB7 Start detector for live activations";
+      }
+      return `${meta.detectionCount ?? 0} detections \xB7 ${meta.trackCount ?? 0} Kalman tracks${meta.decisionReason ? ` \xB7 ${meta.decisionReason}` : ""} \xB7 Hover or click any node`;
+    }
+    return "Hover or click any neuron to inspect weights and synaptic flux";
+  }
+  function computeLayerLayout(layers) {
+    const bandTop = 44;
+    const bandBottom = LOGICAL_HEIGHT - 18;
+    const bandHeight = bandBottom - bandTop;
+    return layers.map((layer2, layerIndex) => {
+      const nodes = layer2?.nodes ?? [];
+      const count2 = nodes.length;
+      const x = COL_X[layerIndex] ?? 120 + layerIndex * 88;
+      const minR = count2 >= 20 ? 3.3 : count2 >= 12 ? 3.9 : 4.6;
+      const maxR = count2 >= 20 ? 6.8 : count2 >= 12 ? 7.8 : 9.2;
+      if (count2 === 0) return [];
+      if (count2 === 1) {
+        const act2 = clamp10(nodes[0].activation ?? 0, 0, 1);
+        return [{ x, y: bandTop + bandHeight * 0.5, r: minR + (maxR - minR) * act2 ** 0.72, node: nodes[0] }];
+      }
+      const maxStep = count2 <= 5 ? 74 : count2 <= 9 ? 50 : 38;
+      const rawStep = bandHeight / (count2 - 1);
+      const step = count2 >= 14 ? rawStep : Math.min(maxStep, rawStep);
+      const totalSpan = step * (count2 - 1);
+      const startY = bandTop + (bandHeight - totalSpan) * 0.5;
+      return nodes.map((node5, nodeIndex) => {
+        const act2 = clamp10(node5.activation ?? 0, 0, 1);
+        const r = minR + (maxR - minR) * Math.pow(act2, 0.72);
+        return {
+          x,
+          y: startY + nodeIndex * step,
+          r,
+          maxR,
+          node: node5,
+          layerIndex,
+          nodeIndex
+        };
+      });
+    });
+  }
+  function selectEdgesForDrawing(edges, layerCount, focusNode) {
+    const buckets = Array.from({ length: Math.max(0, layerCount - 1) }, () => []);
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i];
+      if (edge && Number.isInteger(edge.fromLayer) && edge.fromLayer >= 0 && edge.fromLayer < buckets.length && Number.isFinite(edge.flux)) {
+        buckets[edge.fromLayer].push(edge);
+      }
+    }
+    const drawList = [];
+    for (let l = 0; l < buckets.length; l++) {
+      const group = buckets[l];
+      if (!group.length) continue;
+      const sortedDesc = group.filter((e) => Math.abs(e.flux) > 1e-6).sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
+      if (!sortedDesc.length) continue;
+      const peakFlux = Math.abs(sortedDesc[0].flux);
+      const refIndex = Math.min(3, sortedDesc.length - 1);
+      const refFlux = Math.max(1e-6, Math.abs(sortedDesc[refIndex].flux), peakFlux * 0.35);
+      const maxVisible = l === 0 ? 132 : 96;
+      const minRatio = l === 0 ? 0.045 : 0.025;
+      let chosen;
+      if (focusNode) {
+        const incident = [];
+        const context = [];
+        for (let i = 0; i < sortedDesc.length; i++) {
+          const e = sortedDesc[i];
+          const isConnected = e.fromLayer === focusNode.layerIndex && e.fromIndex === focusNode.nodeIndex || e.toLayer === focusNode.layerIndex && e.toIndex === focusNode.nodeIndex;
+          if (isConnected) incident.push(e);
+          else if (context.length < 48 && Math.abs(e.flux) / peakFlux >= 0.08) context.push(e);
+        }
+        chosen = [
+          ...context.reverse().map((edge) => ({ edge, refFlux, spotlight: "dim" })),
+          ...incident.reverse().map((edge) => ({ edge, refFlux, spotlight: "focus" }))
+        ];
+      } else {
+        const top = [];
+        for (let i = 0; i < sortedDesc.length && top.length < maxVisible; i++) {
+          const e = sortedDesc[i];
+          if (top.length < 18 || Math.abs(e.flux) / peakFlux >= minRatio) {
+            top.push(e);
+          }
+        }
+        chosen = top.reverse().map((edge) => ({ edge, refFlux, spotlight: "normal" }));
+      }
+      for (const item of chosen) drawList.push(item);
+    }
+    return drawList;
+  }
+  function renderNeuralNetworkCanvas(ctx, frame2, { focusNode = null } = {}) {
+    const canvas = ctx.canvas;
+    const dpr = Math.min(2, Math.max(1, Math.round((globalThis.devicePixelRatio || 1) * 100) / 100));
+    const targetWidth = Math.round(LOGICAL_WIDTH * dpr);
+    const targetHeight = Math.round(LOGICAL_HEIGHT * dpr);
+    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+    }
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bg = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+    bg.addColorStop(0, "#0a1012");
+    bg.addColorStop(0.5, "#0d1518");
+    bg.addColorStop(1, "#090f11");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    const layers = frame2?.layers ?? [];
+    if (!layers.length) {
+      ctx.restore();
+      return [];
+    }
+    const layout2 = computeLayerLayout(layers);
+    ctx.font = "600 11.5px Tahoma, Arial, sans-serif";
+    ctx.textBaseline = "middle";
+    for (let l = 0; l < layers.length; l++) {
+      const x = COL_X[l] ?? 120 + l * 88;
+      ctx.strokeStyle = "rgba(154, 198, 186, 0.05)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, 34);
+      ctx.lineTo(x, LOGICAL_HEIGHT - 12);
+      ctx.stroke();
+      ctx.fillStyle = "#bfd5ce";
+      ctx.textAlign = "center";
+      ctx.fillText(layers[l].title ?? "", x, 19, l === 0 || l === layers.length - 1 ? 92 : 76);
+    }
+    const edgesToDraw = selectEdgesForDrawing(frame2.edges ?? [], layers.length, focusNode);
+    ctx.lineCap = "round";
+    for (let i = 0; i < edgesToDraw.length; i++) {
+      const { edge, refFlux, spotlight } = edgesToDraw[i];
+      const fromPos = layout2[edge.fromLayer]?.[edge.fromIndex];
+      const toPos = layout2[edge.toLayer]?.[edge.toIndex];
+      if (!fromPos || !toPos) continue;
+      const norm = clamp10(Math.abs(edge.flux) / refFlux, 0, 1);
+      const curvedNorm = Math.pow(norm, 0.74);
+      let alpha = 0.16 + 0.72 * curvedNorm;
+      let width = 0.55 + 1.95 * curvedNorm;
+      if (spotlight === "dim") {
+        alpha *= 0.17;
+        width *= 0.75;
+      } else if (spotlight === "focus") {
+        alpha = clamp10(0.34 + 0.62 * curvedNorm, 0.34, 0.96);
+        width = 0.95 + 2.15 * curvedNorm;
+      }
+      if (edge.flux >= 0) {
+        ctx.strokeStyle = `rgba(44, 236, 134, ${alpha.toFixed(3)})`;
+      } else {
+        ctx.strokeStyle = `rgba(238, 138, 52, ${alpha.toFixed(3)})`;
+      }
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(fromPos.x, fromPos.y);
+      ctx.lineTo(toPos.x, toPos.y);
+      ctx.stroke();
+    }
+    const lastLayerIdx = layers.length - 1;
+    for (let l = 0; l < layout2.length; l++) {
+      const col = layout2[l];
+      const isOutput = l === lastLayerIdx;
+      for (let n = 0; n < col.length; n++) {
+        const item = col[n];
+        const { x, y, r, maxR, node: node5 } = item;
+        const act2 = clamp10(node5.activation ?? 0, 0, 1);
+        const rawVal = Number.isFinite(node5.rawValue) ? node5.rawValue : 0;
+        const isSelected = Boolean(node5.selected);
+        const isFocused = focusNode && focusNode.layerIndex === l && focusNode.nodeIndex === n;
+        const isPositiveOutput = isSelected || act2 > 0.08 && rawVal > 0;
+        const isCyanActive = isOutput ? isPositiveOutput : act2 > 0.045;
+        if (isCyanActive && act2 > 0.1) {
+          const glowRadius = r * (2.05 + act2 * 0.75);
+          const grad = ctx.createRadialGradient(x, y, r * 0.35, x, y, glowRadius);
+          grad.addColorStop(0, `rgba(62, 234, 252, ${(0.18 + 0.24 * act2).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(62, 234, 252, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, glowRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (isSelected) {
+          const ringR = r + 4.2;
+          const ringGlow = ctx.createRadialGradient(x, y, r, x, y, ringR + 4.5);
+          ringGlow.addColorStop(0, "rgba(50, 242, 146, 0.32)");
+          ringGlow.addColorStop(1, "rgba(50, 242, 146, 0)");
+          ctx.fillStyle = ringGlow;
+          ctx.beginPath();
+          ctx.arc(x, y, ringR + 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#32f292";
+          ctx.lineWidth = 2.3;
+          ctx.beginPath();
+          ctx.arc(x, y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        if (isCyanActive) {
+          ctx.fillStyle = "#143740";
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          const cyanAlpha = isOutput ? 0.96 : clamp10(0.55 + act2 * 0.45, 0.58, 1);
+          ctx.fillStyle = `rgba(62, 234, 252, ${cyanAlpha.toFixed(3)})`;
+          ctx.fill();
+          if (act2 > 0.55 || isSelected) {
+            ctx.beginPath();
+            ctx.arc(x - r * 0.22, y - r * 0.22, Math.max(1.1, r * 0.34), 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(210, 253, 255, 0.55)";
+            ctx.fill();
+          }
+        } else {
+          ctx.fillStyle = "#3c484d";
+          ctx.fill();
+          ctx.strokeStyle = "#56676e";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        if (isFocused) {
+          ctx.strokeStyle = "#eefbf8";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(x, y, r + (isSelected ? 7 : 3.2), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (l === 0) {
+          ctx.font = "11px Tahoma, Arial, sans-serif";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = isFocused ? "#f2fbf8" : act2 > 0.14 ? "#d7eae4" : "#9ab0a9";
+          ctx.fillText(node5.label ?? "", x - maxR - 7, y, x - maxR - 11);
+        } else if (l === 2 && col.length <= 6) {
+          const caption = node5.label ?? "";
+          if (caption) {
+            ctx.font = "10px Tahoma, Arial, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "bottom";
+            const tw = Math.min(76, ctx.measureText(caption).width);
+            const pillY = y - r - 15;
+            ctx.fillStyle = "rgba(10, 16, 18, 0.82)";
+            ctx.fillRect(x - tw * 0.5 - 3, pillY, tw + 6, 12);
+            ctx.fillStyle = isFocused ? "#eef9f5" : "#b5cdc6";
+            ctx.fillText(caption, x, y - r - 4, 76);
+          }
+        } else if (isOutput) {
+          const labelX = x + maxR + 8;
+          const numDigits = Math.abs(rawVal) >= 10 ? 1 : 2;
+          const valStr = formatSigned(rawVal, numDigits);
+          ctx.font = `${isSelected ? "700 " : ""}11px Consolas, "Courier New", monospace`;
+          const valWidth = ctx.measureText(valStr).width;
+          const maxLabelW = Math.max(44, LOGICAL_WIDTH - 12 - valWidth - labelX);
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = isSelected ? "#5cf5a8" : rawVal < -0.02 ? "#e29a5c" : "#9db3ac";
+          ctx.fillText(valStr, LOGICAL_WIDTH - 7, y);
+          ctx.font = `${isSelected ? "600 " : ""}11px Tahoma, Arial, sans-serif`;
+          ctx.textAlign = "left";
+          ctx.fillStyle = isSelected ? "#eef9f4" : isCyanActive ? "#cfe2dc" : "#97aba4";
+          ctx.fillText(node5.label ?? "", labelX, y, maxLabelW);
+        }
+      }
+    }
+    ctx.restore();
+    return layout2;
+  }
+  function buildInspectorDetail(frame2, layoutNode) {
+    if (!frame2 || !layoutNode) return defaultSummaryText(frame2);
+    const { layerIndex, nodeIndex, node: node5 } = layoutNode;
+    const layerTitle = frame2.layers?.[layerIndex]?.title ?? `Layer ${layerIndex}`;
+    const rawStr = formatSigned(node5.rawValue ?? 0, 4);
+    const biasPart = Number.isFinite(node5.bias) ? ` \xB7 bias ${formatSigned(node5.bias, 3)}` : "";
+    const prePart = Number.isFinite(node5.preActivation) ? ` \xB7 pre ${formatSigned(node5.preActivation, 3)}` : "";
+    const incoming = (frame2.edges ?? []).filter((e) => e.toLayer === layerIndex && e.toIndex === nodeIndex && Math.abs(e.flux) > 1e-4).sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux)).slice(0, 2).map((e) => {
+      const srcName = frame2.layers?.[e.fromLayer]?.nodes?.[e.fromIndex]?.label ?? `#${e.fromIndex}`;
+      return `${srcName} ${formatSigned(e.flux, 3)}`;
+    });
+    const incomingPart = incoming.length ? ` \xB7 Top flux: ${incoming.join(", ")}` : "";
+    return `${layerTitle} \xB7 ${node5.label}: val ${rawStr}${prePart}${biasPart}${incomingPart}`;
+  }
+  function ensurePanelDom(panel) {
+    panel.classList.add("neural-net-panel");
+    if (!panel.getAttribute("aria-labelledby")) {
+      panel.setAttribute("aria-labelledby", "neuralNetTitle");
+    }
+    if (panel.querySelector("#neuralNetCanvas")) return;
+    const header = document.createElement("header");
+    header.className = "neural-net-head";
+    const title = document.createElement("h2");
+    title.id = "neuralNetTitle";
+    title.textContent = "Neural network";
+    const headRight = document.createElement("div");
+    headRight.className = "neural-net-head-actions";
+    const badge = document.createElement("span");
+    badge.id = "neuralNetBadge";
+    badge.className = "neural-net-badge";
+    badge.dataset.state = "shadow";
+    badge.textContent = "Shadow forward pass";
+    const closeBtn = document.createElement("button");
+    closeBtn.id = "neuralNetClose";
+    closeBtn.className = "neural-net-close";
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Close neural network");
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", "0 0 14 14");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", "M3 3l8 8M11 3l-8 8");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.7");
+    path.setAttribute("stroke-linecap", "round");
+    svg.appendChild(path);
+    closeBtn.appendChild(svg);
+    headRight.append(badge, closeBtn);
+    header.append(title, headRight);
+    const tabBar = document.createElement("div");
+    tabBar.className = "neural-net-tabs";
+    tabBar.setAttribute("role", "tablist");
+    tabBar.setAttribute("aria-label", "Neural network models");
+    for (const spec of TAB_SPECS) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.dataset.nnTab = spec.id;
+      tab.setAttribute("aria-selected", String(spec.id === "ppo"));
+      tab.tabIndex = spec.id === "ppo" ? 0 : -1;
+      tab.textContent = spec.label;
+      tabBar.appendChild(tab);
+    }
+    const subRow = document.createElement("div");
+    subRow.className = "neural-net-subrow";
+    const subtitle = document.createElement("p");
+    subtitle.id = "neuralNetSubtitle";
+    subtitle.className = "neural-net-subtitle";
+    subtitle.textContent = "Shadow forward pass \xB7 Live sensors";
+    const startCvBtn = document.createElement("button");
+    startCvBtn.id = "neuralNetStartCvBtn";
+    startCvBtn.className = "neural-net-start-cv";
+    startCvBtn.type = "button";
+    startCvBtn.hidden = true;
+    startCvBtn.textContent = "Start detector";
+    subRow.append(subtitle, startCvBtn);
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "neural-net-stage";
+    const canvas = document.createElement("canvas");
+    canvas.id = "neuralNetCanvas";
+    canvas.className = "neural-net-canvas";
+    canvas.width = LOGICAL_WIDTH;
+    canvas.height = LOGICAL_HEIGHT;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Live neural network activations and synaptic weights");
+    canvasWrap.appendChild(canvas);
+    const inspector2 = document.createElement("div");
+    inspector2.id = "neuralNetInspector";
+    inspector2.className = "neural-net-inspector";
+    const hoverReadout = document.createElement("p");
+    hoverReadout.id = "neuralNetHoverReadout";
+    hoverReadout.className = "neural-net-readout";
+    hoverReadout.textContent = "Hover or click any neuron to inspect activations and synaptic flux";
+    inspector2.appendChild(hoverReadout);
+    const legend = document.createElement("div");
+    legend.className = "neural-net-legend";
+    legend.setAttribute("aria-label", "Graph legend");
+    const legendItems = [
+      ["excitatory", "Excitatory (+w\xB7a)"],
+      ["inhibitory", "Inhibitory (-w\xB7a)"],
+      ["neuron", "Neuron |a|"],
+      ["active-output", "Active output"]
+    ];
+    for (const [mod, labelText] of legendItems) {
+      const item = document.createElement("span");
+      item.className = "neural-net-legend-item";
+      const swatch = document.createElement("span");
+      swatch.className = `neural-net-swatch neural-net-swatch--${mod}`;
+      swatch.setAttribute("aria-hidden", "true");
+      const text6 = document.createElement("span");
+      text6.textContent = labelText;
+      item.append(swatch, text6);
+      legend.appendChild(item);
+    }
+    panel.replaceChildren(header, tabBar, subRow, canvasWrap, inspector2, legend);
+  }
+  function mountNeuralNetworkPanel({
+    button = null,
+    panel = null,
+    onOpenChange = null,
+    onTabChange = null,
+    onStartDetector = null
+  } = {}) {
+    if (!panel) {
+      throw new TypeError("mountNeuralNetworkPanel requires a panel element");
+    }
+    ensurePanelDom(panel);
+    const badge = panel.querySelector("#neuralNetBadge");
+    const closeBtn = panel.querySelector("#neuralNetClose");
+    const subtitle = panel.querySelector("#neuralNetSubtitle");
+    const startCvBtn = panel.querySelector("#neuralNetStartCvBtn");
+    const canvas = panel.querySelector("#neuralNetCanvas");
+    const hoverReadout = panel.querySelector("#neuralNetHoverReadout");
+    const tabButtons = Array.from(panel.querySelectorAll("[data-nn-tab]"));
+    const ctx = canvas.getContext("2d");
+    let activeTab = "ppo";
+    let lastFrame2 = null;
+    let currentLayout = [];
+    let hoveredNode = null;
+    let pinnedNode = null;
+    const cachedFrames = /* @__PURE__ */ new Map();
+    if (button) {
+      button.setAttribute("aria-expanded", String(!panel.hidden));
+      if (panel.id) button.setAttribute("aria-controls", panel.id);
+    }
+    function syncTabUi() {
+      for (const tabBtn of tabButtons) {
+        const selected = tabBtn.dataset.nnTab === activeTab;
+        tabBtn.setAttribute("aria-selected", String(selected));
+        tabBtn.tabIndex = selected ? 0 : -1;
+      }
+    }
+    function resolveFocusNode() {
+      const target2 = pinnedNode ?? hoveredNode;
+      if (!target2) return null;
+      const found = currentLayout[target2.layerIndex]?.[target2.nodeIndex];
+      return found ?? null;
+    }
+    function redrawCurrent() {
+      if (panel.hidden || !lastFrame2 || !ctx) return;
+      const focus = resolveFocusNode();
+      currentLayout = renderNeuralNetworkCanvas(ctx, lastFrame2, { focusNode: focus });
+      const auth = authorityBadgeText(lastFrame2);
+      setText2(badge, auth.text);
+      if (badge) badge.dataset.state = auth.state;
+      setText2(subtitle, lastFrame2.subtitle ?? "");
+      if (startCvBtn) {
+        const isStarting = Boolean(lastFrame2.meta?.starting);
+        startCvBtn.hidden = !(activeTab === "cv-vision" && !lastFrame2.available && !isStarting && typeof onStartDetector === "function");
+      }
+      const updatedFocus = resolveFocusNode();
+      setText2(hoverReadout, buildInspectorDetail(lastFrame2, updatedFocus));
+    }
+    function show(visible2) {
+      const nextOpen = Boolean(visible2);
+      if (nextOpen === !panel.hidden) return;
+      panel.hidden = !nextOpen;
+      if (button) {
+        button.setAttribute("aria-expanded", String(nextOpen));
+      }
+      if (!nextOpen) {
+        hoveredNode = null;
+      } else if (lastFrame2) {
+        redrawCurrent();
+      }
+      onOpenChange?.(nextOpen);
+    }
+    function setTab(tabId) {
+      if (!VALID_TABS.includes(tabId) || tabId === activeTab) return;
+      activeTab = tabId;
+      hoveredNode = null;
+      pinnedNode = null;
+      syncTabUi();
+      lastFrame2 = cachedFrames.get(activeTab) ?? null;
+      if (lastFrame2 && !panel.hidden) {
+        redrawCurrent();
+      } else if (!panel.hidden && startCvBtn) {
+        startCvBtn.hidden = !(activeTab === "cv-vision" && typeof onStartDetector === "function");
+      }
+      onTabChange?.(activeTab);
+    }
+    function update(frameData) {
+      if (panel.hidden || !frameData) return;
+      if (Array.isArray(frameData.layers) && typeof frameData.kind === "string") {
+        cachedFrames.set(frameData.kind, frameData);
+        if (frameData.kind === activeTab) {
+          lastFrame2 = frameData;
+          redrawCurrent();
+        }
+        return;
+      }
+      if (typeof frameData === "object") {
+        const candidates2 = [
+          ["ppo", frameData.ppo],
+          ["q-policy", frameData["q-policy"] ?? frameData.qPolicy],
+          ["cv-vision", frameData["cv-vision"] ?? frameData.cvVision]
+        ];
+        for (const [kind, item] of candidates2) {
+          if (item && Array.isArray(item.layers)) {
+            cachedFrames.set(kind, item);
+          }
+        }
+        const next = cachedFrames.get(activeTab);
+        if (next) {
+          lastFrame2 = next;
+          redrawCurrent();
+        }
+      }
+    }
+    function hitTestPointer(event2) {
+      if (!currentLayout.length) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const lx = (event2.clientX - rect.left) * LOGICAL_WIDTH / rect.width;
+      const ly = (event2.clientY - rect.top) * LOGICAL_HEIGHT / rect.height;
+      let best = null;
+      let bestDistSq = 15 * 15;
+      for (let l = 0; l < currentLayout.length; l++) {
+        const col = currentLayout[l];
+        for (let n = 0; n < col.length; n++) {
+          const item = col[n];
+          const dx = lx - item.x;
+          const dy = ly - item.y;
+          const dSq = dx * dx + dy * dy;
+          const hitR = Math.max(11, item.r + 5);
+          if (dSq <= hitR * hitR && dSq < bestDistSq) {
+            bestDistSq = dSq;
+            best = { layerIndex: l, nodeIndex: n };
+          }
+        }
+      }
+      return best;
+    }
+    if (button) {
+      button.addEventListener("click", () => show(panel.hidden));
+    }
+    closeBtn?.addEventListener("click", () => {
+      show(false);
+      button?.focus();
+    });
+    for (let i = 0; i < tabButtons.length; i++) {
+      const tabBtn = tabButtons[i];
+      tabBtn.addEventListener("click", () => setTab(tabBtn.dataset.nnTab));
+      tabBtn.addEventListener("keydown", (event2) => {
+        let nextIdx = -1;
+        if (event2.key === "ArrowRight") nextIdx = (i + 1) % tabButtons.length;
+        else if (event2.key === "ArrowLeft") nextIdx = (i - 1 + tabButtons.length) % tabButtons.length;
+        else if (event2.key === "Home") nextIdx = 0;
+        else if (event2.key === "End") nextIdx = tabButtons.length - 1;
+        if (nextIdx >= 0) {
+          event2.preventDefault();
+          event2.stopPropagation();
+          const targetBtn = tabButtons[nextIdx];
+          targetBtn.focus();
+          setTab(targetBtn.dataset.nnTab);
+        }
+      });
+    }
+    startCvBtn?.addEventListener("click", async () => {
+      if (typeof onStartDetector !== "function") return;
+      startCvBtn.disabled = true;
+      try {
+        await onStartDetector();
+      } finally {
+        startCvBtn.disabled = false;
+      }
+    });
+    canvas.addEventListener("pointermove", (event2) => {
+      if (panel.hidden || !lastFrame2) return;
+      const hit = hitTestPointer(event2);
+      const prevKey = hoveredNode ? `${hoveredNode.layerIndex}:${hoveredNode.nodeIndex}` : "";
+      const nextKey = hit ? `${hit.layerIndex}:${hit.nodeIndex}` : "";
+      if (prevKey !== nextKey) {
+        hoveredNode = hit;
+        canvas.style.cursor = hit ? "pointer" : "default";
+        redrawCurrent();
+      }
+    });
+    canvas.addEventListener("pointerleave", () => {
+      if (hoveredNode) {
+        hoveredNode = null;
+        canvas.style.cursor = "default";
+        redrawCurrent();
+      }
+    });
+    canvas.addEventListener("click", (event2) => {
+      if (panel.hidden || !lastFrame2) return;
+      const hit = hitTestPointer(event2);
+      if (hit && pinnedNode && pinnedNode.layerIndex === hit.layerIndex && pinnedNode.nodeIndex === hit.nodeIndex) {
+        pinnedNode = null;
+      } else {
+        pinnedNode = hit;
+      }
+      redrawCurrent();
+    });
+    const docRef = panel.ownerDocument ?? globalThis.document ?? null;
+    const onEscapeKeydown = (event2) => {
+      if (event2.key !== "Escape" || panel.hidden || event2.defaultPrevented) return;
+      if (event2.target?.closest?.("#cityTools[open], #settingsPanel:not([hidden]), #inGamePhone:not([hidden])")) {
+        return;
+      }
+      event2.preventDefault();
+      if (pinnedNode) {
+        pinnedNode = null;
+        redrawCurrent();
+      } else {
+        show(false);
+        button?.focus();
+      }
+      event2.stopPropagation();
+    };
+    if (docRef?.addEventListener) {
+      docRef.addEventListener("keydown", onEscapeKeydown);
+    } else {
+      panel.addEventListener("keydown", onEscapeKeydown);
+    }
+    function diagnostics() {
+      return {
+        open: !panel.hidden,
+        activeTab,
+        available: Boolean(lastFrame2?.available),
+        controlAuthority: lastFrame2?.mode ?? null,
+        inputNodeCount: lastFrame2?.layers?.[0]?.nodes?.length ?? 0,
+        hiddenNeuronCount: lastFrame2?.layers?.[1]?.nodes?.length ?? 0,
+        headNodeCount: lastFrame2?.layers?.[2]?.nodes?.length ?? 0,
+        outputNodeCount: lastFrame2?.layers?.[3]?.nodes?.length ?? 0,
+        edgeCount: lastFrame2?.edges?.length ?? 0,
+        hiddenSample: lastFrame2?.layers?.[1]?.nodes?.slice(0, 8).map((n) => Number((n.rawValue ?? 0).toFixed(6))) ?? null,
+        outputs: lastFrame2?.layers?.at(-1)?.nodes?.map((n) => ({
+          label: n.label,
+          value: Number((n.rawValue ?? 0).toFixed(4)),
+          selected: Boolean(n.selected)
+        })) ?? []
+      };
+    }
+    return {
+      get open() {
+        return !panel.hidden;
+      },
+      get activeTab() {
+        return activeTab;
+      },
+      show,
+      setTab,
+      update,
+      diagnostics
+    };
+  }
+
+  // src/reinforcement/pursuit-shield.js
   var kinds = /* @__PURE__ */ new Set(["static", "civilian", "pedestrian", "police"]);
   var verifiedFrames = /* @__PURE__ */ new WeakSet();
   var trafficHistory = /* @__PURE__ */ new WeakMap();
@@ -91427,7 +92117,7 @@ void main() {
     return { ...guarded, planner };
   }
 
-  // src/rl/pursuit-evasion.js
+  // src/reinforcement/pursuit-evasion.js
   var angleStep2 = 2 * Math.PI / PURSUIT_SCAN_RAYS;
   var beams2 = Array.from({ length: PURSUIT_SCAN_RAYS }, (_, i) => [Math.sin(i * angleStep2), Math.cos(i * angleStep2)]);
   var holdTicks = 45;
@@ -91747,7 +92437,7 @@ void main() {
     return result(selected.action, "PREDICTIVE_RECOVERY", candidates2);
   }
 
-  // src/rl/pursuit-route-context.js
+  // src/reinforcement/pursuit-route-context.js
   var LEGACY_ROUTE_CONTEXT = "dispatch-route-v1";
   var CLEARANCE_ROUTE_CONTEXT = "dispatch-route-v2";
   var CLEARANCE_CORRIDOR = "clearance-corridor-v1";
@@ -92151,7 +92841,7 @@ void main() {
     );
   }
 
-  // src/rl/pako-evasive-control.js
+  // src/reinforcement/pako-evasive-control.js
   var PAKO_EVASIVE_CONTROL = "pako-evasive-v2";
   var LOCAL_NITRO_SPEC2 = Object.freeze({
     durationS: 4.6,
@@ -97662,7 +98352,7 @@ void main() {
     });
   }
 
-  // src/rl/observed-corridor-memory.js
+  // src/reinforcement/observed-corridor-memory.js
   var ticks4 = (seconds2) => Math.round(seconds2 / STEP);
   var HISTORY_TICKS = ticks4(20);
   var REVISIT_TICKS = ticks4(7);
@@ -97745,7 +98435,7 @@ void main() {
     }
   };
 
-  // src/rl/pako-smart-escape.js
+  // src/reinforcement/pako-smart-escape.js
   var SMART_ESCAPE_CONTROL = "pako-smart-escape-v3";
   var memories = /* @__PURE__ */ new WeakMap();
   var RAY_STEP2 = Math.PI * 2 / PURSUIT_SCAN_RAYS;
@@ -99144,7 +99834,7 @@ void main() {
     };
   }
 
-  // src/rl/pursuit-diagnostics.js
+  // src/reinforcement/pursuit-diagnostics.js
   var copy = (value) => value == null ? null : { ...value };
   var isContact = (event2) => event2.type === "patrol_collision" || event2.type === "static_or_civilian_hit";
   var reasons = {
@@ -99304,7 +99994,7 @@ void main() {
     }
   };
 
-  // src/rl/pursuit-pocket-scenario.js
+  // src/reinforcement/pursuit-pocket-scenario.js
   var sites = Object.freeze({
     "civic-souq": ["civic-avenue", "souq-collector", 1, 1, 6.7],
     "gateway-station": ["gateway-avenue", "station-avenue", 1, -1, 7.35],
@@ -99313,10 +100003,10 @@ void main() {
     "civic-university": ["civic-avenue", "university-avenue", 1, -1, 8.6]
   });
 
-  // src/rl/pursuit-reverse-scenario.js
+  // src/reinforcement/pursuit-reverse-scenario.js
   var EAST = Math.PI / 2;
 
-  // src/rl/pako-junction-course.js
+  // src/reinforcement/pako-junction-course.js
   var courses = {
     "train-civic": ["civic-avenue", 1, "station-avenue", 1],
     "train-gateway": ["gateway-avenue", 1, "station-avenue", -1],
@@ -99331,12 +100021,12 @@ void main() {
     Object.keys(courses).filter((id2) => id2.startsWith("validate-")).map((id2) => `pako-junction-${id2}`)
   );
 
-  // src/rl/pursuit-lab-scenarios.js
+  // src/reinforcement/pursuit-lab-scenarios.js
   var crossingCases = Object.freeze({ L09: 1, L10: -1, L12: 1, "L12-control": 1 });
   var turnCases = Object.freeze({ "tail-civic-eastbound": 1, "tail-civic-westbound": -1 });
   var approachCases = Object.freeze({ L01: 1, "L01-control": 0, L03: 2, "L03-control": 2 });
 
-  // src/rl/gta-pursuit-env.js
+  // src/reinforcement/gta-pursuit-env.js
   var K = 8;
   var M = 4;
   var UNIT_TYPES = Object.freeze([...GTA_UNIT_TYPES, "wrecked"]);
@@ -99482,7 +100172,7 @@ void main() {
     return obs;
   }
 
-  // src/rl/pako-junction-observation.js
+  // src/reinforcement/pako-junction-observation.js
   var fields = Object.freeze([
     "approachM",
     "exitM",
@@ -99509,7 +100199,7 @@ void main() {
     navigation: Object.freeze({ offset: 0, fields })
   });
 
-  // src/rl/pako-queue-observation.js
+  // src/reinforcement/pako-queue-observation.js
   var fields2 = Object.freeze([
     "laneError",
     "heading",
@@ -99545,7 +100235,7 @@ void main() {
     navigation: Object.freeze({ offset: 0, fields: branchFields })
   });
 
-  // src/rl/pako-curve-observation.js
+  // src/reinforcement/pako-curve-observation.js
   var motionFields = [
     "speed",
     "steer",
@@ -99587,13 +100277,14 @@ void main() {
     navigation: Object.freeze({ offset: motionFields.length, fields: Object.freeze([...routeFields, ...endFields]) })
   });
 
-  // src/rl/pursuit-ppo.js
+  // src/reinforcement/pursuit-ppo.js
   var HIDDEN = 24;
   var ACTIONS = 3;
   var HEADS = ACTIONS + 1;
   var POLICY_ID = "metro-dispatch-ppo-v2";
   var GAUSS_CONSTANT = Math.log(2 * Math.PI) / 2;
   var normal = (rng) => Math.sqrt(-2 * Math.log(1 - rng.next())) * Math.cos(2 * Math.PI * rng.next());
+  var policyInternals = /* @__PURE__ */ new WeakMap();
   var layouts = new Map([
     DISPATCH_OBSERVATION_SCHEMA,
     ROUTE_OBSERVATION_SCHEMA,
@@ -99638,10 +100329,12 @@ void main() {
     const { INPUT, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS } = layout2;
     if (!(obs instanceof Float32Array) || obs.length !== INPUT || !obs.every(Number.isFinite))
       throw new TypeError(`Expected a finite ${layout2.schema.version} observation`);
+    const preHidden = new Float64Array(HIDDEN);
     const hidden = new Float64Array(HIDDEN);
     for (let h = 0; h < HIDDEN; h++) {
       let sum = weights[HIDDEN_BIAS + h], offset3 = h * INPUT;
       for (let j = 0; j < INPUT; j++) sum += obs[j] * weights[offset3 + j];
+      preHidden[h] = sum;
       hidden[h] = Math.tanh(sum);
     }
     const out = new Float64Array(HEADS);
@@ -99650,7 +100343,7 @@ void main() {
       for (let h = 0; h < HIDDEN; h++) sum += hidden[h] * weights[offset3 + h];
       out[head] = sum;
     }
-    return { hidden, out };
+    return { preHidden, hidden, out };
   }
   var validCounter = (value) => Number.isSafeInteger(value) && value >= 0;
   function readCheckpoint(checkpoint, optimizerRequired) {
@@ -99671,13 +100364,48 @@ void main() {
       throw new TypeError("No learning updates are recorded in this Metro checkpoint");
     const weights = Float64Array.from(model.weights);
     const layout2 = layouts.get(model.observation);
-    return Object.freeze({
+    const frozen = Object.freeze({
       algorithm: POLICY_ID,
       observation: model.observation,
       updates: model.updates,
       transitions: model.transitions,
       action: (obs) => actionFor(forward(layout2, weights, obs).out)
     });
+    policyInternals.set(frozen, { layout: layout2, weights, algorithm: POLICY_ID, observation: model.observation, updates: model.updates, transitions: model.transitions });
+    return frozen;
+  }
+  function inspectPursuitPolicy(policyOrPpo) {
+    if (!policyOrPpo || typeof policyOrPpo !== "object") return null;
+    const stored = policyInternals.get(policyOrPpo);
+    if (stored) return stored;
+    if (policyOrPpo instanceof PursuitPpo && policyOrPpo.layout && policyOrPpo.weights) {
+      return {
+        layout: policyOrPpo.layout,
+        weights: policyOrPpo.weights,
+        algorithm: POLICY_ID,
+        observation: policyOrPpo.observation,
+        updates: policyOrPpo.updates,
+        transitions: policyOrPpo.transitions
+      };
+    }
+    return null;
+  }
+  function forwardPursuitPolicy(policyOrPpo, obs) {
+    const info = inspectPursuitPolicy(policyOrPpo);
+    if (!info) throw new TypeError("Unsupported or unloaded Metro PPO policy");
+    const { preHidden, hidden, out } = forward(info.layout, info.weights, obs);
+    return {
+      layout: info.layout,
+      weights: info.weights,
+      observation: info.observation,
+      updates: info.updates,
+      transitions: info.transitions,
+      obs,
+      preHidden,
+      hidden,
+      out,
+      action: actionFor(out)
+    };
   }
   function accumulate({ INPUT, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS }, weights, grad, obs, hidden, derivatives) {
     const hiddenGrad = new Float64Array(HIDDEN);
@@ -99858,7 +100586,11 @@ void main() {
     }
   };
 
-  // src/rl/pursuit-controller.js
+  // src/reinforcement/pursuit-controller.js
+  var lastDriverObservations = /* @__PURE__ */ new WeakMap();
+  function getLastDriverObservation(driver) {
+    return driver && typeof driver === "object" && lastDriverObservations.get(driver) || null;
+  }
   function stripNitro3(action) {
     if (!action || !Object.prototype.hasOwnProperty.call(action, "nitro")) return action;
     const { steer, throttle, brake: brake2, gear } = action;
@@ -99918,7 +100650,8 @@ void main() {
           }
         }
       } : world2;
-      action = driver.policy.action(getDispatchObservation(obsWorld, driver.policy.observation));
+      const obs = getDispatchObservation(obsWorld, driver.policy.observation);
+      action = driver.policy.action(obs);
       const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? planSmartEscapeAction : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction : driver.evasion ? planDispatchEvasion : null;
       const previousGoalId = world2.pursuit?.gta?.escapeGoal?.id;
       const guarded = selectDispatchMovement(world2, action, alternate);
@@ -99954,6 +100687,7 @@ void main() {
         planner: guarded.planner ?? null,
         inferenceMs: driver.inferenceMs
       };
+      lastDriverObservations.set(driver, obs);
       driver.lastTick = scan.tick;
       driver.lastScan = scan;
       driver.decisions++;
@@ -99996,6 +100730,1295 @@ void main() {
       world2.command({ type: "pursuit-drive", action: PURSUIT_STOP });
       return true;
     }
+  }
+
+  // src/reinforcement/neural-telemetry.js
+  var HIDDEN_COUNT = 24;
+  var HEAD_LABELS = Object.freeze(["Steer \u03BC", "Effort \u03BC", "Brake \u03BC", "Value V"]);
+  var EGO_GROUP_LABELS = Object.freeze([
+    "Ego speed",
+    "Wheel steer",
+    "Lateral slip",
+    "Yaw rate",
+    "Chassis health",
+    "Scan age"
+  ]);
+  var RAY_SECTOR_LABELS = Object.freeze([
+    "Ray N \xB7 Front",
+    "Ray NE \xB7 Front-R",
+    "Ray E \xB7 Right",
+    "Ray SE \xB7 Rear-R",
+    "Ray S \xB7 Rear",
+    "Ray SW \xB7 Rear-L",
+    "Ray W \xB7 Left",
+    "Ray NW \xB7 Front-L"
+  ]);
+  var PACK_ACTION_LABELS = Object.freeze([
+    "Follow",
+    "Forward",
+    "Left",
+    "Right",
+    "Tight L",
+    "Tight R",
+    "Ease",
+    "Hold",
+    "Rev L",
+    "Rev R",
+    "Reverse",
+    "Creep",
+    "Creep L",
+    "Creep R"
+  ]);
+  var PACK_KEY_PATTERN = /^pack-v1:(none|front|rear|left|right):([0-2]):(reverse|slow|moving):([0-2])$/;
+  var partitionCache = /* @__PURE__ */ new WeakMap();
+  var clamp11 = (value, low, high) => Math.min(high, Math.max(low, value));
+  function buildFallbackPartition(inputCount) {
+    const bucketCount = Math.max(1, Math.min(20, inputCount));
+    const groups = [];
+    for (let k = 0; k < bucketCount; k++) {
+      const start = Math.floor(k * inputCount / bucketCount);
+      const end = Math.floor((k + 1) * inputCount / bucketCount);
+      const indices = [];
+      for (let j = start; j < end; j++) indices.push(j);
+      groups.push(
+        Object.freeze({
+          id: `in-${k}`,
+          label: indices.length === 1 ? `Feature ${start + 1}` : `Features ${start + 1}\u2013${end}`,
+          kind: "generic",
+          indices: Int32Array.from(indices),
+          rangeIndices: null,
+          hazardIndices: null,
+          primaryIndex: start
+        })
+      );
+    }
+    return Object.freeze(groups);
+  }
+  function verifyPartition(groups, inputCount) {
+    const expectedCount = Math.max(1, Math.min(20, inputCount));
+    if (!Array.isArray(groups) || groups.length !== expectedCount) return false;
+    const seen = new Uint8Array(inputCount);
+    let covered = 0;
+    for (const group of groups) {
+      if (!group?.indices?.length) return false;
+      for (let m = 0; m < group.indices.length; m++) {
+        const idx = group.indices[m];
+        if (!Number.isInteger(idx) || idx < 0 || idx >= inputCount || seen[idx] !== 0) return false;
+        seen[idx] = 1;
+        covered++;
+      }
+    }
+    return covered === inputCount;
+  }
+  function getInputPartition(layout2) {
+    const cached = partitionCache.get(layout2);
+    if (cached) return cached;
+    const { INPUT, schema } = layout2;
+    let groups = null;
+    if (schema?.ego && schema?.rays && schema?.tracks && schema.ego.stride >= 6 && schema.rays.count >= 8 && schema.tracks.count >= 6) {
+      const draft = [];
+      const assigned = new Uint8Array(INPUT);
+      const claim = (list, idx) => {
+        if (idx >= 0 && idx < INPUT && assigned[idx] === 0) {
+          assigned[idx] = 1;
+          list.push(idx);
+        }
+      };
+      for (let e = 0; e < 6; e++) {
+        const indices = [];
+        claim(indices, schema.ego.offset + e);
+        if (e === 5) {
+          for (let extra = 6; extra < schema.ego.stride; extra++) {
+            claim(indices, schema.ego.offset + extra);
+          }
+        }
+        draft.push({
+          id: `ego-${e}`,
+          label: EGO_GROUP_LABELS[e],
+          kind: "ego",
+          indices,
+          rangeIndices: null,
+          hazardIndices: null,
+          primaryIndex: indices[0] ?? 0
+        });
+      }
+      const rayCount = schema.rays.count;
+      const rayStride = schema.rays.stride;
+      const halfSectorOffset = Math.floor(rayCount / 16);
+      const sectorIndices = Array.from({ length: 8 }, () => []);
+      const sectorRanges = Array.from({ length: 8 }, () => []);
+      const sectorHazards = Array.from({ length: 8 }, () => []);
+      for (let r = 0; r < rayCount; r++) {
+        const rotated = (r + halfSectorOffset) % rayCount;
+        const sector2 = Math.min(7, Math.floor(rotated * 8 / rayCount));
+        const base = schema.rays.offset + r * rayStride;
+        for (let f = 0; f < rayStride; f++) {
+          const idx = base + f;
+          claim(sectorIndices[sector2], idx);
+          if (f === 0) sectorRanges[sector2].push(idx);
+          else if (f >= 2) sectorHazards[sector2].push(idx);
+        }
+      }
+      for (let s = 0; s < 8; s++) {
+        draft.push({
+          id: `ray-${s}`,
+          label: RAY_SECTOR_LABELS[s],
+          kind: "ray",
+          indices: sectorIndices[s],
+          rangeIndices: sectorRanges[s],
+          hazardIndices: sectorHazards[s],
+          primaryIndex: sectorRanges[s][0] ?? sectorIndices[s][0] ?? 0
+        });
+      }
+      const trackCount = schema.tracks.count;
+      const trackStride = schema.tracks.stride;
+      const hasNavigation = Boolean(schema.navigation && schema.navigation.stride >= 8);
+      if (hasNavigation) {
+        const c1 = Math.max(1, Math.floor(trackCount * 0.25));
+        const c2 = Math.max(c1 + 1, Math.floor(trackCount * 0.625));
+        const trackSlices = [
+          { id: "tracks-near", label: `Near tracks 1\u2013${c1}`, start: 0, end: c1 },
+          { id: "tracks-mid", label: `Mid tracks ${c1 + 1}\u2013${c2}`, start: c1, end: c2 },
+          { id: "tracks-far", label: `Far tracks ${c2 + 1}\u2013${trackCount}`, start: c2, end: trackCount }
+        ];
+        for (const slice of trackSlices) {
+          const indices = [];
+          const presentIndices = [];
+          for (let t = slice.start; t < slice.end; t++) {
+            const base = schema.tracks.offset + t * trackStride;
+            for (let f = 0; f < trackStride; f++) {
+              claim(indices, base + f);
+              if (f === 0) presentIndices.push(base);
+            }
+          }
+          draft.push({
+            id: slice.id,
+            label: slice.label,
+            kind: "track",
+            indices,
+            rangeIndices: presentIndices,
+            hazardIndices: null,
+            primaryIndex: presentIndices[0] ?? indices[0] ?? 0
+          });
+        }
+        const nav = schema.navigation.offset;
+        const g17 = [];
+        for (const off of [0, 1, 3]) claim(g17, nav + off);
+        const g18 = [];
+        for (const off of [2, 4, 8]) {
+          if (off < schema.navigation.stride) claim(g18, nav + off);
+        }
+        const g19 = [];
+        for (const off of [5, 6, 7]) {
+          if (off < schema.navigation.stride) claim(g19, nav + off);
+        }
+        for (let j = 0; j < INPUT; j++) {
+          if (assigned[j] === 0) claim(g19, j);
+        }
+        draft.push(
+          {
+            id: "route-x",
+            label: "Route offset X",
+            kind: "route",
+            indices: g17,
+            rangeIndices: null,
+            hazardIndices: null,
+            primaryIndex: nav + 1 < INPUT ? nav + 1 : g17[0] ?? 0
+          },
+          {
+            id: "route-z",
+            label: "Route ahead Z",
+            kind: "route",
+            indices: g18,
+            rangeIndices: null,
+            hazardIndices: null,
+            primaryIndex: nav + 2 < INPUT ? nav + 2 : g18[0] ?? 0
+          },
+          {
+            id: "route-heading",
+            label: "Route heading/curve",
+            kind: "route",
+            indices: g19,
+            rangeIndices: null,
+            hazardIndices: null,
+            primaryIndex: nav + 5 < INPUT ? nav + 5 : g19[0] ?? 0
+          }
+        );
+      } else {
+        for (let g = 0; g < 6; g++) {
+          const start = Math.floor(g * trackCount / 6);
+          const end = Math.floor((g + 1) * trackCount / 6);
+          const indices = [];
+          const presentIndices = [];
+          for (let t = start; t < end; t++) {
+            const base = schema.tracks.offset + t * trackStride;
+            for (let f = 0; f < trackStride; f++) {
+              claim(indices, base + f);
+              if (f === 0) presentIndices.push(base);
+            }
+          }
+          if (g === 5) {
+            for (let j = 0; j < INPUT; j++) {
+              if (assigned[j] === 0) claim(indices, j);
+            }
+          }
+          draft.push({
+            id: `tracks-${g}`,
+            label: `Tracks ${start + 1}\u2013${end}`,
+            kind: "track",
+            indices,
+            rangeIndices: presentIndices,
+            hazardIndices: null,
+            primaryIndex: presentIndices[0] ?? indices[0] ?? 0
+          });
+        }
+      }
+      const frozenDraft = draft.map(
+        (item) => Object.freeze({
+          id: item.id,
+          label: item.label,
+          kind: item.kind,
+          indices: Int32Array.from(item.indices),
+          rangeIndices: item.rangeIndices ? Int32Array.from(item.rangeIndices) : null,
+          hazardIndices: item.hazardIndices ? Int32Array.from(item.hazardIndices) : null,
+          primaryIndex: item.primaryIndex
+        })
+      );
+      if (verifyPartition(frozenDraft, INPUT)) {
+        groups = Object.freeze(frozenDraft);
+      }
+    }
+    if (!groups) {
+      groups = buildFallbackPartition(INPUT);
+    }
+    partitionCache.set(layout2, groups);
+    return groups;
+  }
+  function summarizeInputGroup(group, obs) {
+    const { indices, kind, rangeIndices, hazardIndices, primaryIndex } = group;
+    const len = indices.length;
+    if (len === 0) {
+      return {
+        id: group.id,
+        label: group.label,
+        rawValue: 0,
+        activation: 0,
+        signed: 0,
+        featureCount: 0
+      };
+    }
+    if (kind === "ego" && len === 1) {
+      const val = obs[indices[0]];
+      return {
+        id: group.id,
+        label: group.label,
+        rawValue: val,
+        activation: clamp11(Math.abs(val), 0, 1),
+        signed: val,
+        featureCount: 1
+      };
+    }
+    let sum = 0;
+    let sqSum = 0;
+    for (let i = 0; i < len; i++) {
+      const v3 = obs[indices[i]];
+      sum += v3;
+      sqSum += v3 * v3;
+    }
+    const mean = sum / len;
+    const rms = Math.sqrt(sqSum / len);
+    if (kind === "ray" && rangeIndices?.length) {
+      let rangeSum = 0;
+      let minRange = 1;
+      let validUnitRange = true;
+      for (let i = 0; i < rangeIndices.length; i++) {
+        const r = obs[rangeIndices[i]];
+        if (r < -1e-3 || r > 1.001) validUnitRange = false;
+        rangeSum += r;
+        if (r < minRange) minRange = r;
+      }
+      const meanRange = rangeSum / rangeIndices.length;
+      let hazardMax = 0;
+      if (hazardIndices?.length) {
+        for (let i = 0; i < hazardIndices.length; i++) {
+          const hz = Math.abs(obs[hazardIndices[i]]);
+          if (hz > hazardMax) hazardMax = hz;
+        }
+      }
+      const proximity = validUnitRange ? clamp11(1 - meanRange, 0, 1) : clamp11(rms, 0, 1);
+      const closestAlert = validUnitRange ? clamp11(1 - minRange, 0, 1) * 0.55 : 0;
+      const activation = clamp11(Math.max(proximity, closestAlert, hazardMax * 0.75, rms * 0.34), 0, 1);
+      const rawValue = validUnitRange ? 1 - meanRange : mean;
+      return {
+        id: group.id,
+        label: group.label,
+        rawValue,
+        activation,
+        signed: rawValue,
+        featureCount: len
+      };
+    }
+    if (kind === "track" && rangeIndices?.length) {
+      let presentCount = 0;
+      for (let i = 0; i < rangeIndices.length; i++) {
+        if (obs[rangeIndices[i]] > 0.5) presentCount++;
+      }
+      const density = presentCount / rangeIndices.length;
+      const rawValue = presentCount > 0 ? density : mean;
+      return {
+        id: group.id,
+        label: group.label,
+        rawValue,
+        activation: clamp11(Math.max(density * 0.9, rms * 1.45), 0, 1),
+        signed: rawValue,
+        featureCount: len
+      };
+    }
+    const primary = obs[primaryIndex] ?? mean;
+    return {
+      id: group.id,
+      label: group.label,
+      rawValue: primary,
+      activation: clamp11(Math.max(Math.abs(primary), rms * 1.25), 0, 1),
+      signed: primary,
+      featureCount: len
+    };
+  }
+  function buildSubtitleForMode(mode) {
+    if (mode === "active-control") {
+      return "Active RL control \xB7 Live forward pass driving vehicle";
+    }
+    if (mode === "manual-shadow") {
+      return "Shadow forward pass \xB7 Live sensors, vehicle under manual control";
+    }
+    return "Shadow forward pass \xB7 Live sensors, vehicle under city control";
+  }
+  function buildStandbyPpoFrame({ policy, mode, checkpointLabel }) {
+    let inspected = null;
+    if (policy) {
+      try {
+        inspected = inspectPursuitPolicy(policy);
+      } catch {
+        inspected = null;
+      }
+    }
+    const inputNodes = Array.from({ length: 20 }, (_, i) => ({
+      id: `in-${i}`,
+      label: i < 6 ? EGO_GROUP_LABELS[i] : i < 14 ? RAY_SECTOR_LABELS[i - 6] : `Context ${i - 13}`,
+      rawValue: 0,
+      activation: 0,
+      signed: 0,
+      featureCount: 0
+    }));
+    const hiddenNodes = Array.from({ length: HIDDEN_COUNT }, (_, h) => ({
+      id: `H${h}`,
+      label: `H${h + 1}`,
+      rawValue: 0,
+      preActivation: 0,
+      bias: 0,
+      activation: 0,
+      signed: 0
+    }));
+    const headNodes = HEAD_LABELS.map((label, head) => ({
+      id: `head-${head}`,
+      label,
+      rawValue: 0,
+      bias: 0,
+      activation: 0,
+      signed: 0
+    }));
+    const outputLabels = [
+      "Steer Left",
+      "Straight",
+      "Steer Right",
+      "Throttle",
+      "Brake",
+      "Reverse",
+      "Nitro Boost",
+      "Safety Guard",
+      "Critic V(s)"
+    ];
+    const outputNodes = outputLabels.map((label, idx) => ({
+      id: `out-${idx}`,
+      label,
+      rawValue: 0,
+      activation: 0,
+      signed: 0,
+      selected: false
+    }));
+    return {
+      kind: "ppo",
+      available: false,
+      mode,
+      title: "Pursuit PPO \xB7 24-tanh Actor-Critic",
+      subtitle: !policy ? "Loading Metro PPO checkpoint\u2026" : "Waiting for live 360\xB0 range scan observation\u2026",
+      meta: {
+        algorithm: inspected?.algorithm ?? "metro-dispatch-ppo-v2",
+        observation: inspected?.observation ?? "dispatch-route-v2",
+        inputCount: inspected?.layout?.INPUT ?? 567,
+        hiddenCount: HIDDEN_COUNT,
+        parameterCount: inspected?.layout?.PARAMETERS ?? 13708,
+        updates: inspected?.updates ?? 0,
+        transitions: inspected?.transitions ?? 0,
+        checkpointLabel
+      },
+      layers: [
+        { id: "input", title: "Input", nodes: inputNodes },
+        { id: "hidden", title: "Hidden (24)", nodes: hiddenNodes },
+        { id: "heads", title: "Heads (4)", nodes: headNodes },
+        { id: "output", title: "Output", nodes: outputNodes }
+      ],
+      edges: [],
+      action: null,
+      appliedAction: null
+    };
+  }
+  function buildPpoNetworkFrame({
+    policy,
+    obs,
+    mode = "shadow",
+    decision: decision2 = null,
+    checkpointLabel = ""
+  } = {}) {
+    if (!policy || !obs) {
+      return buildStandbyPpoFrame({ policy, mode, checkpointLabel });
+    }
+    const obsArray = obs instanceof Float32Array ? obs : Float32Array.from(obs);
+    const info = forwardPursuitPolicy(policy, obsArray);
+    const { layout: layout2, weights, observation, updates, transitions, hidden, out, action } = info;
+    const { INPUT, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS, PARAMETERS } = layout2;
+    let preHidden = info.preHidden;
+    if (!preHidden) {
+      preHidden = new Float64Array(HIDDEN_COUNT);
+      for (let h = 0; h < HIDDEN_COUNT; h++) {
+        let sum = weights[HIDDEN_BIAS + h];
+        const offset3 = h * INPUT;
+        for (let j = 0; j < INPUT; j++) sum += obsArray[j] * weights[offset3 + j];
+        preHidden[h] = sum;
+      }
+    }
+    const groups = getInputPartition(layout2);
+    const inputNodes = groups.map((group) => summarizeInputGroup(group, obsArray));
+    const hiddenNodes = new Array(HIDDEN_COUNT);
+    for (let h = 0; h < HIDDEN_COUNT; h++) {
+      const val = hidden[h];
+      hiddenNodes[h] = {
+        id: `H${h}`,
+        label: `H${h + 1}`,
+        rawValue: val,
+        preActivation: preHidden[h],
+        bias: weights[HIDDEN_BIAS + h],
+        activation: Math.abs(val),
+        signed: val
+      };
+    }
+    const headNodes = new Array(4);
+    for (let head = 0; head < 4; head++) {
+      const val = out[head];
+      const scale = head === 3 ? 0.35 : 1;
+      headNodes[head] = {
+        id: `head-${head}`,
+        label: HEAD_LABELS[head],
+        rawValue: val,
+        bias: weights[OUTPUT_BIAS + head],
+        activation: Math.abs(Math.tanh(val * scale)),
+        signed: val
+      };
+    }
+    const edges = [];
+    for (let h = 0; h < HIDDEN_COUNT; h++) {
+      const rowOffset = h * INPUT;
+      for (let k = 0; k < groups.length; k++) {
+        const indices = groups[k].indices;
+        let flux = 0;
+        let weightSum = 0;
+        for (let m = 0; m < indices.length; m++) {
+          const j = indices[m];
+          const w = weights[rowOffset + j];
+          flux += obsArray[j] * w;
+          weightSum += w;
+        }
+        edges.push({
+          fromLayer: 0,
+          fromIndex: k,
+          toLayer: 1,
+          toIndex: h,
+          weight: weightSum,
+          flux
+        });
+      }
+    }
+    for (let head = 0; head < 4; head++) {
+      const headOffset = OUTPUT_WEIGHTS + head * HIDDEN_COUNT;
+      for (let h = 0; h < HIDDEN_COUNT; h++) {
+        const w = weights[headOffset + h];
+        edges.push({
+          fromLayer: 1,
+          fromIndex: h,
+          toLayer: 2,
+          toIndex: head,
+          weight: w,
+          flux: hidden[h] * w
+        });
+      }
+    }
+    const applied = decision2?.submitted ?? action;
+    const steer = Number.isFinite(applied?.steer) ? applied.steer : 0;
+    const throttle = Number.isFinite(applied?.throttle) ? applied.throttle : 0;
+    const brake2 = Number.isFinite(applied?.brake) ? applied.brake : 0;
+    const gear = applied?.gear === -1 ? -1 : 1;
+    const nitro = Number.isFinite(applied?.nitro) ? applied.nitro : 0;
+    const guardActive = Boolean(decision2?.shieldReason || decision2?.cameraBrake);
+    const steerMean = Math.tanh(out[0]);
+    const effortMean = Math.tanh(out[1]);
+    const brakeDrive = Math.tanh(out[2] - 0.35);
+    const valuePred = out[3];
+    const steerLeftActive = steer > 0.06;
+    const straightActive = Math.abs(steer) <= 0.06;
+    const steerRightActive = steer < -0.06;
+    const throttleActive = gear === 1 && throttle > 0.05 && brake2 === 0;
+    const brakeActive = brake2 > 0.02;
+    const reverseActive = gear === -1 && throttle > 0.02;
+    const nitroActive = nitro >= 0.5;
+    const steerLeftVal = steerLeftActive ? steer : Math.min(steer, steerMean);
+    const straightVal = 1 - Math.abs(steer) * 1.6;
+    const steerRightVal = steerRightActive ? Math.abs(steer) : -Math.max(steer, steerMean);
+    const throttleVal = gear === 1 && brake2 === 0 ? throttle : -Math.max(brake2, gear === -1 ? throttle : 0, -effortMean);
+    const brakeVal = brakeActive ? brake2 : brakeDrive;
+    const reverseVal = gear === -1 ? throttle : -Math.max(0, effortMean);
+    const outputNodes = [
+      {
+        id: "out-steer-left",
+        label: "Steer Left",
+        rawValue: steerLeftVal,
+        activation: steer > 0 ? clamp11(steer, 0.14, 1) : 0,
+        signed: steerLeftVal,
+        selected: steerLeftActive
+      },
+      {
+        id: "out-straight",
+        label: "Straight",
+        rawValue: straightVal,
+        activation: straightActive ? clamp11(1 - Math.abs(steer) * 6, 0.35, 1) : 0,
+        signed: straightVal,
+        selected: straightActive
+      },
+      {
+        id: "out-steer-right",
+        label: "Steer Right",
+        rawValue: steerRightVal,
+        activation: steer < 0 ? clamp11(-steer, 0.14, 1) : 0,
+        signed: steerRightVal,
+        selected: steerRightActive
+      },
+      {
+        id: "out-throttle",
+        label: "Throttle",
+        rawValue: throttleVal,
+        activation: throttleActive ? clamp11(throttle, 0.2, 1) : 0,
+        signed: throttleVal,
+        selected: throttleActive
+      },
+      {
+        id: "out-brake",
+        label: "Brake",
+        rawValue: brakeVal,
+        activation: brakeActive ? clamp11(brake2, 0.25, 1) : 0,
+        signed: brakeVal,
+        selected: brakeActive
+      },
+      {
+        id: "out-reverse",
+        label: "Reverse",
+        rawValue: reverseVal,
+        activation: reverseActive ? clamp11(throttle, 0.2, 1) : 0,
+        signed: reverseVal,
+        selected: reverseActive
+      },
+      {
+        id: "out-nitro",
+        label: "Nitro Boost",
+        rawValue: nitro,
+        activation: nitroActive ? clamp11(nitro, 0.35, 1) : 0,
+        signed: nitro,
+        selected: nitroActive
+      },
+      {
+        id: "out-guard",
+        label: "Safety Guard",
+        rawValue: guardActive ? 1 : 0,
+        activation: guardActive ? 0.92 : 0,
+        signed: guardActive ? 1 : 0,
+        selected: guardActive
+      },
+      {
+        id: "out-critic",
+        label: "Critic V(s)",
+        rawValue: valuePred,
+        activation: valuePred > 0 ? clamp11(Math.tanh(valuePred * 0.4), 0.22, 1) : 0,
+        signed: valuePred,
+        selected: false
+      }
+    ];
+    const headCouplings = [
+      [0, 0, 1, steerMean],
+      [0, 1, 1 - Math.abs(steerMean) * 2, 0.65 - Math.abs(steerMean) * 1.1],
+      [0, 2, -1, -steerMean],
+      [1, 3, 1, brake2 > 0 ? -brake2 * 0.5 : effortMean],
+      [1, 5, -1, -effortMean],
+      [1, 6, 0.6, nitroActive ? Math.max(0.4, nitro) : Math.min(0, effortMean * 0.15)],
+      [2, 4, 1, brakeActive ? brake2 : brakeDrive],
+      [2, 3, -1, brakeActive ? -brake2 : -Math.max(0, brakeDrive)],
+      [2, 7, 1, guardActive ? 0.9 : 0],
+      [3, 8, 1, Math.tanh(valuePred * 0.45)]
+    ];
+    for (const [fromHead, toOut, w, flux] of headCouplings) {
+      edges.push({
+        fromLayer: 2,
+        fromIndex: fromHead,
+        toLayer: 3,
+        toIndex: toOut,
+        weight: w,
+        flux
+      });
+    }
+    return {
+      kind: "ppo",
+      available: true,
+      mode,
+      title: "Pursuit PPO \xB7 24-tanh Actor-Critic",
+      subtitle: buildSubtitleForMode(mode),
+      meta: {
+        algorithm: info.algorithm ?? "metro-dispatch-ppo-v2",
+        observation,
+        inputCount: INPUT,
+        hiddenCount: HIDDEN_COUNT,
+        parameterCount: PARAMETERS,
+        updates,
+        transitions,
+        checkpointLabel
+      },
+      layers: [
+        { id: "input", title: "Input", nodes: inputNodes },
+        { id: "hidden", title: "Hidden (24)", nodes: hiddenNodes },
+        { id: "heads", title: "Heads (4)", nodes: headNodes },
+        { id: "output", title: "Output", nodes: outputNodes }
+      ],
+      edges,
+      action,
+      appliedAction: applied
+    };
+  }
+  function deriveLivePackStateKey(world2) {
+    const explicitDecisionKey = world2?.pursuit?.decision?.key;
+    if (typeof explicitDecisionKey === "string" && PACK_KEY_PATTERN.test(explicitDecisionKey)) {
+      return explicitDecisionKey;
+    }
+    const snapshotKey = world2?.pursuit?.learner?.snapshot?.()?.lastTransition?.key;
+    if (typeof snapshotKey === "string" && PACK_KEY_PATTERN.test(snapshotKey)) {
+      return snapshotKey;
+    }
+    const ego = world2?.player;
+    if (!ego) return "pack-v1:none:0:moving:2";
+    const speed = ego.speed ?? 0;
+    const pace = speed < -0.25 ? "reverse" : speed < 3.6 ? "slow" : "moving";
+    let threat = "none";
+    let crowdCount = 0;
+    let openings = 2;
+    const scan = world2?.pursuit?.gta?.scan;
+    if (scan?.tracks?.length || scan?.rays?.length) {
+      let nearestThreatDist = 26;
+      for (const track2 of scan.tracks ?? []) {
+        const dist = Math.hypot(track2.rightM ?? 0, track2.forwardM ?? 0);
+        if (dist <= 24) crowdCount++;
+        if ((track2.kind === "police" || dist < 11) && dist < nearestThreatDist) {
+          nearestThreatDist = dist;
+          const r = track2.rightM ?? 0;
+          const f = track2.forwardM ?? 0;
+          if (Math.abs(f) >= Math.abs(r)) {
+            threat = f >= 0 ? "front" : "rear";
+          } else {
+            threat = r < 0 ? "left" : "right";
+          }
+        }
+      }
+      if (Array.isArray(scan.rays) && scan.rays.length >= 8) {
+        const rayCount = scan.rays.length;
+        const openFront = (scan.rays[0]?.rangeM ?? 48) > 14;
+        const openRight = (scan.rays[Math.floor(rayCount * 0.25)]?.rangeM ?? 48) > 10;
+        const openLeft = (scan.rays[Math.floor(rayCount * 0.75)]?.rangeM ?? 48) > 10;
+        const openTotal = Number(openFront) + Number(openRight) + Number(openLeft);
+        openings = openTotal === 0 ? 0 : openTotal < 3 ? 1 : 2;
+      }
+    } else if (Array.isArray(world2?.actors)) {
+      const sin = Math.sin(ego.heading ?? 0);
+      const cos = Math.cos(ego.heading ?? 0);
+      let nearestDist = 24;
+      let frontBlocked = false;
+      let leftBlocked = false;
+      let rightBlocked = false;
+      for (const actor of world2.actors) {
+        if (actor === ego) continue;
+        const dx = actor.x - ego.x;
+        const dz = actor.z - ego.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 26) continue;
+        crowdCount++;
+        const forward3 = dx * sin + dz * cos;
+        const right = dx * cos - dz * sin;
+        if (forward3 > 0 && forward3 < 13 && Math.abs(right) < 2.6) frontBlocked = true;
+        if (Math.abs(forward3) < 9 && right < -1.5 && right > -7) leftBlocked = true;
+        if (Math.abs(forward3) < 9 && right > 1.5 && right < 7) rightBlocked = true;
+        if ((actor.pursuitRole === "police" || dist < 11) && dist < nearestDist) {
+          nearestDist = dist;
+          if (Math.abs(forward3) >= Math.abs(right)) {
+            threat = forward3 >= 0 ? "front" : "rear";
+          } else {
+            threat = right < 0 ? "left" : "right";
+          }
+        }
+      }
+      const openCount = Number(!frontBlocked) + Number(!leftBlocked) + Number(!rightBlocked);
+      openings = openCount === 0 ? 0 : openCount < 3 ? 1 : 2;
+    }
+    const crowd = crowdCount === 0 ? 0 : crowdCount < 4 ? 1 : 2;
+    return `pack-v1:${threat}:${crowd}:${pace}:${openings}`;
+  }
+  function argmax(values) {
+    let best = 0;
+    for (let i = 1; i < values.length; i++) {
+      if (values[i] > values[best]) best = i;
+    }
+    return best;
+  }
+  function buildQPolicyNetworkFrame({
+    packCheckpoint = null,
+    stateKey = null,
+    selectedIndex = null,
+    world: world2 = null,
+    mode = null
+  } = {}) {
+    const policy = packCheckpoint?.q ? packCheckpoint : starterPackPolicy();
+    const candidateKey = typeof stateKey === "string" && PACK_KEY_PATTERN.test(stateKey) ? stateKey : deriveLivePackStateKey(world2);
+    const resolvedKey = policy.q[candidateKey] ? candidateKey : "pack-v1:none:0:moving:2";
+    const match = PACK_KEY_PATTERN.exec(resolvedKey);
+    const threat = match?.[1] ?? "none";
+    const crowd = Number(match?.[2] ?? 0);
+    const pace = match?.[3] ?? "moving";
+    const openings = Number(match?.[4] ?? 2);
+    const qRow = policy.q[resolvedKey] ?? new Array(PACK_ACTIONS.length).fill(0);
+    const decisionIndex = world2?.pursuit?.decision?.index;
+    const bestIndex = Number.isInteger(selectedIndex) && selectedIndex >= 0 && selectedIndex < PACK_ACTIONS.length ? selectedIndex : Number.isInteger(decisionIndex) && decisionIndex >= 0 && decisionIndex < PACK_ACTIONS.length ? decisionIndex : argmax(qRow);
+    let speedPolicySummary = null;
+    if (world2?.policy && world2?.player && Array.isArray(world2?.actors) && Array.isArray(world2?.statics)) {
+      const obsKey = policyObservation(world2, world2.player);
+      const speedIdx = policyAction(world2.policy, obsKey);
+      speedPolicySummary = {
+        state: obsKey,
+        actionIndex: speedIdx,
+        cruiseScale: SPEED_ACTIONS[speedIdx]
+      };
+    }
+    const flankSignal = threat === "left" ? -1 : threat === "right" ? 1 : 0;
+    const inputNodes = [
+      { id: "q-in-none", label: "Threat \xB7 None", rawValue: threat === "none" ? 1 : 0, activation: threat === "none" ? 0.95 : 0.05, signed: threat === "none" ? 1 : 0 },
+      { id: "q-in-front", label: "Threat \xB7 Front", rawValue: threat === "front" ? 1 : 0, activation: threat === "front" ? 0.95 : 0.05, signed: threat === "front" ? 1 : 0 },
+      { id: "q-in-rear", label: "Threat \xB7 Rear", rawValue: threat === "rear" ? 1 : 0, activation: threat === "rear" ? 0.95 : 0.05, signed: threat === "rear" ? 1 : 0 },
+      { id: "q-in-flank", label: "Threat \xB7 Flank", rawValue: flankSignal, activation: flankSignal !== 0 ? 0.95 : 0.05, signed: flankSignal },
+      { id: "q-in-clear", label: "Crowd \xB7 Clear", rawValue: crowd === 0 ? 1 : 0, activation: crowd === 0 ? 0.9 : 0.05, signed: crowd === 0 ? 1 : 0 },
+      { id: "q-in-dense", label: "Crowd \xB7 Dense", rawValue: crowd / 2, activation: crowd > 0 ? 0.45 + 0.5 * (crowd / 2) : 0.05, signed: crowd / 2 },
+      { id: "q-in-rev", label: "Pace \xB7 Reverse", rawValue: pace === "reverse" ? 1 : 0, activation: pace === "reverse" ? 0.95 : 0.05, signed: pace === "reverse" ? 1 : 0 },
+      { id: "q-in-slow", label: "Pace \xB7 Slow", rawValue: pace === "slow" ? 1 : 0, activation: pace === "slow" ? 0.95 : 0.05, signed: pace === "slow" ? 1 : 0 },
+      { id: "q-in-move", label: "Pace \xB7 Moving", rawValue: pace === "moving" ? 1 : 0, activation: pace === "moving" ? 0.95 : 0.05, signed: pace === "moving" ? 1 : 0 },
+      { id: "q-in-open", label: "Openings", rawValue: openings / 2, activation: clamp11(0.2 + 0.4 * openings, 0.15, 1), signed: openings / 2 }
+    ];
+    const threatVal = threat === "none" ? 0.25 : 1;
+    const crowdVal = crowd / 2;
+    const paceVal = pace === "moving" ? 1 : pace === "slow" ? 0.5 : -0.75;
+    const gapVal = (openings - 1) * 0.85;
+    const encoderNodes = [
+      { id: "enc-threat", label: `Threat (${threat})`, rawValue: threatVal, bias: 0, activation: threat === "none" ? 0.42 : 0.95, signed: threatVal },
+      { id: "enc-crowd", label: `Crowd (${crowd}/2)`, rawValue: crowdVal, bias: 0, activation: clamp11(0.32 + crowdVal * 0.65, 0.25, 1), signed: crowdVal },
+      { id: "enc-pace", label: `Pace (${pace})`, rawValue: paceVal, bias: 0, activation: clamp11(Math.abs(paceVal), 0.45, 1), signed: paceVal },
+      { id: "enc-gap", label: `Gaps (${openings}/2)`, rawValue: openings / 2, bias: 0, activation: clamp11(0.3 + openings / 2 * 0.7, 0.28, 1), signed: gapVal }
+    ];
+    const activeMaxQ = Math.max(...qRow);
+    const altFrontKey = `pack-v1:front:${crowd}:${pace}:${openings}`;
+    const altRearKey = `pack-v1:rear:${crowd}:${pace}:${openings}`;
+    const altBlockedKey = `pack-v1:${threat}:${crowd}:${pace}:0`;
+    const altOpenKey = `pack-v1:${threat}:${crowd}:${pace}:2`;
+    const neighborSpecs = [
+      { key: resolvedKey, label: `${threat}:${crowd}:${pace[0]}:${openings} \u2605`, active: true },
+      { key: altFrontKey, label: `front:${crowd}:${pace[0]}:${openings}`, active: false },
+      { key: altRearKey, label: `rear:${crowd}:${pace[0]}:${openings}`, active: false },
+      { key: altBlockedKey, label: `${threat}:${crowd}:${pace[0]}:0`, active: false },
+      { key: altOpenKey, label: `${threat}:${crowd}:${pace[0]}:2`, active: false }
+    ];
+    const stateCellNodes = neighborSpecs.map((spec, idx) => {
+      const row = policy.q[spec.key] ?? qRow;
+      const cellBest = Math.max(...row);
+      return {
+        id: `cell-${idx}`,
+        label: spec.label,
+        rawValue: cellBest,
+        bias: 0,
+        activation: spec.active ? 1 : clamp11(Math.abs(cellBest) / Math.max(1, Math.abs(activeMaxQ)) * 0.35, 0.12, 0.42),
+        signed: cellBest
+      };
+    });
+    let maxAbsQ = 0.01;
+    for (let i = 0; i < qRow.length; i++) {
+      const abs = Math.abs(qRow[i]);
+      if (abs > maxAbsQ) maxAbsQ = abs;
+    }
+    const outputNodes = PACK_ACTIONS.map((actionId, i) => {
+      const qVal = qRow[i] ?? 0;
+      const isSelected = i === bestIndex;
+      return {
+        id: `q-out-${actionId}`,
+        label: PACK_ACTION_LABELS[i] ?? actionId,
+        actionId,
+        rawValue: qVal,
+        activation: qVal > 0 ? clamp11(qVal / maxAbsQ, 0.2, 1) : 0,
+        signed: qVal,
+        selected: isSelected
+      };
+    });
+    const edges = [];
+    const inputToEncoder = [
+      [0, 0, threat === "none" ? 0.55 : -0.25],
+      [1, 0, threat === "front" ? 0.95 : 0],
+      [2, 0, threat === "rear" ? 0.95 : 0],
+      [3, 0, flankSignal !== 0 ? 0.9 : 0],
+      [4, 1, crowd === 0 ? 0.65 : -0.2],
+      [5, 1, crowd > 0 ? 0.45 + 0.45 * (crowd / 2) : 0],
+      [6, 2, pace === "reverse" ? -0.85 : 0],
+      [7, 2, pace === "slow" ? 0.65 : 0],
+      [8, 2, pace === "moving" ? 0.92 : 0],
+      [9, 3, openings === 0 ? -0.85 : 0.35 + 0.32 * openings]
+    ];
+    for (const [fromIdx, toIdx, flux] of inputToEncoder) {
+      if (Math.abs(flux) > 1e-4) {
+        edges.push({ fromLayer: 0, fromIndex: fromIdx, toLayer: 1, toIndex: toIdx, weight: 1, flux });
+      }
+    }
+    for (let enc = 0; enc < encoderNodes.length; enc++) {
+      edges.push({
+        fromLayer: 1,
+        fromIndex: enc,
+        toLayer: 2,
+        toIndex: 0,
+        weight: 1,
+        flux: encoderNodes[enc].signed === 0 ? 0.45 : encoderNodes[enc].signed
+      });
+      const neighborTarget = Math.min(stateCellNodes.length - 1, enc + 1);
+      edges.push({
+        fromLayer: 1,
+        fromIndex: enc,
+        toLayer: 2,
+        toIndex: neighborTarget,
+        weight: 0.35,
+        flux: 0.22
+      });
+    }
+    for (let i = 0; i < outputNodes.length; i++) {
+      edges.push({
+        fromLayer: 2,
+        fromIndex: 0,
+        toLayer: 3,
+        toIndex: i,
+        weight: qRow[i],
+        flux: qRow[i]
+      });
+    }
+    const isActivePack = Boolean(
+      mode === "active-control" || world2?.pursuit?.phase === "running" && world2?.pursuit?.decision?.key
+    );
+    const resolvedMode = mode ?? (isActivePack ? "active-control" : "shadow");
+    const speedSuffix = speedPolicySummary ? ` \xB7 Cruise Q ${speedPolicySummary.state} \u2192 ${Math.round(speedPolicySummary.cruiseScale * 100)}%` : "";
+    return {
+      kind: "q-policy",
+      available: true,
+      mode: resolvedMode,
+      title: "Pack Q-Policy \xB7 14-Action Tabular Value Lookup",
+      subtitle: `${isActivePack ? "Active pack maneuver lookup" : "Live state Q(s, a) evaluation"} \xB7 ${resolvedKey}${speedSuffix}`,
+      meta: {
+        algorithm: policy.algorithm ?? "pack-tabular-q-learning",
+        updates: policy.updates ?? 0,
+        stateCount: Object.keys(policy.q).length,
+        actionCount: PACK_ACTIONS.length,
+        stateKey: resolvedKey,
+        selectedAction: PACK_ACTIONS[bestIndex],
+        speedPolicy: speedPolicySummary
+      },
+      layers: [
+        { id: "state-input", title: "State Input", nodes: inputNodes },
+        { id: "encoders", title: "Encoders (4)", nodes: encoderNodes },
+        { id: "q-cell", title: "Q-Cell", nodes: stateCellNodes },
+        { id: "output", title: "Output (14)", nodes: outputNodes }
+      ],
+      edges,
+      stateKey: resolvedKey,
+      selectedIndex: bestIndex
+    };
+  }
+
+  // src/computer_vision/vision-telemetry.js
+  var clamp12 = (value, low, high) => Math.min(high, Math.max(low, value));
+  function buildVisionNetworkFrame({
+    evidence = null,
+    visualState = null,
+    egoSpeedMps = 0
+  } = {}) {
+    const enabled = Boolean(evidence?.enabled);
+    const result = evidence?.result ?? null;
+    const visual = visualState ?? evidence?.visual ?? null;
+    const frame2 = evidence?.frame ?? null;
+    const availabilityStatus = typeof evidence?.availability === "string" ? evidence.availability : evidence?.availability?.status ?? "disabled";
+    const availabilityError = typeof evidence?.availability === "object" ? evidence?.availability?.error ?? null : null;
+    const isStarting = availabilityStatus === "starting" || availabilityStatus === "loading";
+    const isStaleOrError = availabilityStatus === "stale" || availabilityStatus === "error" || Boolean(availabilityError) || visual?.status === "stale" || visual?.status === "error";
+    const availabilityReady = !isStaleOrError && !isStarting && availabilityStatus !== "disabled" && availabilityStatus !== "unavailable" && (typeof evidence?.availability !== "object" || evidence?.availability?.available !== false);
+    const available = Boolean(enabled && availabilityReady && (result || visual?.available));
+    const camera2 = frame2?.camera ?? result?.camera ?? null;
+    const width = Number.isFinite(camera2?.width) ? camera2.width : result?.width ?? 640;
+    const height = Number.isFinite(camera2?.height) ? camera2.height : result?.height ?? 360;
+    const frameArea = Math.max(1, width * height);
+    const detections = available && Array.isArray(result?.detections) ? result.detections : [];
+    const tracks = available && Array.isArray(visual?.tracks) ? visual.tracks : [];
+    const forecasts = available && Array.isArray(visual?.forecasts) ? visual.forecasts : [];
+    const decision2 = available ? visual?.decision ?? null : null;
+    const hasFrame = Boolean(frame2);
+    const fovDeg = Number.isFinite(camera2?.fovYDeg) ? camera2.fovYDeg : 76;
+    const camHeightM = Number.isFinite(camera2?.position?.y) && Number.isFinite(camera2?.groundY) ? Math.max(0, camera2.position.y - camera2.groundY) : 0;
+    const ageMs = Number.isFinite(visual?.ageMs) ? visual.ageMs : null;
+    const freshness = available ? ageMs !== null ? clamp12(1 - ageMs / 750, -0.5, 1) : 0.85 : 0;
+    const latencyMs = Number.isFinite(result?.latencyMs) ? result.latencyMs : Number.isFinite(visual?.latencyMs) ? visual.latencyMs : 0;
+    const latencyScore = available && latencyMs > 0 ? clamp12(1 - latencyMs / 180, 0.15, 1) : 0;
+    const normSpeed = clamp12(Math.abs(egoSpeedMps) / 18, 0, 1);
+    const layer0Nodes = [
+      {
+        id: "cv-frame",
+        label: "Frame admitted",
+        rawValue: hasFrame ? 1 : 0,
+        activation: hasFrame ? 0.9 : 0,
+        signed: hasFrame ? 1 : 0
+      },
+      {
+        id: "cv-rgb-full",
+        label: `Full RGB ${width}\xD7${height}`,
+        rawValue: hasFrame ? 1 : 0,
+        activation: available ? 0.92 : hasFrame ? 0.25 : 0,
+        signed: hasFrame ? 1 : 0
+      },
+      {
+        id: "cv-rgb-focus",
+        label: `Focus crop ${Math.round(width / 2)}\xD7${Math.round(height / 2)}`,
+        rawValue: available ? 1 : 0,
+        activation: available ? 0.86 : 0,
+        signed: available ? 1 : 0
+      },
+      {
+        id: "cv-calib",
+        label: `FOV ${Math.round(fovDeg)}\xB0 calib`,
+        rawValue: camera2 ? fovDeg / 100 : 0,
+        activation: camera2 ? 0.72 : 0,
+        signed: camera2 ? fovDeg / 100 : 0
+      },
+      {
+        id: "cv-ground",
+        label: "Ground plane",
+        rawValue: camHeightM,
+        activation: camHeightM > 0.1 ? clamp12(camHeightM / 2.2, 0.25, 0.9) : 0,
+        signed: camHeightM
+      },
+      {
+        id: "cv-speed",
+        label: "Ego speed",
+        rawValue: egoSpeedMps,
+        activation: clamp12(normSpeed, 0.08, 1),
+        signed: egoSpeedMps
+      },
+      {
+        id: "cv-fresh",
+        label: "Frame freshness",
+        rawValue: freshness,
+        activation: freshness > 0 ? clamp12(freshness, 0.15, 1) : 0,
+        signed: freshness
+      },
+      {
+        id: "cv-latency",
+        label: "Worker latency",
+        rawValue: latencyMs,
+        activation: latencyScore,
+        signed: available ? latencyScore : 0
+      },
+      {
+        id: "cv-live",
+        label: "Detector live",
+        rawValue: available ? 1 : 0,
+        activation: available ? 1 : 0,
+        signed: available ? 1 : -1
+      }
+    ];
+    let fullS8 = 0;
+    let fullS16 = 0;
+    let fullS32 = 0;
+    let focusS8 = 0;
+    let focusS16 = 0;
+    let nmsPeak = 0;
+    let footpointGate = 0;
+    for (const det of detections) {
+      const conf = Number.isFinite(det?.confidence) ? clamp12(det.confidence, 0, 1) : 0;
+      const box5 = Array.isArray(det?.box) && det.box.length === 4 ? det.box : null;
+      if (conf > nmsPeak) nmsPeak = conf;
+      if (!box5) continue;
+      const bw = Math.max(0, box5[2] - box5[0]);
+      const bh = Math.max(0, box5[3] - box5[1]);
+      const cx = (box5[0] + box5[2]) * 0.5;
+      const cy = (box5[1] + box5[3]) * 0.5;
+      const scale = Math.sqrt(bw * bh / frameArea);
+      if (scale < 0.11) fullS8 = Math.max(fullS8, conf);
+      if (scale >= 0.07 && scale <= 0.28) fullS16 = Math.max(fullS16, conf);
+      if (scale > 0.18) fullS32 = Math.max(fullS32, conf);
+      const inFocus = cx >= width * 0.22 && cx <= width * 0.78 && cy >= height * 0.18 && cy <= height * 0.84;
+      if (inFocus) {
+        if (scale < 0.18) focusS8 = Math.max(focusS8, conf);
+        if (scale >= 0.08) focusS16 = Math.max(focusS16, conf);
+      }
+      if (box5[3] >= height * 0.42) {
+        footpointGate = Math.max(footpointGate, conf);
+      }
+    }
+    if (available && detections.length === 0) {
+      fullS8 = 0.14;
+      fullS16 = 0.14;
+      fullS32 = 0.12;
+      focusS8 = 0.14;
+      focusS16 = 0.12;
+    }
+    const isStale = isStaleOrError;
+    const tensorHealth = available ? 1 : isStaleOrError ? -0.6 : 0;
+    const layer1Nodes = [
+      { id: "fpn-full-s8", label: "Full S8 \xB7 52\xD752", rawValue: fullS8, bias: 0, activation: fullS8, signed: fullS8 },
+      { id: "fpn-full-s16", label: "Full S16 \xB7 26\xD726", rawValue: fullS16, bias: 0, activation: fullS16, signed: fullS16 },
+      { id: "fpn-full-s32", label: "Full S32 \xB7 13\xD713", rawValue: fullS32, bias: 0, activation: fullS32, signed: fullS32 },
+      { id: "fpn-focus-s8", label: "Focus S8 \xB7 52\xD752", rawValue: focusS8, bias: 0, activation: focusS8, signed: focusS8 },
+      { id: "fpn-focus-s16", label: "Focus S16 \xB7 26\xD726", rawValue: focusS16, bias: 0, activation: focusS16, signed: focusS16 },
+      { id: "fpn-nms", label: "Classwise NMS", rawValue: nmsPeak, bias: 0, activation: nmsPeak, signed: nmsPeak },
+      { id: "fpn-footpoint", label: "Footpoint gate", rawValue: footpointGate, bias: 0, activation: footpointGate, signed: footpointGate },
+      { id: "fpn-health", label: "Tensor health", rawValue: tensorHealth, bias: 0, activation: tensorHealth > 0 ? tensorHealth : 0, signed: tensorHealth }
+    ];
+    let personScore = 0;
+    let vehicleScore = 0;
+    for (const det of detections) {
+      const conf = Number.isFinite(det?.confidence) ? clamp12(det.confidence, 0, 1) : 0;
+      if (det?.label === "person") personScore = Math.max(personScore, conf);
+      else if (det?.label === "vehicle" || det?.label === "motion") vehicleScore = Math.max(vehicleScore, conf);
+    }
+    for (const track2 of tracks) {
+      const conf = Number.isFinite(track2?.confidence) ? clamp12(track2.confidence, 0, 1) : 0.7;
+      if (track2?.label === "person") personScore = Math.max(personScore, conf);
+      else if (track2?.label === "vehicle") vehicleScore = Math.max(vehicleScore, conf);
+    }
+    const projectedCount = Number.isFinite(visual?.projectedDetections) ? visual.projectedDetections : tracks.length;
+    const projectedActivation = available ? clamp12(projectedCount / Math.max(1, detections.length, projectedCount), 0, 1) : 0;
+    const reliableTracks = tracks.filter((t) => t?.reliable).length;
+    const minSigmaM = tracks.length ? Math.min(...tracks.map((t) => Number.isFinite(t?.uncertaintyM) ? t.uncertaintyM : 1)) : 0;
+    const sigmaConfidence = tracks.length ? clamp12(1 - minSigmaM, 0.1, 1) : 0;
+    const conflictForecasts = forecasts.filter((f) => f?.conflict);
+    const hasConflict = Boolean(conflictForecasts.length > 0 || decision2?.brake);
+    const conflictScore = hasConflict ? clamp12(Number.isFinite(decision2?.confidence) ? decision2.confidence : Math.max(0.75, personScore), 0.2, 1) : 0;
+    let minCrossingS = Infinity;
+    for (const f of forecasts) {
+      if (Number.isFinite(f?.crossingTimeS) && f.crossingTimeS > 0 && f.crossingTimeS < minCrossingS) {
+        minCrossingS = f.crossingTimeS;
+      }
+    }
+    if (!Number.isFinite(minCrossingS) && Number.isFinite(decision2?.crossingTimeS) && decision2.crossingTimeS > 0) {
+      minCrossingS = decision2.crossingTimeS;
+    }
+    const inverseTtc = Number.isFinite(minCrossingS) ? clamp12(1 / Math.max(0.35, minCrossingS), 0, 2.8) : 0;
+    const layer2Nodes = [
+      { id: "risk-person", label: "Person score", rawValue: personScore, bias: 0, activation: personScore, signed: personScore },
+      { id: "risk-vehicle", label: "Vehicle score", rawValue: vehicleScore, bias: 0, activation: vehicleScore, signed: vehicleScore },
+      { id: "risk-ground", label: "Projected ground", rawValue: projectedCount, bias: 0, activation: projectedActivation, signed: projectedActivation },
+      { id: "risk-tracks", label: "Kalman tracks", rawValue: tracks.length, bias: 0, activation: clamp12(tracks.length / 4, 0, 1), signed: tracks.length },
+      { id: "risk-reliable", label: "Reliable motion", rawValue: reliableTracks, bias: 0, activation: clamp12(reliableTracks / Math.max(1, tracks.length), 0, 1), signed: reliableTracks },
+      { id: "risk-sigma", label: "Position \u03C3 bound", rawValue: tracks.length ? minSigmaM : 0, bias: 0, activation: sigmaConfidence, signed: sigmaConfidence },
+      { id: "risk-conflict", label: "Crossing conflict", rawValue: conflictScore, bias: 0, activation: conflictScore, signed: conflictScore },
+      { id: "risk-ttc", label: "Inverse TTC", rawValue: inverseTtc, bias: 0, activation: clamp12(inverseTtc / 1.4, 0, 1), signed: inverseTtc }
+    ];
+    const reason = typeof decision2?.reason === "string" ? decision2.reason : "";
+    const isBraking = Boolean(available && decision2?.brake);
+    const targetSpeedMps = Number.isFinite(decision2?.targetSpeedMps) ? decision2.targetSpeedMps : egoSpeedMps;
+    const standbySelected = !available || isStale;
+    const committedSelected = !standbySelected && isBraking && /committed/i.test(reason);
+    const awaitSelected = !standbySelected && isBraking && !committedSelected && /awaiting/i.test(reason);
+    const crossingBrakeSelected = !standbySelected && isBraking && !committedSelected && !awaitSelected;
+    const slowSelected = !standbySelected && !isBraking && targetSpeedMps > 0 && targetSpeedMps < 3 && egoSpeedMps >= 3;
+    const cautionSelected = !standbySelected && !isBraking && !slowSelected && Number.isFinite(decision2?.targetSpeedMps) && targetSpeedMps < egoSpeedMps - 0.4;
+    const clearSelected = !standbySelected && !isBraking && !slowSelected && !cautionSelected;
+    const confValue = Number.isFinite(decision2?.confidence) ? decision2.confidence : Math.max(personScore, vehicleScore, available ? 0.8 : 0);
+    const layer3Nodes = [
+      {
+        id: "cv-out-clear",
+        label: "Clear cruise",
+        rawValue: clearSelected ? Math.max(0.5, 1 - conflictScore) : available ? -conflictScore : 0,
+        activation: clearSelected ? 0.88 : 0,
+        signed: clearSelected ? 1 : -conflictScore,
+        selected: clearSelected
+      },
+      {
+        id: "cv-out-caution",
+        label: "Caution cap",
+        rawValue: cautionSelected ? targetSpeedMps : 0,
+        activation: cautionSelected ? 0.78 : 0,
+        signed: cautionSelected ? 1 : 0,
+        selected: cautionSelected
+      },
+      {
+        id: "cv-out-slow",
+        label: "Slow approach",
+        rawValue: slowSelected ? targetSpeedMps : 0,
+        activation: slowSelected ? 0.82 : 0,
+        signed: slowSelected ? 1 : 0,
+        selected: slowSelected
+      },
+      {
+        id: "cv-out-brake",
+        label: "Crossing brake",
+        rawValue: crossingBrakeSelected ? confValue : available ? -0.25 : 0,
+        activation: crossingBrakeSelected ? clamp12(confValue, 0.5, 1) : 0,
+        signed: crossingBrakeSelected ? confValue : -0.25,
+        selected: crossingBrakeSelected
+      },
+      {
+        id: "cv-out-stop",
+        label: "Committed stop",
+        rawValue: committedSelected ? confValue : 0,
+        activation: committedSelected ? 0.92 : 0,
+        signed: committedSelected ? confValue : 0,
+        selected: committedSelected
+      },
+      {
+        id: "cv-out-await",
+        label: "Await clearance",
+        rawValue: awaitSelected ? confValue : 0,
+        activation: awaitSelected ? 0.86 : 0,
+        signed: awaitSelected ? confValue : 0,
+        selected: awaitSelected
+      },
+      {
+        id: "cv-out-standby",
+        label: "Standby / Hold",
+        rawValue: standbySelected ? 1 : -0.8,
+        activation: standbySelected ? 0.65 : 0,
+        signed: standbySelected ? 1 : -0.8,
+        selected: standbySelected
+      }
+    ];
+    const edges = [];
+    if (available) {
+      const l0ToL1 = [
+        [0, 7, 0.7],
+        [1, 0, Math.max(0.2, fullS8)],
+        [1, 1, Math.max(0.2, fullS16)],
+        [1, 2, Math.max(0.2, fullS32)],
+        [2, 3, Math.max(0.2, focusS8)],
+        [2, 4, Math.max(0.2, focusS16)],
+        [3, 6, footpointGate > 0 ? footpointGate : 0.25],
+        [4, 6, footpointGate > 0 ? footpointGate * 0.85 : 0.22],
+        [6, 7, freshness],
+        [7, 5, latencyScore * 0.6],
+        [8, 5, Math.max(0.3, nmsPeak)],
+        [8, 7, tensorHealth]
+      ];
+      for (const [fromIndex, toIndex, flux] of l0ToL1) {
+        edges.push({ fromLayer: 0, fromIndex, toLayer: 1, toIndex, weight: 1, flux });
+      }
+      const l1ToL2 = [
+        [0, 0, fullS8 * 0.7],
+        [1, 0, fullS16 * 0.85],
+        [2, 1, fullS32 * 0.85],
+        [3, 0, focusS8 * 0.9],
+        [4, 0, focusS16 * 0.8],
+        [5, 0, personScore],
+        [5, 1, vehicleScore],
+        [6, 2, projectedActivation],
+        [6, 3, clamp12(tracks.length / 3, 0.15, 1)],
+        [6, 5, sigmaConfidence],
+        [7, 4, clamp12(reliableTracks / Math.max(1, tracks.length), 0.15, 1)],
+        [5, 6, conflictScore > 0 ? conflictScore : -0.25],
+        [6, 7, clamp12(inverseTtc / 1.4, 0, 1)]
+      ];
+      for (const [fromIndex, toIndex, flux] of l1ToL2) {
+        if (Math.abs(flux) > 0.04) {
+          edges.push({ fromLayer: 1, fromIndex, toLayer: 2, toIndex, weight: 1, flux });
+        }
+      }
+      const l2ToL3 = [
+        [0, 3, hasConflict ? personScore : -0.2],
+        [6, 3, hasConflict ? conflictScore : -0.45],
+        [7, 3, hasConflict ? clamp12(inverseTtc / 1.4, 0.3, 1) : -0.2],
+        [6, 0, hasConflict ? -conflictScore : 0.82],
+        [7, 0, hasConflict ? -clamp12(inverseTtc / 1.4, 0.2, 1) : 0.45],
+        [4, 4, committedSelected ? 0.9 : 0],
+        [4, 5, awaitSelected ? 0.85 : 0],
+        [1, 1, cautionSelected ? Math.max(0.45, vehicleScore) : 0],
+        [5, 2, slowSelected ? 0.75 : 0],
+        [2, 6, isStale ? 0.75 : -0.6]
+      ];
+      for (const [fromIndex, toIndex, flux] of l2ToL3) {
+        if (Math.abs(flux) > 0.04) {
+          edges.push({ fromLayer: 2, fromIndex, toLayer: 3, toIndex, weight: 1, flux });
+        }
+      }
+    } else {
+      edges.push(
+        { fromLayer: 0, fromIndex: 8, toLayer: 1, toIndex: 7, weight: 1, flux: -0.65 },
+        { fromLayer: 1, fromIndex: 7, toLayer: 2, toIndex: 6, weight: 1, flux: -0.55 },
+        { fromLayer: 2, fromIndex: 6, toLayer: 3, toIndex: 6, weight: 1, flux: 0.75 }
+      );
+    }
+    const modelId = result?.model?.id ?? visual?.model?.id ?? "YOLOX-Tiny ONNX";
+    let subtitle;
+    if (availabilityStatus === "error" || availabilityError) {
+      subtitle = `Detector error \xB7 standby \u2014 ${availabilityError || "startup or inference failed; retry detector"}`;
+    } else if (isStarting) {
+      subtitle = "Detector starting \xB7 standby until first analysed RGB frame arrives";
+    } else if (!enabled || availabilityStatus === "disabled") {
+      subtitle = "Detector off \xB7 standby \u2014 start detector in Camera or Car's view";
+    } else if (!available) {
+      subtitle = `Detector standby (${availabilityStatus}) \u2014 waiting for matched RGB inference`;
+    } else {
+      subtitle = `${modelId} \xB7 Frame #${result?.frameId ?? visual?.frameId ?? 0} \xB7 ${detections.length} det \xB7 ${tracks.length} tracks \xB7 ${latencyMs.toFixed(1)} ms`;
+    }
+    return {
+      kind: "cv-vision",
+      available,
+      mode: available ? isBraking ? "active-brake" : "live-perception" : "standby",
+      title: "Pixel Vision Pipeline \xB7 YOLOX-Tiny + Ground Kalman",
+      subtitle,
+      meta: {
+        model: modelId,
+        availabilityStatus,
+        starting: isStarting,
+        frameId: result?.frameId ?? visual?.frameId ?? null,
+        latencyMs: available ? latencyMs : null,
+        detectionCount: detections.length,
+        trackCount: tracks.length,
+        projectedDetections: projectedCount,
+        decisionReason: reason || null
+      },
+      layers: [
+        { id: "camera-odom", title: "RGB & Odom", nodes: layer0Nodes },
+        { id: "yolox-fpn", title: "YOLOX FPN", nodes: layer1Nodes },
+        { id: "tracks-risk", title: "Kalman Track", nodes: layer2Nodes },
+        { id: "output", title: "Output", nodes: layer3Nodes }
+      ],
+      edges
+    };
   }
 
   // config/pursuit-rl-development.json
@@ -100177,7 +102200,10 @@ void main() {
   var peoplePanel;
   var cityPerception;
   var cairoChaosHud;
+  var neuralNetPanel;
   var senseScanner = new PursuitScanner();
+  var nnShadowScanner = new PursuitScanner();
+  var nnShadowPursuits = /* @__PURE__ */ new WeakMap();
   var pedestrianForecastView = createPedestrianForecastView();
   var pursuitRecoveryView = createPursuitRecoveryView();
   var senseScan = null;
@@ -100247,7 +102273,7 @@ void main() {
   function previewVisible(pursuit = activeCinematic()) {
     if (graphicsSuspended) return false;
     if (pursuit) return pursuitPreview?.run === pursuit && pursuitPreview.show;
-    if (cityPerception?.open) return false;
+    if (cityPerception?.open || neuralNetPanel?.open) return false;
     return showCamera;
   }
   function updatePreview() {
@@ -100941,9 +102967,10 @@ void main() {
     onAction: cameraAction,
     onVisibilityChange: (visible2) => {
       cameraScreenVisible = visible2;
-      visualClient?.setPreviewEnabled(visible2 || cityPerception?.open);
+      visualClient?.setPreviewEnabled(visible2 || cityPerception?.open || Boolean(neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"));
       if (visible2) {
         cityPerception?.show(false);
+        neuralNetPanel?.show(false);
         peoplePanel?.close();
         vehiclePanel.close();
         visionPanel.close();
@@ -100958,7 +102985,7 @@ void main() {
   cityPerception = mountCityPerception($2, {
     onVisibility: (visible2) => {
       document.body.toggleAttribute("data-city-sense", visible2);
-      visualClient?.setPreviewEnabled(visible2 || cameraScreenVisible);
+      visualClient?.setPreviewEnabled(visible2 || cameraScreenVisible || Boolean(neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"));
       if (!visible2) {
         senseWorld = senseScan = null;
         senseForecasts = [];
@@ -100971,6 +102998,26 @@ void main() {
       updatePreview();
     },
     onDetector: () => cameraAction(visualClient.enabled ? "stop" : "start")
+  });
+  neuralNetPanel = mountNeuralNetworkPanel({
+    button: $2("neuralNetBtn"),
+    panel: $2("neuralNetPanel"),
+    onOpenChange: (visible2) => {
+      visualClient?.setPreviewEnabled(cameraScreenVisible || Boolean(cityPerception?.open) || Boolean(visible2 && neuralNetPanel?.activeTab === "cv-vision"));
+      if (visible2) {
+        settingsOpen(false);
+        cameraScreen?.close();
+        peoplePanel?.close();
+        vehiclePanel?.close();
+        updateNeuralNetworkPanel();
+      }
+      updatePreview();
+    },
+    onTabChange: (tab) => {
+      visualClient?.setPreviewEnabled(cameraScreenVisible || Boolean(cityPerception?.open) || Boolean(neuralNetPanel?.open && tab === "cv-vision"));
+      updateNeuralNetworkPanel();
+    },
+    onStartDetector: () => cameraAction("start")
   });
   cairoChaosHud = mountStreetChaosHud({
     button: $2("cairoChaosBtn"),
@@ -101056,6 +103103,7 @@ void main() {
     keys.add(event2.code);
     if (event2.repeat) return;
     if (event2.code === "KeyP") $2("phoneToggleBtn").click();
+    if (event2.code === "KeyU") $2("neuralNetBtn")?.click();
     if (event2.code === "KeyC") {
       if (cameraMode === "cockpit") setChaseCameraStyle("chasing");
       else if (cameraMode === "chase" && chaseCameraStyle === "chasing")
@@ -101216,6 +103264,7 @@ void main() {
     }
     $2("settingsBtn").setAttribute("aria-expanded", String(open));
     if (open) {
+      neuralNetPanel?.show(false);
       $2("inGamePhone").hidden = true;
       $2("phoneToggleBtn").setAttribute("aria-expanded", "false");
       $2("inspectorPanel").hidden = true;
@@ -102234,6 +104283,7 @@ void main() {
     $2("graphicsAdapter").textContent = graphicsAdapter ?? "Adapter not reported by this browser";
     $2("loadingStatus").textContent = view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`;
     inspector.update(world, perceptionOverlay.latest, { checkpointAvailable: Boolean(dispatchCheckpoint) });
+    updateNeuralNetworkPanel();
     vehiclePanel?.update({
       world,
       actor: world.player,
@@ -102530,6 +104580,9 @@ void main() {
         perceptionOverlay.setExternal(null);
         $2("cvStatus").textContent = status.error ?? "Camera observations are stale";
       }
+      if (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") {
+        updateNeuralNetworkPanel();
+      }
     },
     onResult: (result) => {
       if (result.streamId !== visualClient.streamId) return;
@@ -102559,6 +104612,96 @@ void main() {
   }
   function updateCameraScreen() {
     cameraScreen.update(currentCameraEvidence());
+  }
+  function sampleShadowPpoObservation(policy) {
+    let shadowPursuit = nnShadowPursuits.get(world);
+    if (!shadowPursuit) {
+      shadowPursuit = {
+        phase: "running",
+        gta: {
+          config: { ruleset: "dispatch-v1", curbSupport: METRO_CITY_CURBS },
+          scan: null,
+          publicRouteGoal: null
+        }
+      };
+      nnShadowPursuits.set(world, shadowPursuit);
+    }
+    const liveScan = world.pursuit?.phase === "running" && world.pursuit.gta?.scan ? world.pursuit.gta.scan : null;
+    if (liveScan) {
+      shadowPursuit.gta.scan = liveScan;
+    } else if (!shadowPursuit.gta.scan || world.tick < shadowPursuit.gta.scan.tick || world.tick - shadowPursuit.gta.scan.tick >= PURSUIT_SCAN_TICKS) {
+      shadowPursuit.gta.scan = nnShadowScanner.sample(world);
+    }
+    shadowPursuit.gta.publicRouteGoal = world.destination && Number.isFinite(world.destination.x) && Number.isFinite(world.destination.z) ? {
+      id: world.destination.id ?? world.destination.name ?? "destination",
+      x: world.destination.x,
+      z: world.destination.z
+    } : null;
+    const shadowPlayer = {
+      ...world.player,
+      gtaSlipMps: Number.isFinite(world.player.gtaSlipMps) ? world.player.gtaSlipMps : Number.isFinite(world.player.chaseSlip) ? world.player.chaseSlip : 0,
+      health: Number.isFinite(world.player.health) ? world.player.health : 100,
+      maxHealth: Number.isFinite(world.player.maxHealth) && world.player.maxHealth > 0 ? world.player.maxHealth : 100
+    };
+    const shadowSensors = {
+      ...world.sensors,
+      imu: {
+        ...world.sensors?.imu ?? {},
+        yawRateRadS: Number.isFinite(world.sensors?.imu?.yawRateRadS) ? world.sensors.imu.yawRateRadS : 0
+      }
+    };
+    const shadowWorld = { ...world, player: shadowPlayer, sensors: shadowSensors, pursuit: shadowPursuit };
+    return getDispatchObservation(shadowWorld, policy.observation);
+  }
+  function updateNeuralNetworkPanel() {
+    if (!neuralNetPanel?.open || !world?.player) return;
+    const tab = neuralNetPanel.activeTab;
+    if (tab === "ppo") {
+      const activeDriver = world.pursuit?.phase === "running" && world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.policy ? world.pursuit.frozenDriver : null;
+      const policy = activeDriver?.policy ?? dispatchCheckpoint?.policy ?? null;
+      if (!policy) {
+        neuralNetPanel.update(buildPpoNetworkFrame({ policy: null, obs: null, mode: "standby" }));
+        return;
+      }
+      try {
+        const obs = activeDriver ? getLastDriverObservation(activeDriver) ?? sampleShadowPpoObservation(policy) : sampleShadowPpoObservation(policy);
+        const sha = activeDriver?.sha256 ?? dispatchCheckpoint?.sha256 ?? "";
+        neuralNetPanel.update(
+          buildPpoNetworkFrame({
+            policy,
+            obs,
+            mode: activeDriver ? "active-control" : world.mode === "manual" ? "manual-shadow" : "shadow",
+            decision: activeDriver?.lastDecision ?? null,
+            checkpointLabel: sha ? `SHA ${sha.slice(0, 8)}` : ""
+          })
+        );
+      } catch {
+      }
+      return;
+    }
+    if (tab === "q-policy") {
+      const packCheckpoint = world.pursuit?.learner?.checkpoint?.() ?? cityPackCheckpoint ?? labPackCheckpoint ?? pursuitWeights ?? null;
+      const decision2 = world.pursuit?.decision ?? null;
+      neuralNetPanel.update(
+        buildQPolicyNetworkFrame({
+          packCheckpoint: packCheckpoint?.algorithm === "pack-tabular-q-learning" ? packCheckpoint : null,
+          stateKey: typeof decision2?.key === "string" ? decision2.key : null,
+          selectedIndex: Number.isInteger(decision2?.index) ? decision2.index : null,
+          world
+        })
+      );
+      return;
+    }
+    if (tab === "cv-vision" && visualClient) {
+      const evidence = currentCameraEvidence();
+      neuralNetPanel.update(
+        buildVisionNetworkFrame({
+          evidence,
+          visualState: environment === "vision" ? world.visualState : evidence.visual,
+          egoSpeedMps: world.player.speed
+        })
+      );
+    }
   }
   var offset2 = new Vector3();
   var target = new Vector3();
@@ -102672,7 +104815,7 @@ void main() {
     const simSecNow = world.tick / 60;
     const visionIntervalTicks = 6;
     const wantVisionSample = Boolean(
-      (visualClient.enabled || cameraScreenVisible || cityPerception.open) && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks)
+      (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks)
     );
     const shadowFrames = (world.config.cityVersion ?? 0) >= 4 ? isIntegratedApu ? 24 : 12 : 1;
     const currentImpactsPre = world.player?.vehicle?.damage?.impactCount ?? 0;
@@ -102811,7 +104954,7 @@ void main() {
       frontCamera.position.y += 1.25;
       frontCamera.lookAt(target.copy(frontCamera.position).addScaledVector(forward2, 20));
     }
-    const captureVision = (visualClient.enabled || cameraScreenVisible || cityPerception.open) && mountedCameraPose(player, "sensor");
+    const captureVision = (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && mountedCameraPose(player, "sensor");
     if (captureVision) {
       visionCamera.position.copy(offset2);
       visionCamera.lookAt(target);
@@ -103070,6 +105213,8 @@ void main() {
     if (time - lastUI > 180 && lastShadowFrame !== renderedFrames - 1 && lastPerceptionTime !== time) {
       updateUI();
       lastUI = time;
+    } else if (neuralNetPanel?.open && stepsRanThisFrame > 0) {
+      updateNeuralNetworkPanel();
     }
     lastFrameWorkMs = performance.now() - frameStartMs;
   }
@@ -103116,6 +105261,7 @@ void main() {
     get cityPerception() {
       return cityPerception.report;
     },
+    neuralNetworkDiagnostics: () => neuralNetPanel?.diagnostics() ?? null,
     get pursuitTraining() {
       return labSession && { ...labSession };
     },

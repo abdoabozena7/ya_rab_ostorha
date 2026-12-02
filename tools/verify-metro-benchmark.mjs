@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
-import { PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 import { collectUpdate, curriculum } from "./train-metro-pursuit.mjs";
 import { admitMetroHoldout, evaluateMetroPairing, summarizeMetroArm } from "./evaluate-metro-pursuit.mjs";
 

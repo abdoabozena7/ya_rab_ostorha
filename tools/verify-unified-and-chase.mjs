@@ -27,7 +27,7 @@ import { distance, overlaps, pointOnRoad } from "../src/core/geometry.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
 import { planTacticalInterceptAim, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
-import { SMART_ESCAPE_CONTROL } from "../src/rl/pako-smart-escape.js";
+import { SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
 import { World } from "../src/core/world.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR || join(process.cwd(), "tmp", "verify-unified-and-chase");

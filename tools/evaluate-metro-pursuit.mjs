@@ -14,11 +14,11 @@ import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pu
 import { GRAND_CITY_DENSE_DEFAULTS, METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
-import { SMART_ESCAPE_CONTROL, smartRouteAction } from "../src/rl/pako-smart-escape.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { CLEARANCE_ROUTE_CONTEXT } from "../src/rl/pursuit-route-context.js";
-import { isDispatchIncident, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { SMART_ESCAPE_CONTROL, smartRouteAction } from "../src/reinforcement/pako-smart-escape.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { CLEARANCE_ROUTE_CONTEXT } from "../src/reinforcement/pursuit-route-context.js";
+import { isDispatchIncident, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 import { PURSUIT_SCAN_TICKS } from "../src/signal_processing/pursuit-scanner.js";
 import { cityRouteCurriculum, curriculum, routeCurriculum, scripted } from "./train-metro-pursuit.mjs";
 

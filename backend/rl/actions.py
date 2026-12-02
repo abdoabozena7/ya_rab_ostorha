@@ -1,4 +1,4 @@
-"""Compatibility import; implementation lives in backend.learning.rl.actions."""
+"""Compatibility import; implementation lives in backend.reinforcement.actions."""
 import sys
 from importlib import import_module
-sys.modules[__name__] = import_module("backend.learning.rl.actions")
+sys.modules[__name__] = import_module("backend.reinforcement.actions")

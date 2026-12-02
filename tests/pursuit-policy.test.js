@@ -7,7 +7,7 @@ import { PURSUIT_STOP, pursuitCommand, validatePursuitAction } from "../src/core
 import {
   decidePursuit, observePursuit, selectPursuitRoute, validatePursuitPolicy, PURSUIT_ACTIONS,
 } from "../src/core/pursuit-policy.js";
-import { createPackLearner, packCommand, PACK_PENALTIES, validatePackPolicy } from "../src/core/pack-driving.js";
+import { createPackLearner, packCommand, PACK_PENALTIES, validatePackPolicy } from "../src/reinforcement/pack-driving.js";
 
 const corridor = [{ axis: "z", fixed: 0, min: -50, max: 50, width: 30 }];
 const car = (id, x, z, speed = 0) => ({

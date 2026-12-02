@@ -8,7 +8,7 @@ import { gtaLocal, gtaOffset } from "../src/core/pursuit-gta.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
-import { GtaPursuitEnv, GTA_OBSERVATION_SCHEMA as schema } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv, GTA_OBSERVATION_SCHEMA as schema } from "../src/reinforcement/gta-pursuit-env.js";
 
 const SEED = "cairo-42";
 const DRIVE = { steer: 0, throttle: 1, brake: 0, gear: 1 };

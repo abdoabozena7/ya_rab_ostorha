@@ -3,7 +3,7 @@ import { angleDelta, bodyOnRoad, overlaps } from "../geometry.js";
 import { integrateVehicle, nearestPathPoint, vehicleProbe } from "../vehicle.js";
 import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "../vehicle-spec.js";
 import { coordsOn, idealPathSpeed, zoneAheadM } from "../lane-geometry.js";
-import { policySpeed } from "../policy.js";
+import { policySpeed } from "../../reinforcement/policy.js";
 import { HORIZON_S, TIMES } from "./perception.js";
 
 const driverStates = new WeakMap();

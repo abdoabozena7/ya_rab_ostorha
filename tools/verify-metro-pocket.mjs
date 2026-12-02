@@ -7,10 +7,10 @@ import { angleDelta, bodyOnRoad, corners, distance, overlaps } from "../src/core
 import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { Random } from "../src/core/random.js";
 import { followPath } from "../src/core/vehicle.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
-import { isDispatchIncident, runPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
+import { isDispatchIncident, runPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set a new proof output directory");

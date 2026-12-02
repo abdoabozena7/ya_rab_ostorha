@@ -23,15 +23,15 @@ import {
   computeCellRevisitPenalty,
   computeFarEscapeBonus,
   planPakoEvasiveAction,
-} from "../src/rl/pako-evasive-control.js";
-import { CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
+} from "../src/reinforcement/pako-evasive-control.js";
+import { CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
 import { PURSUIT_SCAN_TICKS, PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AUDITED_MODULES = Object.freeze([
   path.resolve(__dirname, "../src/core/pursuit-escape-goal.js"),
-  path.resolve(__dirname, "../src/rl/pursuit-route-context.js"),
-  path.resolve(__dirname, "../src/rl/pako-evasive-control.js"),
+  path.resolve(__dirname, "../src/reinforcement/pursuit-route-context.js"),
+  path.resolve(__dirname, "../src/reinforcement/pako-evasive-control.js"),
 ]);
 
 const POLICY_FORWARD = Object.freeze({ steer: 0, throttle: 0.92, brake: 0, gear: 1 });

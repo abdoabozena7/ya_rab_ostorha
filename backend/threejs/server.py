@@ -12,7 +12,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from .nlp import health as nlp_health, interpret, ModelUnavailable
-from .training import TrainingJob
+from .reinforcement.training import TrainingJob
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +124,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/training":
             return self._json(200, self.server.training.snapshot())
         if path == "/api/vision/capabilities":
-            from .vision import capabilities
+            from .computer_vision.vision import capabilities
             return self._json(200, capabilities())
         if path == "/api/vision/state":
             stream = parse_qs(urlsplit(self.path).query).get("streamId", [""])[0]
@@ -194,7 +194,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/vision/start":
                 with STORE.lock:
                     if VISION is None:
-                        from .vision import VisionService
+                        from .computer_vision.vision import VisionService
                         VISION = VisionService()
                         STORE.clear_vision()
                     result = VISION.start()
@@ -343,7 +343,7 @@ def main():
     if args.perception:
         global PERCEPTION
         try:
-            from .detector import PERCEPTION
+            from .computer_vision.detector import PERCEPTION
         except ImportError as error:
             parser.error(f"Optional camera detection dependencies are unavailable: {error}")
     server = Server((args.host, args.port), Handler)

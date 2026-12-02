@@ -1,8 +1,8 @@
 import { clamp } from "../src/core/config.js";
 import { followPath } from "../src/core/vehicle.js";
 import { Random } from "../src/core/random.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
-import { resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
+import { resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 // Training-only demonstrations. The browser never imports this controller.
 export function routeDemonstration(stage, seed, perturb = false) {

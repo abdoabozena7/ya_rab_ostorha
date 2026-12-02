@@ -9,7 +9,7 @@ import {
   POLICY_VERSION,
   SPEED_ACTIONS,
   validatePolicy,
-} from "../src/core/policy.js";
+} from "../src/reinforcement/policy.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(ROOT, process.argv[2] ?? "output/policy-lab.json");

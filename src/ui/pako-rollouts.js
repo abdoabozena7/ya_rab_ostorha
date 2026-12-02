@@ -1,7 +1,7 @@
 import { angleDelta, pointOnRoad, roadRect } from "../core/geometry.js";
 import { STEP } from "../core/config.js";
 import { PERSPECTIVE_GHOST_CAP } from "../render/pako-perspective.js";
-import { createActorPlayback } from "../rl/pursuit-actor-recording.js";
+import { createActorPlayback } from "../reinforcement/pursuit-actor-recording.js";
 
 const palette = { escaped: "#76d0a6", wrecked: "#ff8d78", busted: "#e8ae70", timeout: "#a5bdde" };
 const outcomeLabel = { escaped: "escaped", wrecked: "crashed", busted: "captured", timeout: "timed out" };

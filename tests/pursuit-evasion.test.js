@@ -8,13 +8,13 @@ import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { integrateVehicle } from "../src/core/vehicle.js";
 import { World } from "../src/core/world.js";
-import { GtaPursuitEnv, getDispatchObservation } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv, getDispatchObservation } from "../src/reinforcement/gta-pursuit-env.js";
 import { MEASURED_QUEUE_CORRIDOR, MEASURED_QUEUE_DETOUR, planMeasuredQueueDetour, queuePassingConflict }
-  from "../src/rl/pako-measured-detour.js";
-import { planDispatchEvasion } from "../src/rl/pursuit-evasion.js";
-import { applyFrozenDispatchAction } from "../src/rl/pursuit-controller.js";
-import { CLEARANCE_CORRIDOR, CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
-import { guardDispatchAction } from "../src/rl/pursuit-shield.js";
+  from "../src/reinforcement/pako-measured-detour.js";
+import { planDispatchEvasion } from "../src/reinforcement/pursuit-evasion.js";
+import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { CLEARANCE_CORRIDOR, CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
+import { guardDispatchAction } from "../src/reinforcement/pursuit-shield.js";
 import { forecastPursuitSurface, PursuitScanner, PURSUIT_SCAN_TICKS, samplePursuitCornerRays }
   from "../src/signal_processing/pursuit-scanner.js";
 

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { distance } from "../src/core/geometry.js";
 import { CIVILIAN_MOTION_PREVIEW } from "../src/core/pursuit-gta.js";
 import { gtaLineClear } from "../src/core/pursuit-response.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
-import { resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
+import { resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;
 assert.ok(output, "Set a new proof output directory");

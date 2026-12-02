@@ -7,7 +7,7 @@ import { createUnifiedTrafficModel, disposeUnifiedTrafficModel } from "../src/re
 import { mountVehiclePanel } from "../src/ui/vehicle-panel.js";
 import { createVehicleState } from "../src/core/vehicle-state.js";
 import { World } from "../src/core/world.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
 import { measureVehicleSensors } from "../src/signal_processing/range-sensors.js";
 
 const wheelNames = [

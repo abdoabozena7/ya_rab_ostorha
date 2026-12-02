@@ -11,7 +11,7 @@ import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "../src/core
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
-import { selectSensorEscapeGoal } from "../src/rl/pako-smart-escape.js";
+import { selectSensorEscapeGoal } from "../src/reinforcement/pako-smart-escape.js";
 import { PURSUIT_SCAN_RAYS } from "../src/signal_processing/pursuit-scanner.js";
 
 const config = {

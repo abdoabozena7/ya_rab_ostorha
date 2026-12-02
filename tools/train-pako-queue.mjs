@@ -10,11 +10,11 @@ import { PURSUIT_STOP } from "../src/core/pursuit-controls.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
 import { Random } from "../src/core/random.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { MEASURED_QUEUE_DETOUR, queuePassingConflict } from "../src/rl/pako-measured-detour.js";
-import { freezePursuitPolicy, PursuitPpo } from "../src/rl/pursuit-ppo.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { MEASURED_QUEUE_DETOUR, queuePassingConflict } from "../src/reinforcement/pako-measured-detour.js";
+import { freezePursuitPolicy, PursuitPpo } from "../src/reinforcement/pursuit-ppo.js";
 import { measureQueueBranchIntent, measureQueueIntent, PAKO_QUEUE_BRANCH_OBSERVATION,
-  PAKO_QUEUE_OBSERVATION } from "../src/rl/pako-queue-observation.js";
+  PAKO_QUEUE_OBSERVATION } from "../src/reinforcement/pako-queue-observation.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 
 const output = process.env.PROVE_IT_OUTPUT_DIR;

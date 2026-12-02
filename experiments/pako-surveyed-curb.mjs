@@ -9,8 +9,8 @@ import { angleDelta, bodyOnRoad, distance, overlaps } from "../src/core/geometry
 import { METRO_CURB_SUPPORT } from "../src/core/pako-curb.js";
 import { PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
-import { GtaPursuitEnv } from "../src/rl/gta-pursuit-env.js";
-import { requireDispatchScan } from "../src/rl/pursuit-shield.js";
+import { GtaPursuitEnv } from "../src/reinforcement/gta-pursuit-env.js";
+import { requireDispatchScan } from "../src/reinforcement/pursuit-shield.js";
 import { PURSUIT_SCAN_RAYS, PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import { followConnectedReference } from "./pako-reference-route.mjs";
 

@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 import { clamp } from "../src/core/config.js";
 import { PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
 import { Random } from "../src/core/random.js";
-import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/rl/gta-pursuit-env.js";
-import { freezePursuitPolicy } from "../src/rl/pursuit-ppo.js";
+import { CLEARANCE_ROUTE_OBSERVATION_SCHEMA as schema } from "../src/reinforcement/gta-pursuit-env.js";
+import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
 import { run, training, validation } from "./train-metro-lateral-development.mjs";
 import { loadThreatPrior } from "./train-metro-threat-development.mjs";
 import { createFrozenVergeDriver, createVergeContext, createVergeLearner, createVergeRoadObserver,

@@ -41,13 +41,13 @@ import { SpatialIndex } from "./spatial-index.js";
 import { CITY_PROP_PROFILE, registerCityProps, recordCityPropImpact } from "./city-props.js";
 import { triggerScenario, updateScenarios } from "./scenarios.js";
 import { parkingBays, planArrival } from "./arrival.js";
-import { policySpeed, validatePolicy } from "./policy.js";
+import { policySpeed, validatePolicy } from "../reinforcement/policy.js";
 import { trafficQueueStats } from "./queue-metrics.js";
 import { signalSpeedLimit } from "./signals.js";
 import {
   LEGACY_VISUAL_TRACKER_VERSION, VISUAL_TRACKER_VERSION, VisualCrossingPredictor,
-} from "./visual-prediction.js";
-import { createVisionScenario, advanceVisionActor } from "./vision-scenarios.js";
+} from "../computer_vision/visual-prediction.js";
+import { createVisionScenario, advanceVisionActor } from "../computer_vision/vision-scenarios.js";
 import { createEgyptDistrict } from "./egypt-district.js";
 import {
   createUnifiedCity,
@@ -99,7 +99,7 @@ import {
 } from "./city-surfaces.js";
 import { CITY_FLYOVER_PROFILE, FLYOVER_WALL, flyoverWalls } from "./city-flyover.js";
 import { canEndSurvival, isCityHunt, isSurvival, survivalGhostPair } from "./pursuit-survival.js";
-import { createPackLearner, starterPackPolicy, validatePackPolicy } from "./pack-driving.js";
+import { createPackLearner, starterPackPolicy, validatePackPolicy } from "../reinforcement/pack-driving.js";
 import {
   PURSUIT_STOP,
   buildNitroBoostPose,
@@ -116,7 +116,7 @@ import {
 import {
   createDistrictSpeedState, decideDistrictVisualSpeed, mappedDistrictSpeed,
   composeDistrictSpeed, attributeDistrictApplied,
-} from "./visual-speed-policy.js";
+} from "../computer_vision/visual-speed-policy.js";
 import {
   measureVehicleSensors,
   RangeSignalProcessor,

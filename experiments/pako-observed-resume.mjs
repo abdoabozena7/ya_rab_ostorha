@@ -4,10 +4,10 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { angleDelta, distance } from "../src/core/geometry.js";
 import { CIVILIAN_TIMED_YIELD } from "../src/core/pursuit-gta.js";
-import { MEASURED_QUEUE_DETOUR } from "../src/rl/pako-measured-detour.js";
-import { dispatchRouteGuide } from "../src/rl/pursuit-route-context.js";
-import { isDispatchIncident, resetPursuitEpisode } from "../src/rl/pursuit-rollouts.js";
-import { requireDispatchScan } from "../src/rl/pursuit-shield.js";
+import { MEASURED_QUEUE_DETOUR } from "../src/reinforcement/pako-measured-detour.js";
+import { dispatchRouteGuide } from "../src/reinforcement/pursuit-route-context.js";
+import { isDispatchIncident, resetPursuitEpisode } from "../src/reinforcement/pursuit-rollouts.js";
+import { requireDispatchScan } from "../src/reinforcement/pursuit-shield.js";
 import { prior } from "./pako-connected-window.mjs";
 import { followConnectedReference } from "./pako-reference-route.mjs";
 
