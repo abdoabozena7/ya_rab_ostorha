@@ -1546,6 +1546,7 @@ function cleanupStreetPursuit(world) {
   // Ownership is by object identity, not role, id prefix, or array position.
   for (let i = world.actors.length - 1; i >= 0; i--)
     if (state.patrols.has(world.actors[i]) || state.survival?.wrecks.has(world.actors[i])) world.actors.splice(i, 1);
+  clearCrowdAheadActors(world);
   for (let i = world.statics.length - 1; i >= 0; i--)
     if (state.closures.has(world.statics[i])) world.statics.splice(i, 1);
   state.patrols.clear();
@@ -3781,6 +3782,39 @@ export function pursuitSnapshot(world) {
 }
 
 const crowdAheadRegistry = new WeakMap();
+const MAX_DISPERSED_CROWD_AHEAD = 40;
+
+function clearCrowdAheadActors(world) {
+  const entry = world ? crowdAheadRegistry.get(world) : null;
+  if (!world?.actors?.length) {
+    if (entry) {
+      entry.activeIds.clear();
+      entry.waves.length = 0;
+      entry.lastActorsLen = 0;
+    }
+    return 0;
+  }
+  let removed = 0;
+  for (let i = world.actors.length - 1; i >= 0; i--) {
+    const id = world.actors[i]?.id;
+    if ((entry?.activeIds.has(id)) || (typeof id === "string" && id.startsWith("crowd-ahead-"))) {
+      world.actors.splice(i, 1);
+      removed++;
+    }
+  }
+  if (world.pursuit?.yieldingFor) {
+    const yId = world.pursuit.yieldingFor.id;
+    if ((entry?.activeIds.has(yId)) || (typeof yId === "string" && yId.startsWith("crowd-ahead-"))) {
+      world.pursuit.yieldingFor = null;
+    }
+  }
+  if (entry) {
+    entry.activeIds.clear();
+    entry.waves.length = 0;
+    entry.lastActorsLen = world.actors.length;
+  }
+  return removed;
+}
 
 export function getCrowdAheadCount(world) {
   const entry = world ? crowdAheadRegistry.get(world) : null;
@@ -3844,10 +3878,33 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
   const player = world.player;
   let entry = crowdAheadRegistry.get(world);
   if (!entry) {
-    entry = { waveSerial: 0, activeIds: new Set(), lastActorsLen: 0 };
+    entry = { waveSerial: 0, activeIds: new Set(), waves: [], lastActorsLen: 0 };
     crowdAheadRegistry.set(world, entry);
   }
+  entry.waves ??= [];
+  getCrowdAheadCount(world);
   const prevActiveIds = new Set(entry.activeIds);
+  const plannedEvictIds = new Set();
+  if (dispersed && prevActiveIds.size + targetCount > MAX_DISPERSED_CROWD_AHEAD) {
+    let projectedActive = prevActiveIds.size;
+    for (let wIdx = 0; wIdx < entry.waves.length && projectedActive + targetCount > MAX_DISPERSED_CROWD_AHEAD; wIdx++) {
+      for (const oldId of entry.waves[wIdx].ids) {
+        if (prevActiveIds.has(oldId) && !plannedEvictIds.has(oldId)) {
+          plannedEvictIds.add(oldId);
+          projectedActive--;
+        }
+      }
+    }
+    if (projectedActive + targetCount > MAX_DISPERSED_CROWD_AHEAD) {
+      for (const oldId of prevActiveIds) {
+        if (projectedActive + targetCount <= MAX_DISPERSED_CROWD_AHEAD) break;
+        if (!plannedEvictIds.has(oldId)) {
+          plannedEvictIds.add(oldId);
+          projectedActive--;
+        }
+      }
+    }
+  }
 
   const wave = entry.waveSerial + 1;
   const rng = new Random(
@@ -3893,14 +3950,15 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
     : 0;
 
   const turnBranches = [];
-  if (baseRoad && availAhead < 43) {
+  const branchLookaheadM = dispersed ? 92 : 43;
+  if (baseRoad && availAhead < branchLookaheadM) {
     for (let i = 0; i < drivableRoads.length; i++) {
       const other = drivableRoads[i];
       if (other === baseRoad) continue;
       const hit = roadIntersection(baseRoad, other, 1.5);
       if (!hit) continue;
       const distToJunc = (hit.alongA - startAlong) * baseSign;
-      if (distToJunc < -2 || distToJunc > 43) continue;
+      if (distToJunc < -2 || distToJunc > branchLookaheadM) continue;
       const oFrame = roadFrame(other);
       const signs = other.flow ? [other.flow] : [1, -1];
       for (const sgn of signs) {
@@ -3917,6 +3975,35 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
         }
       }
     }
+    if (dispersed && turnBranches.length > 0) {
+      const firstLevelCount = turnBranches.length;
+      for (let bIdx = 0; bIdx < firstLevelCount; bIdx++) {
+        const br = turnBranches[bIdx];
+        if (br.distToJunc + br.avail >= branchLookaheadM) continue;
+        for (let i = 0; i < drivableRoads.length; i++) {
+          const second = drivableRoads[i];
+          if (second === br.road || second === baseRoad) continue;
+          const hit2 = roadIntersection(br.road, second, 1.5);
+          if (!hit2) continue;
+          const legDist = (hit2.alongA - br.hitAlongB) * br.sign;
+          if (legDist < 4 || br.distToJunc + legDist > branchLookaheadM) continue;
+          const sFrame = roadFrame(second);
+          for (const sgn2 of second.flow ? [second.flow] : [1, -1]) {
+            const avail2 = sgn2 > 0 ? sFrame.maxAlong - hit2.alongB : hit2.alongB - sFrame.minAlong;
+            if (avail2 >= 8) {
+              turnBranches.push({
+                road: second,
+                frame: sFrame,
+                hitAlongB: hit2.alongB,
+                sign: sgn2,
+                distToJunc: br.distToJunc + legDist,
+                avail: avail2,
+              });
+            }
+          }
+        }
+      }
+    }
   }
 
   const vehicleObstacles = [];
@@ -3924,7 +4011,8 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
   for (let i = 0; i < world.actors.length; i++) {
     const a = world.actors[i];
     if (a.type === "vehicle") vehicleObstacles.push(a);
-    else if (a.type === "pedestrian" && (dispersed || !prevActiveIds.has(a.id))) existingPedestrians.push(a);
+    else if (a.type === "pedestrian" && (dispersed ? !plannedEvictIds.has(a.id) : !prevActiveIds.has(a.id)))
+      existingPedestrians.push(a);
   }
   const solidBuildings = [];
   for (let i = 0; i < world.statics.length; i++) {
@@ -3994,10 +4082,17 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
       : rng.next() < 0.5
         ? 1
         : -1;
+  const dispersedLatBand = (halfW) => {
+    if (halfW >= 3.9) return [2.35, Math.max(2.35, halfW - 1.65), halfW - 1.55];
+    const curbSlot = Math.max(1.2, halfW - 0.65);
+    const outerSlot = halfW + 1.05;
+    return [curbSlot, Math.max(curbSlot + 0.15, outerSlot), outerSlot + 0.1];
+  };
   const sampleCrowdLat = (halfW, walkerIdx = 99, attempt = 0) => {
     if (dispersed) {
       const side = openBypassOffsetSign * (Math.floor(walkerIdx / 5) % 2 ? -1 : 1);
-      return side * rng.range(2.35, Math.max(2.35, halfW - 1.65));
+      const [loLat, hiLat] = dispersedLatBand(halfW);
+      return side * rng.range(loLat, hiLat);
     }
     const outerCrowdLim = halfW + 1.15;
     const innerBypassEdge = Math.max(-1.2, Math.min(2.4, halfW - 3.6));
@@ -4081,9 +4176,10 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
 
     const cohortSide = cand.lat >= 0 ? 1 : -1;
     const innerEdge = Math.max(-1.2, Math.min(2.4, halfW - 3.6));
-    const minCrowdLat = dispersed ? (cohortSide > 0 ? 2.35 : -halfW + 1.65)
+    const [dispLo, dispHi] = dispersedLatBand(halfW);
+    const minCrowdLat = dispersed ? (cohortSide > 0 ? dispLo : -dispHi)
       : openBypassOffsetSign > 0 ? -halfW - 1.2 : -innerEdge;
-    const maxCrowdLat = dispersed ? (cohortSide > 0 ? halfW - 1.65 : -2.35)
+    const maxCrowdLat = dispersed ? (cohortSide > 0 ? dispHi : -dispLo)
       : openBypassOffsetSign > 0 ? innerEdge : halfW + 1.2;
     const tryAddPoint = (dAlong, targetLat, crossingFlag) => {
       const clampedLat = clamp(targetLat, minCrowdLat, maxCrowdLat);
@@ -4211,7 +4307,7 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
         const seg = forwardBandSegs[(i * 13 + attempt) % forwardBandSegs.length];
         const halfW = (seg.road.width ?? 10) * 0.5;
         const along = clamp(seg.along + rng.range(-3.5, 3.5), seg.frame.minAlong + 1.2, seg.frame.maxAlong - 1.2);
-        const lat = rng.range(-halfW - 1.1, halfW + 1.1);
+        const lat = dispersed ? sampleCrowdLat(halfW, i, attempt) : rng.range(-halfW - 1.1, halfW + 1.1);
         const pt = roadPointAt(seg.road, along, lat);
         cand = {
           x: pt.x,
@@ -4229,15 +4325,25 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
       const rawFwd = (cand.x - player.x) * fx + (cand.z - player.z) * fz;
       const rawAbsLat = Math.abs((cand.x - player.x) * rxPlayer + (cand.z - player.z) * rzPlayer);
       const euclidM = Math.hypot(cand.x - player.x, cand.z - player.z);
-      if (
+      const candHalfW = (cand.road?.width ?? 10) * 0.5;
+      const [candMinLat, , candMaxLat] = dispersedLatBand(candHalfW);
+      const dispersedBranchValid =
+        dispersed &&
+        !cand.onStraightCorridor &&
+        availAhead < branchLookaheadM &&
+        cand.corridorDistM >= bandLo - 0.5 &&
+        cand.corridorDistM <= bandHi + 0.5 &&
+        euclidM >= 19.5 &&
+        euclidM <= maxForwardMForWave + 8;
+      if (!dispersedBranchValid && (
         rawFwd < (dispersed ? bandLo - .2 : 22) ||
         rawFwd > (dispersed ? bandHi + .2 : 42) ||
         rawAbsLat > MAX_CROWD_LATERAL_M ||
         euclidM < 22.0 ||
-        euclidM > (dispersed ? maxForwardMForWave + 5 : 46) ||
-        (dispersed && (!cand.road || Math.abs(cand.lat) < 2.35 ||
-          Math.abs(cand.lat) > (cand.road.width ?? 10) / 2 - 1.55))
-      )
+        euclidM > (dispersed ? maxForwardMForWave + 5 : 46)
+      ))
+        continue;
+      if (dispersed && (!cand.road || Math.abs(cand.lat) < candMinLat - 0.05 || Math.abs(cand.lat) > candMaxLat))
         continue;
       if (!isSpawnClear(cand.x, cand.z)) continue;
       const wps = buildWaypointsFor(cand, i);
@@ -4329,11 +4435,23 @@ export function spawnCrowdAhead(world, rawCount = 20, options = {}) {
     if (world.pursuit?.yieldingFor && prevActiveIds.has(world.pursuit.yieldingFor.id))
       world.pursuit.yieldingFor = null;
     entry.activeIds.clear();
+    entry.waves.length = 0;
+  } else if (dispersed && plannedEvictIds.size > 0) {
+    for (let i = world.actors.length - 1; i >= 0; i--) {
+      if (plannedEvictIds.has(world.actors[i].id)) world.actors.splice(i, 1);
+    }
+    if (world.pursuit?.yieldingFor && plannedEvictIds.has(world.pursuit.yieldingFor.id))
+      world.pursuit.yieldingFor = null;
+    for (const oldId of plannedEvictIds) entry.activeIds.delete(oldId);
+    entry.waves = entry.waves
+      .map((w) => ({ wave: w.wave, ids: w.ids.filter((id) => entry.activeIds.has(id)) }))
+      .filter((w) => w.ids.length > 0);
   }
   for (let i = 0; i < stagedPeople.length; i++) {
     world.actors.push(stagedPeople[i]);
     entry.activeIds.add(stagedPeople[i].id);
   }
+  entry.waves.push({ wave, ids: [...ids] });
 
   entry.lastActorsLen = world.actors.length;
   world.actorIndex = new SpatialIndex(world.actors);

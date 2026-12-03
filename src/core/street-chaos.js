@@ -1,10 +1,11 @@
 import { STEP, VEHICLE, clamp } from "./config.js";
 import { Random } from "./random.js";
-import { angleDelta, bodyOnRoad, overlaps, roadFrame } from "./geometry.js";
+import { angleDelta, bodyOnRoad, overlaps, roadFrame, roadIntersection } from "./geometry.js";
 import {
   coordsOn, idealPathSpeed, lanePoint, laneFrame, normalizeAngle, straightLanePath, zoneAheadM,
 } from "./lane-geometry.js";
 import { SpatialIndex } from "./spatial-index.js";
+import { followPath, integrateVehicle, markImmutablePath } from "./vehicle.js";
 import { getPatrolVisualDamage, recordActorVisualCrash } from "./pursuit-world.js";
 
 // Re-exported so existing street-chaos importers keep working.
@@ -296,6 +297,7 @@ function makeTruck(world, state, id, frame, s, speed, path, lat = -frame.laneOff
 
 // Trucks only ever see the wide avenues, so they can never wedge into a five-metre alley.
 const truckViewCache = new WeakMap();
+const truckContinuationPaths = new WeakSet();
 export function streetChaosTruckView(world) {
   const district = world.district;
   let view = truckViewCache.get(district);
@@ -311,6 +313,127 @@ function wideAvenues(world) {
   const all = streetChaosTruckView(world).drivingRoads.filter((road) => road.width >= 11);
   const avenues = all.filter((road) => road.zone === "avenue");
   return avenues.length ? avenues : all;
+}
+
+function taperedLanePath(frame, s0, startLat, targetLat, taperM, lengthM, backM = 1, leadStraightM = 0) {
+  if (Math.abs(startLat - targetLat) < 1e-4) {
+    return straightLanePath(frame, s0, targetLat, lengthM, backM);
+  }
+  const road = frame.road;
+  const lo = road.min + 10;
+  const hi = road.max - 10;
+  const points = [];
+  const total = Math.max(2, lengthM + backM);
+  const spanM = Math.max(8, taperM);
+  for (let k = 0; k * 0.5 <= total; k++) {
+    const dS = k * 0.5 - backM;
+    const s = s0 + dS;
+    const along = frame.d * s;
+    if (along < lo || along > hi) break;
+    const u = clamp((dS - leadStraightM) / spanM, 0, 1);
+    const lat = startLat + (targetLat - startLat) * (u * u * (3 - 2 * u));
+    const p = lanePoint(road, frame.d, s, lat);
+    points.push({ x: p.x, z: p.z });
+  }
+  return points.length > 4 ? markImmutablePath(points) : [];
+}
+
+export function continueStreetChaosTruck(world, truck) {
+  if (!world?.district || !truck) return false;
+  const fIn = laneFrame(world, truck, { minWidth: 10, maxPsi: 1.1 });
+  if (!fIn) return false;
+  const rIn = fIn.road;
+  const wideRoads = streetChaosTruckView(world).drivingRoads.filter((road) => road.width >= 11);
+  if (!wideRoads.length) return false;
+  const inDirX = Math.sin(fIn.laneHeading), inDirZ = Math.cos(fIn.laneHeading);
+  const rearOffset = (truck.spec?.wheelbase ?? TRUCK_SPEC.wheelbaseM) / 2;
+  const rearStart = { x: truck.x - inDirX * rearOffset, z: truck.z - inDirZ * rearOffset };
+  const candidates = [];
+  for (let i = 0; i < wideRoads.length; i++) {
+    const rOut = wideRoads[i];
+    if (rOut === rIn) continue;
+    const hit = roadIntersection(rIn, rOut, 2.0);
+    if (!hit) continue;
+    const distToJunc = fIn.d * (hit.alongA - fIn.along);
+    if (distToJunc < -6 || distToJunc > 36) continue;
+    const rfOut = roadFrame(rOut);
+    for (const dOut of rOut.flow ? [rOut.flow] : [1, -1]) {
+      const outRoom = dOut > 0 ? rfOut.maxAlong - hit.alongB : hit.alongB - rfOut.minAlong;
+      if (outRoom < 70) continue;
+      const outHeading = dOut > 0 ? rfOut.heading : normalizeAngle(rfOut.heading + Math.PI);
+      const bend = angleDelta(outHeading, fIn.laneHeading);
+      if (Math.abs(bend) > Math.PI * 0.78) continue;
+      candidates.push({ rOut, dOut, hit, outRoom, outHeading, bend });
+    }
+  }
+  candidates.sort((a, b) => Math.abs(a.bend) - Math.abs(b.bend) || b.outRoom - a.outRoom);
+  const startLat = coordsOn(rIn, fIn.d, rearStart).lat;
+  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+    const { rOut, dOut, hit, outRoom, outHeading, bend } = candidates[cIdx];
+    const outLaneOff = rOut.laneOffsetM ?? 2.6;
+    const outDirX = Math.sin(outHeading), outDirZ = Math.cos(outHeading);
+    for (const R of [11.8, 9.5, 7.5, 5.5, 4.2]) {
+      const tanHalf = Math.tan(Math.abs(bend) / 2);
+      const sTurnStart = fIn.d * hit.alongA - R * tanHalf;
+      const sOutStart = dOut * hit.alongB + R * tanHalf;
+      const pStart = lanePoint(rIn, fIn.d, Math.max(fIn.s - rearOffset + 0.5, sTurnStart), startLat);
+      const pEnd = lanePoint(rOut, dOut, sOutStart, -outLaneOff);
+      const pts = [{ x: rearStart.x, z: rearStart.z }];
+      const leadLen = Math.hypot(pStart.x - rearStart.x, pStart.z - rearStart.z);
+      const leadSteps = Math.max(1, Math.ceil(leadLen / 0.5));
+      for (let i = 1; i <= leadSteps; i++) {
+        pts.push({
+          x: rearStart.x + (pStart.x - rearStart.x) * i / leadSteps,
+          z: rearStart.z + (pStart.z - rearStart.z) * i / leadSteps,
+        });
+      }
+      const chord = Math.hypot(pEnd.x - pStart.x, pEnd.z - pStart.z);
+      const handle = chord * 0.55;
+      const arcSteps = Math.max(12, Math.ceil((chord * 1.4) / 0.5));
+      for (let i = 1; i <= arcSteps; i++) {
+        const t = i / arcSteps;
+        const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
+        const h10 = t ** 3 - 2 * t ** 2 + t;
+        const h01 = -2 * t ** 3 + 3 * t ** 2;
+        const h11 = t ** 3 - t ** 2;
+        pts.push({
+          x: h00 * pStart.x + h10 * inDirX * handle + h01 * pEnd.x + h11 * outDirX * handle,
+          z: h00 * pStart.z + h10 * inDirZ * handle + h01 * pEnd.z + h11 * outDirZ * handle,
+        });
+      }
+      const maxSOut = dOut * hit.alongB + Math.min(340, outRoom - 14);
+      for (let s = sOutStart + 0.5; s <= maxSOut; s += 0.5) {
+        pts.push(lanePoint(rOut, dOut, s, -outLaneOff));
+      }
+      if (pts.length <= 30) continue;
+      let probe = {
+        type: "vehicle", kind: "truck", x: truck.x, z: truck.z, heading: truck.heading,
+        speed: Math.min(Math.max(truck.speed ?? 0, 3.5), 4.5), steer: 0,
+        length: truck.length, width: truck.width, spec: truck.spec, maxSpeed: truck.maxSpeed,
+      };
+      let cursor = 0, ok = true;
+      for (let step = 0; step < 220; step++) {
+        const cmd = followPath(probe, pts, cursor);
+        cursor = cmd.cursor;
+        cmd.targetSpeed = Math.min(cmd.targetSpeed, 4.5);
+        probe = integrateVehicle(probe, cmd, 0.1);
+        if (!bodyOnRoad(probe, world.roads, 0.08)) { ok = false; break; }
+        if (world.staticIndex) {
+          const nearSt = world.staticIndex.near(probe, 12);
+          if (nearSt.some((st) => overlaps(probe, st, 0.12))) { ok = false; break; }
+        }
+        if (cursor > leadSteps + arcSteps + 25) break;
+      }
+      if (ok) {
+        const frozen = markImmutablePath(pts);
+        truckContinuationPaths.add(frozen);
+        truck.path = frozen;
+        truck.cursor = 0;
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function trySpawnTruck(world, state, { near, minPlayerDistance = 16, minAheadM = 45 }) {
@@ -375,7 +498,11 @@ function trySpawnCloseTruck(world, state) {
       const p = lanePoint(ef.road, d, s, lat);
       const body = { type: "vehicle", x: p.x, z: p.z, heading: frame.laneHeading, length: TRUCK_SPEC.lengthM, width: TRUCK_SPEC.widthM };
       if (!slotFree(world, body, { minPlayerDistance: 16, actorGap: 2.2, zoneMargin: 4 }) || !bodyOnRoad(body, world.roads, 0.15)) continue;
-      const path = straightLanePath(frame, s, lat, Math.min(380, room - 14));
+      const zAhead = zoneAheadM(world, frame, s);
+      const outerClearInitially = Math.abs(lat - (-frame.laneOffset)) > 1e-4 &&
+        staticsClear(world, frame, s - 2, s + 36, lat - 1.35, lat + 1.35);
+      const leadStraightM = outerClearInitially && zAhead < 34 ? Math.min(36, zAhead + 14) : 0;
+      const path = taperedLanePath(frame, s, lat, -frame.laneOffset, 30, Math.min(380, room - 14), 1, leadStraightM);
       if (!path.length) continue;
       const truck = makeTruck(world, state, `chaos-truck-${++state.serial.truck}`, frame, s, d === ef.d ? 6.2 : 5.5, path, lat);
       originals.set(truck, { spec: truck.spec, maxSpeed: truck.maxSpeed });
@@ -431,6 +558,15 @@ export function beginStreetChaos(world, options = {}) {
     existing.intensity = intensity;
     existing.driverMode = requestedDriver;
     world.mode = requestedDriver;
+    if (requestedDriver === "manual") {
+      existing.egoReaction = null;
+      if (!world.destination && world.player.path.length) {
+        world.player.path = [];
+        world.player.cursor = 0;
+        world.player.parking = null;
+        world.routeRevision++;
+      }
+    }
     return existing;
   }
   const seed = `${world.config.seed}:street-chaos:${world.tick}:${intensity}`;
@@ -533,7 +669,15 @@ export function setStreetChaosDriver(world, mode) {
   if (mode !== "auto" && mode !== "manual") throw new RangeError("Unknown Cairo Traffic driver mode");
   state.driverMode = mode;
   world.mode = mode;
-  if (mode === "manual") state.egoReaction = null;
+  if (mode === "manual") {
+    state.egoReaction = null;
+    if (!world.destination && world.player.path.length) {
+      world.player.path = [];
+      world.player.cursor = 0;
+      world.player.parking = null;
+      world.routeRevision++;
+    }
+  }
   return state;
 }
 
@@ -853,7 +997,7 @@ function startAccident(world, state) {
           return tc.s > ef.s - 2 && tc.s < sL + 12 && tc.lat < -0.2 && tc.lat > -ef.halfW - 0.5;
         });
         if (truckInCorridor) { rejected.truck = (rejected.truck ?? 0) + 1; continue; }
-        if (!regionClear(world, ef, sF - 4, sL + 7, -ef.halfW, -0.2)) { rejected.region = (rejected.region ?? 0) + 1; continue; }
+        if (!regionClear(world, ef, sF - 12, sL + 7, -ef.halfW, -0.2)) { rejected.region = (rejected.region ?? 0) + 1; continue; }
         // The wreck itself and the whole bypass side must be free of kerbside parked cars and props.
         const bypassBand = variant === "inner" ? [-ef.halfW, latW - 1.2] : [latW + 1.2, -0.2];
         if (!staticsClear(world, ef, sF - 1, sL + 9, latW - 1.6, latW + 1.6)
@@ -1580,7 +1724,7 @@ function keepTrucksStraight(world, state) {
   if (world.tick & 7) return;
   for (const truck of state.trucks) {
     const path = truck.path;
-    if (!path || path.length < 12 || !pathTurnsTooSharply(path, truck.cursor ?? 0)) continue;
+    if (!path || path.length < 12 || truckContinuationPaths.has(path) || !pathTurnsTooSharply(path, truck.cursor ?? 0)) continue;
     const frame = laneFrame(world, truck, { minWidth: 10, maxPsi: 0.9 });
     if (!frame || aheadRoomM(frame) < 50) continue;
     const lat = clamp(coordsOn(frame.road, frame.d, truck).lat, -(frame.halfW - 2), -1.8);

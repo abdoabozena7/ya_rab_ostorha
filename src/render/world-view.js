@@ -25,7 +25,142 @@ import { FLYOVER_WALL } from "../core/city-flyover.js";
 import { getActorImpactReaction } from "../core/wheel-interaction-physics.js";
 import { applyPedestrianImpact } from "./pedestrian-impact.js";
 import { getPatrolVisualDamage } from "../core/pursuit-world.js";
+import { integrateVehicle } from "../core/vehicle.js";
+import { getDriverTrajectoryPreview } from "../core/driver/unified-driver.js";
 import { applyTrafficCrashDamage, createUnifiedTrafficModel, disposeUnifiedTrafficModel } from "./unified-traffic-model.js";
+
+const noPick = () => {};
+function queryDriverTrajectoryPreview(player) {
+  return typeof getDriverTrajectoryPreview === "function" ? getDriverTrajectoryPreview(player) : null;
+}
+
+function readPointXZ(pt) {
+  if (!pt) return null;
+  if (Array.isArray(pt)) {
+    const [x, z] = pt;
+    return Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null;
+  }
+  const x = pt.x ?? pt.xM;
+  const z = pt.z ?? pt.zM;
+  return Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null;
+}
+
+function buildGroundRibbonGeometry(points, {
+  width = 0.42,
+  stepM = 1.4,
+  maxLengthM = 140,
+  clearanceM = 0.165,
+  elevationAt = null,
+} = {}) {
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const samples = [];
+  let totalLen = 0;
+  let prev = null;
+  for (let i = 0; i < points.length; i++) {
+    const cur = readPointXZ(points[i]);
+    if (!cur) continue;
+    if (!prev) {
+      samples.push({ x: cur.x, z: cur.z });
+      prev = cur;
+      continue;
+    }
+    const dx = cur.x - prev.x;
+    const dz = cur.z - prev.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.025) continue;
+    const remain = maxLengthM - totalLen;
+    if (remain <= 0.01) break;
+    const clampRatio = segLen > remain ? remain / segLen : 1;
+    const endX = prev.x + dx * clampRatio;
+    const endZ = prev.z + dz * clampRatio;
+    const usedLen = segLen * clampRatio;
+    const subSteps = Math.max(1, Math.ceil(usedLen / stepM));
+    for (let k = 1; k <= subSteps; k++) {
+      const u = k / subSteps;
+      samples.push({
+        x: prev.x + (endX - prev.x) * u,
+        z: prev.z + (endZ - prev.z) * u,
+      });
+    }
+    totalLen += usedLen;
+    prev = { x: endX, z: endZ };
+    if (clampRatio < 1) break;
+  }
+  const n = samples.length;
+  if (n < 2) return null;
+
+  const positions = new Float32Array(n * 6);
+  const indexCount = (n - 1) * 6;
+  const indices = n * 2 > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+  const halfBase = width * 0.5;
+
+  for (let i = 0; i < n; i++) {
+    const p = samples[i];
+    let tx = 0, tz = 1;
+    let segNx = -1, segNz = 0;
+    if (i === 0) {
+      const dx = samples[1].x - p.x, dz = samples[1].z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      tx = dx / d; tz = dz / d;
+      segNx = -tz; segNz = tx;
+    } else if (i === n - 1) {
+      const dx = p.x - samples[i - 1].x, dz = p.z - samples[i - 1].z;
+      const d = Math.hypot(dx, dz) || 1;
+      tx = dx / d; tz = dz / d;
+      segNx = -tz; segNz = tx;
+    } else {
+      const dx0 = p.x - samples[i - 1].x, dz0 = p.z - samples[i - 1].z;
+      const d0 = Math.hypot(dx0, dz0) || 1;
+      const u0x = dx0 / d0, u0z = dz0 / d0;
+      const dx1 = samples[i + 1].x - p.x, dz1 = samples[i + 1].z - p.z;
+      const d1 = Math.hypot(dx1, dz1) || 1;
+      const u1x = dx1 / d1, u1z = dz1 / d1;
+      segNx = -u1z; segNz = u1x;
+      const sx = u0x + u1x, sz = u0z + u1z;
+      const sd = Math.hypot(sx, sz);
+      if (sd > 1e-4) {
+        tx = sx / sd; tz = sz / sd;
+      } else {
+        tx = u1x; tz = u1z;
+      }
+    }
+    const nx = -tz, nz = tx;
+    const miterCos = Math.max(0.72, Math.abs(nx * segNx + nz * segNz));
+    const halfW = halfBase / miterCos;
+    const lx = p.x - nx * halfW, lz = p.z - nz * halfW;
+    const rx = p.x + nx * halfW, rz = p.z + nz * halfW;
+    const eC = elevationAt ? elevationAt(p.x, p.z) : 0;
+    const eL = elevationAt ? Math.max(elevationAt(lx, lz), eC - 0.04) : 0;
+    const eR = elevationAt ? Math.max(elevationAt(rx, rz), eC - 0.04) : 0;
+    const base = i * 6;
+    positions[base] = lx;
+    positions[base + 1] = clearanceM + eL;
+    positions[base + 2] = lz;
+    positions[base + 3] = rx;
+    positions[base + 4] = clearanceM + eR;
+    positions[base + 5] = rz;
+  }
+
+  let ptr = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+    const v2 = v0 + 2;
+    const v3 = v0 + 3;
+    indices[ptr++] = v0;
+    indices[ptr++] = v2;
+    indices[ptr++] = v1;
+    indices[ptr++] = v1;
+    indices[ptr++] = v2;
+    indices[ptr++] = v3;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
 
 const templates = new Map(),
   loader = new GLTFLoader();
@@ -176,6 +311,7 @@ const METRO_TRAFFIC = {
   sedan: [1.47, .83, .51, .01, .57],
   taxi: [1.57, .86, .59, -.035, .55],
   suv: [1.84, .88, .70, -.07, .60],
+  pickup: [1.78, .88, .52, .14, .46],
   van: [2.05, .91, .87, -.05, .51],
   tuktuk: [1.79, .84, .64, -.14, .42],
   truck: [3.35, .96, .74, -.12, .44],
@@ -218,16 +354,20 @@ function metroTrafficGround(elevationAt, kind, width, length, x, z, heading, out
 
 export function actorProxyGeometry(kind) {
   const parts = [];
-  function add(geometry, tint) {
+  function add(geometry, tint, verticalShade = false) {
+    if (verticalShade && !geometry.attributes.normal) geometry.computeVertexNormals();
+    const normals = verticalShade ? geometry.attributes.normal : null;
     const { r, g, b } = new THREE.Color(tint), count = geometry.attributes.position.count;
     const colors = new Float32Array(count * 3);
-    for (let i = 0; i < colors.length; i += 3) {
-      colors[i] = r; colors[i + 1] = g; colors[i + 2] = b;
+    for (let i = 0; i < count; i++) {
+      const shade = normals ? .88 + .12 * Math.max(0, normals.getY(i)) : 1;
+      const c = i * 3;
+      colors[c] = r * shade; colors[c + 1] = g * shade; colors[c + 2] = b * shade;
     }
     geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     parts.push(geometry);
   }
-  function cube(w, h, l, x, y, z, tint, taper = 1) {
+  function cube(w, h, l, x, y, z, tint, taper = 1, verticalShade = false) {
     const geometry = new THREE.BoxGeometry(w, h, l);
     if (taper < 1) {
       const position = geometry.attributes.position;
@@ -237,14 +377,18 @@ export function actorProxyGeometry(kind) {
       }
       geometry.computeVertexNormals();
     }
-    add(geometry.translate(x, y, z), tint);
+    add(geometry.translate(x, y, z), tint, verticalShade);
   }
   if (kind === "pedestrian") {
-    cube(.82, .36, .82, 0, .60, 0, 0x9ba5a0, .88);
-    add(new THREE.SphereGeometry(1, 6, 4).scale(.25, .085, .30).translate(0, .90, .015), 0xd0a887);
+    cube(.38, .35, .66, 0, .605, 0, 0xd4d9d2, .92, true);
+    cube(.14, .06, .22, 0, .80, .01, 0xc99c7b, 1, true);
+    add(new THREE.SphereGeometry(1, 7, 5).scale(.17, .072, .24).translate(0, .885, .015), 0xd2a684, true);
+    add(new THREE.SphereGeometry(1, 7, 5).scale(.178, .052, .25).translate(0, .925, -.005), 0x2c2521, true);
     for (const side of [-1, 1]) {
-      cube(.29, .45, .55, side * .18, .228, 0, 0x555a59);
-      cube(.17, .30, .45, side * .43, .565, 0, 0xa4a69a);
+      cube(.165, .41, .46, side * .105, .245, 0, 0x434b54, .94, true);
+      cube(.17, .042, .56, side * .105, .023, .035, 0x2a2d30, 1, true);
+      cube(.115, .33, .36, side * .24, .565, 0, 0xc8cdc5, .92, true);
+      cube(.095, .065, .28, side * .24, .385, .01, 0xcda180, 1, true);
     }
   } else if (kind === "truck") {
     cube(1, .62, .72, 0, .69, -.14, 0xffffff);
@@ -264,7 +408,12 @@ export function actorProxyGeometry(kind) {
     cube(roofWidth, .94 - belt, roofDepth, 0, (belt + .94) / 2, roofZ, 0x647671,
       kind === "van" ? .93 : .81);
     cube(roofWidth * .84, .06, roofDepth * .84, 0, .97, roofZ, tuk ? 0x454947 : 0xe0ded2);
-    if (kind === "patrol") {
+    if (kind === "pickup") {
+      cube(.82, .016, .33, 0, belt + .008, -.295, 0x303635);
+    } else if (kind === "taxi") {
+      cube(.27, .024, .10, 0, 1.005, roofZ, 0x3e4543);
+      cube(.22, .058, .085, 0, 1.046, roofZ, 0xdd9632);
+    } else if (kind === "patrol") {
       cube(.65, .045, .12, 0, 1.02, roofZ, 0x343936);
       cube(.29, .06, .11, -.154, 1.06, roofZ, 0x54a7ff);
       cube(.29, .06, .11, .154, 1.06, roofZ, 0xff6358);
@@ -312,10 +461,14 @@ export class MetroSilhouettes {
   put(actor, x, y, z, heading, pitch = 0, roll = 0) {
     const kind = this.markPatrols && actor.pursuitRole === "police" ? "patrol" : proxyKind(actor);
     const group = this.geometry(kind), slot = group.count++;
-    const width = kind === "pedestrian" ? actor.body?.widthM ?? .51 : actor.width;
+    let width = kind === "pedestrian" ? actor.body?.widthM ?? .51 : actor.width;
     const height = kind === "pedestrian" ? actor.body?.heightM ?? 1.78
       : actor.height ?? (METRO_TRAFFIC[kind] ?? METRO_TRAFFIC.sedan)[0];
-    const length = kind === "pedestrian" ? actor.body?.depthM ?? .32 : actor.length;
+    let length = kind === "pedestrian" ? actor.body?.depthM ?? .32 : actor.length;
+    if (kind === "tuktuk" && length > 3.3) {
+      width = Math.min(width, 1.54);
+      length = Math.min(length, 2.94);
+    }
     const { pose } = this;
     pose.position.set(x, y, z);
     pose.rotation.set(pitch, heading, roll);
@@ -325,8 +478,9 @@ export class MetroSilhouettes {
     candidate.matrix.copy(pose.matrix);
     candidate.bounds.copy(group.geometry.boundingBox).applyMatrix4(pose.matrix);
     const colors = metroPalettes[kind];
+    const pedColors = [0xeaddc7, 0xc6d4de, 0xdac6b4, 0xc2cebf, 0xd6cad8, 0xc9c9b8];
     candidate.tint = actor.pursuitRole === "police" ? 0xc3d0dc : colors ? colors[paintIndex(actor, colors)]
-      : actor.kind?.endsWith("-jacket") ? 0xc9c9b8 : 0xeaddc7;
+      : actor.kind?.endsWith("-jacket") ? 0xc9c9b8 : pedColors[paintIndex(actor, pedColors)];
   }
   end(camera = null) {
     camera?.updateWorldMatrix?.(true, false);
@@ -361,6 +515,7 @@ export class MetroSilhouettes {
           Math.max(8, group.count, (old?.instanceMatrix.count ?? 0) * 2));
         mesh.name = `metro-silhouettes-${kind}`;
         mesh.visible = old?.visible ?? true;
+        mesh.castShadow = kind !== "pedestrian";
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -402,6 +557,9 @@ export class MetroSilhouettes {
 class MetroTrafficModels {
   constructor() {
     this.entries = new Map();
+  }
+  hasDedicatedShape(kind) {
+    return kind === "pickup" || Object.hasOwn(METRO_TRAFFIC, kind);
   }
   acquire(actor) {
     const kind = proxyKind(actor), colors = metroPalettes[kind];
@@ -1045,6 +1203,7 @@ export class WorldView {
     ground.position.set(groundX, -0.05, groundZ);
     ground.receiveShadow = true;
     scene.add(ground);
+    this.sampleRoadElevationAt = world.terrainElevationAt ?? (() => 0);
     this.buildRoads();
     if (this.cinematicRoadTextures) this.applyCinematicRoadSurfaces();
     this.streetSurfaces = this.metro && world.terrain ? createStreetSurfacesView(scene, world) : null;
@@ -1078,23 +1237,98 @@ export class WorldView {
     } else {
       for (const actor of world.actors) this.addActor(actor);
     }
-    this.route = new THREE.Line(
+    this.route = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({
-        color: 0x63e5be,
+      new THREE.MeshBasicMaterial({
+        color: 0x7ef0c4,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.72,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+        toneMapped: false,
       }),
     );
+    this.route.name = "planned-route";
     this.route.frustumCulled = false;
+    this.route.renderOrder = 5;
+    this.route.raycast = noPick;
+    this.route.visible = false;
     this.route.userData.owned = true;
     scene.add(this.route);
+    this.route.updateMatrixWorld(true);
     this.routeRevision = -1;
+    this._routeSourceRef = null;
+    this._routeCursor = -1;
+    this._routePlayerX = NaN;
+    this._routePlayerZ = NaN;
+    this._routePlayerHeading = NaN;
+    this._pursuitRoutePreview = null;
+    this._trailingBehindM = 0;
+    this._egoArcActive = false;
+    this._hazardCount = 0;
+
+    this.trajectoryOverlays = new THREE.Group();
+    this.trajectoryOverlays.name = "ego-and-hazard-trajectories";
+    this.trajectoryOverlays.renderOrder = 6;
+    this._egoArcMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: 0x5ce1e6,
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        toneMapped: false,
+      }),
+    );
+    this._egoArcMesh.name = "ego-trajectory-ribbon";
+    this._egoArcMesh.frustumCulled = false;
+    this._egoArcMesh.renderOrder = 6;
+    this._egoArcMesh.raycast = noPick;
+    this._egoArcMesh.visible = false;
+    this._egoArcMesh.userData.owned = true;
+    this.trajectoryOverlays.add(this._egoArcMesh);
+
+    this._hazardMeshes = Array.from({ length: 3 }, (_, idx) => {
+      const mesh = new THREE.Mesh(
+        new THREE.BufferGeometry(),
+        new THREE.MeshBasicMaterial({
+          color: 0xff8b5e,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          depthTest: true,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+          toneMapped: false,
+        }),
+      );
+      mesh.name = `hazard-trajectory-ribbon-${idx}`;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 6;
+      mesh.raycast = noPick;
+      mesh.visible = false;
+      mesh.userData.owned = true;
+      this.trajectoryOverlays.add(mesh);
+      return mesh;
+    });
+    scene.add(this.trajectoryOverlays);
+    this.trajectoryOverlays.updateMatrixWorld(true);
   }
   buildRoads() {
     const { roads } = this.world;
     if (typeof this.world.terrainElevationAt === "function") {
-      const { pavementParts, roadParts, markingParts, retainingParts } = buildTerrainRoadParts(
+      const terrainRoadParts = buildTerrainRoadParts(
         roads,
         this.world.drivingRoads ?? roads,
         this.world.terrainElevationAt,
@@ -1102,6 +1336,8 @@ export class WorldView {
           flyover: this.world.terrain?.flyover,
           flyoverWalls: this.world.terrain?.flyover ? this.world.statics.filter(body => body.kind === FLYOVER_WALL) : [] },
       );
+      this.sampleRoadElevationAt = terrainRoadParts?.sampleRoadElevationAt ?? this.world.terrainElevationAt ?? (() => 0);
+      const { pavementParts, roadParts, markingParts, retainingParts } = terrainRoadParts;
       if (retainingParts.length) {
         const retaining = mergedSurface(this.scene, retainingParts, 0x9c988c);
         retaining.name = "road-retaining-walls";
@@ -1125,6 +1361,7 @@ export class WorldView {
       }
       return;
     }
+    this.sampleRoadElevationAt = this.world.terrainElevationAt ?? (() => 0);
     const pavementParts = [],
       roadParts = [],
       markingParts = [];
@@ -1290,7 +1527,16 @@ export class WorldView {
           (!parked && site.kind === "parked-vehicle")
           || (site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment))) return;
       if (this.metro && parked) {
-        this.metroParked.push({ origSite: site, site: { ...site, kind: site.vehicleKind, phase: (i * .23) % 1 } });
+        const clampedTuk = site.vehicleKind === "tuktuk" && site.length > 3.3;
+        this.metroParked.push({
+          origSite: site,
+          site: {
+            ...site,
+            kind: site.vehicleKind,
+            ...(clampedTuk ? { width: Math.min(site.width, 1.54), length: Math.min(site.length, 2.94) } : {}),
+            phase: (i * .23) % 1,
+          },
+        });
         return;
       }
       const group = new THREE.Group();
@@ -1870,8 +2116,11 @@ export class WorldView {
         ? this.metroGroundHeight(x, z)
         : ground.height + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
       const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? world.pursuit?.crazy?.parking ? .66 : .75 : 1;
-      const nearM = (person ? METRO_PERSON_NEAR_M : METRO_NEAR_M) * crowdScale;
-      const releaseM = (person ? METRO_PERSON_RELEASE_M : METRO_RELEASE_M) * crowdScale;
+      const hasSkinnedPrototypes = (this.metroSkinnedPrototypes?.size ?? 0) > 0;
+      const personNearBaseM = hasSkinnedPrototypes ? 34 : METRO_PERSON_NEAR_M;
+      const personReleaseBaseM = hasSkinnedPrototypes ? 40 : METRO_PERSON_RELEASE_M;
+      const nearM = (person ? personNearBaseM : METRO_NEAR_M) * crowdScale;
+      const releaseM = (person ? personReleaseBaseM : METRO_RELEASE_M) * crowdScale;
       const chaosWreck = !person && isStreetChaosWreck(world, actor);
       const baseReach = (record ? releaseM : nearM) + (person ? .3 : actor.length * .5);
       const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
@@ -1960,7 +2209,7 @@ export class WorldView {
       const hasPooled = this.grandCity && (this.metroPedestrianPool?.get(key)?.length ?? 0) > 0;
       if (hasPooled) {
         this.finishMetroPerson(item, alpha);
-      } else if (unpooledClones < 1) {
+      } else if (unpooledClones < 4) {
         this.finishMetroPerson(item, alpha);
         unpooledClones++;
       }
@@ -2306,7 +2555,8 @@ export class WorldView {
     const world = this.world;
     if (this.metro) {
       const player = this.syncMetroPlayer(alpha);
-      this.syncRoute();
+      this.syncRoute(player.position.x, player.position.z, player.rotation.y);
+      this.syncTrajectories(player.position.x, player.position.z, player.rotation.y);
       this.aimSun(player);
       return player;
     }
@@ -2356,7 +2606,9 @@ export class WorldView {
       record.vehicleRig?.update(actor, world.sensors, t);
       if (detailed) animateWheels(record, actor);
     }
-    this.syncRoute();
+    const player = this.roots.get("player").root;
+    this.syncRoute(player.position.x, player.position.z, player.rotation.y);
+    this.syncTrajectories(player.position.x, player.position.z, player.rotation.y);
     const phase = (world.tick / 60) % 24;
     for (const signal of this.signals) {
       const green = signal.vertical ? phase < 10 : phase >= 12 && phase < 22;
@@ -2373,37 +2625,275 @@ export class WorldView {
         ),
       );
     }
-    const player = this.roots.get("player").root;
     this.aimSun(player);
     this.updatePlayerLighting(player.position.x, player.position.y, player.position.z, player.rotation.y);
     this.pursuitView?.update(world, t);
     this.stepCrashEffects(t);
     return player;
   }
-  syncRoute() {
+  setPursuitRoutePreview(points = null) {
+    this._pursuitRoutePreview = Array.isArray(points) && points.length >= 2 ? points : null;
+  }
+  clearRouteGeometry() {
+    if (this.route.geometry?.attributes?.position) {
+      this.route.geometry.dispose();
+      this.route.geometry = new THREE.BufferGeometry();
+    }
+    this._routeSourceRef = null;
+    this._trailingBehindM = 0;
+  }
+  routeDiagnostics() {
+    return {
+      isRibbonMesh: Boolean(this.route?.isMesh),
+      vertexCount: this.route?.geometry?.attributes?.position?.count ?? 0,
+      trailingBehindM: this._trailingBehindM ?? 0,
+      egoArcActive: Boolean(this._egoArcActive),
+      hazardCount: this._hazardCount ?? 0,
+    };
+  }
+  syncRoute(pxInput, pzInput, headingInput) {
     const world = this.world;
-    if (this.routeRevision === world.routeRevision) return;
-    this.routeRevision = world.routeRevision;
-    this.route.geometry.dispose();
-    const elevAt = world.terrainElevationAt;
-    const pts = [];
-    const path = world.player.path;
-    for (let i = 0; i < path.length; i++) {
-      const p = path[i];
-      if (i > 0 && elevAt) {
-        const prev = path[i - 1];
-        const segLen = Math.hypot(p.x - prev.x, p.z - prev.z);
-        const steps = Math.min(24, Math.floor(segLen / 6));
-        for (let k = 1; k < steps; k++) {
-          const u = k / steps;
-          const sx = prev.x + (p.x - prev.x) * u;
-          const sz = prev.z + (p.z - prev.z) * u;
-          pts.push(new THREE.Vector3(sx, 0.14 + elevAt(sx, sz), sz));
+    if (world.streetChaos?.active && world.streetChaos.driverMode === "manual") {
+      this.clearRouteGeometry();
+      this.route.visible = false;
+      return;
+    }
+    const player = world.player;
+    const px = Number.isFinite(pxInput) ? pxInput : (player?.x ?? 0);
+    const pz = Number.isFinite(pzInput) ? pzInput : (player?.z ?? 0);
+    const pHeading = Number.isFinite(headingInput) ? headingInput : (player?.heading ?? 0);
+
+    const hasPlayerPath = Array.isArray(player?.path) && player.path.length >= 2;
+    const pursuitPreview = !hasPlayerPath
+      ? (this._pursuitRoutePreview ??
+          (world.pursuit?.phase === "running" && world.pursuit?.frozenDriver?.status === "active"
+            ? world.pursuit.frozenDriver.lastDecision?.planner?.routePreview ?? null
+            : null))
+      : null;
+    const activePath = hasPlayerPath
+      ? player.path
+      : (Array.isArray(pursuitPreview) && pursuitPreview.length >= 2 ? pursuitPreview : null);
+    if (!activePath) {
+      this.clearRouteGeometry();
+      this.route.visible = false;
+      return;
+    }
+
+    const cursor = hasPlayerPath
+      ? Math.max(0, Math.min(activePath.length - 1, player.cursor ?? 0))
+      : 0;
+    const unchanged =
+      activePath === this._routeSourceRef &&
+      world.routeRevision === this.routeRevision &&
+      cursor === this._routeCursor &&
+      Math.hypot(px - this._routePlayerX, pz - this._routePlayerZ) < 0.18 &&
+      Math.abs(angleDelta(pHeading, this._routePlayerHeading)) < 0.03 &&
+      Boolean(this.route.geometry?.attributes?.position?.count);
+    if (unchanged) return;
+
+    const fx = Math.sin(pHeading), fz = Math.cos(pHeading);
+    const findBestSegment = (lo, hi) => {
+      let bestIdx = lo;
+      let bestDist2 = Infinity;
+      for (let i = lo; i <= hi; i++) {
+        const a = activePath[i], b = activePath[i + 1];
+        if (!a || !b) continue;
+        const abx = b.x - a.x, abz = b.z - a.z;
+        const len2 = abx * abx + abz * abz;
+        const t = len2 > 1e-6 ? THREE.MathUtils.clamp(((px - a.x) * abx + (pz - a.z) * abz) / len2, 0, 1) : 0;
+        const dx = a.x + abx * t - px, dz = a.z + abz * t - pz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDist2) {
+          bestDist2 = d2;
+          bestIdx = i;
         }
       }
-      pts.push(new THREE.Vector3(p.x, 0.14 + (elevAt ? elevAt(p.x, p.z) : 0), p.z));
+      return { bestIdx, bestDist2 };
+    };
+
+    const winLo = hasPlayerPath ? Math.max(0, cursor - 2) : 0;
+    const winHi = hasPlayerPath ? Math.min(activePath.length - 2, cursor + 36) : activePath.length - 2;
+    let { bestIdx, bestDist2 } = findBestSegment(winLo, Math.max(winLo, winHi));
+    if (hasPlayerPath && bestDist2 > 18 * 18 && activePath.length >= 2) {
+      ({ bestIdx } = findBestSegment(0, activePath.length - 2));
     }
-    this.route.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+
+    let startIndex = Math.min(activePath.length - 1, bestIdx + 1);
+    while (startIndex < activePath.length - 1) {
+      const pt = activePath[startIndex];
+      const dx = pt.x - px, dz = pt.z - pz;
+      const dist = Math.hypot(dx, dz);
+      const along = dx * fx + dz * fz;
+      if (dist < 1.25 || (along < 0.35 && dist < 14)) {
+        startIndex++;
+      } else {
+        break;
+      }
+    }
+
+    const startAnchor = { x: px + fx * 0.25, z: pz + fz * 0.25 };
+    const trimmed = [startAnchor];
+    for (let i = startIndex; i < activePath.length; i++) {
+      const pt = activePath[i];
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
+      if (i === startIndex) {
+        const along = (pt.x - px) * fx + (pt.z - pz) * fz;
+        if (along < 0.25) continue;
+      }
+      trimmed.push(pt);
+    }
+
+    const elevAt = this.sampleRoadElevationAt ?? world.terrainElevationAt ?? null;
+    const nextGeom = buildGroundRibbonGeometry(trimmed, {
+      width: 0.42,
+      stepM: 1.4,
+      maxLengthM: 140,
+      clearanceM: 0.165,
+      elevationAt: elevAt,
+    });
+    this.route.geometry?.dispose();
+    if (!nextGeom) {
+      this.route.geometry = new THREE.BufferGeometry();
+      this.route.visible = false;
+      this._routeSourceRef = null;
+      this._trailingBehindM = 0;
+      return;
+    }
+    this.route.geometry = nextGeom;
+    this.route.visible = true;
+    this.routeRevision = world.routeRevision;
+    this._routeSourceRef = activePath;
+    this._routeCursor = cursor;
+    this._routePlayerX = px;
+    this._routePlayerZ = pz;
+    this._routePlayerHeading = pHeading;
+
+    const pos = nextGeom.attributes.position;
+    let maxBehind = 0;
+    const tailVerts = Math.min(pos.count, 12);
+    for (let i = 0; i < tailVerts; i++) {
+      const behind = -((pos.getX(i) - px) * fx + (pos.getZ(i) - pz) * fz);
+      if (behind > maxBehind) maxBehind = behind;
+    }
+    this._trailingBehindM = Number(maxBehind.toFixed(3));
+  }
+  syncTrajectories(pxInput, pzInput, headingInput) {
+    if (!this.trajectoryOverlays) return;
+    const world = this.world;
+    const player = world.player;
+    if (!player) return;
+    const px = Number.isFinite(pxInput) ? pxInput : (player.x ?? 0);
+    const pz = Number.isFinite(pzInput) ? pzInput : (player.z ?? 0);
+    const pHeading = Number.isFinite(headingInput) ? headingInput : (player.heading ?? 0);
+    const fx = Math.sin(pHeading), fz = Math.cos(pHeading);
+    const elevAt = this.sampleRoadElevationAt ?? world.terrainElevationAt ?? null;
+
+    const isManualOrPursuit =
+      world.mode === "manual" ||
+      world.pursuit?.phase === "running" ||
+      (world.streetChaos?.active && world.streetChaos.driverMode === "manual");
+    const rawPreview = queryDriverTrajectoryPreview(player);
+    const freshDriverPreview = Boolean(
+      rawPreview &&
+        !isManualOrPursuit &&
+        (!Number.isFinite(rawPreview.tick) || (world.tick >= rawPreview.tick && world.tick - rawPreview.tick <= 20)),
+    );
+
+    let egoPoints = null;
+    if (freshDriverPreview && Array.isArray(rawPreview.egoArc) && rawPreview.egoArc.length >= 2) {
+      const bumperDist = (player.length ?? 4.2) * 0.5 + 0.12;
+      const frontStart = { x: px + fx * bumperDist, z: pz + fz * bumperDist };
+      const parsed = [];
+      for (let i = 0; i < rawPreview.egoArc.length; i++) {
+        const pt = readPointXZ(rawPreview.egoArc[i]);
+        if (!pt) continue;
+        const along = (pt.x - px) * fx + (pt.z - pz) * fz;
+        if (along >= bumperDist * 0.85) parsed.push(pt);
+      }
+      if (parsed.length >= 1) {
+        const dFirst = Math.hypot(parsed[0].x - frontStart.x, parsed[0].z - frontStart.z);
+        egoPoints = dFirst > 0.2 ? [frontStart, ...parsed] : parsed;
+      }
+    }
+    if ((!egoPoints || egoPoints.length < 2) && Math.abs(player.speed ?? 0) > 0.45) {
+      const speed = player.speed ?? 0;
+      const dirSign = speed < 0 ? -1 : 1;
+      const bumperOffset = dirSign * ((player.length ?? 4.2) * 0.5 + 0.12);
+      const probe = {
+        type: "vehicle",
+        x: px,
+        z: pz,
+        heading: pHeading,
+        speed,
+        steer: player.steer ?? 0,
+        maxSpeed: player.maxSpeed ?? 28,
+        width: player.width ?? 1.85,
+        length: player.length ?? 4.2,
+        ...(player.vehicleModel ? { vehicleModel: player.vehicleModel } : {}),
+        spec: player.spec ? { ...player.spec, cityIntegrity: undefined, realisticDynamics: false } : undefined,
+      };
+      const cmd = { steer: probe.steer, targetSpeed: speed };
+      egoPoints = [{
+        x: probe.x + Math.sin(probe.heading) * bumperOffset,
+        z: probe.z + Math.cos(probe.heading) * bumperOffset,
+      }];
+      for (let step = 0; step < 12; step++) {
+        integrateVehicle(probe, cmd, 0.14, probe);
+        egoPoints.push({
+          x: probe.x + Math.sin(probe.heading) * bumperOffset,
+          z: probe.z + Math.cos(probe.heading) * bumperOffset,
+        });
+      }
+    }
+
+    const egoGeom = egoPoints && egoPoints.length >= 2
+      ? buildGroundRibbonGeometry(egoPoints, {
+          width: 0.34,
+          stepM: 1.2,
+          maxLengthM: 64,
+          clearanceM: 0.168,
+          elevationAt: elevAt,
+        })
+      : null;
+    this._egoArcMesh.geometry?.dispose();
+    if (egoGeom) {
+      this._egoArcMesh.geometry = egoGeom;
+      this._egoArcMesh.visible = true;
+      this._egoArcActive = true;
+    } else {
+      this._egoArcMesh.geometry = new THREE.BufferGeometry();
+      this._egoArcMesh.visible = false;
+      this._egoArcActive = false;
+    }
+
+    const rawHazards = freshDriverPreview && Array.isArray(rawPreview?.hazards) ? rawPreview.hazards : [];
+    let activeHazards = 0;
+    for (let i = 0; i < this._hazardMeshes.length; i++) {
+      const mesh = this._hazardMeshes[i];
+      const item = rawHazards[i];
+      const srcPts = Array.isArray(item)
+        ? item
+        : (item?.points ?? item?.path ?? item?.arc ?? item?.trajectory ?? null);
+      const hazardGeom = Array.isArray(srcPts) && srcPts.length >= 2
+        ? buildGroundRibbonGeometry(srcPts, {
+            width: 0.36,
+            stepM: 1.2,
+            maxLengthM: 64,
+            clearanceM: 0.172,
+            elevationAt: elevAt,
+          })
+        : null;
+      mesh.geometry?.dispose();
+      if (hazardGeom) {
+        mesh.geometry = hazardGeom;
+        mesh.visible = true;
+        activeHazards++;
+      } else {
+        mesh.geometry = new THREE.BufferGeometry();
+        mesh.visible = false;
+      }
+    }
+    this._hazardCount = activeHazards;
   }
   aimSun(player) {
     this.updateSunShadowAnchor(player.position.x, player.position.z);

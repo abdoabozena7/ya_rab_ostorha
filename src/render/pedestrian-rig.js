@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { STEP, clamp } from "../core/config.js";
+import { terrainGradientAt as sampleTerrainGradient } from "../core/city-surfaces.js";
 import { createPedestrianBody } from "../core/pedestrian-body.js";
+import { getActorTerrain } from "../core/world.js";
 
 const finite = (value, fallback = 0) =>
   Number.isFinite(value) ? value : fallback;
@@ -62,7 +64,7 @@ function footGeometry(visual) {
   return { feet, skeletons };
 }
 
-export function createPedestrianRig(visual, animations, initialActor = {}) {
+export function createPedestrianRig(visual, animations, initialActor = {}, options = {}) {
   if (!visual?.isObject3D)
     throw new TypeError("A fitted articulated pedestrian visual is required");
   const clips = {};
@@ -91,13 +93,41 @@ export function createPedestrianRig(visual, animations, initialActor = {}) {
     return [name, action];
   }));
   const vertex = new THREE.Vector3(), parentInverse = new THREE.Matrix4();
+  const gradScratch = { elevationM: 0, dhdx: 0, dhdz: 0 };
   let baselineY = visual.position.y;
   let lastScaleX = visual.scale.x;
   let actor = initialActor, disposed = false, first = true;
   let lastTimeS = 0, lastFixedTimeS = 0, lastDistanceM = 0;
   let motionWeight = 0, runBlend = 0, reading;
 
-  function update(nextActor = actor, alpha = 1) {
+  function resolveSlopeGradient(rx, rz, groundOptions) {
+    if (groundOptions && typeof groundOptions === "object" &&
+        Number.isFinite(groundOptions.dhdx) && Number.isFinite(groundOptions.dhdz)) {
+      return { dhdx: groundOptions.dhdx, dhdz: groundOptions.dhdz };
+    }
+    const gradFn = typeof groundOptions === "function"
+      ? groundOptions
+      : (groundOptions?.terrainGradientAt ?? options?.terrainGradientAt ?? null);
+    const terrainObj = groundOptions?.terrain ?? options?.terrain ?? getActorTerrain(actor);
+    if (typeof gradFn === "function") {
+      const sample = terrainObj && gradFn.length >= 3
+        ? gradFn(terrainObj, rx, rz, gradScratch)
+        : gradFn(rx, rz, gradScratch);
+      if (sample && Number.isFinite(sample.dhdx) && Number.isFinite(sample.dhdz)) {
+        return { dhdx: sample.dhdx, dhdz: sample.dhdz };
+      }
+    }
+    if (terrainObj) {
+      const sample = sampleTerrainGradient(terrainObj, rx, rz, gradScratch);
+      return { dhdx: finite(sample.dhdx), dhdz: finite(sample.dhdz) };
+    }
+    if (options && Number.isFinite(options.dhdx) && Number.isFinite(options.dhdz)) {
+      return { dhdx: options.dhdx, dhdz: options.dhdz };
+    }
+    return { dhdx: 0, dhdz: 0 };
+  }
+
+  function update(nextActor = actor, alpha = 1, groundOptions = null) {
     if (disposed) return;
     const prevActorId = actor?.id ?? null;
     const nextActorId = nextActor?.id ?? null;
@@ -173,17 +203,37 @@ export function createPedestrianRig(visual, animations, initialActor = {}) {
     visual.updateMatrixWorld(true);
     if (visual.parent) parentInverse.copy(visual.parent.matrixWorld).invert();
     else parentInverse.identity();
-    let minFootYM = Infinity, maxFootYM = -Infinity;
+    const rx = previous && Number.isFinite(previous.x) && Number.isFinite(actor.x)
+      ? previous.x + (actor.x - previous.x) * blend : finite(actor.x);
+    const rz = previous && Number.isFinite(previous.z) && Number.isFinite(actor.z)
+      ? previous.z + (actor.z - previous.z) * blend : finite(actor.z);
+    const { dhdx, dhdz } = resolveSlopeGradient(rx, rz, groundOptions);
+    const slopeMag = Math.hypot(dhdx, dhdz);
+    const useSlopeLift = slopeMag > 0.04;
+    const pm = visual.parent?.matrixWorld?.elements ?? null;
+    const fallbackHeading = finite(actor.heading);
+    const cosH = Math.cos(fallbackHeading), sinH = Math.sin(fallbackHeading);
+    let minFootYM = Infinity, maxFootYM = -Infinity, minClearanceM = Infinity;
     for (const { part, vertices, matrix } of feet) {
       matrix.multiplyMatrices(parentInverse, part.matrixWorld);
       for (const index of vertices) {
         part.getVertexPosition(index, vertex).applyMatrix4(matrix);
         minFootYM = Math.min(minFootYM, vertex.y);
         maxFootYM = Math.max(maxFootYM, vertex.y);
+        if (useSlopeLift) {
+          const dx = pm
+            ? pm[0] * vertex.x + pm[4] * vertex.y + pm[8] * vertex.z
+            : cosH * vertex.x + sinH * vertex.z;
+          const dz = pm
+            ? pm[2] * vertex.x + pm[6] * vertex.y + pm[10] * vertex.z
+            : -sinH * vertex.x + cosH * vertex.z;
+          minClearanceM = Math.min(minClearanceM, vertex.y - (dhdx * dx + dhdz * dz));
+        }
       }
     }
+    if (!useSlopeLift) minClearanceM = minFootYM;
     // Ground actual weighted shoe geometry, without changing the shared mesh or skeleton.
-    const correctionM = Number.isFinite(minFootYM) ? -minFootYM : 0;
+    const correctionM = Number.isFinite(minClearanceM) ? -minClearanceM : 0;
     visual.position.y += correctionM;
     visual.updateMatrixWorld(true);
     for (const skeleton of skeletons) skeleton.update();

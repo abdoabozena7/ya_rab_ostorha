@@ -1423,7 +1423,50 @@ function openPolyStreetSpans(roadMin, roadMax, left, right, polyBlockers, margin
   return runs;
 }
 
-function buildStreetSurfaces(roads, patches, curbs, counts, metro = false) {
+function emitChamferedPatch(batch, writer, l, r, lo, hi, y, tint, sloped) {
+  if (!sloped) {
+    const points = [
+      [l + .11, lo], [l, lo + .24], [l, hi - .11], [l + .10, hi],
+      [r - .16, hi], [r, hi - .26], [r, lo + .16], [r - .12, lo],
+    ];
+    for (let n = 1; n < points.length - 1; n++) {
+      batch.triangle(
+        [points[0], points[n], points[n + 1]].map(([x, z]) => writer.point(x, y, z)),
+        tint, 0, -1, 6, [[0, 0], [0, 0], [0, 0]],
+      );
+    }
+    return;
+  }
+  const leftAt = (z) => {
+    if (z <= lo + .24) return THREE.MathUtils.lerp(l + .11, l, Math.max(0, (z - lo) / .24));
+    if (z >= hi - .11) return THREE.MathUtils.lerp(l, l + .10, Math.min(1, (z - (hi - .11)) / .11));
+    return l;
+  };
+  const rightAt = (z) => {
+    if (z <= lo + .16) return THREE.MathUtils.lerp(r - .12, r, Math.max(0, (z - lo) / .16));
+    if (z >= hi - .26) return THREE.MathUtils.lerp(r, r - .16, Math.min(1, (z - (hi - .26)) / .26));
+    return r;
+  };
+  const zSet = [lo, Math.min(hi, lo + .16), Math.min(hi, lo + .24), Math.max(lo, hi - .26), Math.max(lo, hi - .11), hi];
+  const innerLo = lo + .24, innerHi = hi - .26;
+  if (innerHi > innerLo + .4) {
+    const steps = Math.max(1, Math.ceil((innerHi - innerLo) / 1.8));
+    for (let k = 1; k < steps; k++) zSet.push(innerLo + (innerHi - innerLo) * (k / steps));
+  }
+  const zs = [...new Set(zSet.map((v) => Math.round(v * 1e5) / 1e5))].sort((a, b) => a - b);
+  for (let i = 0; i < zs.length - 1; i++) {
+    const z0 = zs[i], z1 = zs[i + 1];
+    if (z1 - z0 < 1e-4) continue;
+    const p0 = writer.point(leftAt(z0), y, z0);
+    const p1 = writer.point(leftAt(z1), y, z1);
+    const p2 = writer.point(rightAt(z1), y, z1);
+    const p3 = writer.point(rightAt(z0), y, z0);
+    batch.triangle([p0, p1, p2], tint, 0, -1, 6, [[0, 0], [0, 0], [0, 0]]);
+    batch.triangle([p0, p2, p3], tint, 0, -1, 6, [[0, 0], [0, 0], [0, 0]]);
+  }
+}
+
+function buildStreetSurfaces(roads, patches, curbs, counts, metro = false, elevationAt = null) {
   const hasDiag = roads.some(r => r.axis === "diag");
   const bounds = hasDiag ? null : roads.map(roadBounds);
   const polys = hasDiag ? roads.map(r => roadPoly(r, 0)) : null;
@@ -1442,7 +1485,8 @@ function buildStreetSurfaces(roads, patches, curbs, counts, metro = false) {
       : road.axis === "z"
         ? { x: road.fixed, z: 0, heading: 0 }
         : { x: 0, z: road.fixed, heading: Math.PI / 2 };
-    const patch = new Writer(patches, site, -1, 6), curb = new Writer(curbs, site, -1, 7);
+    const patch = new Writer(patches, site, -1, 6, GROUND, elevationAt);
+    const curb = new Writer(curbs, site, -1, 7, GROUND, elevationAt);
     const otherPolys = hasDiag ? polys.filter((_, n) => n !== index).map(p => polyAlongStreet(p, road)) : null;
     const blockedBox = (u, along, halfWidth, halfLength) => {
       if (hasDiag) {
@@ -1461,15 +1505,32 @@ function buildStreetSurfaces(roads, patches, curbs, counts, metro = false) {
       const u = (rng() > 0.5 ? 1 : -1) * road.width * 0.23;
       const halfWidth = 0.56 + rng() * 0.38, halfLength = 1.1 + rng() * 0.8;
       if (blockedBox(u, along, halfWidth + 0.3, halfLength + 0.6)) continue;
-      const points = [
-        [u-halfWidth*.8, along-halfLength], [u-halfWidth, along+halfLength*.7],
-        [u-halfWidth*.4, along+halfLength], [u+halfWidth*.85, along+halfLength*.85],
-        [u+halfWidth, along-halfLength*.65], [u+halfWidth*.35, along-halfLength],
-      ];
       const tint = rng() > 0.5 ? 0x575950 : 0x69695b;
-      for (let n = 1; n < points.length - 1; n++)
-        patches.triangle([points[0], points[n], points[n+1]].map(([x,z]) => patch.point(x, 0.004, z)),
-          tint, 0, -1, 6, [[0,0],[0,0],[0,0]]);
+      let slopedPatch = false;
+      if (elevationAt) {
+        let minE = Infinity, maxE = -Infinity;
+        for (let k = 0; k <= 4; k++) {
+          const sPos = (along - halfLength) + (2 * halfLength) * (k / 4);
+          const wx = site.x + u * patch.cos + sPos * patch.sin;
+          const wz = site.z - u * patch.sin + sPos * patch.cos;
+          const e = elevationAt(wx, wz);
+          if (e < minE) minE = e;
+          if (e > maxE) maxE = e;
+        }
+        slopedPatch = maxE - minE > 0.04;
+      }
+      if (slopedPatch) {
+        emitChamferedPatch(patches, patch, u - halfWidth, u + halfWidth, along - halfLength, along + halfLength, 0.004, tint, true);
+      } else {
+        const points = [
+          [u-halfWidth*.8, along-halfLength], [u-halfWidth, along+halfLength*.7],
+          [u-halfWidth*.4, along+halfLength], [u+halfWidth*.85, along+halfLength*.85],
+          [u+halfWidth, along-halfLength*.65], [u+halfWidth*.35, along-halfLength],
+        ];
+        for (let n = 1; n < points.length - 1; n++)
+          patches.triangle([points[0], points[n], points[n+1]].map(([x,z]) => patch.point(x, 0.004, z)),
+            tint, 0, -1, 6, [[0,0],[0,0],[0,0]]);
+      }
       counts.patches++;
     }
     if (metro && road.zone === "avenue") {
@@ -1576,6 +1637,20 @@ function buildV4StreetSurfaces(roads, sites, repairs, edging, counts, elevationA
       }
       return maxE - minE > 0.015 || maxE > 0.02;
     };
+    const patchHasSlope = (uMid, a, b) => {
+      if (!elevationAt || b - a <= 0.6) return false;
+      const samples = Math.max(4, Math.ceil((b - a) / 2.5));
+      let minE = Infinity, maxE = -Infinity;
+      for (let k = 0; k <= samples; k++) {
+        const sPos = a + (b - a) * (k / samples);
+        const wx = local.x + uMid * patch.cos + sPos * patch.sin;
+        const wz = local.z - uMid * patch.sin + sPos * patch.cos;
+        const e = elevationAt(wx, wz);
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+      }
+      return maxE - minE > 0.04;
+    };
     const emitQuad = (w, u0, u1, z0, z1, y0, y1, color) => {
       const points = [[u0,y0,z0],[u0,y0,z1],[u1,y1,z1],[u1,y1,z0]];
       w.quad(u1 > u0 ? points : points.reverse(), 0, color);
@@ -1647,15 +1722,9 @@ function buildV4StreetSurfaces(roads, sites, repairs, edging, counts, elevationA
         if (length < 11) continue;
         const from = a + length * (.14 + rng() * .30);
         const to = Math.min(b - 1.2, from + (avenue ? 6.4 : 3.3) + rng() * 3.8);
-        const cut = (border, y, tint) => {
-          const l = u - half + border, r = u + half - border;
-          const lo = from + border, hi = to - border;
-          const points = [[l+.11,lo],[l,lo+.24],[l,hi-.11],[l+.10,hi],[r-.16,hi],
-            [r,hi-.26],[r,lo+.16],[r-.12,lo]];
-          for (let n = 1; n < points.length - 1; n++)
-            repairs.triangle([points[0], points[n], points[n + 1]].map(([x,z]) => patch.point(x, y, z)),
-              tint, 0, -1, 6, [[0,0],[0,0],[0,0]]);
-        };
+        const sloped = patchHasSlope(u, from, to);
+        const cut = (border, y, tint) =>
+          emitChamferedPatch(repairs, patch, u - half + border, u + half - border, from + border, to - border, y, tint, sloped);
         cut(0, roadY, 0x303535);
         cut(.07, roadY + .001, avenue ? 0x424749 : 0x555449);
         counts.patches++;
@@ -1764,15 +1833,9 @@ function buildV4StreetSurfaces(roads, sites, repairs, edging, counts, elevationA
       if (length < 11) continue;
       const from = a + length * (.14 + rng() * .30);
       const to = Math.min(b - 1.2, from + (avenue ? 6.4 : 3.3) + rng() * 3.8);
-      const cut = (border, y, tint) => {
-        const l = u - half + border, r = u + half - border;
-        const lo = from + border, hi = to - border;
-        const points = [[l+.11,lo],[l,lo+.24],[l,hi-.11],[l+.10,hi],[r-.16,hi],
-          [r,hi-.26],[r,lo+.16],[r-.12,lo]];
-        for (let n = 1; n < points.length - 1; n++)
-          repairs.triangle([points[0], points[n], points[n + 1]].map(([x,z]) => patch.point(x, y, z)),
-            tint, 0, -1, 6, [[0,0],[0,0],[0,0]]);
-      };
+      const sloped = patchHasSlope(u, from, to);
+      const cut = (border, y, tint) =>
+        emitChamferedPatch(repairs, patch, u - half + border, u + half - border, from + border, to - border, y, tint, sloped);
       cut(0, roadY + .0006, 0x16191c);
       cut(.075, roadY + .0014, avenue ? 0x23272b : 0x272a2c);
 
@@ -1786,12 +1849,18 @@ function buildV4StreetSurfaces(roads, sites, repairs, edging, counts, elevationA
         const u2 = u1 - side * (avenue ? 0.22 : 0.14);
         const hw = 0.036;
         for (const [za, zb, ua, ub] of [[sealStart, sealMid, u0, u1], [sealMid, sealEnd, u1, u2]]) {
-          patch.quad([
-            [ua - hw, roadY + .0012, za],
-            [ub - hw, roadY + .0012, zb],
-            [ub + hw, roadY + .0012, zb],
-            [ua + hw, roadY + .0012, za],
-          ], 0, 0x16191c);
+          const segSteps = patchHasSlope((ua + ub) * 0.5, za, zb) ? 2 : 1;
+          for (let s = 0; s < segSteps; s++) {
+            const t0 = s / segSteps, t1 = (s + 1) / segSteps;
+            const z0 = THREE.MathUtils.lerp(za, zb, t0), z1 = THREE.MathUtils.lerp(za, zb, t1);
+            const x0 = THREE.MathUtils.lerp(ua, ub, t0), x1 = THREE.MathUtils.lerp(ua, ub, t1);
+            patch.quad([
+              [x0 - hw, roadY + .0012, z0],
+              [x1 - hw, roadY + .0012, z1],
+              [x1 + hw, roadY + .0012, z1],
+              [x0 + hw, roadY + .0012, z0],
+            ], 0, 0x16191c);
+          }
         }
       }
       counts.patches++;
@@ -2103,6 +2172,7 @@ export function createEgyptStreetLayer(world, { streamDetails } = {}) {
   }
   if (!sites.length && !roads.length) return { root, diagnostics, dispose };
   const elevationAt = grandCity && typeof world.terrainElevationAt === "function" ? world.terrainElevationAt : null;
+  const surfaceElevationAt = typeof world.terrainElevationAt === "function" ? world.terrainElevationAt : null;
   const texture = sites.length ? (grandCity ? makeGrandCairoAtlas() : makeAtlas()) : null;
   if (texture) textures.add(texture);
   diagnostics.textAtlasAvailable = !!texture;
@@ -2162,8 +2232,8 @@ export function createEgyptStreetLayer(world, { streamDetails } = {}) {
     paint.name = "egypt-flat-road-repairs-and-curb-paint";
     materials.add(paint);
     const patches = new Batch("egypt-asphalt-repairs", paint, true), curbs = new Batch("egypt-painted-curb", paint, true);
-    if (market) buildV4StreetSurfaces(roads, sites, patches, curbs, diagnostics.counts, elevationAt, grandCity);
-    else buildStreetSurfaces(roads, patches, curbs, diagnostics.counts, metro);
+    if (market) buildV4StreetSurfaces(roads, sites, patches, curbs, diagnostics.counts, surfaceElevationAt, grandCity);
+    else buildStreetSurfaces(roads, patches, curbs, diagnostics.counts, metro, surfaceElevationAt);
     batches.push(patches, curbs);
   }
   for (const batch of batches) {

@@ -522,7 +522,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   const EXTERIOR_HULL_SHADOW_RE =
     /^suv-(hood|faceted-roof|front-bumper|rear-bumper|front-fascia|rear-hatch|rear-spare|spare-cover|left-front-fender|right-front-fender|left-rear-quarter|right-rear-quarter|left-doors|right-doors|left-pillar|right-pillar|left-mirror|right-mirror)|^wheel-.*-(tire|rim)/;
   const SEALED_EXTERIOR_OCCLUDED_RE =
-    /^cockpit-|^suv-(seat|headrest|cabin-floor|cargo-floor|center-console|console-top|gear-selector|selector-grip|-?1-inner-door|-?1-armrest|subframe|differential|transverse-powerunit|powerunit|airbox|intake-join)|^suv-.*-(door-seam|headlamp-well|rear-lamp-well|roof-foot)|^chassis-center-spine|^wheel-.*-(wishbone|damper|spring|upright|halfshaft|brake-|strut-tower|disc|hub)|^range-(housing|ring|support)-|^sensor-range-|^front-camera-(foot|windscreen-support|header-foot)|^rear-camera-(foot|pedestal)|^roof-telemetry-(base|foot)/;
+    /^cockpit-|^suv-(cabin$|seat|headrest|cabin-floor|cargo-floor|center-console|console-top|gear-selector|selector-grip|-?1-inner-door|-?1-armrest|subframe|differential|transverse-powerunit|powerunit|airbox|intake-join)|^suv-.*-(door-seam|headlamp-well|rear-lamp-well|roof-foot)|^chassis-center-spine|^wheel-.*-(wishbone|damper|spring|upright|halfshaft|brake-|strut-tower|disc|hub)|^range-(housing|ring|support)-|^sensor-range-|^front-camera-(foot|windscreen-support|header-foot)|^rear-camera-(foot|pedestal)|^roof-telemetry-(base|foot)/;
   const sealedInteriorParts = model.chaseHidden ?? [];
   const hoodPart = root.getObjectByName("suv-hood");
   if (!microbus) root.traverse((part) => {
@@ -587,8 +587,22 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     },
   };
   let currentActor = initialActor;
-  let disposed = false, cutaway = false, previousDamage = "";
+  let disposed = false, cutaway = false, cockpitMode = false, previousDamage = "";
   let prevDamageCutaway = false, prevPoolBrake = -1;
+  const frontCameraCockpitParts = [
+    root.getObjectByName("camera-mount-front-camera"),
+    root.getObjectByName("front-camera-support"),
+    root.getObjectByName("front-camera-windscreen-support"),
+    root.getObjectByName("front-camera-header-foot"),
+  ].filter(Boolean);
+  function syncFrontCameraCockpitVisibility() {
+    const vis = !cockpitMode && !cutaway;
+    for (const part of frontCameraCockpitParts) part.visible = vis;
+  }
+  function applySteeringWheelRotation(vehicle) {
+    const raw = (cockpitMode ? -1 : 1) * finite(vehicle?.steeringWheelRad);
+    model.cockpit.steering.rotation.z = Object.is(raw, -0) ? 0 : raw;
+  }
   let latestCrash = {
     pristine: true, states: {}, levels: {},
     brokenParts: [], detachedParts: [],
@@ -596,8 +610,8 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   };
   const fixedPoses = microbus ? {
     cockpit: {
-      position: { x: -0.386, y: 1.68, z: 0.88 },
-      target: { x: -0.386, y: 1.06, z: 6.05 },
+      position: { x: -0.386, y: 1.70, z: 0.88 },
+      target: { x: -0.386, y: 1.09, z: 6.05 },
     },
     inspection: {
       position: { x: -4.85, y: 3.2, z: 5.85 },
@@ -1166,7 +1180,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       if (link.spring) { top.lerp(bottom, 0.12); bottom.lerp(top, 0.12); }
       kit.between(link.part, top, bottom);
     }
-    model.cockpit.steering.rotation.z = finite(vehicle.steeringWheelRad);
+    applySteeringWheelRotation(vehicle);
     const speed = finite(actor.speed) * 3.6;
     const gear = vehicle.controls?.gear ?? "N";
     const brake = clamp(finite(vehicle.controls?.brake), 0, 1);
@@ -1240,6 +1254,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     if (typeof options.cutaway === "boolean") {
       cutaway = options.cutaway;
       for (const part of model.cutawayParts) part.visible = !cutaway;
+      syncFrontCameraCockpitVisibility();
       lightPools.visible = !cutaway;
       syncPartVisibility();
       syncNitroFlames(currentActor);
@@ -1248,6 +1263,25 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     diagnostics.cutaway = cutaway;
     diagnostics.sensorVisualization = beams.visible;
   }
+  function setCockpitMode(active) {
+    if (disposed) return;
+    cockpitMode = Boolean(active);
+    syncFrontCameraCockpitVisibility();
+    applySteeringWheelRotation(currentActor?.vehicle);
+    diagnostics.cockpit.steeringWheelRad = model.cockpit.steering.rotation.z;
+  }
+  function cockpitDiagnostics() {
+    const rawRotZ = cockpitMode
+      ? (model.cockpit?.steering?.rotation?.z ?? 0)
+      : -(model.cockpit?.steering?.rotation?.z ?? 0);
+    return {
+      steeringWheelRotZ: Object.is(rawRotZ, -0) ? 0 : rawRotZ,
+      hasInteriorPillars: microbus
+        ? Boolean(root.getObjectByName("king-long-interior-pillars"))
+        : Boolean(root.getObjectByName("suv-cabin") || root.getObjectByName("suv-left-pillar-0") || model.cockpit),
+      frontCameraMountHidden: root.getObjectByName("camera-mount-front-camera")?.visible === false,
+    };
+  }
   function sync(stateOrActor = currentActor, sensors, alpha = 1) {
     update(stateOrActor, sensors, alpha);
     return root;
@@ -1255,7 +1289,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   function getCameraPose(mode) {
     const pose = fixedPoses[mode];
     if (!pose) return null;
-    return mode === "cockpit" ? {
+    return mode === "cockpit" || mode === "sensor" || mode === "sensor-rear" ? {
       position: point(vector(pose.position).applyMatrix4(chassis.matrix)),
       target: point(vector(pose.target).applyMatrix4(chassis.matrix)),
     } : { position: { ...pose.position }, target: { ...pose.target } };
@@ -1270,5 +1304,8 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     diagnostics.ready = false; diagnostics.disposed = true;
   }
   update(initialActor);
-  return { root, nitroFlames, update, sync, setInspection, withExteriorChaseCulling, withSensorOverlayCulling, getCameraPose, dispose, diagnostics };
+  return {
+    root, nitroFlames, update, sync, setInspection, setCockpitMode, cockpitDiagnostics,
+    withExteriorChaseCulling, withSensorOverlayCulling, getCameraPose, dispose, diagnostics,
+  };
 }

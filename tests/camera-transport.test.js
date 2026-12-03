@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { createVisualClient } from "../src/integration/bridge.js";
+import { createVisualClient, probeVisionCapabilities } from "../src/integration/bridge.js";
 import { createPerceptionOverlay } from "../src/ui/perception-overlay.js";
+import { mountPhone } from "../src/ui/phone.js";
 
 const ready = (result = null) => ({ available: true, status: "ready", result });
 const flush = () => new Promise(setImmediate);
@@ -418,3 +419,212 @@ test("camera calibration uses actual world camera rotation and rejects nonlevel 
   assert.equal(h.client.latestFrame.camera.geometrySupported, false, "local flatness alone is insufficient on a grade");
   assert.equal(camera.geometrySupported, true, "an admitted frame retains its original geometry");
 });
+
+test("probeVisionCapabilities reports installed, missing-dependency, and unreachable states", async (t) => {
+  const timeouts = [];
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    return realTimeout(ms);
+  });
+  let mode = "installed";
+  const seenOptions = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "/api/vision/capabilities");
+    seenOptions.push(options);
+    if (mode === "installed") {
+      return { ok: true, json: async () => ({ status: "disabled", available: false, error: null }) };
+    }
+    if (mode === "missing") {
+      return {
+        ok: true,
+        json: async () => ({
+          status: "disabled",
+          available: false,
+          error: "existing perception interpreter is missing",
+        }),
+      };
+    }
+    if (mode === "http503") {
+      return new Response('{"error":"service unavailable"}', { status: 503 });
+    }
+    throw new Error("connect ECONNREFUSED");
+  });
+
+  assert.deepEqual(await probeVisionCapabilities(), {
+    ok: true, installed: true, available: false, status: "disabled", error: null,
+  });
+  assert.equal(seenOptions[0].cache, "no-store");
+  assert.equal(timeouts[0], 5000);
+
+  mode = "missing";
+  assert.deepEqual(await probeVisionCapabilities(), {
+    ok: true,
+    installed: false,
+    available: false,
+    status: "disabled",
+    error: "existing perception interpreter is missing",
+  });
+
+  mode = "http503";
+  assert.deepEqual(await probeVisionCapabilities(), {
+    ok: false, installed: false, available: false, status: "unavailable", error: "service unavailable",
+  });
+
+  mode = "network";
+  assert.deepEqual(await probeVisionCapabilities(), {
+    ok: false, installed: false, available: false, status: "unavailable", error: "connect ECONNREFUSED",
+  });
+});
+
+test("startup error while disabled does not send /api/vision/stop on retry and uses 25s timeout", async (t) => {
+  const timeoutLog = [];
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeoutLog.push(ms);
+    return realTimeout(ms);
+  });
+  let startAttempt = 0;
+  let failUpload = false;
+  const h = harness(t, (url, options) => {
+    if (url === "/api/vision/start") {
+      startAttempt++;
+      if (startAttempt === 1) throw new Error("Vision worker startup timed out");
+      return ready();
+    }
+    if ((url === "/api/vision/frame" || url.startsWith("/api/vision/state")) && failUpload) {
+      throw new Error("Active worker disconnected");
+    }
+    return responseFor(url, options);
+  });
+
+  const first = await h.client.start();
+  assert.equal(first.ok, false);
+  assert.equal(h.client.enabled, false);
+  assert.equal(h.client.status.status, "error");
+  assert.equal(h.client.restartRequired, false);
+  assert.ok(timeoutLog.includes(25000), "expected /api/vision/start to use 25000ms timeout");
+
+  const second = await h.client.start();
+  assert.equal(second.ok, true);
+  assert.equal(h.client.enabled, true);
+  assert.equal(
+    h.requests.filter(({ url }) => url === "/api/vision/stop").length,
+    0,
+    "startup failure while enabled === false must not kill a warming worker with /api/vision/stop",
+  );
+
+  failUpload = true;
+  h.capture(0.1);
+  await until(() => h.client.status.status === "error");
+  assert.equal(h.client.restartRequired, true);
+
+  failUpload = false;
+  const third = await h.client.start();
+  assert.equal(third.ok, true);
+  assert.equal(
+    h.requests.filter(({ url }) => url === "/api/vision/stop").length,
+    1,
+    "fault on an active running stream must restart via /api/vision/stop",
+  );
+});
+
+test("mountPhone disables text input when NLP health is offline and restores original placeholder when ready", async (t) => {
+  const makeEl = (props = {}) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    return {
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      placeholder: "",
+      ...props,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) await fn(event);
+      },
+      setAttribute(k, v) { attrs.set(k, v); },
+      getAttribute(k) { return attrs.get(k); },
+      focus() {},
+    };
+  };
+
+  const submit = makeEl({ textContent: "Send" });
+  const input = makeEl({ placeholder: "e.g. Take me to buy groceries" });
+  const placeBtn = makeEl({ textContent: "السوق", disabled: false });
+  const elements = {
+    phoneToggleBtn: makeEl(),
+    inGamePhone: makeEl({ hidden: true }),
+    destinationInput: input,
+    phoneStatus: makeEl(),
+    destinationForm: {
+      ...makeEl(),
+      querySelector: (sel) => (sel === 'button[type="submit"]' ? submit : null),
+    },
+    phoneModelStatus: makeEl(),
+    voiceBtn: makeEl(),
+    phonePlaces: { children: [placeBtn] },
+    inspectorPanel: makeEl({ hidden: true }),
+    inspectorBtn: makeEl(),
+    settingsPanel: makeEl({ hidden: true }),
+    settingsBtn: makeEl(),
+  };
+
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = {};
+  globalThis.document = {
+    getElementById: (id) => elements[id] ?? null,
+    addEventListener() {},
+  };
+  t.after(() => {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  });
+
+  let nlpMode = "offline";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "/api/nlp/health");
+    if (nlpMode === "offline") return { ok: true, json: async () => ({ ready: false }) };
+    if (nlpMode === "error") throw new Error("network down");
+    return { ok: true, json: async () => ({ ready: true }) };
+  });
+
+  const phone = mountPhone({
+    onDestination: () => true,
+    getWorld: () => ({ environment: "metro" }),
+    getPlaces: () => [],
+  });
+
+  await elements.phoneToggleBtn.dispatch("click");
+  await flush();
+  assert.equal(input.disabled, true);
+  assert.equal(submit.disabled, true);
+  assert.equal(input.placeholder, "NLP offline — choose a place below");
+  assert.equal(placeBtn.disabled, false);
+  phone.reset();
+  assert.equal(submit.disabled, true, "reset while NLP is offline keeps submit disabled");
+
+  elements.inGamePhone.hidden = true;
+  nlpMode = "error";
+  await elements.phoneToggleBtn.dispatch("click");
+  await flush();
+  assert.equal(input.disabled, true);
+  assert.equal(submit.disabled, true);
+  assert.equal(input.placeholder, "NLP offline — choose a place below");
+
+  elements.inGamePhone.hidden = true;
+  nlpMode = "ready";
+  await elements.phoneToggleBtn.dispatch("click");
+  await flush();
+  assert.equal(input.disabled, false);
+  assert.equal(submit.disabled, false);
+  assert.equal(input.placeholder, "e.g. Take me to buy groceries");
+});
+

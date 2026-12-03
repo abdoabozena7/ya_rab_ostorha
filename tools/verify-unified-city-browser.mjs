@@ -425,6 +425,7 @@ try {
   const { version } = require(join(dirname(require.resolve(moduleName)), "package.json"));
   const args = ["--force-device-scale-factor=1", "--no-proxy-server"];
   if (values.software) args.push("--use-angle=swiftshader", "--enable-unsafe-swiftshader");
+  else if (process.platform === "win32" && !values.headed) args.push("--use-gl=angle", "--use-angle=d3d11");
   browser = await chromium.launch({ headless: !values.headed, args, timeout: 75_000 });
   report.browser = { playwright: version, chromium: browser.version(), headed: Boolean(values.headed),
     rendererMode: values.software ? "swiftshader" : "browser-default", viewport };

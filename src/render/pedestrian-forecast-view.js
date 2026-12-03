@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 const TRACKS = 6, GHOSTS = 3, DOTS = 24;
 const TINT = { sensor: 0xf6b567, camera: 0x7cdecf };
-const GROUND_Y = .136; // Clear the City's pavement and road paint without a height query.
+const GROUND_Y = .158; // Clear the City's pavement, road paint, and sloped triangles cleanly.
 const DOT_SPACING = .34, MIN_SEPARATION = .24;
 const ignoreRaycast = () => {};
 
@@ -142,12 +142,13 @@ export function createPedestrianForecastView() {
     trace.name = "forecast-trace";
     trace.raycast = ignoreRaycast;
     trace.count = 0;
-    trace.renderOrder = -1;
+    trace.renderOrder = 5;
     trace.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const ghosts = Array.from({ length: GHOSTS }, () => {
       const mesh = new THREE.Mesh(figure, new THREE.MeshBasicMaterial({ ...materialOptions, vertexColors: true }));
       mesh.name = "forecast-silhouette";
       mesh.raycast = ignoreRaycast;
+      mesh.renderOrder = 5;
       mesh.matrixAutoUpdate = false;
       mesh.visible = false;
       return mesh;
@@ -219,5 +220,26 @@ export function createPedestrianForecastView() {
     tracePaint.sensor.dispose();
   }
 
-  return { group, update, dispose };
+  function diagnostics() {
+    let maxActiveGhosts = 0;
+    let totalVisibleGhosts = 0;
+    let traceDots = 0;
+    for (let i = 0; i < active; i++) {
+      const slot = slots[i];
+      const slotVisible = slot.ghosts.filter(g => g.visible).length;
+      if (slotVisible > maxActiveGhosts) maxActiveGhosts = slotVisible;
+      totalVisibleGhosts += slotVisible;
+      traceDots += slot.trace.count ?? 0;
+    }
+    return {
+      activeTracks: active,
+      maxActiveGhosts,
+      maxSupportedGhosts: GHOSTS,
+      totalVisibleGhosts,
+      traceDots,
+      disposed,
+    };
+  }
+
+  return { group, update, dispose, diagnostics };
 }

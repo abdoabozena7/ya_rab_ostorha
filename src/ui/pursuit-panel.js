@@ -1049,6 +1049,8 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       panel.hidden = true;
       panel.dataset.cooling = "false";
       stars.dataset.cooling = "false";
+      learning.hidden = true;
+      text(learning, "");
       diagnostics.open = false;
       error.hidden = true;
       disabled();
@@ -1185,8 +1187,9 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     else {
       feedback.hidden = reward.hidden = true;
       learning.hidden = !state.learning;
-      if (!learning.hidden) text(learning,
-        `RL practice${running && (paused || state.mode === "manual") ? " on hold" : ""} \u00b7 ${state.learning.updates} updates`);
+      text(learning, state.learning
+        ? `RL practice${running && (paused || state.mode === "manual") ? " on hold" : ""} \u00b7 ${state.learning.updates} updates`
+        : "");
     }
     if (showArcade) {
       const penalty = state.metrics?.penalty;
@@ -1219,6 +1222,9 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
         : driver?.status === "manual" ? (escapeGuidance ? `Manual takeover · ${escapeGuidance}` : "Manual takeover · W / S throttle · A / D steer · Space brakes")
         : state.mode === "manual" ? (pako ? (escapeGuidance ? `You're driving · ${escapeGuidance}` : "You're driving") : (escapeGuidance || "W / S throttle · A / D steer · Space brakes"))
           : showDispatch ? (escapeGuidance ? `Scripted planner · ${escapeGuidance}` : "Scripted planner · I takes manual control") : "Self-driving · I takes manual control");
+    } else if (showGta && !running && !state.learning) {
+      learning.hidden = true;
+      text(learning, "");
     }
     arcade.hidden = !showArcade && (!pako || state.phase === "ready");
     if (showArcade || pako) {

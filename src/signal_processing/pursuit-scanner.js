@@ -382,7 +382,7 @@ function offer(best, index, distance) {
   } else if (distance < best.second) best.second = distance;
 }
 
-function correspond(current, previous, heading) {
+function correspond(current, previous, heading, flexible = false) {
   const curLen = current.length, prevLen = previous.length;
   const from = options(curLen), to = options(prevLen);
   const aligned = new Array(prevLen);
@@ -406,11 +406,15 @@ function correspond(current, previous, heading) {
   for (let i = 0; i < curLen; i++) {
     const point = current[i];
     const spacing = point.kind === "pedestrian" ? PED_RAY_STEP : RAY_STEP;
-    const maxD = baseMaxD + point.rangeM * spacing;
-    const coarseMaxD = maxD + BOUND_EPS;
+    const defaultMaxD = baseMaxD + point.rangeM * spacing;
+    const defaultCoarseMaxD = defaultMaxD + BOUND_EPS;
     for (let j = 0; j < prevLen; j++) {
       const old = previous[j];
       if (point.kind !== old.kind) continue;
+      const maxD = flexible
+        ? baseMaxD * Math.max(1, Math.min(3, (point.tick - old.tick) / PURSUIT_SCAN_TICKS)) + point.rangeM * spacing
+        : defaultMaxD;
+      const coarseMaxD = flexible ? maxD + BOUND_EPS : defaultCoarseMaxD;
       const al = aligned[j];
       const dr = point.rightM - al.rightM;
       const df = point.forwardM - al.forwardM;
@@ -424,8 +428,9 @@ function correspond(current, previous, heading) {
     }
   }
   return from.map(({ index, distance, second }, i) => {
+    const minMargin = flexible && current[i].kind === "pedestrian" ? .26 : .5;
     if (index < 0 || to[index].index !== i ||
-        second - distance < .5 || to[index].second - distance < .5) return null;
+        second - distance < minMargin || to[index].second - distance < minMargin) return null;
     return { index, ...aligned[index] };
   });
 }
@@ -434,16 +439,19 @@ const vehicleForecastMotion = new WeakMap();
 const SIN_HALF_PED_STEP = Math.sin(PED_RAY_STEP / 2);
 const SIN_HALF_RAY_STEP = Math.sin(RAY_STEP / 2);
 
-function track(point, tick, match, previous) {
+function track(point, tick, match, previous, flexible = false) {
   const { kind, rightM, forwardM, rangeM } = point;
-  const motionKnown = match !== null && tick === point.tick &&
-    point.tick - previous[match.index].tick === PURSUIT_SCAN_TICKS;
-  const old = motionKnown ? previous[match.index] : null;
+  const matchedOld = match !== null ? previous[match.index] : null;
+  const elapsedTicks = matchedOld ? point.tick - matchedOld.tick : 0;
+  const motionKnown = match !== null && tick === point.tick && (flexible
+    ? elapsedTicks >= PURSUIT_SCAN_TICKS && elapsedTicks <= 3 * PURSUIT_SCAN_TICKS
+    : elapsedTicks === PURSUIT_SCAN_TICKS);
+  const old = motionKnown ? matchedOld : null;
+  const elapsedS = (flexible && motionKnown ? elapsedTicks : PURSUIT_SCAN_TICKS) * STEP;
   let rightMps = 0, forwardMps = 0, ttcS = null;
   if (motionKnown) {
-    const elapsed = PURSUIT_SCAN_TICKS * STEP;
-    rightMps = (rightM - match.rightM) / elapsed;
-    forwardMps = (forwardM - match.forwardM) / elapsed;
+    rightMps = (rightM - match.rightM) / elapsedS;
+    forwardMps = (forwardM - match.forwardM) / elapsedS;
     const closing = rangeM > 0 ? -(rightM * rightMps + forwardM * forwardMps) / rangeM : 0;
     // Radial time-to-contact at measured closure, saturated at the
     // observation horizon. It does not predict a future swept collision.
@@ -453,9 +461,16 @@ function track(point, tick, match, previous) {
   // Result is a measured surface point, not the object's center. This is a
   // quantization allowance; face changes and misassociation can exceed it.
   const positionAllowanceM = Math.max(.1, rangeM * halfStepSin);
-  const elapsedS = PURSUIT_SCAN_TICKS * STEP;
-  const estimatedXMps = old ? (point.worldX - old.worldX) / elapsedS : null;
-  const estimatedZMps = old ? (point.worldZ - old.worldZ) / elapsedS : null;
+  let estimatedXMps = old ? (point.worldX - old.worldX) / elapsedS : null;
+  let estimatedZMps = old ? (point.worldZ - old.worldZ) / elapsedS : null;
+  if (flexible && old && kind === "pedestrian") {
+    const prevVel = old.pedVelocity;
+    if (prevVel && Number.isFinite(prevVel.x) && Number.isFinite(prevVel.z)) {
+      estimatedXMps = .55 * estimatedXMps + .45 * prevVel.x;
+      estimatedZMps = .55 * estimatedZMps + .45 * prevVel.z;
+    }
+    point.pedVelocity = { x: estimatedXMps, z: estimatedZMps };
+  }
   const result = Object.freeze({
     trackId: point.trackId, kind, rightM, forwardM, rightMps, forwardMps,
     ageS: (tick - point.tick) * STEP, motionKnown, ttcS,
@@ -504,6 +519,14 @@ export class PursuitScanner {
   #history = [];
   #nextTrack = 0;
 
+  constructor(options = {}) {
+    this.flexibleCadence = Boolean(options?.flexibleCadence);
+  }
+
+  get last() {
+    return this.#frame ?? null;
+  }
+
   sample(world) {
     const { tick, player } = world;
     if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Invalid pursuit sample tick");
@@ -518,13 +541,15 @@ export class PursuitScanner {
     if (![player.x, player.z, heading].every(Number.isFinite))
       throw new RangeError("Invalid pursuit sample pose");
 
+    const flexible = this.flexibleCadence === true;
     const shapes = candidates(world, heading);
     const rays = Object.freeze(beams.map(beam => Object.freeze(firstReturn(shapes, beam))));
     const current = surfaces(rays, beams, false, tick, heading)
       .concat(surfaces(pedestrianReturns(shapes, rays), pedBeams, true, tick, heading))
       .sort((a, b) => a.rangeM - b.rangeM);
-    const previous = this.#history.filter(point => tick - point.tick < TRACK_TTL_TICKS);
-    const matches = correspond(current, previous, heading);
+    const ttlTicks = flexible ? Math.max(TRACK_TTL_TICKS, 3 * PURSUIT_SCAN_TICKS + 1) : TRACK_TTL_TICKS;
+    const previous = this.#history.filter(point => tick - point.tick < ttlTicks);
+    const matches = correspond(current, previous, heading, flexible);
     const c = Math.cos(heading), s = Math.sin(heading);
     current.forEach((point, i) => {
       point.trackId = matches[i] ? previous[matches[i].index].trackId : ++this.#nextTrack;
@@ -534,9 +559,9 @@ export class PursuitScanner {
     const matched = new Set(matches.flatMap(match => match ? [match.index] : []));
     const stale = previous.filter((_, i) => !matched.has(i))
       .sort((a, b) => b.tick - a.tick || a.rangeM - b.rangeM);
-    const tracks = current.map((point, i) => track(point, tick, matches[i], previous));
+    const tracks = current.map((point, i) => track(point, tick, matches[i], previous, flexible));
     // Keep last measured coordinates as uncertain history, never extrapolate.
-    for (const point of stale) tracks.push(track(point, tick, null, previous));
+    for (const point of stale) tracks.push(track(point, tick, null, previous, flexible));
     const longRangeForward = sampleForwardLongRange(world, heading);
     this.#history = current.concat(stale);
     this.#frame = Object.freeze({ tick, rays, tracks: Object.freeze(tracks), longRangeForward });

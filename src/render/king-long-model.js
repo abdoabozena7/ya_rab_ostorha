@@ -947,18 +947,18 @@ export function createKingLongModel(body = {}) {
   mesh(merged(fabric), inserts, cabin, "king-long-front-seat-inserts");
   const dashboard = group(cabin, "cockpit-dashboard", [0, 1.199, 1.82]);
   box(dashboard, "king-long-dash-molding", [1.47, 0.227, 0.367], [0, 0, 0], dash, 0.061);
-  box(dashboard, "king-long-dash-instrument-hood", [0.432, 0.092, 0.226],
-    [-0.38, 0.103, -0.06], black, 0.026);
+  box(dashboard, "king-long-dash-instrument-hood", [0.436, 0.114, 0.226],
+    [-0.38, 0.122, -0.06], black, 0.026);
   const vents = [-0.661, -0.156, -0.038, 0.647].flatMap((x) =>
     [-0.014, 0.006, 0.026].map((y) => softBox(0.094, 0.009, 0.011, 0.002)
       .translate(x, y, -0.184)));
   mesh(merged(vents), black, dashboard, "king-long-dash-vent-louvers");
   const displayMaterial = ownMaterial(new THREE.MeshBasicMaterial({ color: 0x415944 }));
-  const display = mesh(new THREE.PlaneGeometry(0.186, 0.067), displayMaterial, dashboard,
-    "king-long-instrument-display", [-0.38, 0.097, -0.174]);
+  const display = mesh(new THREE.PlaneGeometry(0.186, 0.070), displayMaterial, dashboard,
+    "king-long-instrument-display", [-0.38, 0.122, -0.174]);
   display.rotation.y = Math.PI;
   mesh(merged([-0.511, -0.249].map((x) => new THREE.TorusGeometry(0.042, 0.005, 6, 20)
-    .translate(x, 0.094, -0.174))), satin, dashboard, "king-long-analog-dial-rings");
+    .translate(x, 0.119, -0.174))), satin, dashboard, "king-long-analog-dial-rings");
   const steeringMount = group(cabin, "king-long-steering-column-mount", [-0.387, 1.315, 1.425]);
   steeringMount.rotation.x = 0.53;
   const steering = group(steeringMount, "cockpit-steering");
@@ -966,7 +966,7 @@ export function createKingLongModel(body = {}) {
     softBox(0.041, 0.14, 0.026, 0.008).translate(0, -0.085, 0).rotateZ(a));
   mesh(merged([
     new THREE.TorusGeometry(0.163, 0.016, 9, 32),
-    softBox(0.13, 0.104, 0.043, 0.018), ...spokes,
+    softBox(0.118, 0.084, 0.043, 0.016), ...spokes,
   ]), black, steering, "king-long-three-spoke-steering-wheel");
   rod(cabin, "cockpit-steering-column", 0.034, dash, [-0.387, 1.315, 1.431], [-0.387, 1.17, 1.673]);
   const pedals = [
@@ -976,7 +976,34 @@ export function createKingLongModel(body = {}) {
   mesh(merged(pedals), gearMetal, cabin, "king-long-pedals");
   rod(cabin, "king-long-shifter", 0.014, gearMetal, [0.004, 1.131, 1.408], [0.044, 0.849, 1.442]);
   box(cabin, "king-long-shifter-knob", [0.063, 0.053, 0.06], [0.004, 1.13, 1.408], black, 0.019);
-  box(shell, "king-long-cabin-rearview", [0.179, 0.053, 0.026], [0.034, 1.771, 1.62], black, 0.009);
+
+  // Interior A-pillars, mirror-sail gussets, door frames & upper windshield header visible from cockpit
+  const interiorPillarParts = [
+    softBox(1.42, 0.048, 0.068, 0.010).translate(0, 1.902, 1.548),
+  ];
+  for (const side of [-1, 1]) {
+    const aBot = v([side * 0.785, 1.23, 1.995]);
+    const aTop = v([side * 0.708, 1.89, 1.548]);
+    const aMid = aBot.clone().lerp(aTop, 0.5);
+    const aDir = aTop.clone().sub(aBot);
+    const aLen = aDir.length();
+    const aQuat = new THREE.Quaternion().setFromUnitVectors(UP, aDir.normalize());
+    const aBeam = softBox(0.052, aLen, 0.064, 0.010);
+    aBeam.applyQuaternion(aQuat);
+    aBeam.translate(aMid.x, aMid.y, aMid.z);
+    interiorPillarParts.push(
+      aBeam,
+      softBox(0.038, 0.118, 0.118, 0.008).translate(side * 0.792, 1.325, 1.912),
+      softBox(0.038, 0.042, 0.86, 0.008).translate(side * 0.726, 1.888, 1.12),
+      softBox(0.038, 0.65, 0.056, 0.008).translate(side * 0.786, 1.555, 0.70),
+      softBox(0.042, 0.052, 1.24, 0.010).translate(side * 0.796, 1.255, 1.33),
+    );
+  }
+  mesh(merged(interiorPillarParts), dash, shell, "king-long-interior-pillars");
+
+  rod(shell, "king-long-cabin-rearview-stem", 0.009, black, [0.034, 1.902, 1.546], [0.034, 1.828, 1.576]);
+  box(shell, "king-long-cabin-rearview", [0.179, 0.050, 0.026], [0.034, 1.828, 1.576], black, 0.009);
+  box(shell, "king-long-cabin-rearview-glass", [0.164, 0.038, 0.004], [0.034, 1.828, 1.562], reflector, 0.002);
 
   const runningGear = group(chassis, "king-long-underframe");
   mesh(merged([-0.365, 0.365].map((x) =>

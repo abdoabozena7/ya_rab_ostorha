@@ -71,7 +71,7 @@ import { createPursuitState, populatePursuit, stepPursuit, pursuitSnapshot,
   beginStreetPursuit, endStreetPursuit, startPackDrill, stepPackReview,
   recordActorVisualCrash, spawnCrowdAhead, getCrowdAheadCount, syncPursuitStatus } from "./pursuit-world.js";
 import {
-  beginStreetChaos, endStreetChaos, setStreetChaosDriver, stepStreetChaos, streetChaosActorNeedsCommand,
+  beginStreetChaos, continueStreetChaosTruck, endStreetChaos, setStreetChaosDriver, stepStreetChaos, streetChaosActorNeedsCommand,
   streetChaosSnapshot, streetChaosTrafficCommand, triggerStreetChaosEvent,
 } from "./street-chaos.js";
 import { crazyPedestrianMotion, crazyTrafficResumeDue, crazyVehicleCommand } from "./metro-crazy.js";
@@ -191,10 +191,28 @@ function freezePath(path) {
 
 const manualControlMap = new WeakMap();
 const driveNitroMap = new WeakMap();
+const pinnedActors = new WeakMap();
+const actorTerrainMap = new WeakMap();
 const distantStaticClearCache = new WeakMap();
 const distantWorldVehicleCmdCache = new WeakMap();
 const vehicleSingleRoadCache = new WeakMap();
 const worldRoadGridCache = new WeakMap();
+
+export function setPinnedActorId(world, actorId) {
+  if (!world || typeof world !== "object") return null;
+  const normalized = typeof actorId === "string" && actorId.length > 0 ? actorId : null;
+  if (normalized) pinnedActors.set(world, normalized);
+  else pinnedActors.delete(world);
+  return normalized;
+}
+
+export function getPinnedActorId(world) {
+  return world && typeof world === "object" ? pinnedActors.get(world) ?? null : null;
+}
+
+export function getActorTerrain(actor) {
+  return actor && typeof actor === "object" ? actorTerrainMap.get(actor) ?? null : null;
+}
 
 const isPlayerVehicleModel = (model) => model === JETOUR_T2_ID || model === KING_LONG_MICROBUS_ID;
 
@@ -588,9 +606,13 @@ export class World {
       actor.motionMode ??= "ambient";
       actor.motionTimeS = 0;
       actor.accelerationMps2 = 0;
+      if (this.terrain) actorTerrainMap.set(actor, this.terrain);
     }
     this.sensorProcessor = new RangeSignalProcessor();
     this.updateSensors();
+  }
+  setPinnedActorId(actorId) {
+    return setPinnedActorId(this, actorId);
   }
   makeVehicle(id, kind, position, rng = this.rng) {
     const tuk = kind === "tuktuk";
@@ -820,7 +842,7 @@ export class World {
   }
   assignTrafficRoute(car) {
     if (this.streetChaos?.active && car.kind === "truck" && car.id.startsWith("chaos-truck-")) {
-      // Freight trucks keep to their straight avenue lane; they never wedge into side streets.
+      if (continueStreetChaosTruck(this, car)) return true;
       car.path = [];
       car.cursor = 0;
       return false;
@@ -895,11 +917,15 @@ export class World {
     if (this.pursuit?.phase === "running" || this.pursuit?.reviewUntilTick)
       return { ok: false, error: "End Chase and finish any impact review before changing vehicles." };
 
+    const cityIntegrity = this.config.cityIntegrity === CITY_INTEGRITY_V1;
+    const idleTolerance = cityIntegrity ? 0.15 : 1e-4;
     const velocity = vehicleVelocity(player);
     const manual = manualControlMap.get(this);
-    const busy = this.mode === "auto" ? player.path.length > 0
+    const busy = this.mode === "auto"
+      ? (cityIntegrity ? Math.abs(player.speed) >= idleTolerance : player.path.length > 0)
       : manual ? manual.throttle > 0 && manual.brake === 0 : this.input.targetSpeed !== 0;
-    if (busy || Math.hypot(velocity.x, velocity.z, player.gtaSlipMps ?? 0) > 1e-4)
+    if (busy || (cityIntegrity && Math.abs(player.speed) >= idleTolerance) ||
+        Math.hypot(velocity.x, velocity.z, player.gtaSlipMps ?? 0) >= idleTolerance)
       return { ok: false, error: "Stop and idle the player vehicle before changing models." };
 
     const dimensions = playerVehicleDimensions({ vehicleModel: model });
@@ -909,6 +935,11 @@ export class World {
     if (this.statics.some((body) => overlaps(footprint, body)) ||
         this.actors.some((body) => body !== player && overlaps(footprint, body)))
       return { ok: false, error: "There is not enough clear space for the selected vehicle." };
+
+    if (cityIntegrity) {
+      player.gtaSlipMps = 0;
+      player.gtaYawRate = 0;
+    }
 
     const microbus = model === KING_LONG_MICROBUS_ID;
     const cityLimit = this.config.speedLimit / 3.6;
@@ -1236,6 +1267,12 @@ export class World {
         40,
       );
       spawnCrowdAhead(this, count, { layout: command.layout });
+      if (this.terrain && this.lastCrowdSpawn?.ids?.length) {
+        for (const id of this.lastCrowdSpawn.ids) {
+          const spawned = this.actors.find((actor) => actor.id === id);
+          if (spawned) actorTerrainMap.set(spawned, this.terrain);
+        }
+      }
       if (record) {
         this.events.push({ tick: this.tick, command: { type: "spawn-crowd-ahead", count,
           ...(command.layout === undefined ? {} : { layout: command.layout }) } });
@@ -1366,7 +1403,10 @@ export class World {
     const district = this.config.cityIntegrity === CITY_INTEGRITY_V1 && this.district.statics !== this.statics
       ? { ...this.district, statics: this.statics }
       : this.district;
-    return planDistrictRoute(district, body, goal, this.actors, this.config);
+    const options = this.config.cityIntegrity === CITY_INTEGRITY_V1
+      ? { ...this.config, mode: this.mode, player: this.player }
+      : this.config;
+    return planDistrictRoute(district, body, goal, this.actors, options);
   }
   districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
     const behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
@@ -1497,13 +1537,20 @@ export class World {
           if (motion) return motion;
         }
         if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, cityIntegrity ? { ...actor } : actor, true);
-        if (metroV5PursuitLod) {
+        const explicitMotionActor = cityIntegrity && Boolean(actor.motionMode && actor.motionMode !== "ambient");
+        if (metroV5PursuitLod && !explicitMotionActor) {
           const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
           if (distSq > 65 * 65 && actor.motionMode !== "stop") {
             const idStr = actor.id ?? "";
             const mask = distSq > 120 * 120 ? 7 : 3;
             if (((this.tick + (idStr.charCodeAt(idStr.length - 1) || 0)) & mask) !== 0) {
-              if (actor.speed === 0) {
+              const walkRef = actor.walkRoute?.[0] ?? actor.target;
+              const canAdvance = walkRef && (actor.pause ?? 0) === 0 &&
+                (actor.speed > 0 || (cityIntegrity && (actor.motionMode === "jog" || actor.motionMode === "walk" ||
+                  actor.reason === "walking" || actor.reason === "crossing" || actor.reason === "district-parallel"))) &&
+                actor.reason !== "blocked" && (!cityIntegrity || actor.reason !== "occupied") &&
+                (walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64;
+              if (!canAdvance && actor.speed === 0) {
                 return {
                   ...actor,
                   pause: (actor.pause ?? 0) > 0 ? Math.max(0, actor.pause - STEP) : 0,
@@ -1511,19 +1558,37 @@ export class World {
                   turnRateRadS: 0,
                 };
               }
-              const walkRef = actor.walkRoute?.[0] ?? actor.target;
-              if (walkRef && (actor.pause ?? 0) === 0 && actor.reason !== "blocked" &&
-                  (walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64) {
-                const desiredH = Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
-                const maxTurn = (actor.body?.maxTurnRateRadS ?? 4.2) * STEP;
+              if (canAdvance) {
+                const body = actor.body;
+                const desiredH = cityIntegrity
+                  ? (actor.walkHeading ?? Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z))
+                  : Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
+                const maxTurn = (body?.maxTurnRateRadS ?? 4.2) * STEP;
                 const nextH = actor.heading + clamp(angleDelta(desiredH, actor.heading), -maxTurn, maxTurn);
-                const stepM = actor.speed * STEP;
+                let nextSpeed = actor.speed;
+                if (cityIntegrity) {
+                  const baseWalk = clamp(
+                    Number.isFinite(actor.walkSpeed) ? actor.walkSpeed : (body?.walkSpeedMps ?? 1.35),
+                    0, 3.2,
+                  );
+                  const reqSpeed = actor.motionMode === "jog"
+                    ? Math.max(baseWalk, body?.jogSpeedMps ?? 2.4) : baseWalk;
+                  const turnErr = Math.abs(angleDelta(desiredH, nextH));
+                  const targetSpeed = reqSpeed * Math.max(0, Math.cos(turnErr)) ** 3;
+                  nextSpeed = clamp(
+                    targetSpeed,
+                    Math.max(0, actor.speed - (body?.maxDecelerationMps2 ?? 2.4) * STEP),
+                    actor.speed + (body?.maxAccelerationMps2 ?? 1.8) * STEP,
+                  );
+                }
+                const stepM = nextSpeed * STEP;
                 return {
                   ...actor,
                   x: actor.x + Math.sin(nextH) * stepM,
                   z: actor.z + Math.cos(nextH) * stepM,
                   heading: nextH,
-                  accelerationMps2: 0,
+                  speed: nextSpeed,
+                  accelerationMps2: (nextSpeed - actor.speed) / STEP,
                   turnRateRadS: angleDelta(nextH, actor.heading) / STEP,
                 };
               }
@@ -1675,6 +1740,7 @@ export class World {
       reservedInput = this.actors.map(copyPose);
     }
     const reserved = new SpatialIndex(reservedInput);
+    const pinnedActorId = pinnedActors.get(this) ?? null;
     for (let actorIdx = 0; actorIdx < this.actors.length; actorIdx++) {
       const actor = this.actors[actorIdx];
       if (metroV5 && actor !== this.player && actor.previous) {
@@ -1691,11 +1757,15 @@ export class World {
       let pedSuppressedNitro = false;
       let contact = null;
       let commitImpact;
-      const actorDistSq = ambientMetroV5 && actor !== this.player
+      const isExplicitMotionActor =
+        this.config.cityIntegrity === CITY_INTEGRITY_V1 &&
+        actor.type === "pedestrian" &&
+        Boolean(actor.motionMode && actor.motionMode !== "ambient");
+      const actorDistSq = ambientMetroV5 && actor !== this.player && !isExplicitMotionActor
         ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2
         : 0;
       const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
-      const nonStrideTick = ambientMetroV5 && ((this.tick + actorIdx) & strideMask) !== 0;
+      const nonStrideTick = ambientMetroV5 && !isExplicitMotionActor && ((this.tick + actorIdx) & strideMask) !== 0;
       let controlledTest =
         actor === this.player && this.vehicleTest?.phase === "running";
       if (
@@ -1717,7 +1787,13 @@ export class World {
           actorDistSq > 80 * 80 &&
           !isCrowdAheadPedestrian(actor) &&
           actor.motionMode !== "stop";
-        if (farPedFast && actor.speed === 0) {
+        const canRampFromRest =
+          cityIntegrity &&
+          (actor.pause ?? 0) === 0 &&
+          Boolean(actor.target) &&
+          (actor.motionMode === "jog" || actor.motionMode === "walk" ||
+            actor.reason === "walking" || actor.reason === "crossing" || actor.reason === "district-parallel");
+        if (farPedFast && actor.speed === 0 && !canRampFromRest) {
           if ((actor.pause ?? 0) > 0) {
             actor.pause = Math.max(0, actor.pause - STEP);
           }
@@ -1728,17 +1804,39 @@ export class World {
           continue;
         } else if (
           farPedFast &&
-          actor.speed > 0 &&
+          (actor.speed > 0 || canRampFromRest) &&
           (actor.pause ?? 0) === 0 &&
           actor.target &&
-          actor.reason !== "blocked"
+          actor.reason !== "blocked" &&
+          (!cityIntegrity || actor.reason !== "occupied")
         ) {
           const walkRef = actor.walkRoute?.[0] ?? actor.target;
           if ((walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64) {
-            const desiredH = Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
-            const maxTurn = (actor.body?.maxTurnRateRadS ?? 4.2) * STEP;
+            const body = actor.body;
+            const desiredH = cityIntegrity
+              ? (actor.walkHeading ?? Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z))
+              : Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
+            const maxTurn = (body?.maxTurnRateRadS ?? 4.2) * STEP;
             const nextH = actor.heading + clamp(angleDelta(desiredH, actor.heading), -maxTurn, maxTurn);
-            const stepM = actor.speed * STEP;
+            let nextSpeed = actor.speed;
+            if (cityIntegrity) {
+              const baseWalk = clamp(
+                Number.isFinite(actor.walkSpeed) ? actor.walkSpeed : (body?.walkSpeedMps ?? 1.35),
+                0,
+                3.2,
+              );
+              const requestedSpeed = actor.motionMode === "jog"
+                ? Math.max(baseWalk, body?.jogSpeedMps ?? 2.4)
+                : baseWalk;
+              const turnErr = Math.abs(angleDelta(desiredH, nextH));
+              const desiredSpeed = requestedSpeed * Math.max(0, Math.cos(turnErr)) ** 3;
+              nextSpeed = clamp(
+                desiredSpeed,
+                Math.max(0, actor.speed - (body?.maxDecelerationMps2 ?? 2.4) * STEP),
+                actor.speed + (body?.maxAccelerationMps2 ?? 1.8) * STEP,
+              );
+            }
+            const stepM = nextSpeed * STEP;
             const candX = actor.x + Math.sin(nextH) * stepM;
             const candZ = actor.z + Math.cos(nextH) * stepM;
             const cacheKey = actor.body ?? actor;
@@ -1790,13 +1888,14 @@ export class World {
             }
             if (!hasCloseBody) {
               actor.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
+              actor.accelerationMps2 = (nextSpeed - actor.speed) / STEP;
+              actor.speed = nextSpeed;
               actor.heading = nextH;
               actor.x = candX;
               actor.z = candZ;
-              actor.accelerationMps2 = 0;
               actor.motionTimeS = (this.tick + 1) * STEP;
               actor.distance += stepM;
-              actor.wait = 0;
+              actor.wait = cityIntegrity && stepM < 0.001 ? actor.wait + STEP : 0;
               reserved.add({
                 id: actor.id,
                 type: actor.type,
@@ -1812,7 +1911,8 @@ export class World {
               x: candX,
               z: candZ,
               heading: nextH,
-              accelerationMps2: 0,
+              speed: nextSpeed,
+              accelerationMps2: (nextSpeed - actor.speed) / STEP,
               turnRateRadS: angleDelta(nextH, actor.heading) / STEP,
             };
           } else {

@@ -5,7 +5,7 @@ import { planDistrictRoute } from "../district-navigation.js";
 import { coordsOn, laneFrame, straightLanePath } from "../lane-geometry.js";
 import { perceiveCorridor } from "./perception.js";
 import {
-  driverResultsOf, driverStateOf, planTrajectory, resetDriverState, signed,
+  driverResultsOf, driverStateOf, driverTrajectoryPreviews, planTrajectory, resetDriverState, signed,
 } from "./trajectory-planner.js";
 import { applySafetyShield } from "./safety-shield.js";
 
@@ -182,6 +182,7 @@ function publishReport(world, report) {
 
 export const resetUnifiedDriverState = resetDriverState;
 export const getUnifiedDriverResults = driverResultsOf;
+export const getDriverTrajectoryPreview = (player) => (player ? driverTrajectoryPreviews.get(player) ?? null : null);
 
 // route -> perception -> trajectory planner -> safety shield, with the mode supplied as a strategy.
 export function stepUnifiedDriver(world, player, baseCommand, strategy, options = {}) {
@@ -205,6 +206,7 @@ export function stepUnifiedDriver(world, player, baseCommand, strategy, options 
   if (!player.path || player.path.length < 2) {
     state.speedTarget = null;
     state.reaction = "no-route";
+    driverTrajectoryPreviews.delete(player);
     publish(world, "no-route", null, Infinity, 0, 2.6, 0);
     return {
       steer: 0, targetSpeed: 0, reason: "no-route", blockedBy: null, usePlannedPath: true,
@@ -213,6 +215,7 @@ export function stepUnifiedDriver(world, player, baseCommand, strategy, options 
     };
   }
   if (disabled) {
+    driverTrajectoryPreviews.delete(player);
     return {
       steer: base.steer, targetSpeed: base.targetSpeed,
       reason: base.reason ?? "driving", blockedBy: null, usePlannedPath: true,

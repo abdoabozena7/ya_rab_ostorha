@@ -125,7 +125,11 @@ export function planWalk(person, target, obstacles, allowMarginExit = false) {
 }
 
 export function canLeaveWalkMargin(world, person) {
-  return Boolean(world.pursuit?.response?.dispatch && person.district?.routeConstrained && !person.district?.caseId);
+  return Boolean(
+    (world.pursuit?.response?.dispatch || world.config?.cityIntegrity === "city-integrity-v1") &&
+    person.district?.routeConstrained &&
+    !person.district?.caseId,
+  );
 }
 
 export function walkingWaypoint(world, person, nearby) {

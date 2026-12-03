@@ -14,7 +14,7 @@ function text(element, value) {
   if (element.textContent !== value) element.textContent = value;
 }
 
-export function mountPeoplePanel({ navigation, onAction } = {}) {
+export function mountPeoplePanel({ navigation, onAction, onClose } = {}) {
   if (!navigation?.append || typeof onAction !== "function")
     throw new TypeError("People controls require navigation and an action callback");
   const cleanups = [];
@@ -131,9 +131,11 @@ export function mountPeoplePanel({ navigation, onAction } = {}) {
     error.hidden = false;
   }
   function finishClose(restoreFocus) {
+    const wasOpen = !panel.hidden;
     panel.hidden = true;
     toggle.setAttribute("aria-expanded", "false");
     if (restoreFocus) toggle.focus();
+    if (wasOpen && typeof onClose === "function") onClose();
   }
   function acknowledge(result, ticket, onSuccess) {
     if (disposed || ticket !== operation) return;
@@ -203,21 +205,29 @@ export function mountPeoplePanel({ navigation, onAction } = {}) {
     if (disposed) return;
     latest = state;
     const entries = people();
-    const signature = JSON.stringify(entries.map((person) => [person.id, person.kind]));
+    const desired = entries.length
+      ? entries.map((person) => [person.id, `${person.id} · ${readable(person.kind)}`])
+      : [["", "No people in this world"]];
+    const signature = JSON.stringify(desired);
     if (signature !== optionsKey) {
       const previous = select.value;
-      const options = entries.map((person) => {
-        const option = node("option", "", `${person.id} · ${readable(person.kind)}`);
-        option.value = person.id;
-        return option;
-      });
-      if (!options.length) {
-        const option = node("option", "", "No people in this world");
-        option.value = "";
-        options.push(option);
+      while (select.children.length > desired.length) {
+        select.children.at(-1).remove();
       }
-      select.replaceChildren(...options);
+      for (let i = 0; i < desired.length; i++) {
+        const [val, label] = desired[i];
+        const existing = select.children[i];
+        if (existing) {
+          if (existing.value !== val) existing.value = val;
+          text(existing, label);
+        } else {
+          const option = node("option", "", label);
+          option.value = val;
+          select.append(option);
+        }
+      }
       if (entries.some((person) => person.id === previous)) select.value = previous;
+      else select.value = desired[0][0];
       optionsKey = signature;
     }
     const person = selected(), inFixture = state.environment === "vision";

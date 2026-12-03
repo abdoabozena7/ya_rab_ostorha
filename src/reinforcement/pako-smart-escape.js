@@ -445,9 +445,12 @@ export function predictEscapeConflict(player, scan, action) {
   return null;
 }
 
-export function smartRouteAction(world, frontSightM = 48) {
+export function smartRouteAction(world, frontSightM = 48, precomputedGuide = undefined) {
   const { player } = world;
-  const path = dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT)?.path;
+  const guide = precomputedGuide !== undefined
+    ? precomputedGuide
+    : dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT);
+  const path = guide?.path;
   if (!path || path.length < 3) return null;
   let nearest = 0, nearestM = Infinity;
   for (let i = 0; i < path.length; i++) {
@@ -911,6 +914,35 @@ function usefulPocketExit(candidate) {
     candidate.minVehClearance >= 1.15 && candidate.minPedClearance >= 1.45 && candidate.minStaticClearance >= .6;
 }
 
+function rolloutActionPath(player, action, steps = 8) {
+  const clean = stripNitro(action);
+  const dt = rolloutInterval(player, 0.12);
+  let pose = initRolloutPose(player);
+  const path = [{ x: pose.x, z: pose.z, heading: pose.heading }];
+  for (let i = 0; i < steps; i++) {
+    pose = stepPoseWithSlip(pose, clean, dt);
+    path.push({ x: pose.x, z: pose.z, heading: pose.heading });
+  }
+  return path;
+}
+
+function buildReverseRecoveryCue(world, model, action, approach = [], travelled = []) {
+  const evidence = { path: [], veto: null };
+  evaluateReverseCandidate(world, model, action, evidence);
+  const path = evidence.path.length >= 2 ? evidence.path : rolloutActionPath(world.player, action, 6);
+  const blockers = model.forwardRayPoints
+    .filter(pt => pt.forwardM > 0 && pt.rangeM <= model.halfL + 4.8)
+    .slice(0, 6);
+  return {
+    tick: world.tick,
+    state: "reversing",
+    path,
+    approach: Array.isArray(approach) ? approach : [],
+    travelled: Array.isArray(travelled) ? travelled : [],
+    blockers,
+  };
+}
+
 function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned) {
   const { player, tick } = world;
   let retreat = memory.containedRetreat;
@@ -926,7 +958,7 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
       x: player.x, z: player.z, heading: player.heading, startedTick: tick,
       expires: tick + Math.round(4.5 / STEP),
       approach: corridor.recentApproach(player, tick), travelled: [{ x: player.x, z: player.z }], action: null,
-      exit: null,
+      exit: null, lastPath: null,
     };
     memory.reverseRecovery = null;
   }
@@ -938,9 +970,11 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
   const cue = { tick, approach: retreat.approach, travelled: [...retreat.travelled], blockers: front };
   const hold = { steer: 0, gear: -1, throttle: 0, brake: 1 };
   if (retreat.exit || setback >= RETREAT_SETBACK_M || tick >= retreat.expires) {
-    if (!retreat.exit && Math.abs(player.speed) > .35)
+    if (!retreat.exit && Math.abs(player.speed) > .35) {
+      const settlingPath = retreat.lastPath?.length >= 2 ? retreat.lastPath : rolloutActionPath(player, hold, 5);
       return { action: hold, maneuver: "settling-containment-retreat",
-        reason: null, recovery: { ...cue, state: "settling", path: [] } };
+        reason: null, recovery: { ...cue, state: "settling", path: settlingPath } };
+    }
 
     if (!retreat.exit && setback >= RETREAT_SETBACK_M - .35) {
       retreat.exit = { x: player.x, z: player.z, until: tick + Math.round(3.2 / STEP) };
@@ -959,7 +993,7 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
     });
     if (usefulPocketExit(exit)) {
       return { action: exit.action, maneuver: "leaving-containment-pocket", reason: "PREDICTIVE_EVADE_LANE",
-        recovery: { ...cue, state: "turning", path: [] } };
+        recovery: { ...cue, state: "turning", path: rolloutActionPath(player, exit.action, 8) } };
     }
     return { action: { ...hold, gear: 1 }, maneuver: "holding-containment-exit", reason: "PREDICTIVE_REVERSE_BLOCKED",
       recovery: { ...cue, state: "holding", kind: "exit-clearance", path: [] } };
@@ -973,6 +1007,7 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
     : searchReversePivot(world, model)?.action;
   if (action && evaluateReverseCandidate(world, model, action, evidence)) {
     retreat.action = action;
+    retreat.lastPath = evidence.path;
     return { action, maneuver: "committed-containment-retreat", reason: "PREDICTIVE_REVERSE_ESCAPE",
       recovery: { ...cue, state: "reversing", path: evidence.path } };
   }
@@ -982,7 +1017,7 @@ function planContainedRetreat(world, scan, model, memory, ctx, corridor, planned
     if (usefulPocketExit(exit)) {
       memory.containedRetreat = null;
       return { action: exit.action, maneuver: "leaving-containment-pocket", reason: "PREDICTIVE_EVADE_LANE",
-        recovery: { ...cue, state: "turning", path: [] } };
+        recovery: { ...cue, state: "turning", path: rolloutActionPath(player, exit.action, 8) } };
     }
   }
 
@@ -1117,7 +1152,9 @@ export function planSmartEscapeAction(world, requestedAction) {
   if (memory.goal && world.pursuit?.gta) world.pursuit.gta.escapeGoal = memory.goal;
 
   const model = collectObstacleModel(player, scan);
-  const route = smartRouteAction(world, model.frontSightM);
+  const guide = dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT);
+  const routePreview = guide?.path?.length ? guide.path.slice(0, 56).map(({ x, z }) => ({ x, z })) : null;
+  const route = smartRouteAction(world, model.frontSightM, guide);
   const planned = world.pursuit?.crazy ? {
     action: requestedAction, reason: null, maneuver: "ppo-proposal",
     nitroSuppressedByPedestrian: model.pedCaution,
@@ -1158,7 +1195,7 @@ export function planSmartEscapeAction(world, requestedAction) {
       memory.tick = world.tick;
       return { ...planned, ...recovery, controller: SMART_ESCAPE_CONTROL,
         nitroSuppressedByPedestrian: pedSuppressed, escapeDestination: memory.goal,
-        predictedConflict: null, routeTracking: route };
+        predictedConflict: null, routeTracking: route, routePreview };
     }
   }
 
@@ -1167,6 +1204,13 @@ export function planSmartEscapeAction(world, requestedAction) {
     const action = searchObservedBacktrack(world, model, corridorMemory.target(player));
     if (action) {
       const checked = guardDispatchAction(world, action);
+      const recovery = buildReverseRecoveryCue(
+        world,
+        model,
+        checked.action,
+        corridorMemory.recentApproach?.(player, world.tick) ?? [],
+        [],
+      );
       memory.reverseRecovery = null;
       memory.lastAction = checked.action;
       memory.tick = world.tick;
@@ -1180,6 +1224,8 @@ export function planSmartEscapeAction(world, requestedAction) {
         escapeDestination: memory.goal,
         predictedConflict: null,
         routeTracking: route,
+        routePreview,
+        recovery,
         recoveryStartedTick: retreat.startedTick,
       };
     }
@@ -1228,10 +1274,21 @@ export function planSmartEscapeAction(world, requestedAction) {
           escapeDestination: memory.goal,
           predictedConflict: null,
           routeTracking: route,
+          routePreview,
         };
       }
     } else {
+      if (rev.travelled && distance(player, rev.travelled.at(-1)) >= 0.55) {
+        rev.travelled.push({ x: player.x, z: player.z });
+      }
       const revChecked = guardDispatchAction(world, revCand);
+      const recovery = buildReverseRecoveryCue(
+        world,
+        model,
+        revChecked.action,
+        [],
+        rev.travelled ? [...rev.travelled] : [],
+      );
       memory.lastAction = revChecked.action;
       memory.tick = world.tick;
       return {
@@ -1244,6 +1301,8 @@ export function planSmartEscapeAction(world, requestedAction) {
         escapeDestination: memory.goal,
         predictedConflict: null,
         routeTracking: route,
+        routePreview,
+        recovery,
       };
     }
   }
@@ -1330,6 +1389,7 @@ export function planSmartEscapeAction(world, requestedAction) {
         startedTick: world.tick,
         minExitTick: world.tick + Math.round((closePolicePocket ? 2.2 : 0.35) / STEP),
         untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP),
+        travelled: [{ x: player.x, z: player.z }],
       };
       memory.brakeUntil = -1;
       memory.brakeHoldUntil = -1;
@@ -1406,6 +1466,7 @@ export function planSmartEscapeAction(world, requestedAction) {
           startedTick: world.tick,
           minExitTick: world.tick + Math.round((closePolicePocket ? 2.2 : 0.35) / STEP),
           untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP),
+          travelled: [{ x: player.x, z: player.z }],
         };
         memory.brakeUntil = -1;
         memory.brakeHoldUntil = -1;
@@ -1509,6 +1570,16 @@ export function planSmartEscapeAction(world, requestedAction) {
   if (checked.reason && !reportedConflict) {
     reportedConflict = synthesizeGuardConflict(model, checked.reason, speed);
   }
+  const reverseCue = checked.action.gear === -1 &&
+    (maneuver === "unstuck-reverse-pivot" || reason === "PREDICTIVE_REVERSE_ESCAPE")
+    ? buildReverseRecoveryCue(
+        world,
+        model,
+        checked.action,
+        [],
+        memory.reverseRecovery?.travelled ? [...memory.reverseRecovery.travelled] : [],
+      )
+    : undefined;
   memory.lastAction = checked.action;
   memory.tick = world.tick;
   return {
@@ -1521,5 +1592,7 @@ export function planSmartEscapeAction(world, requestedAction) {
     escapeDestination: memory.goal,
     predictedConflict: reportedConflict,
     routeTracking: route,
+    routePreview,
+    ...(reverseCue ? { recovery: reverseCue } : {}),
   };
 }

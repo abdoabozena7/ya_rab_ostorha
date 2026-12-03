@@ -745,6 +745,10 @@ export function createSuvModel(body = {}) {
   section(box(
     rearviewMirror, "cockpit-rearview-glass", [0.174, 0.04, 0.006], [0, 0, -0.011], palette.mirrorGlass, 0.002,
   ));
+  section(mesh(
+    mergeParts([-1, 1].map((side) => bevelBox(0.032, 0.095, 0.095, 0.006).translate(side * 0.798, 1.155, 0.745))),
+    palette.trim, chassis, "suv-cabin",
+  ));
 
   const radius = PLAYER_VEHICLE.wheelRadiusM;
   const sharedTire = tireGeometry(radius);

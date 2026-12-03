@@ -7,17 +7,17 @@ const balanced = Object.freeze({
   color: "natural",
   exposure: 100,
   lensEffects: false,
-  edgeSmoothing: false,
+  edgeSmoothing: true,
 });
 const presets = Object.freeze({
-  performance: Object.freeze({ ...balanced, renderScale: 67, detail: "standard" }),
+  performance: Object.freeze({ ...balanced, renderScale: 67, detail: "standard", edgeSmoothing: false }),
   balanced,
   ultra: Object.freeze({ ...balanced, renderScale: 125, reflections: "live", edgeSmoothing: true }),
 });
 
 export function graphicsPreset(preset, lowPower) {
   if (preset === "auto") {
-    return { ...balanced, preset, renderScale: lowPower ? 83 : balanced.renderScale };
+    return { ...balanced, preset, renderScale: lowPower ? 94 : balanced.renderScale, edgeSmoothing: true };
   }
   if (!Object.hasOwn(presets, preset)) throw new RangeError(`Unknown graphics preset: ${preset}`);
   return { ...presets[preset], preset };

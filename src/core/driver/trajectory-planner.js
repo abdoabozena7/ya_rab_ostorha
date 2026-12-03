@@ -7,6 +7,7 @@ import { policySpeed } from "../../reinforcement/policy.js";
 import { HORIZON_S, TIMES } from "./perception.js";
 
 const driverStates = new WeakMap();
+export const driverTrajectoryPreviews = new WeakMap();
 
 // One fixed-shape record per actor keeps every access monomorphic.
 function createDriverState() {
@@ -16,6 +17,7 @@ function createDriverState() {
     cache: null, emergencyTick: -999, brakeTtcS: Infinity, clear: false, lastResults: null, contactT: Infinity,
     routeTick: -99, goalCursor: 0, lockTick: -99, jamId: null, jamTick: -Infinity, rerouteTick: -999,
     zoneTick: -99, zoneAhead: null, zoneIgnoreUntil: -1, gateWaitTicks: 0, lastStepTick: -Infinity,
+    lastObstacles: null,
   };
 }
 
@@ -28,7 +30,10 @@ export function driverStateOf(player) {
   return state;
 }
 
-export const resetDriverState = (player) => { driverStates.delete(player); };
+export const resetDriverState = (player) => {
+  driverStates.delete(player);
+  driverTrajectoryPreviews.delete(player);
+};
 export const driverResultsOf = (player) => driverStates.get(player)?.lastResults ?? null;
 
 export const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
@@ -362,6 +367,7 @@ function evaluate(world, player, strategy, perception, state, vCruise, vNominal,
   const { gate, gateOnly, hold } = perception;
   state.lastEvalTick = world.tick;
   const { obstacles, lane } = perception.obstacles ? perception : perception.refresh();
+  state.lastObstacles = obstacles;
   const ctx = {
     player, path: player.path, cursor0: player.cursor ?? 0, vCruise: Math.min(Math.max(vCruise, 2), policyCeiling), obstacles,
     roads: world.roads, lane, roadMargin: strategy.allowCurbClearance ? -0.2 : 0.1,
@@ -482,6 +488,96 @@ function evaluate(world, player, strategy, perception, state, vCruise, vNominal,
   };
 }
 
+function recordTrajectoryPreview(world, player, perception, strategy, state, targetOffset, desiredSpeed, atHold) {
+  const path = player.path;
+  if (!path || path.length < 2) {
+    driverTrajectoryPreviews.delete(player);
+    return;
+  }
+  const egoArc = [{ x: player.x, z: player.z }];
+  const curSpeed = Math.max(player.speed ?? 0, 0);
+  const goalSpeed = atHold ? Math.min(curSpeed, desiredSpeed) : Math.max(desiredSpeed, curSpeed > 0.15 ? curSpeed : 2.2);
+  const probe = vehicleProbe(player, curSpeed);
+  const aim = { steer: 0, cursor: player.cursor ?? 0 };
+  const cmd = { steer: 0, targetSpeed: curSpeed };
+  let simOffset = state.commandOffset ?? 0;
+  const dt = 0.14;
+  const slewStep = (strategy.offsetSlewMps ?? 2.2) * dt;
+  const accelStep = (strategy.comfortAccelMps2 ?? 2.4) * dt;
+  const decelStep = (strategy.comfortDecelMps2 ?? 3.0) * dt;
+  for (let k = 0; k < 15; k++) {
+    simOffset += clamp(targetOffset - simOffset, -slewStep, slewStep);
+    aimSteer(probe, path, aim.cursor, simOffset, aim);
+    if (strategy.stopRolloutAtRouteEnd && aim.cursor >= path.length - 1) {
+      egoArc.push({ x: path[path.length - 1].x, z: path[path.length - 1].z });
+      break;
+    }
+    cmd.steer = aim.steer;
+    if (goalSpeed >= cmd.targetSpeed) {
+      cmd.targetSpeed = Math.min(goalSpeed, Math.max(probe.speed ?? 0, cmd.targetSpeed) + accelStep);
+    } else {
+      cmd.targetSpeed = Math.max(goalSpeed, cmd.targetSpeed - decelStep);
+    }
+    integrateVehicle(probe, cmd, dt, probe);
+    egoArc.push({ x: probe.x, z: probe.z });
+  }
+  while (egoArc.length < 10 && egoArc.length > 0) {
+    const last = egoArc[egoArc.length - 1];
+    egoArc.push({ x: last.x, z: last.z });
+  }
+
+  const chaosState = world.streetChaos?.active ? world.streetChaos : null;
+  let obstacles = perception.obstacles ?? state.lastObstacles;
+  if (!obstacles && chaosState && typeof perception.refresh === "function") {
+    obstacles = perception.refresh().obstacles;
+    state.lastObstacles = obstacles;
+  }
+  const hazards = [];
+  if (obstacles?.length) {
+    const eventKindByActor = new Map();
+    if (chaosState?.events?.length) {
+      for (let eIdx = 0; eIdx < chaosState.events.length; eIdx++) {
+        const ev = chaosState.events[eIdx];
+        for (const aId of ev.actorIds ?? []) eventKindByActor.set(aId, ev.kind);
+      }
+    }
+    const candidates = [];
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (o.isPed || o.kind === "static" || o.source?.type !== "vehicle") continue;
+      const evKind = eventKindByActor.get(o.id) ?? null;
+      const reasonStr = typeof o.source.reason === "string" ? o.source.reason : "";
+      const isGhorz = evKind === "ghorz" || reasonStr.startsWith("ghorz-");
+      const isLaneCut = evKind === "lane-change" || reasonStr.startsWith("lane-change-");
+      const isThreat = state.threat?.id === o.id;
+      const qualify = Boolean(
+        o.cutIn ||
+        (chaosState && (isGhorz || isLaneCut || isThreat || o.wreck ||
+          (Math.abs(o.lateralClosing ?? 0) > 0.45 && o.forward > -12 && o.forward < 48))),
+      );
+      if (!qualify) continue;
+      const distM = Math.hypot(o.source.x - player.x, o.source.z - player.z);
+      if (distM > 68) continue;
+      const priority = (isGhorz ? 0 : o.cutIn || isLaneCut ? 1 : isThreat ? 2 : o.wreck ? 3 : 4) * 100 + distM;
+      const kind = isGhorz ? "ghorz" : o.cutIn ? "cut-in" : isLaneCut ? "lane-change" : o.wreck ? "accident" : o.kind;
+      candidates.push({ o, kind, priority });
+    }
+    candidates.sort((a, b) => a.priority - b.priority);
+    for (let cIdx = 0; cIdx < Math.min(3, candidates.length); cIdx++) {
+      const { o, kind } = candidates[cIdx];
+      const points = [{ x: o.source.x, z: o.source.z }];
+      for (let k = 1; k <= 21 && k < o.px.length; k += 2) {
+        const px = o.px[k], pz = o.pz[k];
+        if (Number.isFinite(px) && Number.isFinite(pz) && Math.abs(px) < 1e5 && Math.abs(pz) < 1e5) {
+          points.push({ x: px, z: pz });
+        }
+      }
+      if (points.length >= 8) hazards.push({ id: o.id, kind, points });
+    }
+  }
+  driverTrajectoryPreviews.set(player, { tick: world.tick, egoArc, hazards });
+}
+
 // Plans one tick of driving: where to aim (lateral offset on the route) and how fast to go.
 export function planTrajectory(world, player, perception, strategy, state, baseCommand, hooks = {}) {
   const { gate, hold } = perception;
@@ -501,6 +597,7 @@ export function planTrajectory(world, player, perception, strategy, state, baseC
     state.commandOffset = 0;
     state.speedTarget = null;
     const targetSpeed = baseCommand.targetSpeed > policyCeiling ? policyCeiling : baseCommand.targetSpeed;
+    recordTrajectoryPreview(world, player, perception, strategy, state, 0, targetSpeed, false);
     return { transparent: true, report, reaction: "cruising", threat: null, steer: baseCommand.steer, targetSpeed };
   }
 
@@ -527,6 +624,7 @@ export function planTrajectory(world, player, perception, strategy, state, baseC
       ? Math.max(desired, Math.min(state.speedTarget, current + 1) - rate * STEP) : desired;
   }
   if (state.speedTarget > policyCeiling) state.speedTarget = policyCeiling;
+  recordTrajectoryPreview(world, player, perception, strategy, state, state.offset, Math.min(desired, policyCeiling), atHold);
   const reaction = state.reaction;
   const shifted = Math.abs(state.commandOffset) >= 0.4 && reaction !== "junction-hold";
   // Parked off its line at a junction (after a sidestep) the car holds the wheel straight, so the safety

@@ -7016,12 +7016,16 @@
     }
     return top;
   }
-  function planDistrictRoute(district, body, goal, actors = [], { cityIntegrity } = {}) {
+  function planDistrictRoute(district, body, goal, actors = [], options2 = {}) {
     if (!district || !body || !goal || !Number.isFinite(body.heading) || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
+    const integrity = options2?.cityIntegrity === "city-integrity-v1" || options2?.world?.config?.cityIntegrity === "city-integrity-v1";
     const graph = graphFor(district, body);
-    const starts = attachments(district, graph, body, body, false, cityIntegrity === "city-integrity-v1");
+    const starts = attachments(district, graph, body, body, false, integrity);
     const ends = attachments(district, graph, goal, body, true);
     if (!starts.length || !ends.length) return [];
+    const rawMode = options2?.mode ?? options2?.world?.mode;
+    const candidatePlayer = options2?.player ?? options2?.world?.player ?? actors.find((actor) => actor.id === "player");
+    const manualPlayer = integrity && options2?.avoidStationaryPlayer === true && candidatePlayer && candidatePlayer.id !== body.id && Math.abs(candidatePlayer.speed ?? 0) < 0.1 && (rawMode === "manual" || rawMode === void 0 && (!candidatePlayer.path || candidatePlayer.path.length === 0)) ? candidatePlayer : null;
     const endByLink = new Map(ends.map((end) => [end.link.id, end]));
     const open = [];
     for (let i = 0; i < starts.length; i++) {
@@ -7054,19 +7058,27 @@
       for (const next of current.link.to.outgoing) {
         const turn = allowedTurn(district, body, current.link, next, graph.roadsSig, graph.staticEntry);
         if (!turn || !current.parent && current.link.length - current.start.along < turn.inset + 0.5) continue;
-        let occupied = occupancy.get(next);
-        if (occupied === void 0) {
-          occupied = 0;
+        let linkPenalty = occupancy.get(next);
+        if (linkPenalty === void 0) {
+          let occupied = 0;
           const midpoint = laneAt(next, next.length / 2);
           const mx = midpoint.x, mz = midpoint.z;
           for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
             const actor = vehicles[vIdx];
             if (Math.abs(actor.x - mx) < 9 && Math.abs(actor.z - mz) < 9 && distance(actor, midpoint) < 9) occupied++;
           }
-          occupancy.set(next, occupied);
+          linkPenalty = occupied * 9;
+          if (manualPlayer) {
+            const linkStart = laneAt(next, 0);
+            const pdx = manualPlayer.x - linkStart.x, pdz = manualPlayer.z - linkStart.z;
+            const palong = pdx * next.direction.x + pdz * next.direction.z;
+            const pAbsLat = Math.abs(pdx * next.normal.x + pdz * next.normal.z);
+            if (palong >= 0 && palong <= next.length && pAbsLat < 2.2) linkPenalty += 90;
+          }
+          occupancy.set(next, linkPenalty);
         }
         const length = current.parent ? current.link.length : current.link.length - current.start.along;
-        const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + occupied * 9;
+        const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + linkPenalty;
         if (cost >= (best.get(next.id) ?? Infinity)) continue;
         best.set(next.id, cost);
         heapPush(open, { link: next, start: current.start, parent: current, cost });
@@ -7192,7 +7204,9 @@
     return [];
   }
   function canLeaveWalkMargin(world, person) {
-    return Boolean(world.pursuit?.response?.dispatch && person.district?.routeConstrained && !person.district?.caseId);
+    return Boolean(
+      (world.pursuit?.response?.dispatch || world.config?.cityIntegrity === "city-integrity-v1") && person.district?.routeConstrained && !person.district?.caseId
+    );
   }
   function walkingWaypoint(world, person, nearby) {
     const obstacles = nearby.filter(
@@ -14025,7 +14039,10 @@
   var zoneGeometryCache = /* @__PURE__ */ new WeakMap();
   var adjoiningJunctionResources = /* @__PURE__ */ new WeakMap();
   var pathGeometryCache = /* @__PURE__ */ new WeakMap();
+  var midBlockBypassMap = /* @__PURE__ */ new WeakMap();
+  var cautiousClearanceUntilMap = /* @__PURE__ */ new WeakMap();
   var isDistrict = (world) => world.environment === "egypt" || world.environment === "metro";
+  var navOptionsFor = (world) => world.config?.cityIntegrity === CITY_INTEGRITY_V1 ? { cityIntegrity: CITY_INTEGRITY_V1, mode: world.tick > 0 ? world.mode : "init", player: world.player } : void 0;
   var now = (world) => world.tick * STEP;
   var along = (walkway, point2) => walkway.axis === "diag" ? (point2.x - walkway.x1) * walkway.ux + (point2.z - walkway.z1) * walkway.uz : point2[walkway.axis === "z" ? "z" : "x"];
   var walkPose = (walkway, position2) => walkway.axis === "diag" ? { x: walkway.x1 + walkway.ux * position2, z: walkway.z1 + walkway.uz * position2 } : walkway.axis === "z" ? { x: walkway.fixed, z: position2 } : { x: position2, z: walkway.fixed };
@@ -14218,12 +14235,13 @@
     )];
     const stride = world.rng.range(6, 14);
     const holdS = world.rng.range(0.45, 1.15);
+    const isCrosswalk = walkway.crosswalk === true && world.config?.cityIntegrity === CITY_INTEGRITY_V1;
     const street = world.environment === "metro" ? world.district.drivingRoads.find((road4) => road4.id === walkway.roadId) : null;
     const avenue2 = street?.zone === "avenue";
     const crossing3 = avenue2 ? avenueCrossings(street, world.district.drivingRoads).map((value) => walkway.axis === "diag" ? along(walkway, roadPointAt(street, value, 0)) : value).filter((value) => Math.abs(value - position2) < 1.6 && value >= lower && value <= upper).sort((a, b) => Math.abs(a - position2) - Math.abs(b - position2))[0] : void 0;
     const crossPos = crossing3 ?? position2;
     const crossOrigin = walkPose(walkway, crossPos);
-    const opposite = (world.district.walkways ?? []).filter((line) => {
+    const opposite = isCrosswalk ? [] : (world.district.walkways ?? []).filter((line) => {
       if (line.roadId !== walkway.roadId || line.axis !== walkway.axis || line.side === walkway.side || avenue2 && crossing3 === void 0) return false;
       const separated2 = walkway.axis === "diag" ? distance(walkPose(line, clamp(along(line, crossOrigin), line.min, line.max)), crossOrigin) > 0.5 : Math.abs(line.fixed - walkway.fixed) > 0.5;
       if (!separated2) return false;
@@ -14231,7 +14249,24 @@
       return lineAlong >= line.min + inset && lineAlong <= line.max - inset;
     });
     let selected = walkway, target = null, declaredRoute = null;
-    if (pattern === "emergence" || position2 < lower + 2 || position2 > upper - 2) {
+    if (isCrosswalk) {
+      const farEnd = Math.abs(upper - position2) >= Math.abs(position2 - lower) ? upper : lower;
+      const nearEnd = farEnd === upper ? lower : upper;
+      let chosenEnd = farEnd;
+      let endCandidate = walkPose(walkway, chosenEnd);
+      if (!clearWalkTarget(world, person, endCandidate) && Math.abs(nearEnd - position2) > 1.2) {
+        const altCandidate = walkPose(walkway, nearEnd);
+        if (clearWalkTarget(world, person, altCandidate)) {
+          chosenEnd = nearEnd;
+          endCandidate = altCandidate;
+        }
+      }
+      person.walkDirection = chosenEnd >= position2 ? 1 : -1;
+      selected = walkway;
+      target = endCandidate;
+      pattern = "crossing";
+    }
+    if (!target && (pattern === "emergence" || position2 < lower + 2 || position2 > upper - 2)) {
       const connections = (world.district.walkways ?? []).flatMap((line) => {
         if (line.id === walkway.id) return [];
         const joint = lineConnection(walkway, line);
@@ -14306,7 +14341,7 @@
     person.walkGoal = declaredRoute ? `${target.x},${target.z}` : null;
     person.walkPlanTick = world.tick;
     person.target = target;
-    person.crossing = selected.axis === walkway.axis && selected.side !== walkway.side;
+    person.crossing = isCrosswalk ? true : selected.axis === walkway.axis && selected.side !== walkway.side;
     person.side = walkway.side;
     person.along = position2;
     const targetRoad = (world.district.drivingRoads ?? []).find((road4) => road4.id === selected.roadId);
@@ -14891,7 +14926,7 @@
     for (let i = 0; i < maxTrials; i++) {
       const goal = goals[(start + i) % goals.length];
       if (distance(car, goal) < 12) continue;
-      const path = planDistrictRoute(district, car, goal, actors);
+      const path = planDistrictRoute(district, car, goal, actors, navOptionsFor(world));
       if (path.length <= 10) continue;
       if (!congested.some((zone) => plannedPassageVisits(car, path, zone))) return markImmutablePath(path);
       if (!fallback.length) fallback = path;
@@ -14938,7 +14973,7 @@
       if (alternative) profiles2.push(alternative);
     }
     for (const profile of profiles2) {
-      const path = planDistrictRoute(profile, car, goal, world.actors);
+      const path = planDistrictRoute(profile, car, goal, world.actors, navOptionsFor(world));
       if (path.length <= 10 || !routeChanged(car.path, path)) continue;
       if (zone.kind === "single-lane" && plannedPassageVisits(car, path, zone) > plannedPassageVisits(car, car.path, car.cursor)) continue;
       const proposed = { ...car, path, cursor: 0 };
@@ -15054,7 +15089,7 @@
         ...end,
         heading: Math.atan2(end.x - before.x, end.z - before.z)
       };
-      const path = planDistrictRoute({ ...world.district, drivingRoads: roads }, car, goal, world.actors);
+      const path = planDistrictRoute({ ...world.district, drivingRoads: roads }, car, goal, world.actors, navOptionsFor(world));
       if (path.length <= 10 || !routeChanged(car.path, path)) continue;
       const proposed = { ...car, path, cursor: 0 }, future = forwardPath(world, proposed, Infinity);
       const exit2 = routeThroughZone(proposed, approachZone, future);
@@ -15399,6 +15434,36 @@
           }
         }
       }
+      if (integrity && zone.kind === "single-lane" && reservation) {
+        const activeOwner = byId.get(reservation.ownerId);
+        if (activeOwner && occupants.includes(activeOwner)) {
+          for (const intruder of occupants) {
+            if (intruder === activeOwner || intruder.district?.caseId || state.holds[intruder.id]) continue;
+            if (onRoadLimit(world, intruder).width > 4.5 && Array.isArray(intruder.path)) {
+              const c0 = Math.max(0, intruder.cursor ?? 0);
+              const cEnd = Math.min(intruder.path.length, c0 + 90);
+              let entersAlley = false;
+              for (let k = c0; k < cEnd; k += 4) {
+                if (onRoadLimit(world, intruder.path[k]).width <= 4.2) {
+                  entersAlley = true;
+                  break;
+                }
+              }
+              if (entersAlley) {
+                state.holds[intruder.id] = {
+                  zoneId: zone.id,
+                  blockedBy: reservation.ownerId,
+                  reason: "district-single-lane",
+                  distanceM: 0,
+                  stopBeforeM: 0.55,
+                  ticket: reservation.ticket + 1,
+                  waitS: 0
+                };
+              }
+            }
+          }
+        }
+      }
       for (const entry of queue) {
         const car = byId.get(entry.actorId);
         if (occupants.includes(car) || admitted?.has(car)) continue;
@@ -15456,9 +15521,164 @@
       }
     }
   }
+  function constructMidBlockBypass(world, car, blocker, road4) {
+    const drivingRoads = world.district?.drivingRoads ?? world.drivingRoads ?? [];
+    const roadObj = drivingRoads.find((r) => r.id === road4.roadId);
+    if (!roadObj || roadObj.width < 11 || !car.path || car.path.length < 4) return null;
+    const rFrame = roadFrame(roadObj);
+    const sign = Math.sin(car.heading) * rFrame.ux + Math.cos(car.heading) * rFrame.uz >= 0 ? 1 : -1;
+    if (roadObj.flow && roadObj.flow !== sign) return null;
+    const carProj = roadProject(roadObj, car);
+    const blkProj = roadProject(roadObj, blocker);
+    const aheadCenterM = (blkProj.along - carProj.along) * sign;
+    if (aheadCenterM <= 1.2 || aheadCenterM > 22) return null;
+    const wheelbase = car.spec?.wheelbase ?? VEHICLE.wheelbase;
+    const rearDist = wheelbase / 2;
+    const carRearAlong = carProj.along - sign * rearDist;
+    const curSignedLat = sign * carProj.leftOffset;
+    const blkSignedLat = sign * blkProj.leftOffset;
+    const halfRoad = roadObj.width / 2;
+    const maxRightLat = halfRoad - car.width / 2 - 0.35;
+    const minLeftLat = roadObj.flow ? -maxRightLat : -0.35;
+    let rejoinIdx = -1;
+    let rejoinProj = null;
+    const startCursor = Math.max(0, car.cursor ?? 0);
+    for (let i = startCursor; i < car.path.length; i++) {
+      const pr = roadProject(roadObj, car.path[i]);
+      if (pr.absLateral > halfRoad + 0.25) break;
+      const pastBlockerM = (pr.along - blkProj.along) * sign;
+      if (pastBlockerM >= 16) {
+        rejoinIdx = i;
+        rejoinProj = pr;
+        break;
+      }
+      if (pastBlockerM >= 10) {
+        rejoinIdx = i;
+        rejoinProj = pr;
+      }
+    }
+    if (rejoinIdx < 0 || !rejoinProj) return null;
+    const candidateSignedLats = [];
+    for (const shiftM of [2.85, 3.05, 2.7, 3.2]) {
+      const innerLat = blkSignedLat - shiftM;
+      if (innerLat >= minLeftLat && innerLat <= maxRightLat) candidateSignedLats.push(innerLat);
+    }
+    for (const shiftM of [2.85, 3.05, 2.7, 3.2]) {
+      const outerLat = blkSignedLat + shiftM;
+      if (outerLat >= minLeftLat && outerLat <= maxRightLat) candidateSignedLats.push(outerLat);
+    }
+    if (!candidateSignedLats.length) return null;
+    const nearActors = (world.actorIndex ? world.actorIndex.near(blocker, 38) : world.actors).filter((a) => a !== car && a !== blocker);
+    const nearStatics = world.staticIndex ? world.staticIndex.near(blocker, 34) : world.statics ?? [];
+    const smoothstep = (u) => {
+      const t = clamp(u, 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const s0 = carRearAlong;
+    const idealRampEnd = blkProj.along - sign * (blocker.length / 2 + rearDist + 0.9);
+    const rampSpan = clamp((idealRampEnd - s0) * sign, 4.8, 12.5);
+    const s1 = s0 + sign * rampSpan;
+    const s2 = blkProj.along + sign * (blocker.length / 2 + 2.6);
+    const s3 = rejoinProj.along;
+    const totalAlong = (s3 - s0) * sign;
+    if (totalAlong <= rampSpan + 4) return null;
+    const endSignedLat = sign * rejoinProj.leftOffset;
+    for (let k = 0; k <= 4; k++) {
+      const probeAlong = s0 + sign * (totalAlong * k) / 4;
+      const probePt = roadPointAt(roadObj, probeAlong, sign * blkSignedLat);
+      const probeBox = { type: "vehicle", x: probePt.x, z: probePt.z, heading: car.heading, width: car.width, length: car.length };
+      if (world.district?.conflictZones?.some((z) => occupies(probeBox, z))) return null;
+    }
+    for (const targetSignedLat of candidateSignedLats) {
+      let laneOccupied = false;
+      for (let aIdx = 0; aIdx < nearActors.length; aIdx++) {
+        const other = nearActors[aIdx];
+        if (other.type !== "vehicle") continue;
+        const op = roadProject(roadObj, other);
+        const oSignedLat = sign * op.leftOffset;
+        const oRelAlong = (op.along - carProj.along) * sign;
+        if (Math.abs(oSignedLat - targetSignedLat) < (car.width + other.width) / 2 + 0.45 && oRelAlong > -12 && oRelAlong < totalAlong + 8) {
+          laneOccupied = true;
+          break;
+        }
+      }
+      if (laneOccupied) continue;
+      const sampleCount = Math.max(12, Math.ceil(totalAlong / 0.35));
+      const bypassPts = [];
+      for (let k = 0; k <= sampleCount; k++) {
+        const dAlong = totalAlong * k / sampleCount;
+        const aPos = s0 + sign * dAlong;
+        const passS1 = (aPos - s1) * sign;
+        const passS2 = (aPos - s2) * sign;
+        let sLat;
+        if (passS1 <= 0) {
+          sLat = curSignedLat + (targetSignedLat - curSignedLat) * smoothstep(dAlong / rampSpan);
+        } else if (passS2 <= 0) {
+          sLat = targetSignedLat;
+        } else {
+          const outSpan = Math.max(2.5, (s3 - s2) * sign);
+          sLat = targetSignedLat + (endSignedLat - targetSignedLat) * smoothstep(passS2 / outSpan);
+        }
+        const pt = roadPointAt(roadObj, aPos, sign * sLat);
+        bypassPts.push({ x: pt.x, z: pt.z });
+      }
+      const endBypassCursor = bypassPts.length - 1;
+      for (let tIdx = rejoinIdx + 1; tIdx < car.path.length; tIdx++) {
+        const p = car.path[tIdx];
+        bypassPts.push({ x: p.x, z: p.z });
+      }
+      const probe = vehicleProbe(car, Math.max(car.speed ?? 0, 2.4));
+      let pCursor = 0;
+      let valid = true;
+      const speedCap = Math.min(road4.limit, car.maxSpeed ?? 8, 7.5);
+      for (let step = 0; step < 90 && pCursor < endBypassCursor; step++) {
+        const prevPose = {
+          type: "vehicle",
+          x: probe.x,
+          z: probe.z,
+          heading: probe.heading,
+          width: car.width,
+          length: car.length
+        };
+        const fCmd = followPath(probe, bypassPts, pCursor, true);
+        pCursor = fCmd.cursor ?? pCursor;
+        integrateVehicle(probe, { steer: fCmd.steer, targetSpeed: Math.min(fCmd.targetSpeed, speedCap) }, 0.12, probe);
+        if (!bodyOnRoad(probe, world.roads, 0.12) || overlaps(probe, blocker, 0.34)) {
+          valid = false;
+          break;
+        }
+        for (let sIdx = 0; sIdx < nearStatics.length; sIdx++) {
+          if (overlaps(probe, nearStatics[sIdx], 0.16)) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid) break;
+        for (let aIdx = 0; aIdx < nearActors.length; aIdx++) {
+          const other = nearActors[aIdx];
+          if (overlaps(probe, other, other.type === "pedestrian" ? 0.45 : 0.34)) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid || !sweepSafe(prevPose, probe, [blocker], world.roads).safe) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        const frozen = markImmutablePath(bypassPts);
+        car.path = frozen;
+        car.cursor = 0;
+        return { path: frozen, endCursor: endBypassCursor };
+      }
+    }
+    return null;
+  }
   function districtTrafficCommand(world, car, command) {
     if (!isDistrict(world)) return command;
     initializeDistrictActor(world, car);
+    const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
     const result = { ...command };
     const originalSign = command.targetSpeed < 0 ? -1 : 1;
     let speed = Math.abs(command.targetSpeed);
@@ -15477,24 +15697,26 @@
     const reversingHunt = originalSign < 0 && world.pursuit?.phase === "running" && ["hunt", "survival"].includes(world.pursuit.variant) && (car === world.player || command.reason === "police-reposition");
     const response = patrol2 ? world.pursuit.response : null;
     const fleet = world.pursuit?.crazy?.parking && world.pursuit.crazy.cars.has(car);
-    cap(
-      fleet ? Math.min(car.maxSpeed, road4.width >= 10 ? road4.limit * 2.45 : road4.width >= 7.5 ? road4.limit + 5.5 : Number.isFinite(road4.limit) ? road4.limit + 1.8 : 10) : arcadePatrol ? arcadePatrolLimit(road4) : rush && (patrol2 || car === world.player) ? rushRoadLimit(road4, patrol2) : road4.limit,
-      "district-road-limit",
-      road4.roadId
-    );
+    const roadCap = fleet ? Math.min(car.maxSpeed, road4.width >= 10 ? road4.limit * 2.45 : road4.width >= 7.5 ? road4.limit + 5.5 : Number.isFinite(road4.limit) ? road4.limit + 1.8 : 10) : arcadePatrol ? arcadePatrolLimit(road4) : rush && (patrol2 || car === world.player) ? rushRoadLimit(road4, patrol2) : road4.limit;
+    cap(roadCap, "district-road-limit", road4.roadId);
+    const hold = reversingHunt ? null : stateFor(world).holds[car.id];
     if (car !== world.player) {
-      if (!patrol2 && !fleet)
-        cap(
-          (car.maxSpeed ?? speed) * (PROFILE[car.district.profile]?.speedFactor ?? 1),
-          "district-profile",
-          null
-        );
+      const profileCap = !patrol2 && !fleet ? (car.maxSpeed ?? speed) * (PROFILE[car.district.profile]?.speedFactor ?? 1) : Infinity;
+      cap(profileCap, "district-profile", null);
+      let bypassEntry = integrity ? midBlockBypassMap.get(car) : null;
+      if (bypassEntry?.active && (car.path !== bypassEntry.path || (car.cursor ?? 0) >= bypassEntry.endCursor)) {
+        bypassEntry.active = false;
+      }
       const s = Math.sin(car.heading), c = Math.cos(car.heading);
       const usualHeadway = fleet ? 0.65 : car.district.headwayS ?? 1.6;
       const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
+      let stationaryLead = null;
+      let stationaryLeadGap = Infinity;
       for (const other of reversingHunt ? [] : leads) {
         if (other === car || other.type !== "vehicle") continue;
         if (arcadePatrol && (other === world.player || survival && world.pursuit.patrols.has(other))) continue;
+        if (command.reason === "accident-bypass" && world.streetChaos?.active && world.streetChaos.accidentActorIds?.includes(other.id)) continue;
+        if (bypassEntry?.active && bypassEntry.blockerId === other.id && Math.abs(other.speed) < 0.25) continue;
         const target = response && other === world.player;
         if (target && !response.sightedBy.has(car)) continue;
         const measured2 = target ? response.lastSeen : other;
@@ -15512,11 +15734,80 @@
           Math.max(0, measured2.speed + (gap - 1.5 - Math.abs(car.speed) * headway) / headway),
           Math.sqrt(Math.max(0, measured2.speed ** 2 + 2 * 3.5 * (gap - 1.5)))
         ), "district-following", other.id);
+        if (integrity && !target && Math.abs(other.speed) < 0.1 && gap < stationaryLeadGap) {
+          stationaryLead = other;
+          stationaryLeadGap = gap;
+        }
+      }
+      const behState = stateFor(world);
+      const genuinelyStationaryBlocker = Boolean(
+        stationaryLead && !behState.holds[stationaryLead.id] && !behState.approaches[stationaryLead.id] && (stationaryLead === world.player ? world.mode === "manual" && Math.abs(world.input?.targetSpeed ?? 0) < 0.05 : (stationaryLead.wait ?? 0) >= 18 && stationaryLead.reason !== "district-following" && stationaryLead.reason !== "yielding")
+      );
+      if (integrity && !hold && !patrol2 && !fleet && !car.district.caseId && !bypassEntry?.active && road4.width >= 11 && result.reason === "district-following" && genuinelyStationaryBlocker && result.blockedBy === stationaryLead.id && stationaryLeadGap <= 16 && Math.abs(car.speed) < 2.8) {
+        const approach3 = behState.approaches[car.id];
+        const inConflict = approach3 && approach3.distanceM <= stationaryLeadGap + stationaryLead.length + 8 || Boolean(world.district?.conflictZones?.some((z) => occupies(car, z) || occupies(stationaryLead, z)));
+        if (!inConflict) {
+          const dtTicks = bypassEntry && bypassEntry.blockerId === stationaryLead.id && world.tick >= bypassEntry.lastTick && world.tick - bypassEntry.lastTick <= 8 ? Math.max(1, world.tick - bypassEntry.lastTick) : 1;
+          const blockedS = (bypassEntry && bypassEntry.blockerId === stationaryLead.id && world.tick - bypassEntry.lastTick <= 8 ? bypassEntry.blockedS : 0) + dtTicks * STEP;
+          const effectiveWaitS = Math.max(car.wait ?? 0, blockedS);
+          const retryTick = bypassEntry?.retryTick ?? 0;
+          bypassEntry = {
+            active: false,
+            blockerId: stationaryLead.id,
+            path: null,
+            endCursor: 0,
+            blockedS,
+            lastTick: world.tick,
+            retryTick
+          };
+          midBlockBypassMap.set(car, bypassEntry);
+          if (effectiveWaitS >= 1.6 && world.tick >= retryTick) {
+            const built = constructMidBlockBypass(world, car, stationaryLead, road4);
+            if (built) {
+              bypassEntry.active = true;
+              bypassEntry.path = built.path;
+              bypassEntry.endCursor = built.endCursor;
+              bypassEntry.blockedS = 0;
+              bypassEntry.retryTick = world.tick + 90;
+              const fresh = followPath(car, car.path, 0);
+              result.steer = fresh.steer;
+              result.cursor = fresh.cursor;
+              result.reason = command.reason ?? "driving";
+              result.blockedBy = null;
+              speed = Math.abs(fresh.targetSpeed);
+              result.targetSpeed = originalSign * speed;
+              cap(roadCap, "district-road-limit", road4.roadId);
+              cap(profileCap, "district-profile", null);
+              for (const other of reversingHunt ? [] : leads) {
+                if (other === car || other === stationaryLead || other.type !== "vehicle") continue;
+                const dx = other.x - car.x, dz = other.z - car.z;
+                const halfLength = (car.length + other.length) / 2;
+                const side = (car.width + other.width) / 2 + 0.18;
+                const reach = 30 + Math.abs(halfLength) + Math.abs(side) + 1e-7;
+                if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.abs(angleDelta(car.heading, other.heading)) > 0.65) continue;
+                const forward2 = dx * s + dz * c;
+                const lateral2 = Math.abs(dx * c - dz * s);
+                const gap = forward2 - halfLength;
+                if (forward2 <= 0 || lateral2 > side || gap > 30) continue;
+                cap(Math.min(
+                  Math.max(0, other.speed + (gap - 1.5 - Math.abs(car.speed) * usualHeadway) / usualHeadway),
+                  Math.sqrt(Math.max(0, other.speed ** 2 + 2 * 3.5 * (gap - 1.5)))
+                ), "district-following", other.id);
+              }
+            } else {
+              bypassEntry.retryTick = world.tick + 30;
+            }
+          }
+        }
       }
       if (!world.pursuit?.crazy?.cars.has(car) && car.district.loadingUntilTick !== null && world.tick < car.district.loadingUntilTick)
         cap(0, "district-loading", `loading:${car.id}`);
     }
-    const hold = reversingHunt ? null : stateFor(world).holds[car.id];
+    const cautiousUntil = integrity ? cautiousClearanceUntilMap.get(car) : void 0;
+    if (cautiousUntil !== void 0) {
+      if (world.tick < cautiousUntil) cap(2.4, "district-cautious-clearance", null);
+      else cautiousClearanceUntilMap.delete(car);
+    }
     if (hold)
       cap(
         Math.sqrt(Math.max(0, hold.distanceM - (hold.stopBeforeM ?? 0.55)) * 2 * 3.5),
@@ -19156,7 +19447,7 @@
       best.index = index;
     } else if (distance2 < best.second) best.second = distance2;
   }
-  function correspond(current, previous, heading2) {
+  function correspond(current, previous, heading2, flexible = false) {
     const curLen = current.length, prevLen = previous.length;
     const from = options(curLen), to = options(prevLen);
     const aligned = new Array(prevLen);
@@ -19178,11 +19469,13 @@
     for (let i = 0; i < curLen; i++) {
       const point2 = current[i];
       const spacing = point2.kind === "pedestrian" ? PED_RAY_STEP : RAY_STEP;
-      const maxD = baseMaxD + point2.rangeM * spacing;
-      const coarseMaxD = maxD + BOUND_EPS;
+      const defaultMaxD = baseMaxD + point2.rangeM * spacing;
+      const defaultCoarseMaxD = defaultMaxD + BOUND_EPS;
       for (let j = 0; j < prevLen; j++) {
         const old = previous[j];
         if (point2.kind !== old.kind) continue;
+        const maxD = flexible ? baseMaxD * Math.max(1, Math.min(3, (point2.tick - old.tick) / PURSUIT_SCAN_TICKS)) + point2.rangeM * spacing : defaultMaxD;
+        const coarseMaxD = flexible ? maxD + BOUND_EPS : defaultCoarseMaxD;
         const al = aligned[j];
         const dr = point2.rightM - al.rightM;
         const df = point2.forwardM - al.forwardM;
@@ -19194,30 +19487,40 @@
       }
     }
     return from.map(({ index, distance: distance2, second }, i) => {
-      if (index < 0 || to[index].index !== i || second - distance2 < 0.5 || to[index].second - distance2 < 0.5) return null;
+      const minMargin = flexible && current[i].kind === "pedestrian" ? 0.26 : 0.5;
+      if (index < 0 || to[index].index !== i || second - distance2 < minMargin || to[index].second - distance2 < minMargin) return null;
       return { index, ...aligned[index] };
     });
   }
   var vehicleForecastMotion = /* @__PURE__ */ new WeakMap();
   var SIN_HALF_PED_STEP = Math.sin(PED_RAY_STEP / 2);
   var SIN_HALF_RAY_STEP = Math.sin(RAY_STEP / 2);
-  function track(point2, tick, match, previous) {
+  function track(point2, tick, match, previous, flexible = false) {
     const { kind, rightM, forwardM, rangeM } = point2;
-    const motionKnown = match !== null && tick === point2.tick && point2.tick - previous[match.index].tick === PURSUIT_SCAN_TICKS;
-    const old = motionKnown ? previous[match.index] : null;
+    const matchedOld = match !== null ? previous[match.index] : null;
+    const elapsedTicks = matchedOld ? point2.tick - matchedOld.tick : 0;
+    const motionKnown = match !== null && tick === point2.tick && (flexible ? elapsedTicks >= PURSUIT_SCAN_TICKS && elapsedTicks <= 3 * PURSUIT_SCAN_TICKS : elapsedTicks === PURSUIT_SCAN_TICKS);
+    const old = motionKnown ? matchedOld : null;
+    const elapsedS = (flexible && motionKnown ? elapsedTicks : PURSUIT_SCAN_TICKS) * STEP;
     let rightMps = 0, forwardMps = 0, ttcS = null;
     if (motionKnown) {
-      const elapsed = PURSUIT_SCAN_TICKS * STEP;
-      rightMps = (rightM - match.rightM) / elapsed;
-      forwardMps = (forwardM - match.forwardM) / elapsed;
+      rightMps = (rightM - match.rightM) / elapsedS;
+      forwardMps = (forwardM - match.forwardM) / elapsedS;
       const closing = rangeM > 0 ? -(rightM * rightMps + forwardM * forwardMps) / rangeM : 0;
       if (closing > EPS2) ttcS = Math.min(MAX_TTC_S, rangeM / closing);
     }
     const halfStepSin = kind === "pedestrian" ? SIN_HALF_PED_STEP : SIN_HALF_RAY_STEP;
     const positionAllowanceM = Math.max(0.1, rangeM * halfStepSin);
-    const elapsedS = PURSUIT_SCAN_TICKS * STEP;
-    const estimatedXMps = old ? (point2.worldX - old.worldX) / elapsedS : null;
-    const estimatedZMps = old ? (point2.worldZ - old.worldZ) / elapsedS : null;
+    let estimatedXMps = old ? (point2.worldX - old.worldX) / elapsedS : null;
+    let estimatedZMps = old ? (point2.worldZ - old.worldZ) / elapsedS : null;
+    if (flexible && old && kind === "pedestrian") {
+      const prevVel = old.pedVelocity;
+      if (prevVel && Number.isFinite(prevVel.x) && Number.isFinite(prevVel.z)) {
+        estimatedXMps = 0.55 * estimatedXMps + 0.45 * prevVel.x;
+        estimatedZMps = 0.55 * estimatedZMps + 0.45 * prevVel.z;
+      }
+      point2.pedVelocity = { x: estimatedXMps, z: estimatedZMps };
+    }
     const result = Object.freeze({
       trackId: point2.trackId,
       kind,
@@ -19273,6 +19576,12 @@
     #frame;
     #history = [];
     #nextTrack = 0;
+    constructor(options2 = {}) {
+      this.flexibleCadence = Boolean(options2?.flexibleCadence);
+    }
+    get last() {
+      return this.#frame ?? null;
+    }
     sample(world) {
       const { tick, player } = world;
       if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Invalid pursuit sample tick");
@@ -19286,11 +19595,13 @@
       const heading2 = player.heading ?? 0;
       if (![player.x, player.z, heading2].every(Number.isFinite))
         throw new RangeError("Invalid pursuit sample pose");
+      const flexible = this.flexibleCadence === true;
       const shapes = candidates(world, heading2);
       const rays = Object.freeze(beams.map((beam) => Object.freeze(firstReturn(shapes, beam))));
       const current = surfaces(rays, beams, false, tick, heading2).concat(surfaces(pedestrianReturns(shapes, rays), pedBeams, true, tick, heading2)).sort((a, b) => a.rangeM - b.rangeM);
-      const previous = this.#history.filter((point2) => tick - point2.tick < TRACK_TTL_TICKS);
-      const matches = correspond(current, previous, heading2);
+      const ttlTicks = flexible ? Math.max(TRACK_TTL_TICKS, 3 * PURSUIT_SCAN_TICKS + 1) : TRACK_TTL_TICKS;
+      const previous = this.#history.filter((point2) => tick - point2.tick < ttlTicks);
+      const matches = correspond(current, previous, heading2, flexible);
       const c = Math.cos(heading2), s = Math.sin(heading2);
       current.forEach((point2, i) => {
         point2.trackId = matches[i] ? previous[matches[i].index].trackId : ++this.#nextTrack;
@@ -19299,8 +19610,8 @@
       });
       const matched = new Set(matches.flatMap((match) => match ? [match.index] : []));
       const stale = previous.filter((_, i) => !matched.has(i)).sort((a, b) => b.tick - a.tick || a.rangeM - b.rangeM);
-      const tracks = current.map((point2, i) => track(point2, tick, matches[i], previous));
-      for (const point2 of stale) tracks.push(track(point2, tick, null, previous));
+      const tracks = current.map((point2, i) => track(point2, tick, matches[i], previous, flexible));
+      for (const point2 of stale) tracks.push(track(point2, tick, null, previous, flexible));
       const longRangeForward = sampleForwardLongRange(world, heading2);
       this.#history = current.concat(stale);
       this.#frame = Object.freeze({ tick, rays, tracks: Object.freeze(tracks), longRangeForward });
@@ -20759,6 +21070,7 @@
     endCrazyPressure(world, state);
     for (let i = world.actors.length - 1; i >= 0; i--)
       if (state.patrols.has(world.actors[i]) || state.survival?.wrecks.has(world.actors[i])) world.actors.splice(i, 1);
+    clearCrowdAheadActors(world);
     for (let i = world.statics.length - 1; i >= 0; i--)
       if (state.closures.has(world.statics[i])) world.statics.splice(i, 1);
     state.patrols.clear();
@@ -22880,6 +23192,38 @@
     };
   }
   var crowdAheadRegistry = /* @__PURE__ */ new WeakMap();
+  var MAX_DISPERSED_CROWD_AHEAD = 40;
+  function clearCrowdAheadActors(world) {
+    const entry = world ? crowdAheadRegistry.get(world) : null;
+    if (!world?.actors?.length) {
+      if (entry) {
+        entry.activeIds.clear();
+        entry.waves.length = 0;
+        entry.lastActorsLen = 0;
+      }
+      return 0;
+    }
+    let removed = 0;
+    for (let i = world.actors.length - 1; i >= 0; i--) {
+      const id = world.actors[i]?.id;
+      if (entry?.activeIds.has(id) || typeof id === "string" && id.startsWith("crowd-ahead-")) {
+        world.actors.splice(i, 1);
+        removed++;
+      }
+    }
+    if (world.pursuit?.yieldingFor) {
+      const yId = world.pursuit.yieldingFor.id;
+      if (entry?.activeIds.has(yId) || typeof yId === "string" && yId.startsWith("crowd-ahead-")) {
+        world.pursuit.yieldingFor = null;
+      }
+    }
+    if (entry) {
+      entry.activeIds.clear();
+      entry.waves.length = 0;
+      entry.lastActorsLen = world.actors.length;
+    }
+    return removed;
+  }
   function getCrowdAheadCount(world) {
     const entry = world ? crowdAheadRegistry.get(world) : null;
     if (!entry || entry.activeIds.size === 0) return 0;
@@ -22938,10 +23282,33 @@
     const player = world.player;
     let entry = crowdAheadRegistry.get(world);
     if (!entry) {
-      entry = { waveSerial: 0, activeIds: /* @__PURE__ */ new Set(), lastActorsLen: 0 };
+      entry = { waveSerial: 0, activeIds: /* @__PURE__ */ new Set(), waves: [], lastActorsLen: 0 };
       crowdAheadRegistry.set(world, entry);
     }
+    entry.waves ??= [];
+    getCrowdAheadCount(world);
     const prevActiveIds = new Set(entry.activeIds);
+    const plannedEvictIds = /* @__PURE__ */ new Set();
+    if (dispersed && prevActiveIds.size + targetCount > MAX_DISPERSED_CROWD_AHEAD) {
+      let projectedActive = prevActiveIds.size;
+      for (let wIdx = 0; wIdx < entry.waves.length && projectedActive + targetCount > MAX_DISPERSED_CROWD_AHEAD; wIdx++) {
+        for (const oldId of entry.waves[wIdx].ids) {
+          if (prevActiveIds.has(oldId) && !plannedEvictIds.has(oldId)) {
+            plannedEvictIds.add(oldId);
+            projectedActive--;
+          }
+        }
+      }
+      if (projectedActive + targetCount > MAX_DISPERSED_CROWD_AHEAD) {
+        for (const oldId of prevActiveIds) {
+          if (projectedActive + targetCount <= MAX_DISPERSED_CROWD_AHEAD) break;
+          if (!plannedEvictIds.has(oldId)) {
+            plannedEvictIds.add(oldId);
+            projectedActive--;
+          }
+        }
+      }
+    }
     const wave = entry.waveSerial + 1;
     const rng = new Random(
       `${world.config?.seed ?? "city"}:crowd-ahead:${world.tick}:${wave}:${Math.round(player.x * 100)}:${Math.round(player.z * 100)}`
@@ -22977,14 +23344,15 @@
     const startAlong = baseFrame ? clamp(baseProj.along, baseFrame.minAlong, baseFrame.maxAlong) : 0;
     const availAhead = baseFrame ? baseSign > 0 ? baseFrame.maxAlong - startAlong : startAlong - baseFrame.minAlong : 0;
     const turnBranches = [];
-    if (baseRoad && availAhead < 43) {
+    const branchLookaheadM = dispersed ? 92 : 43;
+    if (baseRoad && availAhead < branchLookaheadM) {
       for (let i = 0; i < drivableRoads.length; i++) {
         const other = drivableRoads[i];
         if (other === baseRoad) continue;
         const hit = roadIntersection(baseRoad, other, 1.5);
         if (!hit) continue;
         const distToJunc = (hit.alongA - startAlong) * baseSign;
-        if (distToJunc < -2 || distToJunc > 43) continue;
+        if (distToJunc < -2 || distToJunc > branchLookaheadM) continue;
         const oFrame = roadFrame(other);
         const signs = other.flow ? [other.flow] : [1, -1];
         for (const sgn of signs) {
@@ -23001,13 +23369,43 @@
           }
         }
       }
+      if (dispersed && turnBranches.length > 0) {
+        const firstLevelCount = turnBranches.length;
+        for (let bIdx = 0; bIdx < firstLevelCount; bIdx++) {
+          const br = turnBranches[bIdx];
+          if (br.distToJunc + br.avail >= branchLookaheadM) continue;
+          for (let i = 0; i < drivableRoads.length; i++) {
+            const second = drivableRoads[i];
+            if (second === br.road || second === baseRoad) continue;
+            const hit2 = roadIntersection(br.road, second, 1.5);
+            if (!hit2) continue;
+            const legDist = (hit2.alongA - br.hitAlongB) * br.sign;
+            if (legDist < 4 || br.distToJunc + legDist > branchLookaheadM) continue;
+            const sFrame = roadFrame(second);
+            for (const sgn2 of second.flow ? [second.flow] : [1, -1]) {
+              const avail2 = sgn2 > 0 ? sFrame.maxAlong - hit2.alongB : hit2.alongB - sFrame.minAlong;
+              if (avail2 >= 8) {
+                turnBranches.push({
+                  road: second,
+                  frame: sFrame,
+                  hitAlongB: hit2.alongB,
+                  sign: sgn2,
+                  distToJunc: br.distToJunc + legDist,
+                  avail: avail2
+                });
+              }
+            }
+          }
+        }
+      }
     }
     const vehicleObstacles = [];
     const existingPedestrians = [];
     for (let i = 0; i < world.actors.length; i++) {
       const a = world.actors[i];
       if (a.type === "vehicle") vehicleObstacles.push(a);
-      else if (a.type === "pedestrian" && (dispersed || !prevActiveIds.has(a.id))) existingPedestrians.push(a);
+      else if (a.type === "pedestrian" && (dispersed ? !plannedEvictIds.has(a.id) : !prevActiveIds.has(a.id)))
+        existingPedestrians.push(a);
     }
     const solidBuildings = [];
     for (let i = 0; i < world.statics.length; i++) {
@@ -23064,10 +23462,17 @@
       }
     }
     const openBypassOffsetSign = negOffsetBlockers !== posOffsetBlockers ? negOffsetBlockers < posOffsetBlockers ? -1 : 1 : rng.next() < 0.5 ? 1 : -1;
+    const dispersedLatBand = (halfW) => {
+      if (halfW >= 3.9) return [2.35, Math.max(2.35, halfW - 1.65), halfW - 1.55];
+      const curbSlot = Math.max(1.2, halfW - 0.65);
+      const outerSlot = halfW + 1.05;
+      return [curbSlot, Math.max(curbSlot + 0.15, outerSlot), outerSlot + 0.1];
+    };
     const sampleCrowdLat = (halfW, walkerIdx = 99, attempt = 0) => {
       if (dispersed) {
         const side = openBypassOffsetSign * (Math.floor(walkerIdx / 5) % 2 ? -1 : 1);
-        return side * rng.range(2.35, Math.max(2.35, halfW - 1.65));
+        const [loLat, hiLat] = dispersedLatBand(halfW);
+        return side * rng.range(loLat, hiLat);
       }
       const outerCrowdLim = halfW + 1.15;
       const innerBypassEdge = Math.max(-1.2, Math.min(2.4, halfW - 3.6));
@@ -23148,8 +23553,9 @@
       const isCrossing = index >= 3 && index % 2 === 0;
       const cohortSide = cand.lat >= 0 ? 1 : -1;
       const innerEdge = Math.max(-1.2, Math.min(2.4, halfW - 3.6));
-      const minCrowdLat = dispersed ? cohortSide > 0 ? 2.35 : -halfW + 1.65 : openBypassOffsetSign > 0 ? -halfW - 1.2 : -innerEdge;
-      const maxCrowdLat = dispersed ? cohortSide > 0 ? halfW - 1.65 : -2.35 : openBypassOffsetSign > 0 ? innerEdge : halfW + 1.2;
+      const [dispLo, dispHi] = dispersedLatBand(halfW);
+      const minCrowdLat = dispersed ? cohortSide > 0 ? dispLo : -dispHi : openBypassOffsetSign > 0 ? -halfW - 1.2 : -innerEdge;
+      const maxCrowdLat = dispersed ? cohortSide > 0 ? dispHi : -dispLo : openBypassOffsetSign > 0 ? innerEdge : halfW + 1.2;
       const tryAddPoint = (dAlong, targetLat, crossingFlag) => {
         const clampedLat = clamp(targetLat, minCrowdLat, maxCrowdLat);
         if (minCrowdLat > maxCrowdLat) return false;
@@ -23270,7 +23676,7 @@
           const seg = forwardBandSegs[(i * 13 + attempt) % forwardBandSegs.length];
           const halfW = (seg.road.width ?? 10) * 0.5;
           const along2 = clamp(seg.along + rng.range(-3.5, 3.5), seg.frame.minAlong + 1.2, seg.frame.maxAlong - 1.2);
-          const lat = rng.range(-halfW - 1.1, halfW + 1.1);
+          const lat = dispersed ? sampleCrowdLat(halfW, i, attempt) : rng.range(-halfW - 1.1, halfW + 1.1);
           const pt = roadPointAt(seg.road, along2, lat);
           cand = {
             x: pt.x,
@@ -23288,7 +23694,12 @@
         const rawFwd = (cand.x - player.x) * fx + (cand.z - player.z) * fz;
         const rawAbsLat = Math.abs((cand.x - player.x) * rxPlayer + (cand.z - player.z) * rzPlayer);
         const euclidM = Math.hypot(cand.x - player.x, cand.z - player.z);
-        if (rawFwd < (dispersed ? bandLo - 0.2 : 22) || rawFwd > (dispersed ? bandHi + 0.2 : 42) || rawAbsLat > MAX_CROWD_LATERAL_M || euclidM < 22 || euclidM > (dispersed ? maxForwardMForWave + 5 : 46) || dispersed && (!cand.road || Math.abs(cand.lat) < 2.35 || Math.abs(cand.lat) > (cand.road.width ?? 10) / 2 - 1.55))
+        const candHalfW = (cand.road?.width ?? 10) * 0.5;
+        const [candMinLat, , candMaxLat] = dispersedLatBand(candHalfW);
+        const dispersedBranchValid = dispersed && !cand.onStraightCorridor && availAhead < branchLookaheadM && cand.corridorDistM >= bandLo - 0.5 && cand.corridorDistM <= bandHi + 0.5 && euclidM >= 19.5 && euclidM <= maxForwardMForWave + 8;
+        if (!dispersedBranchValid && (rawFwd < (dispersed ? bandLo - 0.2 : 22) || rawFwd > (dispersed ? bandHi + 0.2 : 42) || rawAbsLat > MAX_CROWD_LATERAL_M || euclidM < 22 || euclidM > (dispersed ? maxForwardMForWave + 5 : 46)))
+          continue;
+        if (dispersed && (!cand.road || Math.abs(cand.lat) < candMinLat - 0.05 || Math.abs(cand.lat) > candMaxLat))
           continue;
         if (!isSpawnClear(cand.x, cand.z)) continue;
         const wps = buildWaypointsFor(cand, i);
@@ -23373,11 +23784,21 @@
       if (world.pursuit?.yieldingFor && prevActiveIds.has(world.pursuit.yieldingFor.id))
         world.pursuit.yieldingFor = null;
       entry.activeIds.clear();
+      entry.waves.length = 0;
+    } else if (dispersed && plannedEvictIds.size > 0) {
+      for (let i = world.actors.length - 1; i >= 0; i--) {
+        if (plannedEvictIds.has(world.actors[i].id)) world.actors.splice(i, 1);
+      }
+      if (world.pursuit?.yieldingFor && plannedEvictIds.has(world.pursuit.yieldingFor.id))
+        world.pursuit.yieldingFor = null;
+      for (const oldId of plannedEvictIds) entry.activeIds.delete(oldId);
+      entry.waves = entry.waves.map((w) => ({ wave: w.wave, ids: w.ids.filter((id) => entry.activeIds.has(id)) })).filter((w) => w.ids.length > 0);
     }
     for (let i = 0; i < stagedPeople.length; i++) {
       world.actors.push(stagedPeople[i]);
       entry.activeIds.add(stagedPeople[i].id);
     }
+    entry.waves.push({ wave, ids: [...ids] });
     entry.lastActorsLen = world.actors.length;
     world.actorIndex = new SpatialIndex(world.actors);
     world.updateSensors(false);
@@ -23864,6 +24285,7 @@
     };
   }
   var truckViewCache = /* @__PURE__ */ new WeakMap();
+  var truckContinuationPaths = /* @__PURE__ */ new WeakSet();
   function streetChaosTruckView(world) {
     const district = world.district;
     let view = truckViewCache.get(district);
@@ -23877,6 +24299,139 @@
     const all = streetChaosTruckView(world).drivingRoads.filter((road4) => road4.width >= 11);
     const avenues = all.filter((road4) => road4.zone === "avenue");
     return avenues.length ? avenues : all;
+  }
+  function taperedLanePath(frame, s0, startLat, targetLat, taperM, lengthM, backM = 1, leadStraightM = 0) {
+    if (Math.abs(startLat - targetLat) < 1e-4) {
+      return straightLanePath(frame, s0, targetLat, lengthM, backM);
+    }
+    const road4 = frame.road;
+    const lo = road4.min + 10;
+    const hi = road4.max - 10;
+    const points = [];
+    const total = Math.max(2, lengthM + backM);
+    const spanM = Math.max(8, taperM);
+    for (let k = 0; k * 0.5 <= total; k++) {
+      const dS = k * 0.5 - backM;
+      const s = s0 + dS;
+      const along2 = frame.d * s;
+      if (along2 < lo || along2 > hi) break;
+      const u = clamp((dS - leadStraightM) / spanM, 0, 1);
+      const lat = startLat + (targetLat - startLat) * (u * u * (3 - 2 * u));
+      const p = lanePoint2(road4, frame.d, s, lat);
+      points.push({ x: p.x, z: p.z });
+    }
+    return points.length > 4 ? markImmutablePath(points) : [];
+  }
+  function continueStreetChaosTruck(world, truck) {
+    if (!world?.district || !truck) return false;
+    const fIn = laneFrame(world, truck, { minWidth: 10, maxPsi: 1.1 });
+    if (!fIn) return false;
+    const rIn = fIn.road;
+    const wideRoads = streetChaosTruckView(world).drivingRoads.filter((road4) => road4.width >= 11);
+    if (!wideRoads.length) return false;
+    const inDirX = Math.sin(fIn.laneHeading), inDirZ = Math.cos(fIn.laneHeading);
+    const rearOffset = (truck.spec?.wheelbase ?? TRUCK_SPEC.wheelbaseM) / 2;
+    const rearStart = { x: truck.x - inDirX * rearOffset, z: truck.z - inDirZ * rearOffset };
+    const candidates2 = [];
+    for (let i = 0; i < wideRoads.length; i++) {
+      const rOut = wideRoads[i];
+      if (rOut === rIn) continue;
+      const hit = roadIntersection(rIn, rOut, 2);
+      if (!hit) continue;
+      const distToJunc = fIn.d * (hit.alongA - fIn.along);
+      if (distToJunc < -6 || distToJunc > 36) continue;
+      const rfOut = roadFrame(rOut);
+      for (const dOut of rOut.flow ? [rOut.flow] : [1, -1]) {
+        const outRoom = dOut > 0 ? rfOut.maxAlong - hit.alongB : hit.alongB - rfOut.minAlong;
+        if (outRoom < 70) continue;
+        const outHeading = dOut > 0 ? rfOut.heading : normalizeAngle2(rfOut.heading + Math.PI);
+        const bend = angleDelta(outHeading, fIn.laneHeading);
+        if (Math.abs(bend) > Math.PI * 0.78) continue;
+        candidates2.push({ rOut, dOut, hit, outRoom, outHeading, bend });
+      }
+    }
+    candidates2.sort((a, b) => Math.abs(a.bend) - Math.abs(b.bend) || b.outRoom - a.outRoom);
+    const startLat = coordsOn(rIn, fIn.d, rearStart).lat;
+    for (let cIdx = 0; cIdx < candidates2.length; cIdx++) {
+      const { rOut, dOut, hit, outRoom, outHeading, bend } = candidates2[cIdx];
+      const outLaneOff = rOut.laneOffsetM ?? 2.6;
+      const outDirX = Math.sin(outHeading), outDirZ = Math.cos(outHeading);
+      for (const R of [11.8, 9.5, 7.5, 5.5, 4.2]) {
+        const tanHalf = Math.tan(Math.abs(bend) / 2);
+        const sTurnStart = fIn.d * hit.alongA - R * tanHalf;
+        const sOutStart = dOut * hit.alongB + R * tanHalf;
+        const pStart = lanePoint2(rIn, fIn.d, Math.max(fIn.s - rearOffset + 0.5, sTurnStart), startLat);
+        const pEnd = lanePoint2(rOut, dOut, sOutStart, -outLaneOff);
+        const pts = [{ x: rearStart.x, z: rearStart.z }];
+        const leadLen = Math.hypot(pStart.x - rearStart.x, pStart.z - rearStart.z);
+        const leadSteps = Math.max(1, Math.ceil(leadLen / 0.5));
+        for (let i = 1; i <= leadSteps; i++) {
+          pts.push({
+            x: rearStart.x + (pStart.x - rearStart.x) * i / leadSteps,
+            z: rearStart.z + (pStart.z - rearStart.z) * i / leadSteps
+          });
+        }
+        const chord = Math.hypot(pEnd.x - pStart.x, pEnd.z - pStart.z);
+        const handle = chord * 0.55;
+        const arcSteps = Math.max(12, Math.ceil(chord * 1.4 / 0.5));
+        for (let i = 1; i <= arcSteps; i++) {
+          const t = i / arcSteps;
+          const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
+          const h10 = t ** 3 - 2 * t ** 2 + t;
+          const h01 = -2 * t ** 3 + 3 * t ** 2;
+          const h11 = t ** 3 - t ** 2;
+          pts.push({
+            x: h00 * pStart.x + h10 * inDirX * handle + h01 * pEnd.x + h11 * outDirX * handle,
+            z: h00 * pStart.z + h10 * inDirZ * handle + h01 * pEnd.z + h11 * outDirZ * handle
+          });
+        }
+        const maxSOut = dOut * hit.alongB + Math.min(340, outRoom - 14);
+        for (let s = sOutStart + 0.5; s <= maxSOut; s += 0.5) {
+          pts.push(lanePoint2(rOut, dOut, s, -outLaneOff));
+        }
+        if (pts.length <= 30) continue;
+        let probe = {
+          type: "vehicle",
+          kind: "truck",
+          x: truck.x,
+          z: truck.z,
+          heading: truck.heading,
+          speed: Math.min(Math.max(truck.speed ?? 0, 3.5), 4.5),
+          steer: 0,
+          length: truck.length,
+          width: truck.width,
+          spec: truck.spec,
+          maxSpeed: truck.maxSpeed
+        };
+        let cursor = 0, ok = true;
+        for (let step = 0; step < 220; step++) {
+          const cmd = followPath(probe, pts, cursor);
+          cursor = cmd.cursor;
+          cmd.targetSpeed = Math.min(cmd.targetSpeed, 4.5);
+          probe = integrateVehicle(probe, cmd, 0.1);
+          if (!bodyOnRoad(probe, world.roads, 0.08)) {
+            ok = false;
+            break;
+          }
+          if (world.staticIndex) {
+            const nearSt = world.staticIndex.near(probe, 12);
+            if (nearSt.some((st) => overlaps(probe, st, 0.12))) {
+              ok = false;
+              break;
+            }
+          }
+          if (cursor > leadSteps + arcSteps + 25) break;
+        }
+        if (ok) {
+          const frozen = markImmutablePath(pts);
+          truckContinuationPaths.add(frozen);
+          truck.path = frozen;
+          truck.cursor = 0;
+          return true;
+        }
+      }
+    }
+    return false;
   }
   function trySpawnTruck(world, state, { near, minPlayerDistance = 16, minAheadM = 45 }) {
     const rng = state.rng;
@@ -23944,7 +24499,10 @@
         const p = lanePoint2(ef.road, d, s, lat);
         const body = { type: "vehicle", x: p.x, z: p.z, heading: frame.laneHeading, length: TRUCK_SPEC.lengthM, width: TRUCK_SPEC.widthM };
         if (!slotFree(world, body, { minPlayerDistance: 16, actorGap: 2.2, zoneMargin: 4 }) || !bodyOnRoad(body, world.roads, 0.15)) continue;
-        const path = straightLanePath(frame, s, lat, Math.min(380, room - 14));
+        const zAhead = zoneAheadM(world, frame, s);
+        const outerClearInitially = Math.abs(lat - -frame.laneOffset) > 1e-4 && staticsClear(world, frame, s - 2, s + 36, lat - 1.35, lat + 1.35);
+        const leadStraightM = outerClearInitially && zAhead < 34 ? Math.min(36, zAhead + 14) : 0;
+        const path = taperedLanePath(frame, s, lat, -frame.laneOffset, 30, Math.min(380, room - 14), 1, leadStraightM);
         if (!path.length) continue;
         const truck = makeTruck(world, state, `chaos-truck-${++state.serial.truck}`, frame, s, d === ef.d ? 6.2 : 5.5, path, lat);
         originals.set(truck, { spec: truck.spec, maxSpeed: truck.maxSpeed });
@@ -24003,6 +24561,15 @@
       existing.intensity = intensity;
       existing.driverMode = requestedDriver;
       world.mode = requestedDriver;
+      if (requestedDriver === "manual") {
+        existing.egoReaction = null;
+        if (!world.destination && world.player.path.length) {
+          world.player.path = [];
+          world.player.cursor = 0;
+          world.player.parking = null;
+          world.routeRevision++;
+        }
+      }
       return existing;
     }
     const seed = `${world.config.seed}:street-chaos:${world.tick}:${intensity}`;
@@ -24132,7 +24699,15 @@
     if (mode !== "auto" && mode !== "manual") throw new RangeError("Unknown Cairo Traffic driver mode");
     state.driverMode = mode;
     world.mode = mode;
-    if (mode === "manual") state.egoReaction = null;
+    if (mode === "manual") {
+      state.egoReaction = null;
+      if (!world.destination && world.player.path.length) {
+        world.player.path = [];
+        world.player.cursor = 0;
+        world.player.parking = null;
+        world.routeRevision++;
+      }
+    }
     return state;
   }
   var describe = (rejected) => Object.entries(rejected).map(([k, v]) => k + ":" + v).join(", ");
@@ -24515,7 +25090,7 @@
             rejected.truck = (rejected.truck ?? 0) + 1;
             continue;
           }
-          if (!regionClear(world, ef, sF - 4, sL + 7, -ef.halfW, -0.2)) {
+          if (!regionClear(world, ef, sF - 12, sL + 7, -ef.halfW, -0.2)) {
             rejected.region = (rejected.region ?? 0) + 1;
             continue;
           }
@@ -25263,7 +25838,7 @@
     if (world.tick & 7) return;
     for (const truck of state.trucks) {
       const path = truck.path;
-      if (!path || path.length < 12 || !pathTurnsTooSharply(path, truck.cursor ?? 0)) continue;
+      if (!path || path.length < 12 || truckContinuationPaths.has(path) || !pathTurnsTooSharply(path, truck.cursor ?? 0)) continue;
       const frame = laneFrame(world, truck, { minWidth: 10, maxPsi: 0.9 });
       if (!frame || aheadRoomM(frame) < 50) continue;
       const lat = clamp(coordsOn(frame.road, frame.d, truck).lat, -(frame.halfW - 2), -1.8);
@@ -25869,6 +26444,7 @@
 
   // src/core/driver/trajectory-planner.js
   var driverStates = /* @__PURE__ */ new WeakMap();
+  var driverTrajectoryPreviews = /* @__PURE__ */ new WeakMap();
   function createDriverState() {
     return {
       offset: 0,
@@ -25900,7 +26476,8 @@
       zoneAhead: null,
       zoneIgnoreUntil: -1,
       gateWaitTicks: 0,
-      lastStepTick: -Infinity
+      lastStepTick: -Infinity,
+      lastObstacles: null
     };
   }
   function driverStateOf(player) {
@@ -25913,6 +26490,7 @@
   }
   var resetDriverState = (player) => {
     driverStates.delete(player);
+    driverTrajectoryPreviews.delete(player);
   };
   var signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
   var aimScratch = { steer: 0, cursor: 0 };
@@ -26245,6 +26823,7 @@
     const { gate, gateOnly, hold } = perception;
     state.lastEvalTick = world.tick;
     const { obstacles, lane: lane2 } = perception.obstacles ? perception : perception.refresh();
+    state.lastObstacles = obstacles;
     const ctx = {
       player,
       path: player.path,
@@ -26374,6 +26953,92 @@
       extra
     };
   }
+  function recordTrajectoryPreview(world, player, perception, strategy, state, targetOffset, desiredSpeed, atHold) {
+    const path = player.path;
+    if (!path || path.length < 2) {
+      driverTrajectoryPreviews.delete(player);
+      return;
+    }
+    const egoArc = [{ x: player.x, z: player.z }];
+    const curSpeed = Math.max(player.speed ?? 0, 0);
+    const goalSpeed = atHold ? Math.min(curSpeed, desiredSpeed) : Math.max(desiredSpeed, curSpeed > 0.15 ? curSpeed : 2.2);
+    const probe = vehicleProbe(player, curSpeed);
+    const aim = { steer: 0, cursor: player.cursor ?? 0 };
+    const cmd = { steer: 0, targetSpeed: curSpeed };
+    let simOffset = state.commandOffset ?? 0;
+    const dt = 0.14;
+    const slewStep = (strategy.offsetSlewMps ?? 2.2) * dt;
+    const accelStep = (strategy.comfortAccelMps2 ?? 2.4) * dt;
+    const decelStep = (strategy.comfortDecelMps2 ?? 3) * dt;
+    for (let k = 0; k < 15; k++) {
+      simOffset += clamp(targetOffset - simOffset, -slewStep, slewStep);
+      aimSteer(probe, path, aim.cursor, simOffset, aim);
+      if (strategy.stopRolloutAtRouteEnd && aim.cursor >= path.length - 1) {
+        egoArc.push({ x: path[path.length - 1].x, z: path[path.length - 1].z });
+        break;
+      }
+      cmd.steer = aim.steer;
+      if (goalSpeed >= cmd.targetSpeed) {
+        cmd.targetSpeed = Math.min(goalSpeed, Math.max(probe.speed ?? 0, cmd.targetSpeed) + accelStep);
+      } else {
+        cmd.targetSpeed = Math.max(goalSpeed, cmd.targetSpeed - decelStep);
+      }
+      integrateVehicle(probe, cmd, dt, probe);
+      egoArc.push({ x: probe.x, z: probe.z });
+    }
+    while (egoArc.length < 10 && egoArc.length > 0) {
+      const last = egoArc[egoArc.length - 1];
+      egoArc.push({ x: last.x, z: last.z });
+    }
+    const chaosState = world.streetChaos?.active ? world.streetChaos : null;
+    let obstacles = perception.obstacles ?? state.lastObstacles;
+    if (!obstacles && chaosState && typeof perception.refresh === "function") {
+      obstacles = perception.refresh().obstacles;
+      state.lastObstacles = obstacles;
+    }
+    const hazards = [];
+    if (obstacles?.length) {
+      const eventKindByActor = /* @__PURE__ */ new Map();
+      if (chaosState?.events?.length) {
+        for (let eIdx = 0; eIdx < chaosState.events.length; eIdx++) {
+          const ev = chaosState.events[eIdx];
+          for (const aId of ev.actorIds ?? []) eventKindByActor.set(aId, ev.kind);
+        }
+      }
+      const candidates2 = [];
+      for (let i = 0; i < obstacles.length; i++) {
+        const o = obstacles[i];
+        if (o.isPed || o.kind === "static" || o.source?.type !== "vehicle") continue;
+        const evKind = eventKindByActor.get(o.id) ?? null;
+        const reasonStr = typeof o.source.reason === "string" ? o.source.reason : "";
+        const isGhorz = evKind === "ghorz" || reasonStr.startsWith("ghorz-");
+        const isLaneCut = evKind === "lane-change" || reasonStr.startsWith("lane-change-");
+        const isThreat = state.threat?.id === o.id;
+        const qualify = Boolean(
+          o.cutIn || chaosState && (isGhorz || isLaneCut || isThreat || o.wreck || Math.abs(o.lateralClosing ?? 0) > 0.45 && o.forward > -12 && o.forward < 48)
+        );
+        if (!qualify) continue;
+        const distM = Math.hypot(o.source.x - player.x, o.source.z - player.z);
+        if (distM > 68) continue;
+        const priority2 = (isGhorz ? 0 : o.cutIn || isLaneCut ? 1 : isThreat ? 2 : o.wreck ? 3 : 4) * 100 + distM;
+        const kind = isGhorz ? "ghorz" : o.cutIn ? "cut-in" : isLaneCut ? "lane-change" : o.wreck ? "accident" : o.kind;
+        candidates2.push({ o, kind, priority: priority2 });
+      }
+      candidates2.sort((a, b) => a.priority - b.priority);
+      for (let cIdx = 0; cIdx < Math.min(3, candidates2.length); cIdx++) {
+        const { o, kind } = candidates2[cIdx];
+        const points = [{ x: o.source.x, z: o.source.z }];
+        for (let k = 1; k <= 21 && k < o.px.length; k += 2) {
+          const px = o.px[k], pz = o.pz[k];
+          if (Number.isFinite(px) && Number.isFinite(pz) && Math.abs(px) < 1e5 && Math.abs(pz) < 1e5) {
+            points.push({ x: px, z: pz });
+          }
+        }
+        if (points.length >= 8) hazards.push({ id: o.id, kind, points });
+      }
+    }
+    driverTrajectoryPreviews.set(player, { tick: world.tick, egoArc, hazards });
+  }
   function planTrajectory(world, player, perception, strategy, state, baseCommand, hooks = {}) {
     const { gate, hold } = perception;
     const policyCeiling = world.config?.cityIntegrity === "city-integrity-v1" ? policySpeed(world, player, Infinity) : Infinity;
@@ -26388,6 +27053,7 @@
       state.commandOffset = 0;
       state.speedTarget = null;
       const targetSpeed = baseCommand.targetSpeed > policyCeiling ? policyCeiling : baseCommand.targetSpeed;
+      recordTrajectoryPreview(world, player, perception, strategy, state, 0, targetSpeed, false);
       return { transparent: true, report, reaction: "cruising", threat: null, steer: baseCommand.steer, targetSpeed };
     }
     const emergency = state.reaction === "emergency-brake";
@@ -26408,6 +27074,7 @@
       state.speedTarget = Number.isFinite(rate) ? Math.max(desired, Math.min(state.speedTarget, current + 1) - rate * STEP) : desired;
     }
     if (state.speedTarget > policyCeiling) state.speedTarget = policyCeiling;
+    recordTrajectoryPreview(world, player, perception, strategy, state, state.offset, Math.min(desired, policyCeiling), atHold);
     const reaction = state.reaction;
     const shifted = Math.abs(state.commandOffset) >= 0.4 && reaction !== "junction-hold";
     let displacedHold = false;
@@ -26684,6 +27351,7 @@
     if (!player.path || player.path.length < 2) {
       state.speedTarget = null;
       state.reaction = "no-route";
+      driverTrajectoryPreviews.delete(player);
       publish(world, "no-route", null, Infinity, 0, 2.6, 0);
       return {
         steer: 0,
@@ -26701,6 +27369,7 @@
       };
     }
     if (disabled) {
+      driverTrajectoryPreviews.delete(player);
       return {
         steer: base.steer,
         targetSpeed: base.targetSpeed,
@@ -28689,10 +29358,19 @@
   }
   var manualControlMap = /* @__PURE__ */ new WeakMap();
   var driveNitroMap = /* @__PURE__ */ new WeakMap();
+  var pinnedActors = /* @__PURE__ */ new WeakMap();
+  var actorTerrainMap = /* @__PURE__ */ new WeakMap();
   var distantStaticClearCache = /* @__PURE__ */ new WeakMap();
   var distantWorldVehicleCmdCache = /* @__PURE__ */ new WeakMap();
   var vehicleSingleRoadCache = /* @__PURE__ */ new WeakMap();
   var worldRoadGridCache = /* @__PURE__ */ new WeakMap();
+  function setPinnedActorId(world, actorId) {
+    if (!world || typeof world !== "object") return null;
+    const normalized = typeof actorId === "string" && actorId.length > 0 ? actorId : null;
+    if (normalized) pinnedActors.set(world, normalized);
+    else pinnedActors.delete(world);
+    return normalized;
+  }
   var isPlayerVehicleModel = (model) => model === JETOUR_T2_ID || model === KING_LONG_MICROBUS_ID;
   function cityPlayerSpec(config, model) {
     const integrity = config.cityIntegrity === CITY_INTEGRITY_V12 ? { cityIntegrity: config.cityIntegrity } : {};
@@ -29025,9 +29703,13 @@
         actor.motionMode ??= "ambient";
         actor.motionTimeS = 0;
         actor.accelerationMps2 = 0;
+        if (this.terrain) actorTerrainMap.set(actor, this.terrain);
       }
       this.sensorProcessor = new RangeSignalProcessor();
       this.updateSensors();
+    }
+    setPinnedActorId(actorId) {
+      return setPinnedActorId(this, actorId);
     }
     makeVehicle(id, kind, position2, rng = this.rng) {
       const tuk = kind === "tuktuk";
@@ -29239,6 +29921,7 @@
     }
     assignTrafficRoute(car) {
       if (this.streetChaos?.active && car.kind === "truck" && car.id.startsWith("chaos-truck-")) {
+        if (continueStreetChaosTruck(this, car)) return true;
         car.path = [];
         car.cursor = 0;
         return false;
@@ -29305,15 +29988,21 @@
       if ((player.vehicleModel ?? JETOUR_T2_ID) === model) return { ok: true, changed: false };
       if (this.pursuit?.phase === "running" || this.pursuit?.reviewUntilTick)
         return { ok: false, error: "End Chase and finish any impact review before changing vehicles." };
+      const cityIntegrity = this.config.cityIntegrity === CITY_INTEGRITY_V12;
+      const idleTolerance = cityIntegrity ? 0.15 : 1e-4;
       const velocity = vehicleVelocity(player);
       const manual = manualControlMap.get(this);
-      const busy = this.mode === "auto" ? player.path.length > 0 : manual ? manual.throttle > 0 && manual.brake === 0 : this.input.targetSpeed !== 0;
-      if (busy || Math.hypot(velocity.x, velocity.z, player.gtaSlipMps ?? 0) > 1e-4)
+      const busy = this.mode === "auto" ? cityIntegrity ? Math.abs(player.speed) >= idleTolerance : player.path.length > 0 : manual ? manual.throttle > 0 && manual.brake === 0 : this.input.targetSpeed !== 0;
+      if (busy || cityIntegrity && Math.abs(player.speed) >= idleTolerance || Math.hypot(velocity.x, velocity.z, player.gtaSlipMps ?? 0) >= idleTolerance)
         return { ok: false, error: "Stop and idle the player vehicle before changing models." };
       const dimensions = playerVehicleDimensions({ vehicleModel: model });
       const footprint = { ...copyPose2(player), length: dimensions.lengthM, width: dimensions.widthM };
       if (this.statics.some((body) => overlaps(footprint, body)) || this.actors.some((body) => body !== player && overlaps(footprint, body)))
         return { ok: false, error: "There is not enough clear space for the selected vehicle." };
+      if (cityIntegrity) {
+        player.gtaSlipMps = 0;
+        player.gtaYawRate = 0;
+      }
       const microbus = model === KING_LONG_MICROBUS_ID;
       const cityLimit = this.config.speedLimit / 3.6;
       Object.assign(player, {
@@ -29624,6 +30313,12 @@
           40
         );
         spawnCrowdAhead(this, count, { layout: command.layout });
+        if (this.terrain && this.lastCrowdSpawn?.ids?.length) {
+          for (const id of this.lastCrowdSpawn.ids) {
+            const spawned = this.actors.find((actor) => actor.id === id);
+            if (spawned) actorTerrainMap.set(spawned, this.terrain);
+          }
+        }
         if (record) {
           this.events.push({ tick: this.tick, command: {
             type: "spawn-crowd-ahead",
@@ -29739,7 +30434,8 @@
     }
     planDistrictTrip(body, goal) {
       const district = this.config.cityIntegrity === CITY_INTEGRITY_V12 && this.district.statics !== this.statics ? { ...this.district, statics: this.statics } : this.district;
-      return planDistrictRoute(district, body, goal, this.actors, this.config);
+      const options2 = this.config.cityIntegrity === CITY_INTEGRITY_V12 ? { ...this.config, mode: this.mode, player: this.player } : this.config;
+      return planDistrictRoute(district, body, goal, this.actors, options2);
     }
     districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
       const behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
@@ -29873,13 +30569,16 @@
             if (motion2) return motion2;
           }
           if (isCrowdAheadPedestrian(actor)) return pedestrianMotion(this, cityIntegrity ? { ...actor } : actor, true);
-          if (metroV5PursuitLod) {
+          const explicitMotionActor = cityIntegrity && Boolean(actor.motionMode && actor.motionMode !== "ambient");
+          if (metroV5PursuitLod && !explicitMotionActor) {
             const distSq = (actor.x - pxPursuit) ** 2 + (actor.z - pzPursuit) ** 2;
             if (distSq > 65 * 65 && actor.motionMode !== "stop") {
               const idStr = actor.id ?? "";
               const mask = distSq > 120 * 120 ? 7 : 3;
               if ((this.tick + (idStr.charCodeAt(idStr.length - 1) || 0) & mask) !== 0) {
-                if (actor.speed === 0) {
+                const walkRef = actor.walkRoute?.[0] ?? actor.target;
+                const canAdvance = walkRef && (actor.pause ?? 0) === 0 && (actor.speed > 0 || cityIntegrity && (actor.motionMode === "jog" || actor.motionMode === "walk" || actor.reason === "walking" || actor.reason === "crossing" || actor.reason === "district-parallel")) && actor.reason !== "blocked" && (!cityIntegrity || actor.reason !== "occupied") && (walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64;
+                if (!canAdvance && actor.speed === 0) {
                   return {
                     ...actor,
                     pause: (actor.pause ?? 0) > 0 ? Math.max(0, actor.pause - STEP) : 0,
@@ -29887,18 +30586,35 @@
                     turnRateRadS: 0
                   };
                 }
-                const walkRef = actor.walkRoute?.[0] ?? actor.target;
-                if (walkRef && (actor.pause ?? 0) === 0 && actor.reason !== "blocked" && (walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64) {
-                  const desiredH = Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
-                  const maxTurn = (actor.body?.maxTurnRateRadS ?? 4.2) * STEP;
+                if (canAdvance) {
+                  const body = actor.body;
+                  const desiredH = cityIntegrity ? actor.walkHeading ?? Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z) : Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
+                  const maxTurn = (body?.maxTurnRateRadS ?? 4.2) * STEP;
                   const nextH = actor.heading + clamp(angleDelta(desiredH, actor.heading), -maxTurn, maxTurn);
-                  const stepM = actor.speed * STEP;
+                  let nextSpeed = actor.speed;
+                  if (cityIntegrity) {
+                    const baseWalk = clamp(
+                      Number.isFinite(actor.walkSpeed) ? actor.walkSpeed : body?.walkSpeedMps ?? 1.35,
+                      0,
+                      3.2
+                    );
+                    const reqSpeed = actor.motionMode === "jog" ? Math.max(baseWalk, body?.jogSpeedMps ?? 2.4) : baseWalk;
+                    const turnErr = Math.abs(angleDelta(desiredH, nextH));
+                    const targetSpeed = reqSpeed * Math.max(0, Math.cos(turnErr)) ** 3;
+                    nextSpeed = clamp(
+                      targetSpeed,
+                      Math.max(0, actor.speed - (body?.maxDecelerationMps2 ?? 2.4) * STEP),
+                      actor.speed + (body?.maxAccelerationMps2 ?? 1.8) * STEP
+                    );
+                  }
+                  const stepM = nextSpeed * STEP;
                   return {
                     ...actor,
                     x: actor.x + Math.sin(nextH) * stepM,
                     z: actor.z + Math.cos(nextH) * stepM,
                     heading: nextH,
-                    accelerationMps2: 0,
+                    speed: nextSpeed,
+                    accelerationMps2: (nextSpeed - actor.speed) / STEP,
                     turnRateRadS: angleDelta(nextH, actor.heading) / STEP
                   };
                 }
@@ -30044,6 +30760,7 @@
         reservedInput = this.actors.map(copyPose2);
       }
       const reserved = new SpatialIndex(reservedInput);
+      const pinnedActorId = pinnedActors.get(this) ?? null;
       for (let actorIdx = 0; actorIdx < this.actors.length; actorIdx++) {
         const actor = this.actors[actorIdx];
         if (metroV5 && actor !== this.player && actor.previous) {
@@ -30060,9 +30777,10 @@
         let pedSuppressedNitro = false;
         let contact = null;
         let commitImpact;
-        const actorDistSq = ambientMetroV5 && actor !== this.player ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 : 0;
+        const isExplicitMotionActor = this.config.cityIntegrity === CITY_INTEGRITY_V12 && actor.type === "pedestrian" && Boolean(actor.motionMode && actor.motionMode !== "ambient");
+        const actorDistSq = ambientMetroV5 && actor !== this.player && !isExplicitMotionActor ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 : 0;
         const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
-        const nonStrideTick = ambientMetroV5 && (this.tick + actorIdx & strideMask) !== 0;
+        const nonStrideTick = ambientMetroV5 && !isExplicitMotionActor && (this.tick + actorIdx & strideMask) !== 0;
         let controlledTest = actor === this.player && this.vehicleTest?.phase === "running";
         if (controlledTest && this.tick - this.vehicleTest.startedTick >= this.vehicleTest.maxTicks) {
           this.vehicleTest.phase = "ready";
@@ -30073,7 +30791,8 @@
         const physicalBarrier = actor === this.player && this.environment === "vehicle" && (controlledTest || this.vehicleTest.phase === "contact");
         if (actor.type === "pedestrian") {
           const farPedFast = nonStrideTick && actorDistSq > 80 * 80 && !isCrowdAheadPedestrian(actor) && actor.motionMode !== "stop";
-          if (farPedFast && actor.speed === 0) {
+          const canRampFromRest = cityIntegrity && (actor.pause ?? 0) === 0 && Boolean(actor.target) && (actor.motionMode === "jog" || actor.motionMode === "walk" || actor.reason === "walking" || actor.reason === "crossing" || actor.reason === "district-parallel");
+          if (farPedFast && actor.speed === 0 && !canRampFromRest) {
             if ((actor.pause ?? 0) > 0) {
               actor.pause = Math.max(0, actor.pause - STEP);
             }
@@ -30082,13 +30801,30 @@
             actor.motionTimeS = (this.tick + 1) * STEP;
             actor.wait += STEP;
             continue;
-          } else if (farPedFast && actor.speed > 0 && (actor.pause ?? 0) === 0 && actor.target && actor.reason !== "blocked") {
+          } else if (farPedFast && (actor.speed > 0 || canRampFromRest) && (actor.pause ?? 0) === 0 && actor.target && actor.reason !== "blocked" && (!cityIntegrity || actor.reason !== "occupied")) {
             const walkRef = actor.walkRoute?.[0] ?? actor.target;
             if ((walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64) {
-              const desiredH = Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
-              const maxTurn = (actor.body?.maxTurnRateRadS ?? 4.2) * STEP;
+              const body = actor.body;
+              const desiredH = cityIntegrity ? actor.walkHeading ?? Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z) : Math.atan2(walkRef.x - actor.x, walkRef.z - actor.z);
+              const maxTurn = (body?.maxTurnRateRadS ?? 4.2) * STEP;
               const nextH = actor.heading + clamp(angleDelta(desiredH, actor.heading), -maxTurn, maxTurn);
-              const stepM = actor.speed * STEP;
+              let nextSpeed = actor.speed;
+              if (cityIntegrity) {
+                const baseWalk = clamp(
+                  Number.isFinite(actor.walkSpeed) ? actor.walkSpeed : body?.walkSpeedMps ?? 1.35,
+                  0,
+                  3.2
+                );
+                const requestedSpeed = actor.motionMode === "jog" ? Math.max(baseWalk, body?.jogSpeedMps ?? 2.4) : baseWalk;
+                const turnErr = Math.abs(angleDelta(desiredH, nextH));
+                const desiredSpeed = requestedSpeed * Math.max(0, Math.cos(turnErr)) ** 3;
+                nextSpeed = clamp(
+                  desiredSpeed,
+                  Math.max(0, actor.speed - (body?.maxDecelerationMps2 ?? 2.4) * STEP),
+                  actor.speed + (body?.maxAccelerationMps2 ?? 1.8) * STEP
+                );
+              }
+              const stepM = nextSpeed * STEP;
               const candX = actor.x + Math.sin(nextH) * stepM;
               const candZ = actor.z + Math.cos(nextH) * stepM;
               const cacheKey = actor.body ?? actor;
@@ -30136,13 +30872,14 @@
               }
               if (!hasCloseBody) {
                 actor.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
+                actor.accelerationMps2 = (nextSpeed - actor.speed) / STEP;
+                actor.speed = nextSpeed;
                 actor.heading = nextH;
                 actor.x = candX;
                 actor.z = candZ;
-                actor.accelerationMps2 = 0;
                 actor.motionTimeS = (this.tick + 1) * STEP;
                 actor.distance += stepM;
-                actor.wait = 0;
+                actor.wait = cityIntegrity && stepM < 1e-3 ? actor.wait + STEP : 0;
                 reserved.add({
                   id: actor.id,
                   type: actor.type,
@@ -30158,7 +30895,8 @@
                 x: candX,
                 z: candZ,
                 heading: nextH,
-                accelerationMps2: 0,
+                speed: nextSpeed,
+                accelerationMps2: (nextSpeed - actor.speed) / STEP,
                 turnRateRadS: angleDelta(nextH, actor.heading) / STEP
               };
             } else {
@@ -38175,9 +38913,10 @@
     }
     return null;
   }
-  function smartRouteAction(world, frontSightM = 48) {
+  function smartRouteAction(world, frontSightM = 48, precomputedGuide = void 0) {
     const { player } = world;
-    const path = dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT)?.path;
+    const guide = precomputedGuide !== void 0 ? precomputedGuide : dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT);
+    const path = guide?.path;
     if (!path || path.length < 3) return null;
     let nearest2 = 0, nearestM = Infinity;
     for (let i = 0; i < path.length; i++) {
@@ -38600,6 +39339,31 @@
   function usefulPocketExit(candidate) {
     return candidate && candidate.travelM >= 2 && candidate.endSpeed >= 1.65 && candidate.minVehClearance >= 1.15 && candidate.minPedClearance >= 1.45 && candidate.minStaticClearance >= 0.6;
   }
+  function rolloutActionPath(player, action, steps = 8) {
+    const clean = stripNitro2(action);
+    const dt = rolloutInterval(player, 0.12);
+    let pose5 = initRolloutPose(player);
+    const path = [{ x: pose5.x, z: pose5.z, heading: pose5.heading }];
+    for (let i = 0; i < steps; i++) {
+      pose5 = stepPoseWithSlip(pose5, clean, dt);
+      path.push({ x: pose5.x, z: pose5.z, heading: pose5.heading });
+    }
+    return path;
+  }
+  function buildReverseRecoveryCue(world, model, action, approach3 = [], travelled = []) {
+    const evidence = { path: [], veto: null };
+    evaluateReverseCandidate(world, model, action, evidence);
+    const path = evidence.path.length >= 2 ? evidence.path : rolloutActionPath(world.player, action, 6);
+    const blockers = model.forwardRayPoints.filter((pt) => pt.forwardM > 0 && pt.rangeM <= model.halfL + 4.8).slice(0, 6);
+    return {
+      tick: world.tick,
+      state: "reversing",
+      path,
+      approach: Array.isArray(approach3) ? approach3 : [],
+      travelled: Array.isArray(travelled) ? travelled : [],
+      blockers
+    };
+  }
   function planContainedRetreat(world, scan, model, memory, ctx, corridor2, planned) {
     const { player, tick } = world;
     let retreat = memory.containedRetreat;
@@ -38617,7 +39381,8 @@
         approach: corridor2.recentApproach(player, tick),
         travelled: [{ x: player.x, z: player.z }],
         action: null,
-        exit: null
+        exit: null,
+        lastPath: null
       };
       memory.reverseRecovery = null;
     }
@@ -38627,13 +39392,15 @@
     const cue = { tick, approach: retreat.approach, travelled: [...retreat.travelled], blockers: front };
     const hold = { steer: 0, gear: -1, throttle: 0, brake: 1 };
     if (retreat.exit || setback >= RETREAT_SETBACK_M || tick >= retreat.expires) {
-      if (!retreat.exit && Math.abs(player.speed) > 0.35)
+      if (!retreat.exit && Math.abs(player.speed) > 0.35) {
+        const settlingPath = retreat.lastPath?.length >= 2 ? retreat.lastPath : rolloutActionPath(player, hold, 5);
         return {
           action: hold,
           maneuver: "settling-containment-retreat",
           reason: null,
-          recovery: { ...cue, state: "settling", path: [] }
+          recovery: { ...cue, state: "settling", path: settlingPath }
         };
+      }
       if (!retreat.exit && setback >= RETREAT_SETBACK_M - 0.35) {
         retreat.exit = { x: player.x, z: player.z, until: tick + Math.round(3.2 / STEP) };
       }
@@ -38656,7 +39423,7 @@
           action: exit2.action,
           maneuver: "leaving-containment-pocket",
           reason: "PREDICTIVE_EVADE_LANE",
-          recovery: { ...cue, state: "turning", path: [] }
+          recovery: { ...cue, state: "turning", path: rolloutActionPath(player, exit2.action, 8) }
         };
       }
       return {
@@ -38673,6 +39440,7 @@
     if (!action) action = retreat.action && evaluateReverseCandidate(world, model, retreat.action) ? retreat.action : searchReversePivot(world, model)?.action;
     if (action && evaluateReverseCandidate(world, model, action, evidence)) {
       retreat.action = action;
+      retreat.lastPath = evidence.path;
       return {
         action,
         maneuver: "committed-containment-retreat",
@@ -38688,7 +39456,7 @@
           action: exit2.action,
           maneuver: "leaving-containment-pocket",
           reason: "PREDICTIVE_EVADE_LANE",
-          recovery: { ...cue, state: "turning", path: [] }
+          recovery: { ...cue, state: "turning", path: rolloutActionPath(player, exit2.action, 8) }
         };
       }
     }
@@ -38811,7 +39579,9 @@
     }
     if (memory.goal && world.pursuit?.gta) world.pursuit.gta.escapeGoal = memory.goal;
     const model = collectObstacleModel(player, scan);
-    const route = smartRouteAction(world, model.frontSightM);
+    const guide = dispatchRouteGuide(world, CLEARANCE_ROUTE_CONTEXT);
+    const routePreview = guide?.path?.length ? guide.path.slice(0, 56).map(({ x, z }) => ({ x, z })) : null;
+    const route = smartRouteAction(world, model.frontSightM, guide);
     const planned = world.pursuit?.crazy ? {
       action: requestedAction,
       reason: null,
@@ -38854,7 +39624,8 @@
           nitroSuppressedByPedestrian: pedSuppressed,
           escapeDestination: memory.goal,
           predictedConflict: null,
-          routeTracking: route
+          routeTracking: route,
+          routePreview
         };
       }
     }
@@ -38863,6 +39634,13 @@
       const action2 = searchObservedBacktrack(world, model, corridorMemory.target(player));
       if (action2) {
         const checked2 = guardDispatchAction(world, action2);
+        const recovery = buildReverseRecoveryCue(
+          world,
+          model,
+          checked2.action,
+          corridorMemory.recentApproach?.(player, world.tick) ?? [],
+          []
+        );
         memory.reverseRecovery = null;
         memory.lastAction = checked2.action;
         memory.tick = world.tick;
@@ -38876,6 +39654,8 @@
           escapeDestination: memory.goal,
           predictedConflict: null,
           routeTracking: route,
+          routePreview,
+          recovery,
           recoveryStartedTick: retreat.startedTick
         };
       }
@@ -38920,11 +39700,22 @@
             nitroSuppressedByPedestrian: pedSuppressed,
             escapeDestination: memory.goal,
             predictedConflict: null,
-            routeTracking: route
+            routeTracking: route,
+            routePreview
           };
         }
       } else {
+        if (rev.travelled && distance(player, rev.travelled.at(-1)) >= 0.55) {
+          rev.travelled.push({ x: player.x, z: player.z });
+        }
         const revChecked = guardDispatchAction(world, revCand);
+        const recovery = buildReverseRecoveryCue(
+          world,
+          model,
+          revChecked.action,
+          [],
+          rev.travelled ? [...rev.travelled] : []
+        );
         memory.lastAction = revChecked.action;
         memory.tick = world.tick;
         return {
@@ -38936,7 +39727,9 @@
           nitroSuppressedByPedestrian: pedSuppressed,
           escapeDestination: memory.goal,
           predictedConflict: null,
-          routeTracking: route
+          routeTracking: route,
+          routePreview,
+          recovery
         };
       }
     }
@@ -38987,7 +39780,8 @@
           throttle: reverseBreakout.action.throttle,
           startedTick: world.tick,
           minExitTick: world.tick + Math.round((closePolicePocket ? 2.2 : 0.35) / STEP),
-          untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP)
+          untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP),
+          travelled: [{ x: player.x, z: player.z }]
         };
         memory.brakeUntil = -1;
         memory.brakeHoldUntil = -1;
@@ -39048,7 +39842,8 @@
             throttle: reversePivot.action.throttle,
             startedTick: world.tick,
             minExitTick: world.tick + Math.round((closePolicePocket ? 2.2 : 0.35) / STEP),
-            untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP)
+            untilTick: world.tick + Math.round((closePolicePocket ? 3.2 : 0.75) / STEP),
+            travelled: [{ x: player.x, z: player.z }]
           };
           memory.brakeUntil = -1;
           memory.brakeHoldUntil = -1;
@@ -39130,6 +39925,13 @@
     if (checked.reason && !reportedConflict) {
       reportedConflict = synthesizeGuardConflict(model, checked.reason, speed);
     }
+    const reverseCue = checked.action.gear === -1 && (maneuver === "unstuck-reverse-pivot" || reason === "PREDICTIVE_REVERSE_ESCAPE") ? buildReverseRecoveryCue(
+      world,
+      model,
+      checked.action,
+      [],
+      memory.reverseRecovery?.travelled ? [...memory.reverseRecovery.travelled] : []
+    ) : void 0;
     memory.lastAction = checked.action;
     memory.tick = world.tick;
     return {
@@ -39141,7 +39943,9 @@
       nitroSuppressedByPedestrian: pedSuppressed || reportedConflict?.kind === "pedestrian",
       escapeDestination: memory.goal,
       predictedConflict: reportedConflict,
-      routeTracking: route
+      routeTracking: route,
+      routePreview,
+      ...reverseCue ? { recovery: reverseCue } : {}
     };
   }
 

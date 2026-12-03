@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
@@ -414,6 +415,55 @@ class ThreeJsServerTests(unittest.TestCase):
                 report = json.loads(result.stdout)
                 self.assertEqual(report["mode"], "threejs")
                 self.assertFalse(report["externalSimulator"])
+
+    def test_duplicate_port_bind_raises_oserror_immediately(self):
+        self.assertFalse(server.Server.allow_reuse_address)
+        with self.assertRaises(OSError):
+            server.Server(self.http.server_address, server.Handler)
+        with self.request("/api/health") as response:
+            self.assertTrue(json.load(response)["ok"])
+
+    def test_slow_vision_start_and_stop_do_not_block_state_polling(self):
+        in_start = threading.Event()
+        in_close = threading.Event()
+
+        class SlowVisionService:
+            def start(self):
+                in_start.set()
+                time.sleep(0.6)
+                return {
+                    "schemaVersion": 1, "source": "camera-pixels",
+                    "available": True, "status": "ready", "error": None, "result": None,
+                }
+
+            def close(self):
+                in_close.set()
+                time.sleep(0.6)
+
+        with patch.object(server, "VISION", None), \
+                patch.object(vision, "VisionService", return_value=SlowVisionService()), \
+                ThreadPoolExecutor(2) as pool:
+            starting = pool.submit(self.post_json, "/api/vision/start", {})
+            self.assertTrue(in_start.wait(timeout=2.0))
+            started_at = time.monotonic()
+            self.post_json("/api/state", {"speedKmh": 34, "mode": "auto"})
+            with self.request("/api/state") as response:
+                observed = json.load(response)
+            state_elapsed = time.monotonic() - started_at
+            self.assertLess(state_elapsed, 0.2)
+            self.assertEqual(observed["speedKmh"], 34)
+            self.assertTrue(observed["connected"])
+            self.assertTrue(starting.result(timeout=3.0)["available"])
+
+            stopping = pool.submit(self.post_json, "/api/vision/stop", {})
+            self.assertTrue(in_close.wait(timeout=2.0))
+            close_started_at = time.monotonic()
+            with self.request("/api/state") as response:
+                during_close = json.load(response)
+            close_state_elapsed = time.monotonic() - close_started_at
+            self.assertLess(close_state_elapsed, 0.2)
+            self.assertEqual(during_close["speedKmh"], 34)
+            self.assertEqual(stopping.result(timeout=3.0)["status"], "disabled")
 
 
 if __name__ == "__main__":

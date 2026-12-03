@@ -36,15 +36,24 @@ export function formatCairoChaosHud(snapshot = null) {
   const hazardKind = token(hazardRaw && typeof hazardRaw === "object"
     ? hazardRaw.kind ?? hazardRaw.type ?? hazardRaw.state : hazardRaw);
   const hazardLabel = HAZARD_LABELS[hazardKind] ?? (hazardKind ? "Traffic hazard" : "Road watch");
-  const raw = state.egoReaction;
+  const raw = state.egoReaction ?? state.reaction;
   const reactionKind = driverMode === "manual" ? "manual" : token(raw && typeof raw === "object"
     ? (raw.reaction ?? raw.kind ?? raw.type ?? raw.state) : raw, "cruising");
+  const egoSpeedMps = Number.isFinite(state.egoSpeedMps) ? Math.abs(state.egoSpeedMps)
+    : Number.isFinite(state.speedMps) ? Math.abs(state.speedMps) : null;
+  const stationaryCruise = active && driverMode === "auto" && reactionKind === "cruising" &&
+    egoSpeedMps !== null && egoSpeedMps < 0.15;
+  const yieldingReason = state.egoReason === "yielding" || state.egoReason === "occupied";
   const [reactionLabel, reactionTone] = driverMode === "manual"
     ? ["Manual control", "neutral"]
-    : REACTIONS[reactionKind] ?? REACTIONS.cruising;
+    : stationaryCruise
+      ? (yieldingReason ? ["Yielding", "brake"] : ["Ready", "neutral"])
+      : REACTIONS[reactionKind] ?? REACTIONS.cruising;
   const reactionDetail = driverMode === "manual"
     ? "Manual control"
-    : String(raw?.reasonDetail ?? reactionLabel);
+    : stationaryCruise
+      ? (yieldingReason ? "Yielding while stationary" : "Ready")
+      : String(raw?.reasonDetail ?? reactionLabel);
   const request = state.request && typeof state.request === "object" ? state.request : null;
   const noticeStatus = token(request?.status ?? request?.phase);
   const noticeActive = Object.hasOwn(NOTICE_DEFAULTS, noticeStatus);

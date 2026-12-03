@@ -9,29 +9,63 @@ const labels = { matched: "Camera recognition live", off: "Detector off", waitin
   stale: "Camera result expired", starting: "Starting detector", mismatch: "Image does not match result",
   unavailable: "Detector unavailable", error: "Detector error" };
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-const freshScan = (scan, tick) => scan && tick >= scan.tick && tick - scan.tick < PURSUIT_SCAN_TICKS;
+const freshScan = (scan, tick, paused = false) =>
+  Boolean(scan && tick >= scan.tick && (paused || tick - scan.tick < PURSUIT_SCAN_TICKS));
+const freshForecastScan = (scan, tick, paused = false) =>
+  Boolean(scan && tick >= scan.tick && (paused || tick - scan.tick < PURSUIT_SCAN_TICKS * 2));
 
-export function pedestrianForecasts({ scan, tick, pair }) {
+function compareForecastPriority(a, b) {
+  if (a.ahead !== b.ahead) return b.ahead - a.ahead;
+  if (a.ahead) {
+    const costA = a.absRight * 1.75 + a.range;
+    const costB = b.absRight * 1.75 + b.range;
+    if (Math.abs(costA - costB) > 1e-6) return costA - costB;
+  }
+  if (Math.abs(a.range - b.range) > 1e-6) return a.range - b.range;
+  return a.absRight - b.absRight;
+}
+
+export function pedestrianForecasts({ scan, tick, pair, paused = false }) {
+  const ego = pair?.frame?.ego;
+  const hasEgo = ego && [ego.x, ego.z, ego.headingRad].every(Number.isFinite);
+  const cosE = hasEgo ? Math.cos(ego.headingRad) : 1;
+  const sinE = hasEgo ? Math.sin(ego.headingRad) : 0;
   const camera = (pair?.visual?.tracks ?? []).flatMap(track => {
     if (track.label !== "person") return [];
     const fitted = projectPixelTrack(track, pair);
     if (!fitted?.predicted.length) return [];
     const { x, z } = track.position, { x: vx, z: vz } = track.velocity;
-    return [{ id: `camera:${track.id}`, source: "camera", heading: Math.atan2(vx, vz),
-      points: [0, .5, 1, 2].map(secondsAhead => ({ x: x + vx * secondsAhead, z: z + vz * secondsAhead, secondsAhead })) }];
+    const rightM = hasEgo ? (x - ego.x) * cosE - (z - ego.z) * sinE : 0;
+    const forwardM = hasEgo ? (x - ego.x) * sinE + (z - ego.z) * cosE : 10;
+    return [{
+      forecast: { id: `camera:${track.id}`, source: "camera", heading: Math.atan2(vx, vz),
+        points: [0, .5, 1, 2].map(secondsAhead => ({ x: x + vx * secondsAhead, z: z + vz * secondsAhead, secondsAhead })) },
+      ahead: forwardM > -1.0 ? 1 : 0,
+      absRight: Math.abs(rightM),
+      range: Math.hypot(rightM, forwardM),
+    }];
   });
-  const sensor = !freshScan(scan, tick) ? [] : scan.tracks.flatMap(track => {
+  const sensor = !freshForecastScan(scan, tick, paused) ? [] : scan.tracks.flatMap(track => {
     if (track.kind !== "pedestrian" || track.ageS !== 0 || !track.motionKnown) return [];
-    const { observedXM: x, observedZM: z, estimatedXMps: vx, estimatedZMps: vz } = track;
+    const { observedXM: x, observedZM: z, estimatedXMps: vx, estimatedZMps: vz, rightM, forwardM } = track;
     const speed = Math.hypot(vx, vz);
-    if (!(speed >= .25 && speed <= 4) || camera.some(({ points: [at] }) => Math.hypot(at.x - x, at.z - z) < 1.05)) return [];
+    if (!(speed >= .25 && speed <= 5.2) || camera.some(({ forecast: { points: [at] } }) => Math.hypot(at.x - x, at.z - z) < 1.05))
+      return [];
     const points = forecastPursuitSurface(track).points
-      .filter(({ secondsAhead, allowanceM }) => [.5, 1, 2].includes(secondsAhead) && allowanceM < 2.2)
+      .filter(({ secondsAhead, allowanceM }) => [.5, 1, 2].includes(secondsAhead) && allowanceM < 5.2)
       .map(({ xM, zM, secondsAhead }) => ({ x: xM, z: zM, secondsAhead }));
-    return points.length ? [{ id: `range:${track.trackId}`, source: "sensor", heading: Math.atan2(vx, vz),
-      points: [{ x, z, secondsAhead: 0 }, ...points] }] : [];
+    return points.length ? [{
+      forecast: { id: `range:${track.trackId}`, source: "sensor", heading: Math.atan2(vx, vz),
+        points: [{ x, z, secondsAhead: 0 }, ...points] },
+      ahead: forwardM > -1.0 ? 1 : 0,
+      absRight: Math.abs(rightM),
+      range: Math.hypot(rightM, forwardM),
+    }] : [];
   });
-  return [...camera, ...sensor].slice(0, 6);
+  return [...camera, ...sensor]
+    .sort(compareForecastPriority)
+    .slice(0, 6)
+    .map(({ forecast }) => forecast);
 }
 
 function drawRange(ctx, scan) {
@@ -83,7 +117,7 @@ function drawRange(ctx, scan) {
   ctx.font = "13px system-ui";
   ctx.fillStyle = "#c1d3c8";
   ctx.fillText(`${PURSUIT_SCAN_RANGE_M} m`, 9, height - 8);
-  ctx.fillText("Front", center - 16, 15);
+  ctx.fillText("Front", 9, 17);
 }
 
 export function mountCityPerception(get, { onVisibility, onDetector }) {
@@ -133,9 +167,9 @@ export function mountCityPerception(get, { onVisibility, onDetector }) {
     }
   };
 
-  function update({ scan, tick, evidence }) {
+  function update({ scan, tick, evidence, paused = false }) {
     if (panel.hidden) return [];
-    const sensed = freshScan(scan, tick) ? scan : null;
+    const sensed = freshScan(scan, tick, paused) ? scan : null;
     if (sensed !== drawingScan) {
       drawRange(range, sensed);
       drawingScan = sensed;
@@ -192,7 +226,7 @@ export function mountCityPerception(get, { onVisibility, onDetector }) {
         });
       }
     }
-    const forecasts = pedestrianForecasts({ scan: sensed, tick, pair });
+    const forecasts = pedestrianForecasts({ scan: sensed, tick, pair, paused });
     report = { rangeTick: sensed?.tick ?? null, camera: pair.status, cameraFrame: pair.result?.frameId ?? null,
       cameraSource: pair.result?.model.id ?? null, people, vehicles,
       forecasts: forecasts.map(({ id, source, points }) => ({ id, source, points })) };

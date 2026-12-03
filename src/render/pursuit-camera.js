@@ -7,6 +7,15 @@ const STOP_SHORT_M = 0.08;
 const CITY_FOOTPRINT_MARGIN_M = 44;
 const TETHER_HEIGHT_M = 2.15;
 const FOLLOW_BUMPER_OFFSET_M = 2.0;
+const TRAILING_CLASS_HEIGHT_M = Object.freeze({
+  truck: 3.35,
+  van: 2.05,
+  suv: 1.84,
+  tuktuk: 1.79,
+  pickup: 1.78,
+  taxi: 1.57,
+  sedan: 1.47,
+});
 
 function sweepFraction(from, to, sites) {
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
@@ -52,13 +61,17 @@ export function createPursuitCamera() {
   let smoothedVisibility = 1, aimScale = 1, smoothedLead = 0, smoothedSideLead = 0;
   let prevRawSpeed = 0, dampedAccel = 0, accelLagM = 0, lateralSwingM = 0;
   let rollRad = 0, shakePhase = 0, impactShake = 0, shakeAmpM = 0, speedNorm = 0;
+  let avoidedTrailing = false, lastCamera = null;
 
   function update(camera, {
     position, heading, speedMps, streetWidthM, staticIndex, deltaS, snap,
     pack = false, packLab = false, cityChase = false, impactReview = false,
-    trailingVehicles = null, cameraStyle = "auto", showChasePack = false, showRecovery = false,
+    trailingVehicles = null, terrainElevationAt = null,
+    cameraStyle = "auto", showChasePack = false, showRecovery = false,
     cinematicMotion = false, accelMps2, slipRad = 0, surfaceRoughness = 0.2, impactPulse = 0,
   }) {
+    lastCamera = camera;
+    avoidedTrailing = false;
     const jumped = initialized && Math.hypot(position.x - lastClearPivot.x, position.z - lastClearPivot.z) > 28;
     const reset = snap || !initialized || pack !== packMode || jumped;
     packMode = pack;
@@ -195,21 +208,73 @@ export function createPursuitCamera() {
     if (trailingVehicles && !impactReview) {
       const blockers = [];
       for (const body of trailingVehicles) {
+        if (!body || body.id === "player" || !(body.width > 0 && body.length > 0)) continue;
         const dx = body.x - position.x, dz = body.z - position.z;
-        if (body.height >= 1.7 && dx * sin + dz * cos < 0 && dx * dx + dz * dz < 18 ** 2)
-          blockers.push(body);
+        const distSq = dx * dx + dz * dz;
+        const kindKey = body.kind === "parked-vehicle" ? body.vehicleKind : body.kind;
+        const effectiveHeight = Number.isFinite(body.height) && body.height > 0
+          ? body.height
+          : (TRAILING_CLASS_HEIGHT_M[kindKey] ?? 1.47);
+        if (effectiveHeight >= 1.7 && dx * sin + dz * cos < 0 && distSq > 0.25 && distSq < 18 ** 2) {
+          const baseY = body.y ?? (0.12 + (typeof terrainElevationAt === "function" ? terrainElevationAt(body.x, body.z) : 0));
+          blockers.push({
+            x: body.x,
+            z: body.z,
+            y: baseY,
+            width: body.width,
+            length: body.length,
+            heading: body.heading ?? 0,
+            height: effectiveHeight,
+            kind: body.kind,
+            distM: Math.sqrt(distSq),
+          });
+        }
       }
       if (blockers.length) {
         cabin.set(position.x, smoothedY + 1.26, position.z);
         const ordinary = sweepFraction(pivot, ideal, sites);
         proposal.lerpVectors(pivot, ideal, ordinary);
         if (sweepFraction(cabin, proposal, blockers) < 1) {
+          let cleared = false;
           for (const [shorten, lift] of [[.64, 3.2], [.49, 4], [.36, 4.7]]) {
             lifted.set(position.x - back * shorten * sin + shoulder * cos,
               ideal.y + lift, position.z - back * shorten * cos - shoulder * sin);
             if (sweepFraction(pivot, lifted, sites) !== 1 || sweepFraction(cabin, lifted, blockers) !== 1) continue;
             ideal.copy(lifted);
+            avoidedTrailing = true;
+            cleared = true;
             break;
+          }
+          if (!cleared) {
+            let blockerTopY = -Infinity;
+            for (const b of blockers) {
+              if (b.height >= 1.75 && b.distM >= 1.5 && b.distM <= 12.5 && sweepFraction(cabin, proposal, [b]) < 1) {
+                blockerTopY = Math.max(blockerTopY, b.y + b.height);
+              }
+            }
+            if (Number.isFinite(blockerTopY)) {
+              const overTopY = Math.max(ideal.y, blockerTopY + 0.92);
+              for (const shorten of [0.48, 0.42, 0.55]) {
+                lifted.set(
+                  position.x - back * shorten * sin + shoulder * cos,
+                  overTopY,
+                  position.z - back * shorten * cos - shoulder * sin,
+                );
+                if (sweepFraction(pivot, lifted, sites) === 1) {
+                  ideal.copy(lifted);
+                  avoidedTrailing = true;
+                  break;
+                }
+              }
+              if (!avoidedTrailing) {
+                ideal.set(
+                  position.x - back * 0.48 * sin + shoulder * cos,
+                  overTopY,
+                  position.z - back * 0.48 * cos - shoulder * sin,
+                );
+                avoidedTrailing = true;
+              }
+            }
           }
         }
       }
@@ -363,6 +428,8 @@ export function createPursuitCamera() {
   function diagnostics() {
     return {
       fov: lastFov,
+      eyeY: lastCamera ? lastCamera.position.y : eye.y,
+      trailingVehicleAvoided: Boolean(avoidedTrailing),
       rollRad,
       accelLagM,
       lateralSwingM,

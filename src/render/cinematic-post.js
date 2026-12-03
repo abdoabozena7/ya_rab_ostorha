@@ -289,30 +289,81 @@ float edgeLuma(vec3 color) {
 vec2 edgeSmoothingOffset(vec2 uv, vec3 center) {
   vec2 dx = vec2(uTexelSize.x, 0.0);
   vec2 dy = vec2(0.0, uTexelSize.y);
-  float mid = edgeLuma(center);
-  float left = edgeLuma(texture2D(tDiffuse, uv - dx).rgb);
-  float right = edgeLuma(texture2D(tDiffuse, uv + dx).rgb);
-  float bottom = edgeLuma(texture2D(tDiffuse, uv - dy).rgb);
-  float top = edgeLuma(texture2D(tDiffuse, uv + dy).rgb);
-  float low = min(mid, min(min(left, right), min(bottom, top)));
-  float high = max(mid, max(max(left, right), max(bottom, top)));
-  float contrast = high - low;
-  if (contrast < max(0.0312, high * 0.125)) return vec2(0.0);
+  float lumaM = edgeLuma(center);
+  float lumaW = edgeLuma(texture2D(tDiffuse, uv - dx).rgb);
+  float lumaE = edgeLuma(texture2D(tDiffuse, uv + dx).rgb);
+  float lumaS = edgeLuma(texture2D(tDiffuse, uv - dy).rgb);
+  float lumaN = edgeLuma(texture2D(tDiffuse, uv + dy).rgb);
+  float lumaMin = min(lumaM, min(min(lumaW, lumaE), min(lumaS, lumaN)));
+  float lumaMax = max(lumaM, max(max(lumaW, lumaE), max(lumaS, lumaN)));
+  float range = lumaMax - lumaMin;
+  if (range < max(0.0312, lumaMax * 0.125)) return vec2(0.0);
 
-  vec2 gradient = vec2(right - left, top - bottom);
-  vec2 strength = abs(gradient);
-  float major = max(strength.x, strength.y);
-  float minor = min(strength.x, strength.y);
-  if (minor <= 1e-5) return vec2(0.0);
+  float lumaNW = edgeLuma(texture2D(tDiffuse, uv + vec2(-uTexelSize.x, uTexelSize.y)).rgb);
+  float lumaNE = edgeLuma(texture2D(tDiffuse, uv + uTexelSize).rgb);
+  float lumaSW = edgeLuma(texture2D(tDiffuse, uv - uTexelSize).rgb);
+  float lumaSE = edgeLuma(texture2D(tDiffuse, uv + vec2(uTexelSize.x, -uTexelSize.y)).rgb);
 
-  // Soften stair steps rather than straight edges, by shifting at most half a texel.
-  float diagonal = min(1.0, 2.0 * minor / major);
-  float bias = (left + right + bottom + top) * 0.25 - mid;
-  float subpixel = smoothstep(0.0, 0.5, abs(bias) / contrast);
-  vec2 direction = strength.x >= strength.y
-    ? vec2(sign(gradient.x * bias), 0.0)
-    : vec2(0.0, sign(gradient.y * bias));
-  return direction * uTexelSize * (0.5 * diagonal * subpixel);
+  float edgeHorz = abs((0.25 * lumaNW) + (-0.5 * lumaN) + (0.25 * lumaNE))
+                 + abs((0.50 * lumaW ) + (-1.0 * lumaM) + (0.50 * lumaE ))
+                 + abs((0.25 * lumaSW) + (-0.5 * lumaS) + (0.25 * lumaSE));
+  float edgeVert = abs((0.25 * lumaNW) + (-0.5 * lumaW) + (0.25 * lumaSW))
+                 + abs((0.50 * lumaN ) + (-1.0 * lumaM) + (0.50 * lumaS ))
+                 + abs((0.25 * lumaNE) + (-0.5 * lumaE) + (0.25 * lumaSE));
+  bool isHorz = edgeHorz >= edgeVert;
+
+  float lumaNeg = isHorz ? lumaS : lumaW;
+  float lumaPos = isHorz ? lumaN : lumaE;
+  float gradNeg = abs(lumaNeg - lumaM);
+  float gradPos = abs(lumaPos - lumaM);
+  bool pairPos = gradPos >= gradNeg;
+  float stepSign = pairPos ? 1.0 : -1.0;
+  float gradScaled = 0.25 * max(gradPos, gradNeg);
+  float lumaPairAvg = 0.5 * ((pairPos ? lumaPos : lumaNeg) + lumaM);
+
+  vec2 normalStep = isHorz ? vec2(0.0, stepSign * uTexelSize.y) : vec2(stepSign * uTexelSize.x, 0.0);
+  vec2 tangentStep = isHorz ? vec2(uTexelSize.x, 0.0) : vec2(0.0, uTexelSize.y);
+  vec2 uvEdge = uv + normalStep * 0.5;
+
+  // 9-tap directional FXAA span walk along the edge tangent (+/-1.0, +/-2.0, +/-3.5, +/-5.0 texels)
+  float distNeg = 5.0;
+  float distPos = 5.0;
+  float endNeg = 0.0;
+  float endPos = 0.0;
+  bool doneNeg = false;
+  bool donePos = false;
+
+  for (int i = 0; i < 4; i++) {
+    float stepDist = (i == 0) ? 1.0 : ((i == 1) ? 2.0 : ((i == 2) ? 3.5 : 5.0));
+    if (!doneNeg) {
+      endNeg = edgeLuma(texture2D(tDiffuse, uvEdge - tangentStep * stepDist).rgb) - lumaPairAvg;
+      if (abs(endNeg) >= gradScaled) {
+        distNeg = stepDist;
+        doneNeg = true;
+      }
+    }
+    if (!donePos) {
+      endPos = edgeLuma(texture2D(tDiffuse, uvEdge + tangentStep * stepDist).rgb) - lumaPairAvg;
+      if (abs(endPos) >= gradScaled) {
+        distPos = stepDist;
+        donePos = true;
+      }
+    }
+  }
+
+  float minDist = min(distNeg, distPos);
+  float spanLen = max(distNeg + distPos, 1e-4);
+  float endNearest = (distNeg < distPos) ? endNeg : endPos;
+  bool centerDarker = (lumaM - lumaPairAvg) < 0.0;
+  bool goodSpan = (endNearest < 0.0) != centerDarker;
+  float spanOffset = goodSpan ? (0.5 - minDist / spanLen) : 0.0;
+
+  float lumaAvg = (2.0 * (lumaN + lumaS + lumaW + lumaE) + (lumaNW + lumaNE + lumaSW + lumaSE)) / 12.0;
+  float subpix = clamp(abs(lumaAvg - lumaM) / range, 0.0, 1.0);
+  float subpixBlend = smoothstep(0.0, 1.0, subpix);
+  subpixBlend = subpixBlend * subpixBlend * 0.75;
+
+  return normalStep * max(spanOffset, subpixBlend * 0.5);
 }
 
 vec3 sampleSceneRadial(vec2 uv) {

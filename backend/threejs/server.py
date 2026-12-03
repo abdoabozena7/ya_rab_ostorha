@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import signal
+import socket
 import threading
 import time
 import webbrowser
@@ -22,6 +23,7 @@ CHASE_CHECKPOINT = "public/threejs/pako-chase-ppo.json"
 MAX_CHECKPOINT_BYTES = 2_000_000
 PERCEPTION = None
 VISION = None
+VISION_LOCK = threading.Lock()
 
 
 class Store:
@@ -43,12 +45,18 @@ STORE = Store()
 
 
 class Server(ThreadingHTTPServer):
+    allow_reuse_address = False
     # Asset loading, telemetry and camera polling can connect in the same frame.
     request_queue_size = 32
 
     def __init__(self, *args, **kwargs):
         self.training = TrainingJob()
         super().__init__(*args, **kwargs)
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def server_close(self):
         try:
@@ -192,23 +200,28 @@ class Handler(SimpleHTTPRequestHandler):
                 if int(self.headers.get("Content-Length", "0")):
                     self._read_json()
             if path == "/api/vision/start":
-                with STORE.lock:
+                with VISION_LOCK:
                     if VISION is None:
                         from .computer_vision.vision import VisionService
-                        VISION = VisionService()
-                        STORE.clear_vision()
+                        vision_service = VisionService()
+                        with STORE.lock:
+                            VISION = vision_service
+                            STORE.clear_vision()
                     result = VISION.start()
                     if not isinstance(result, dict):
                         raise RuntimeError("Vision startup returned an invalid status")
                     if not result.get("available"):
-                        STORE.clear_vision()
+                        with STORE.lock:
+                            STORE.clear_vision()
                 return self._json(200 if result.get("available") else 503, result)
             if path == "/api/vision/stop":
-                with STORE.lock:
-                    if VISION is not None:
-                        VISION.close()
+                with VISION_LOCK:
+                    with STORE.lock:
+                        vision = VISION
                         VISION = None
-                    STORE.clear_vision()
+                        STORE.clear_vision()
+                    if vision is not None:
+                        vision.close()
                 return self._json(200, {
                     "available": False, "status": "disabled", "source": "camera-pixels",
                     "error": None, "result": None,
@@ -318,6 +331,7 @@ def _chase_checkpoint_status():
 
 
 def main():
+    global PERCEPTION, VISION
     parser = argparse.ArgumentParser(description="Ya Rab Ostorha standalone Three.js game")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
@@ -341,7 +355,6 @@ def main():
         }))
         return
     if args.perception:
-        global PERCEPTION
         try:
             from .computer_vision.detector import PERCEPTION
         except ImportError as error:
@@ -359,9 +372,13 @@ def main():
         try:
             server.server_close()
         finally:
-            with STORE.lock:
-                if VISION is not None:
-                    VISION.close()
+            with VISION_LOCK:
+                with STORE.lock:
+                    vision = VISION
+                    VISION = None
+                    STORE.clear_vision()
+                if vision is not None:
+                    vision.close()
 
 
 def _interrupt_server(_signum, _frame):

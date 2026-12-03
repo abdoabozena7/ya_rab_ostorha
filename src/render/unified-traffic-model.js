@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { VEHICLE } from "../core/config.js";
 
 const STREET_PAINT = [0x788f98, 0x9b5140, 0xb9b5a2, 0x48677f, 0x8c7358, 0x66796b];
+const PICKUP_PAINT = [0xdad6c8, 0x8e4c3d, 0x4b687e, 0xb59153, 0x627368, 0x768891];
 const TAXI_PAINT = [0xddd0ac, 0xd5c49e, 0xe4dbba];
 const TUK_PAINT = [0xbb9142, 0x547868, 0x974d38];
 const TRUCK_PAINT = [0xe0ddd0, 0x4c6882, 0xb88649, 0x5d6e62, 0x9c4d3c];
@@ -33,6 +34,12 @@ const SHAPES = {
     rear: [-.463, -.389, .433, .367], front: [.235, .121, .429, .358],
     roof: .965, panes: [[.05, .40], [.45, .73], [.78, .94]],
   },
+  pickup: {
+    height: 1.78, tire: .190, tread: .124, sill: .208, cladding: true,
+    belt: .582, nose: .552, tail: .572, ends: [.448, .440],
+    rear: [-.022, -.044, .434, .372], front: [.272, .142, .432, .364],
+    roof: 1, panes: [[.08, .88]],
+  },
   van: {
     height: 2.05, tire: .156, tread: .114, sill: .138, cladding: true,
     belt: .523, nose: .468, tail: .496, ends: [.455, .446],
@@ -42,6 +49,10 @@ const SHAPES = {
   tuktuk: { height: 1.79, tire: .135, tread: .121 },
   truck: { height: 3.35, tire: .145, tread: .150, sill: .145 },
 };
+
+export function hasUnifiedTrafficShape(kind) {
+  return Object.hasOwn(SHAPES, kind);
+}
 
 const lerp = THREE.MathUtils.lerp;
 
@@ -107,9 +118,10 @@ function atSection(stations, z) {
 // All sides, bonnet/deck and underside are cut from the same stations. The
 // underside rises over each axle: the wheel arches are real openings in the
 // outline, not circles painted on an opaque body.
-function body(f, stations, arches, paint, cladding = false) {
+function body(f, stations, arches, paint, cladding = false, bed = null) {
   const z = [...new Set([
     ...stations.map((s) => s[0]),
+    ...(bed ? [bed.z0, bed.z1] : []),
     ...arches.flatMap(({ centre, half }) => [-1, -.86, -.60, 0, .60, .86, 1].map((t) => centre + half * t)),
   ])].sort((a, b) => a - b);
   const sections = z.map((z) => {
@@ -128,13 +140,36 @@ function body(f, stations, arches, paint, cladding = false) {
       [side * w, shoulder, z], [side * (w - .039), top, z],
     ]);
   });
+  const bedFloor = 0x252a2a, bedWall = 0x2d3333;
   for (let i = 1; i < sections.length; i++) {
     const [a, b] = [sections[i - 1], sections[i]];
     for (let s = 0; s < 2; s++)
       for (let j = 0; j < 3; j++)
         f.face([a[s][j], a[s][j + 1], b[s][j + 1], b[s][j]], j === 0 ? TRIM : paint, s === 0);
-    f.face([a[0][3], b[0][3], b[1][3], a[1][3]], paint);
+    const zA = z[i - 1], zB = z[i];
+    if (bed && zA >= bed.z0 - 1e-6 && zB <= bed.z1 + 1e-6) {
+      const iw = bed.innerW, fy = bed.floorY;
+      const topA = a[0][3][1], topB = b[0][3][1];
+      const il0 = [-iw, topA, zA], il1 = [-iw, topB, zB];
+      const ir0 = [iw, topA, zA], ir1 = [iw, topB, zB];
+      const fl0 = [-iw, fy, zA], fl1 = [-iw, fy, zB];
+      const fr0 = [iw, fy, zA], fr1 = [iw, fy, zB];
+      f.face([a[0][3], b[0][3], il1, il0], paint);
+      f.face([ir0, ir1, b[1][3], a[1][3]], paint);
+      f.face([fl0, fl1, fr1, fr0], bedFloor);
+      f.face([fl0, il0, il1, fl1], bedWall);
+      f.face([fr0, ir0, ir1, fr1], bedWall, true);
+    } else {
+      f.face([a[0][3], b[0][3], b[1][3], a[1][3]], paint);
+    }
     f.face([a[0][0], a[1][0], b[1][0], b[0][0]], TRIM);
+  }
+  if (bed) {
+    const [, top0] = atSection(stations, bed.z0);
+    const [, top1] = atSection(stations, bed.z1);
+    const iw = bed.innerW, fy = bed.floorY;
+    f.face([[-iw, fy, bed.z1], [-iw, top1, bed.z1], [iw, top1, bed.z1], [iw, fy, bed.z1]], bedWall);
+    f.face([[-iw, fy, bed.z0], [-iw, top0, bed.z0], [iw, top0, bed.z0], [iw, fy, bed.z0]], bedWall, true);
   }
   for (const [index, flip] of [[0, true], [sections.length - 1, false]]) {
     const [a, b] = sections[index];
@@ -312,6 +347,39 @@ function car(f, p, arches, paint, kind) {
   }
 }
 
+function pickupTruck(f, p, arches, paint) {
+  const floorY = Math.max(.418, ...(arches.map((a) => a.peak + .012)));
+  const bed = { z0: -.448, z1: -.042, innerW: .386, floorY };
+  body(f, [
+    [-.493, p.ends[0], p.tail, p.sill + .015],
+    [-.448, .5, p.belt, p.sill],
+    [-.042, .5, p.belt, p.sill],
+    [.26, .5, p.belt, p.sill],
+    [.432, .5, lerp(p.belt, p.nose, .38), p.sill],
+    [.493, p.ends[1], p.nose, p.sill + .015],
+  ], arches, paint, p.cladding, bed);
+  carCabin(f, p, paint, "pickup");
+  carEnds(f, p, "suv");
+  // Ribbed open cargo bed floor liners, side-rail protector caps, tailgate handle & sport headache rack
+  for (const x of [-.27, -.09, .09, .27]) {
+    box(f, x, floorY + .007, -.245, .026, .014, .372, TRIM);
+  }
+  const tailgateShade = new THREE.Color(paint).multiplyScalar(.88).getHex();
+  fascia(f, -1, -.365, .365, p.sill + .125, p.tail - .118, tailgateShade, .496);
+  box(f, 0, p.tail - .052, -.496, .148, .026, .008, TRIM);
+  // Headache rack / roll-bar behind the cab rear window with diagonal stays onto bed side rails
+  box(f, 0, .938, -.066, .748, .026, .028, TRIM);
+  for (const side of [-1, 1]) {
+    sideMirror(f, side, p, paint);
+    box(f, side * .491, p.belt - .098, .062, .018, .020, .058, TRIM);
+    box(f, side * .424, p.belt + .007, -.245, .068, .015, .408, TRIM);
+    box(f, side * .358, .762, -.066, .028, .345, .028, TRIM);
+    f.face([
+      [side * .370, .925, -.076], [side * .346, .925, -.076],
+      [side * .412, p.belt + .014, -.265], [side * .436, p.belt + .014, -.265],
+    ], TRIM, side < 0);
+  }
+}
 function tukTuk(f, arches, paint) {
   const canvas = 0x4a4840, canvasEdge = 0x373a35;
   // Wide passenger tub above the rear pair, then a short, narrow front
@@ -541,26 +609,30 @@ function markOwner(part) {
  * about local +X. Neither the simulation actor nor the player rig is changed.
  */
 export function createUnifiedTrafficModel(actor) {
-  const { width, length } = actor;
-  if (![width, length].every((n) => Number.isFinite(n) && n > 0))
+  const { width: rawWidth, length: rawLength } = actor;
+  if (![rawWidth, rawLength].every((n) => Number.isFinite(n) && n > 0))
     throw new RangeError("Traffic models require a positive finite width and length");
   const requested = actor.kind === "parked-vehicle" ? actor.vehicleKind : actor.kind;
   const kind = Object.hasOwn(SHAPES, requested) ? requested : "sedan";
   const p = SHAPES[kind], tuk = kind === "tuktuk";
+  const clampOversizedTuk = tuk && rawLength > 3.3 && (actor.kind === "parked-vehicle" || !(actor.height > 1.85));
+  const width = clampOversizedTuk ? Math.min(rawWidth, 1.54) : rawWidth;
+  const length = clampOversizedTuk ? Math.min(rawLength, 2.94) : rawLength;
   const height = Number.isFinite(actor.height) && actor.height > 0 ? actor.height : p.height;
-  const colors = kind === "taxi" ? TAXI_PAINT : tuk ? TUK_PAINT : kind === "truck" ? TRUCK_PAINT : STREET_PAINT;
+  const colors = kind === "taxi" ? TAXI_PAINT : tuk ? TUK_PAINT : kind === "truck" ? TRUCK_PAINT : kind === "pickup" ? PICKUP_PAINT : STREET_PAINT;
   const phase = Number.isFinite(actor.phase) ? actor.phase : 0;
   const paint = colors[Math.min(colors.length - 1, Math.max(0, Math.floor(phase * colors.length)))];
   const radius = Math.min(height * p.tire, width * .23, length * .09);
   const thickness = Math.min(width * p.tread, radius * .84);
   const truck = kind === "truck";
-  const axle = tuk ? [-.321, .334] : truck ? [-.300, .340] : [-.310, .310];
+  const axle = tuk ? [-.321, .334] : truck ? [-.300, .340] : kind === "pickup" ? [-.295, .322] : [-.310, .310];
   const half = (Math.hypot(radius, thickness / 2) + length * .010) / length;
   const peak = 2 * radius / height + .023;
   const arches = (tuk ? [axle[0]] : axle).map((centre) => ({ centre, half, peak }));
   const f = facets(truck ? width * (.5 / TRUCK_SHELL_HALF_X) : width, height, length);
   if (tuk) tukTuk(f, arches, paint);
   else if (truck) heavyTruck(f, arches, paint);
+  else if (kind === "pickup") pickupTruck(f, p, arches, paint);
   else car(f, p, arches, paint, kind);
 
   const root = new THREE.Group();

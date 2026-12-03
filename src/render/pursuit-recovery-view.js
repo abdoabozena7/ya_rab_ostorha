@@ -10,6 +10,7 @@ function layer(group, name, color, opacity, order) {
     new THREE.BufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
     color, opacity, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   }));
   mesh.name = name;
   mesh.frustumCulled = false;
@@ -44,11 +45,12 @@ function publish(mesh, vertices, elevationAt, lift = 0) {
 export function createPursuitRecoveryView() {
   const group = new THREE.Group();
   group.name = "pursuit-recovery-evidence";
+  group.renderOrder = 5;
   group.visible = false;
-  const footprint = layer(group, "checked-reverse-footprint", 0x54dbc9, .26, 1);
-  const edges = layer(group, "checked-reverse-direction", 0x9cfff0, .94, 2);
-  const memory = layer(group, "accepted-recovery-trail", 0xf6f5de, .84, 3);
-  const returns = layer(group, "observed-obstacle-returns", 0xffc46a, .95, 4);
+  const footprint = layer(group, "checked-reverse-footprint", 0x54dbc9, .26, 5);
+  const edges = layer(group, "checked-reverse-direction", 0x9cfff0, .94, 5);
+  const memory = layer(group, "accepted-recovery-trail", 0xf6f5de, .84, 5);
+  const returns = layer(group, "observed-obstacle-returns", 0xffc46a, .95, 5);
   let lastCue, prepared = false;
   return {
     group,
@@ -63,6 +65,7 @@ export function createPursuitRecoveryView() {
       lastCue = cue;
       const fill = [], rails = [], trail = [], hits = [];
       const markPath = path => {
+        if (!Array.isArray(path)) return;
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1], b = path[i];
           const at = t => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -77,8 +80,9 @@ export function createPursuitRecoveryView() {
           z: p.z - s * side + c * (along - player.length / 2) };
       };
       const half = player.width / 2;
-      for (let i = 1; i < cue.path.length; i++) {
-        const a = cue.path[i - 1], b = cue.path[i];
+      const cuePath = Array.isArray(cue.path) ? cue.path : [];
+      for (let i = 1; i < cuePath.length; i++) {
+        const a = cuePath[i - 1], b = cuePath[i];
         if (Math.hypot(a.x - b.x, a.z - b.z) < .025) continue;
         const leftA = rim(a, -half), rightA = rim(a, half);
         const leftB = rim(b, -half), rightB = rim(b, half);
@@ -87,12 +91,12 @@ export function createPursuitRecoveryView() {
         band(rails, rightA, rightB, .10);
       }
       if (fill.length) {
-        const last = cue.path.at(-1), tip = rim(last, 0);
+        const last = cuePath.at(-1), tip = rim(last, 0);
         band(rails, rim(last, -half * .49, .48), tip, .13);
         band(rails, rim(last, half * .49, .48), tip, .13);
       }
       const marked = [];
-      for (const p of cue.blockers) {
+      for (const p of Array.isArray(cue.blockers) ? cue.blockers : []) {
         if (marked.some(q => Math.hypot(p.x - q.x, p.z - q.z) < .26)) continue;
         marked.push(p);
         band(hits, { x: p.x - .13, z: p.z }, { x: p.x + .13, z: p.z }, .26);

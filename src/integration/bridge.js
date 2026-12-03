@@ -110,6 +110,35 @@ function supportsGroundPlane(terrainElevationAt, heightM, position, headingRad, 
   return true;
 }
 
+export async function probeVisionCapabilities() {
+  try {
+    const response = await fetch("/api/vision/capabilities", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(data?.error ?? `Vision HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    return {
+      ok: true,
+      installed: !data?.error,
+      available: Boolean(data?.available),
+      status: data?.status ?? "disabled",
+      error: data?.error ?? null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      installed: false,
+      available: false,
+      status: "unavailable",
+      error: err?.message ?? String(err),
+    };
+  }
+}
+
 export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
   const width = 640, height = 360;
   const maxResultAgeMs = 750, idlePollMs = 80, activePollMs = 32;
@@ -149,13 +178,13 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
       clearTimeout(resultExpiry);
       resultExpiry = null;
     }
-    if (next.status === "error") restartRequired = true;
+    if (next.status === "error" && enabled) restartRequired = true;
     if (next.status === "ready" && next.result) restartRequired = false;
     status = { ...status, error: null, ...next };
     onStatus?.(status);
   };
-  async function request(url, options, streamSignal) {
-    const timeout = AbortSignal.timeout(10000);
+  async function request(url, options, streamSignal, timeoutMs = 10000) {
+    const timeout = AbortSignal.timeout(timeoutMs);
     const controller = streamSignal && new AbortController();
     const abort = (event) => controller.abort(event.target.reason);
     if (controller) {
@@ -295,7 +324,7 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     try {
       if (restartRequired) await request("/api/vision/stop", { method: "POST" });
       if (operation !== lifecycle || disposed) return superseded;
-      const result = await request("/api/vision/start", { method: "POST" });
+      const result = await request("/api/vision/start", { method: "POST" }, undefined, 25000);
       if (operation !== lifecycle || disposed) return superseded;
       if (!result.available) throw new Error(result.error ?? "Local camera perception is unavailable.");
       enabled = true;

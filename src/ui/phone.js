@@ -8,6 +8,10 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
   const form = document.getElementById("destinationForm"),
     submit = form.querySelector('button[type="submit"]');
   const modelStatus = document.getElementById("phoneModelStatus");
+  const originalPlaceholder =
+    input.placeholder ||
+    input.getAttribute?.("placeholder") ||
+    "e.g. Take me to buy groceries";
   const voice = attachVoiceInput({
     button: document.getElementById("voiceBtn"),
     input,
@@ -16,34 +20,47 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
   });
   let history = [],
     pending = null,
-    generation = 0;
+    generation = 0,
+    nlpReady = true;
+  function applyNlpState(ready) {
+    nlpReady = Boolean(ready);
+    const nextPlaceholder = nlpReady
+      ? originalPlaceholder
+      : "NLP offline — choose a place below";
+    input.disabled = !nlpReady;
+    input.placeholder = nextPlaceholder;
+    input.setAttribute?.("placeholder", nextPlaceholder);
+    submit.disabled = !nlpReady || Boolean(pending);
+    modelStatus.textContent = nlpReady
+      ? "Local NLP model ready · experimental"
+      : "NLP model offline. Choose a place below.";
+  }
   async function health() {
     try {
       const response = await fetch("/api/nlp/health", {
         signal: AbortSignal.timeout(4000),
       });
       const data = await response.json();
-      modelStatus.textContent =
-        response.ok && data.ready
-          ? "Local NLP model ready · experimental"
-          : "NLP model offline. Choose a place below.";
+      applyNlpState(response.ok && data?.ready);
     } catch {
-      modelStatus.textContent = "NLP model offline. Choose a place below.";
+      applyNlpState(false);
     }
   }
   toggle.addEventListener("click", () => {
     panel.hidden = !panel.hidden;
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
     if (!panel.hidden) {
-      document.getElementById("inspectorPanel").hidden = true;
+      const inspectorPanel = document.getElementById("inspectorPanel");
+      if (inspectorPanel) inspectorPanel.hidden = true;
       document
         .getElementById("inspectorBtn")
-        .setAttribute("aria-expanded", "false");
-      document.getElementById("settingsPanel").hidden = true;
+        ?.setAttribute("aria-expanded", "false");
+      const settingsPanel = document.getElementById("settingsPanel");
+      if (settingsPanel) settingsPanel.hidden = true;
       document
         .getElementById("settingsBtn")
-        .setAttribute("aria-expanded", "false");
-      input.focus();
+        ?.setAttribute("aria-expanded", "false");
+      if (!input.disabled) input.focus?.();
       health();
     }
   });
@@ -51,7 +68,7 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
     if (event.key === "Escape" && !panel.hidden) {
       panel.hidden = true;
       toggle.setAttribute("aria-expanded", "false");
-      toggle.focus();
+      toggle.focus?.();
     }
   });
   function reset() {
@@ -60,13 +77,13 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
     pending?.abort();
     pending = null;
     history = [];
-    submit.disabled = false;
+    submit.disabled = !nlpReady;
     submit.textContent = "Send";
   }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || pending) return;
+    if (!text || pending || input.disabled) return;
     const world = getWorld(),
       requestGeneration = generation;
     pending = new AbortController();
@@ -127,10 +144,10 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
       clearTimeout(timeout);
       if (requestGeneration === generation) {
         pending = null;
-        submit.disabled = false;
+        submit.disabled = !nlpReady;
         submit.textContent = "Send";
       }
     }
   });
-  return { reset };
+  return { reset, health };
 }

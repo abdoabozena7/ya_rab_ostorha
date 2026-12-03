@@ -693,13 +693,23 @@ function heapPop(heap) {
  * physical turning room only; they never create a route across a courtyard.
  * Untagged replays retain the original start-attachment rules.
  */
-export function planDistrictRoute(district, body, goal, actors = [], { cityIntegrity } = {}) {
+export function planDistrictRoute(district, body, goal, actors = [], options = {}) {
   if (!district || !body || !goal || !Number.isFinite(body.heading)
       || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
+  const integrity = options?.cityIntegrity === "city-integrity-v1" ||
+    options?.world?.config?.cityIntegrity === "city-integrity-v1";
   const graph = graphFor(district, body);
-  const starts = attachments(district, graph, body, body, false, cityIntegrity === "city-integrity-v1");
+  const starts = attachments(district, graph, body, body, false, integrity);
   const ends = attachments(district, graph, goal, body, true);
   if (!starts.length || !ends.length) return [];
+  const rawMode = options?.mode ?? options?.world?.mode;
+  const candidatePlayer = options?.player ?? options?.world?.player ??
+    actors.find((actor) => actor.id === "player");
+  const manualPlayer = integrity && options?.avoidStationaryPlayer === true &&
+    candidatePlayer && candidatePlayer.id !== body.id &&
+    Math.abs(candidatePlayer.speed ?? 0) < 0.1 &&
+    (rawMode === "manual" || (rawMode === undefined && (!candidatePlayer.path || candidatePlayer.path.length === 0)))
+    ? candidatePlayer : null;
   const endByLink = new Map(ends.map((end) => [end.link.id, end]));
   const open = [];
   for (let i = 0; i < starts.length; i++) {
@@ -735,9 +745,9 @@ export function planDistrictRoute(district, body, goal, actors = [], { cityInteg
       const turn = allowedTurn(district, body, current.link, next, graph.roadsSig, graph.staticEntry);
       if (!turn || (!current.parent
           && current.link.length - current.start.along < turn.inset + 0.5)) continue;
-      let occupied = occupancy.get(next);
-      if (occupied === undefined) {
-        occupied = 0;
+      let linkPenalty = occupancy.get(next);
+      if (linkPenalty === undefined) {
+        let occupied = 0;
         const midpoint = laneAt(next, next.length / 2);
         const mx = midpoint.x, mz = midpoint.z;
         for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
@@ -745,10 +755,18 @@ export function planDistrictRoute(district, body, goal, actors = [], { cityInteg
           if (Math.abs(actor.x - mx) < 9 && Math.abs(actor.z - mz) < 9 &&
               distance(actor, midpoint) < 9) occupied++;
         }
-        occupancy.set(next, occupied);
+        linkPenalty = occupied * 9;
+        if (manualPlayer) {
+          const linkStart = laneAt(next, 0);
+          const pdx = manualPlayer.x - linkStart.x, pdz = manualPlayer.z - linkStart.z;
+          const palong = pdx * next.direction.x + pdz * next.direction.z;
+          const pAbsLat = Math.abs(pdx * next.normal.x + pdz * next.normal.z);
+          if (palong >= 0 && palong <= next.length && pAbsLat < 2.2) linkPenalty += 90;
+        }
+        occupancy.set(next, linkPenalty);
       }
       const length = current.parent ? current.link.length : current.link.length - current.start.along;
-      const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + occupied * 9;
+      const cost = current.cost + length + Math.abs(turn.bend) * 1.8 + linkPenalty;
       if (cost >= (best.get(next.id) ?? Infinity)) continue;
       best.set(next.id, cost);
       heapPush(open, { link: next, start: current.start, parent: current, cost });
