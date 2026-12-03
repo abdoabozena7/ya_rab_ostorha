@@ -2,7 +2,7 @@
 
 import unittest
 
-from backend.threejs.vision_tracking import merge_view_detections
+from backend.computer_vision import merge_view_detections
 
 
 def person(box, confidence):

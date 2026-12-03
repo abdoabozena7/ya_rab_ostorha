@@ -37,10 +37,11 @@ export async function metroVisionIdentity() {
   const tree = await readdir(join(root, "src"), { recursive: true, withFileTypes: true });
   const files = tree.filter(entry => entry.isFile()).map(entry => relative(root, join(entry.parentPath, entry.name)));
   files.push("package-lock.json", "public/threejs/game.bundle.js", "tools/verify-metro-audit-models.mjs",
-    "backend/threejs/requirements-perception.txt", "backend/threejs/server.py", "backend/threejs/vision.py",
-    "backend/threejs/vision_tracking.py", "backend/threejs/detector.py",
-    "backend/threejs/computer_vision/requirements-perception.txt", "backend/threejs/computer_vision/vision.py",
-    "backend/threejs/computer_vision/vision_tracking.py", "backend/threejs/computer_vision/detector.py",
+    "backend/threejs/server.py", "backend/threejs/store.py",
+    "backend/computer_vision/requirements.txt", "backend/computer_vision/contracts.py",
+    "backend/computer_vision/detector.py", "backend/computer_vision/focus_fusion.py",
+    "backend/computer_vision/worker.py", "backend/computer_vision/transport.py",
+    "backend/computer_vision/service.py",
     "assets/lighting/urban_alley_01_1k.hdr",
     "assets/models/props/market-produce.glb", "assets/models/props/roof-water-tank.glb",
     ...PEOPLE_MODELS.map(name => `assets/models/people/${name}.glb`));
@@ -385,7 +386,7 @@ async function probeRetainedWorker() {
     type: "frame", requestId: i + 1, frame: { ...frame, frameId: frame.frameId + i },
   })).join("\n") + "\n";
   const python = join(root, ".venv-perception", "Scripts", "python.exe");
-  const proc = spawnSync(python, ["-B", "-m", "backend.threejs.vision_tracking", "--worker"],
+  const proc = spawnSync(python, ["-B", "-m", "backend.computer_vision.worker", "--worker"],
     { cwd: root, input: requests, encoding: "utf8", timeout: 30_000, windowsHide: true });
   if (proc.error) throw proc.error;
   if (proc.status !== 0) throw new Error(`Installed worker exited ${proc.status}: ${proc.stderr.trim()}`);

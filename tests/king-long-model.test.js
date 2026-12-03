@@ -72,10 +72,10 @@ test("the player renderer selects a distinct white short-nose shell with the ref
   assert.equal(glassHigh.object.name, "king-long-windshield");
   assert.ok(glassLow.point.z - glassHigh.point.z > 0.29, "windshield is strongly raked");
   for (const [x, y, name] of [
-    [0, 0.920, "satin-grille-slats"],
-    [0, 0.666, "front-bumper-strip"],
-    [0.16, 0.461, "lower-pill-intake"],
-    [0.61, 0.47, "right-fog-lamp"],
+    [0, 0.852, "satin-grille-slats"],
+    [0, 0.660, "front-bumper-strip"],
+    [0.17, 0.515, "lower-pill-intake"],
+    [0.625, 0.550, "right-fog-lens"],
   ]) assert.equal(frontAt(x, y).object.name, `king-long-${name}`);
 
   const sideAt = (z, y) => sight(rig.root, [2, y, z], [0, y, z])[0].object.name;
@@ -111,21 +111,28 @@ test("the rear plate well is stamped into the hatch, below the larger glass and 
   assert.equal(rear(0.3, 0.52).object.name, "king-long-rear-bumper");
 });
 
-test("each swept headlight is a single lens from the grille to the side of the fender", (t) => {
+test("each crystal headlight has a flat horizontal base, convex inner arch, 3D recessed reflector, and wrap-around corner indicator", (t) => {
   const { rig } = fixture(t);
-  const headOn = (x, y) => sight(rig.root, [x, y, 4], [x, y, 0])[0].object;
+  const hitsHeadOn = (x, y) => sight(rig.root, [x, y, 4], [x, y, 0]);
+  const headOn = (x, y) => hitsHeadOn(x, y)[0].object;
   for (const [side, label] of [[-1, "left"], [1, "right"]]) {
-    const lens = headOn(side * 0.57, 0.921);
-    assert.equal(lens.name, `king-long-${label}-headlight-lens`, "one continuous housing, not separate lamp inserts");
-    assert.equal(headOn(side * 0.50, 0.834), lens, "low inboard lip meets the grille");
-    assert.equal(headOn(side * 0.445, 0.853), lens, "the rounded inner tip projects farther inboard low down");
-    assert.notEqual(headOn(side * 0.46, 0.970), lens, "the top arcs away from the grille");
-    assert.equal(headOn(side * 0.78, 1.003), lens, "outer shoulder sweeps upward");
-    assert.equal(headOn(side * 0.78, 0.821).name, "king-long-front-fascia", "lower edge sweeps up too");
-    assert.equal(headOn(side * 0.46, 1.007).name, "king-long-front-fascia", "inboard edge stays below the shoulder");
-    const sideOn = sight(rig.root, [side * 2, 0.92, 2.175], [0, 0.92, 2.175])[0];
-    assert.equal(sideOn.object, lens, "the same clear cover continues onto the fender");
-    assert.ok(sideOn.point.x * side > 0.85, "the corner sits just outside the white skin");
+    const centerHits = hitsHeadOn(side * 0.64, 0.855);
+    const lens = centerHits[0].object;
+    assert.equal(lens.name, `king-long-${label}-headlight-lens`, "one continuous clear cover across main and corner chambers");
+    const reflectorHit = centerHits.find((h) => h.object.name === `king-long-${label}-headlight-reflector`);
+    assert.ok(reflectorHit, "3D parabolic chrome reflector sits behind the clear lens");
+    assert.ok(centerHits[0].point.z - reflectorHit.point.z > 0.016, "genuine 3D crystal reflector recess depth");
+    assert.equal(headOn(side * 0.52, 0.760), lens, "low inboard rounded tip meets the grille base");
+    assert.equal(headOn(side * 0.78, 0.760), lens, "lower edge stays flat and horizontal to the corner");
+    assert.equal(headOn(side * 0.78, 0.950), lens, "outer shoulder maintains full horizontal headlamp height");
+    assert.equal(headOn(side * 0.47, 0.925).name, "king-long-front-fascia", "painted nose bridge sits above the convex inner arch");
+    assert.equal(headOn(side * 0.78, 0.730).name, "king-long-front-fascia", "compact upper bumper shelf sits cleanly below the flat base");
+    const sideUpper = sight(rig.root, [side * 2, 0.89, 2.12], [0, 0.89, 2.12]);
+    assert.equal(sideUpper[0].object, lens, "clear cover wraps onto the side fender");
+    assert.ok(sideUpper[0].point.x * side > 0.84, "corner cover sits flush outside the fender seam");
+    assert.ok(sideUpper.some((h) => h.object.name === `king-long-${label}-corner-reflector`), "upper corner crystal chamber");
+    const sideLower = sight(rig.root, [side * 2, 0.775, 2.12], [0, 0.775, 2.12]);
+    assert.ok(sideLower.some((h) => h.object.name === `king-long-${label}-corner-amber`), "lower horizontal amber corner strip");
   }
 });
 
@@ -336,9 +343,20 @@ test("King Long exterior includes chrome grille surround, chrome mirrors, badges
     "king-long-right-tail-amber-band",
     "king-long-left-tail-amber-band",
     "king-long-front-plate-mount",
+    "king-long-front-plate-slots",
+    "king-long-lower-intake-struts",
+    "king-long-hood-shutline",
+    "king-long-cowl-clips",
+    "king-long-right-headlight-reflector",
+    "king-long-right-corner-amber",
   ]) {
     assert.ok(part(name), `expected reference exterior part ${name}`);
   }
+  rig.withExteriorChaseCulling(() => {
+    assert.equal(part("range-mount-center").visible, false, "front sensor whisker hidden during exterior chase view");
+    assert.equal(part("range-support-right-outer").visible, false);
+  });
+  assert.equal(part("range-mount-center").visible, true, "front sensor mount restored for Car -> Inspection");
   const rightMirror = part("king-long-right-mirror-housing");
   assert.ok(rightMirror.material.metalness >= 0.85, "mirror caps use chrome finish");
   const leftMirror = part("king-long-left-mirror-housing");

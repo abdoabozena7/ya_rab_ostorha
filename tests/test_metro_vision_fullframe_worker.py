@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from backend.threejs.vision import MODEL_SHA256, _model
+from backend.computer_vision import MODEL_SHA256, build_model_descriptor
 from tools import metro_vision_fullframe_worker as worker
 
 
@@ -32,7 +32,7 @@ class FullFrameWorkerTests(unittest.TestCase):
         infer = Mock(return_value=[finding])
 
         def fake_initialize(detector):
-            detector.model = _model(MODEL_SHA256)
+            detector.model = build_model_descriptor(MODEL_SHA256)
             detector.detector = decoder
             detector.stream, detector.retired = None, set()
             detector.last_id = detector.last_time = -1
@@ -49,7 +49,7 @@ class FullFrameWorkerTests(unittest.TestCase):
         ready, response, duplicate = map(json.loads, stdout.getvalue().splitlines())
         self.assertEqual(ready["type"], "ready")
         self.assertEqual(ready["model"], {
-            **_model(MODEL_SHA256), "method": "onnxruntime-yolox-tiny-416-full",
+            **build_model_descriptor(MODEL_SHA256), "method": "onnxruntime-yolox-tiny-416-full",
         })
         self.assertEqual((response["type"], response["requestId"]), ("result", 1))
         result = response["result"]

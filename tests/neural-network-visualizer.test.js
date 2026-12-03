@@ -22,12 +22,19 @@ test("domain folders separate reinforcement and computer_vision cleanly without 
   assert.equal(existsSync(join(root, "src", "computer_vision", "camera-readback.js")), true);
   assert.equal(existsSync(join(root, "src", "computer_vision", "camera-evidence.js")), true);
   assert.equal(existsSync(join(root, "src", "computer_vision", "vision-telemetry.js")), true);
+  assert.equal(existsSync(join(root, "src", "computer_vision", "role-contract.js")), true);
+  assert.equal(existsSync(join(root, "src", "reinforcement", "role-contract.js")), true);
 
-  assert.equal(existsSync(join(root, "backend", "threejs", "reinforcement", "training.py")), true);
-  assert.equal(existsSync(join(root, "backend", "threejs", "computer_vision", "vision.py")), true);
-  assert.equal(existsSync(join(root, "backend", "threejs", "computer_vision", "vision_tracking.py")), true);
-  assert.equal(existsSync(join(root, "backend", "threejs", "computer_vision", "detector.py")), true);
-  assert.equal(existsSync(join(root, "backend", "reinforcement", "env.py")), true);
+  assert.equal(existsSync(join(root, "backend", "reinforcement", "contracts.py")), true);
+  assert.equal(existsSync(join(root, "backend", "reinforcement", "training_service.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "contracts.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "detector.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "focus_fusion.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "worker.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "transport.py")), true);
+  assert.equal(existsSync(join(root, "backend", "computer_vision", "service.py")), true);
+  assert.equal(existsSync(join(root, "backend", "carla")), false, "unused CARLA backend must be removed");
+  assert.equal(existsSync(join(root, "backend", "gta")), false, "unused GTA backend must be removed");
 });
 
 test("PPO neural telemetry reproduces exact real forward-pass activations, linear heads, and synaptic flux conservation", async () => {

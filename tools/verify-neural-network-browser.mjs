@@ -61,11 +61,14 @@ async function verifyDomainSeparation() {
     "src/computer_vision/camera-evidence.js",
     "src/computer_vision/vision-telemetry.js",
     "src/computer_vision/README.md",
-    "backend/threejs/reinforcement/training.py",
-    "backend/threejs/computer_vision/vision.py",
-    "backend/threejs/computer_vision/vision_tracking.py",
-    "backend/threejs/computer_vision/detector.py",
-    "backend/reinforcement/env.py",
+    "backend/reinforcement/contracts.py",
+    "backend/reinforcement/training_service.py",
+    "backend/computer_vision/contracts.py",
+    "backend/computer_vision/detector.py",
+    "backend/computer_vision/focus_fusion.py",
+    "backend/computer_vision/worker.py",
+    "backend/computer_vision/transport.py",
+    "backend/computer_vision/service.py",
   ];
   const missing = requiredPaths.filter((rel) => !existsSync(join(root, rel)));
   const legacyDuplicatePaths = [

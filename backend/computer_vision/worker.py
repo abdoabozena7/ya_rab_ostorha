@@ -1,157 +1,205 @@
-"""Latest native RGB only; CPU inference never participates in arbitration."""
-import argparse
+"""Isolated YOLOX-Tiny JSON-lines worker; importing this module loads no CV packages.
+
+Run inside `.venv-perception` via:
+    python -B -u -m backend.computer_vision.worker --worker
+"""
+
 import hashlib
-import io
 import json
-import os
-from pathlib import Path
+import sys
 import time
-import urllib.request
-import urllib.error
-ROOT=Path(__file__).resolve().parents[2]
-OUTPUT=ROOT/'output/perception'
 
-def ocr_requested(parent):
+from .contracts import (
+    MAX_BASE64_CHARS,
+    MAX_SAFE_INTEGER,
+    MAX_STREAMS,
+    MODEL_PATH,
+    MODEL_PROVIDER,
+    MODEL_SHA256,
+    build_model_descriptor,
+    validate_frame,
+    validate_keys,
+    validate_number,
+)
+from .focus_fusion import focus_region, merge_view_detections
+
+
+class PixelDetector:
+    """Load the pinned YOLOX-Tiny ONNX model, verify SHA-256/tensors, and fuse views."""
+
+    def __init__(self):
+        if not MODEL_PATH.is_file():
+            raise RuntimeError(f"Pinned YOLOX-Tiny weights are missing: {MODEL_PATH}")
+        digest = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
+        if digest != MODEL_SHA256:
+            raise RuntimeError("Existing YOLOX-Tiny weights do not match the selected SHA-256")
+        from . import detector
+
+        self.detector = detector
+        detector.cv2.setNumThreads(1)
+        options = detector.ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        options.execution_mode = detector.ort.ExecutionMode.ORT_SEQUENTIAL
+        options.log_severity_level = 3
+        self.session = detector.ort.InferenceSession(
+            str(MODEL_PATH),
+            options,
+            providers=[MODEL_PROVIDER],
+        )
+        inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
+        if (
+            len(inputs) != 1
+            or inputs[0].shape != [1, 3, 416, 416]
+            or inputs[0].type != "tensor(float)"
+            or len(outputs) != 1
+            or outputs[0].shape != [1, 3549, 85]
+            or outputs[0].type != "tensor(float)"
+        ):
+            raise RuntimeError("Pinned YOLOX model has unexpected input/output tensors")
+        if self.session.get_providers() != [MODEL_PROVIDER]:
+            raise RuntimeError("Selected CPU execution provider was not activated")
+        self.input_name = inputs[0].name
+        warmup = detector.np.full((1, 3, 416, 416), 114, dtype=detector.np.float32)
+        output = self.session.run(None, {self.input_name: warmup})[0]
+        if output.shape != (1, 3549, 85) or not detector.np.isfinite(output).all():
+            raise RuntimeError("YOLOX tensor readiness inference failed")
+        self.model = build_model_descriptor(digest)
+        self.stream = None
+        self.retired = set()
+        self.last_id = -1
+        self.last_time = -1
+
+    def ready(self) -> dict:
+        """Return the worker readiness handshake payload."""
+        return {
+            "type": "ready",
+            "model": self.model,
+            "threads": 2,
+            "inputShape": [1, 3, 416, 416],
+            "outputShape": [1, 3549, 85],
+        }
+
+    def _infer_view(self, tensor, ratio, width, height):
+        output = self.session.run(None, {self.input_name: tensor})[0]
+        if not self.detector.np.isfinite(output).all():
+            raise RuntimeError("YOLOX produced nonfinite detector output")
+        return self.detector.decode(output, ratio, width, height)
+
+    def _admit_stream_frame(self, frame):
+        admitted, jpeg = validate_frame(frame)
+        stream = admitted["streamId"]
+        if stream in self.retired:
+            raise ValueError("Worker rejected a retired stream")
+        if stream != self.stream:
+            if len(self.retired) >= MAX_STREAMS - 1:
+                raise ValueError("Worker stream limit reached")
+            if self.stream is not None:
+                self.retired.add(self.stream)
+            self.stream = stream
+            self.last_id = self.last_time = -1
+        if admitted["frameId"] <= self.last_id or admitted["simulationTimeS"] < self.last_time:
+            raise ValueError("Worker rejected nonmonotonic frame identity/time")
+        self.last_id, self.last_time = admitted["frameId"], admitted["simulationTimeS"]
+        return admitted, jpeg
+
+    def process(self, frame) -> dict:
+        """Admit a camera frame, run full + central half-crop inference, and fuse detections."""
+        started = time.perf_counter()
+        admitted, jpeg = self._admit_stream_frame(frame)
+        image = self.detector.decode_image(jpeg)
+        tensor, ratio, width, height = self.detector.image_tensor(image)
+        if (width, height) != (admitted["camera"]["width"], admitted["camera"]["height"]):
+            raise ValueError("Decoded JPEG dimensions disagree with camera metadata")
+        views = [(self._infer_view(tensor, ratio, width, height), (0, 0))]
+        region = focus_region(width, height)
+        if region is not None:
+            x, y, crop_width, crop_height = region
+            crop_tensor, crop_ratio, _, _ = self.detector.image_tensor(
+                image[y:y + crop_height, x:x + crop_width]
+            )
+            views.append((self._infer_view(crop_tensor, crop_ratio, crop_width, crop_height), (x, y)))
+        detections = merge_view_detections(views, width, height)
+        return {
+            "streamId": admitted["streamId"],
+            "frameId": admitted["frameId"],
+            "simulationTimeS": admitted["simulationTimeS"],
+            "camera": admitted["camera"],
+            "ego": admitted["ego"],
+            "width": width,
+            "height": height,
+            "latencyMs": round((time.perf_counter() - started) * 1000, 3),
+            "model": self.model,
+            "detections": detections,
+            "status": "ready",
+        }
+
+
+def reject_nonfinite_constant(value):
+    """Reject NaN/Infinity tokens during JSON request parsing."""
+    raise ValueError(f"Nonfinite JSON number: {value}")
+
+
+def strict_json_object(pairs) -> dict:
+    """Build a dict from JSON key-value pairs while rejecting duplicate keys."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def send_worker_message(message: dict) -> None:
+    """Serialize one compact JSON-line reply to stdout and flush immediately."""
+    sys.stdout.write(json.dumps(message, allow_nan=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def run_worker(detector_factory=PixelDetector) -> int:
+    """Run the bounded stdin/stdout JSON-lines inference loop (`0` on EOF, `1` on startup failure)."""
     try:
-        value=json.loads((OUTPUT/'ocr-request.json').read_text(encoding='utf8'))
-        return value.get('parent')==parent and 0<=time.time()-value['requested_at']<3.
-    except (OSError,ValueError,KeyError,TypeError):return False
+        detector = detector_factory()
+        send_worker_message(detector.ready())
+    except Exception as error:
+        message = f"{type(error).__name__}: {error}"[:2000]
+        send_worker_message({"type": "error", "error": message})
+        print(message, file=sys.stderr, flush=True)
+        return 1
 
-
-def lockstep_requested(parent):
-    """Evaluation harness only: poll every new frame while a lockstep episode runs."""
-    try:return json.loads((OUTPUT/'lockstep-request.json').read_text(encoding='utf8')).get('parent')==parent
-    except (OSError,ValueError,KeyError,TypeError,AttributeError):return False
-def publish(value, name='latest.json'):
-    value['published_at'] = time.time()
-    destination=OUTPUT/name
-    temporary = destination.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value,ensure_ascii=False),encoding='utf8')
-    # Windows readers may briefly hold the destination without delete sharing.
-    # Retain the last complete result rather than expose partial JSON or crash.
-    for attempt in range(12):
+    while True:
+        line = sys.stdin.readline(MAX_BASE64_CHARS + 16_384)
+        if not line:
+            return 0
+        request_id = None
         try:
-            os.replace(temporary, destination)
-            return True
-        except PermissionError:
-            time.sleep(.01 * (attempt + 1))
-    return False
-
-
-def parent_alive(pid):
-    if os.name == 'nt':
-        import ctypes
-        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-        kernel.OpenProcess.restype=ctypes.c_void_p
-        kernel.OpenProcess.argtypes=[ctypes.c_uint32,ctypes.c_int,ctypes.c_uint32]
-        kernel.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
-        kernel.CloseHandle.argtypes=[ctypes.c_void_p]
-        handle=kernel.OpenProcess(0x100000,False,pid)
-        if not handle: return False
-        active=kernel.WaitForSingleObject(handle,0)==258
-        kernel.CloseHandle(handle)
-        return active
-    try: os.kill(pid,0); return True
-    except OSError: return False
-
-
-def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8000)
-    parser.add_argument('--parent',type=int,required=True);args=parser.parse_args()
-    OUTPUT.mkdir(parents=True,exist_ok=True)
-    # The previous owned worker has exited before this lifecycle starts.
-    # Expired annotated images from earlier sessions must not accumulate.
-    for expired in OUTPUT.glob('frame_*.jpg'):
-        expired.unlink(missing_ok=True)
-    publish({'status':'LOADING'})
-    import cv2
-    import numpy as np
-    from PIL import Image,ImageDraw
-    from .detector import RoadDetector,default_model_path
-    from .ocr import EnglishRecognizer,text_regions
-    from ..nlp.processor import interpret
-    cv2.setNumThreads(1)
-    # CPU by default. YRO_DETECTOR_EXECUTION_PROVIDER=DML opts into DirectML
-    # inference when that runtime is installed; otherwise CPU is used.
-    detector=RoadDetector(default_model_path(),execution_provider=os.environ.get('YRO_DETECTOR_EXECUTION_PROVIDER'))
-    recognizer=None;previous=None;history=[];last_ocr=-float('inf');nlp=None;aligned_session=None
-    url=f'http://127.0.0.1:{args.port}/api/simulation/'
-    while parent_alive(args.parent):
-        began=time.monotonic();cpu_began=time.process_time();period=1.
-        try:
-            with urllib.request.urlopen(url+'status',timeout=3) as response:state=json.load(response)
-            if not state.get('connected') or state.get('mode')=='REPLAY':
-                publish({'status':'DISCONNECTED'});time.sleep(1);continue
-            driving=state.get('mode')=='AUTOMATIC';warming=state.get('vision_warmup',False);period=.2 if driving or warming else 1.
-            if lockstep_requested(args.parent):period=.02
-            fid=state['vehicle']['frame'];stamp=state['vehicle']['timestamp'];session=state['sessionId']
-            if (session,fid)==previous:time.sleep(.1);continue
-            if previous and previous[0]!=session:nlp=None
-            with urllib.request.urlopen(url+'camera.jpg?frame_id='+str(fid),timeout=3) as response:
-                if int(response.headers['X-Sensor-Frame'])!=fid or abs(float(response.headers['X-Sensor-Time'])-stamp)>1e-6:
-                    raise ValueError('Native camera/telemetry identity mismatch')
-                source=response.read()
-            image=Image.open(io.BytesIO(source)).convert('RGB');rgb=np.asarray(image)
-            started=time.monotonic();detections=detector.predict(rgb,frame_id=fid);detection_ms=(time.monotonic()-started)*1000
-            # A 2D box can also cover a distant wall. Associate labels only to
-            # matching measured range, using synchronized existing depth.
-            try:
-                if aligned_session!=session:
-                    metadata=[]
-                    for name in ('frontCamera','depth'):
-                        with urllib.request.urlopen(url+'sensor?name='+name,timeout=2) as response:
-                            metadata.append(json.load(response)['metadata'])
-                    keys=('fov_deg','mount_transform')
-                    if any(metadata[0].get(k)!=metadata[1].get(k) for k in keys):raise ValueError('RGB/depth calibration differs')
-                    if abs(metadata[0]['width']/metadata[0]['height']-metadata[1]['width']/metadata[1]['height'])>1e-6:raise ValueError('RGB/depth aspect differs')
-                    aligned_session=session
-                with urllib.request.urlopen(url+'sensor.bin?name=depth&frame_id='+str(fid),timeout=2) as response:
-                    if int(response.headers['X-Sensor-Frame'])!=fid or abs(float(response.headers['X-Sensor-Time'])-stamp)>1e-6:
-                        raise ValueError('RGB/depth identity differs')
-                    depth=np.load(io.BytesIO(response.read()),allow_pickle=False)
-                from .depth_evidence import attach_depth
-                attach_depth(detections,depth,fid,stamp,rgb_size=(image.width,image.height))
-            except (OSError,ValueError,KeyError):pass
-            # Dedicated control semantics are published before OCR/annotation.
-            # Geometry control never waits for either this worker or this file.
-            detection_result={'status':'RUNNING','session_id':session,'frame_id':fid,'timestamp_s':stamp,
-                'detector_profile':detector.profile,'detector_runtime':{**detector.runtime,'process_id':os.getpid()},
-                'width':image.width,'height':image.height,
-                'detections':detections,'detector_ms':detection_ms,'published_at':time.time(),
-                'source_sensor':'frontCamera','semantic_coverage':'FRONT_CAMERA_ONLY'}
-            detection_result['source_image_sha256']=hashlib.sha256(source).hexdigest()
-            detection_published=publish(detection_result,'latest-detections.json')
-            texts=[];ocr_ms=0.;regions=[]
-            if not driving and not warming and ocr_requested(args.parent) and time.monotonic()-last_ocr>=3:
-                regions=text_regions(rgb,detections)
-                if regions:
-                    started=time.monotonic()
-                    if recognizer is None:recognizer=EnglishRecognizer(ROOT/'models/ocr')
-                    texts=recognizer.read(rgb,regions);ocr_ms=(time.monotonic()-started)*1000
-                    nlp={'session_id':session,'frame_id':fid,'timestamp_s':stamp,
-                        'items':[interpret(t['text'],t['confidence']) for t in texts]}
-                    last_ocr=time.monotonic()
-            draw=ImageDraw.Draw(image)
-            for d in detections:
-                draw.rectangle(d['xyxy'],outline='#2764c5',width=2)
-                label=('Possible ' if d.get('classification_status')=='UNCERTAIN' else '')+d['class']+' '+str(round(d['confidence']*100))+'%'
-                draw.text((d['xyxy'][0],max(0,d['xyxy'][1]-13)),label,fill='white',stroke_width=1,stroke_fill='black')
-            for t in texts:draw.line([tuple(p) for p in t['polygon']]+[tuple(t['polygon'][0])],fill='#e7a12c',width=2)
-            token=f'frame_{session}_{fid}.jpg';image.save(OUTPUT/token,format='JPEG',quality=85)
-            history.append(token)
-            while len(history)>4:(OUTPUT/history.pop(0)).unlink(missing_ok=True)
-            publish({'status':'RUNNING','source':'REAL_CARLA_RGB_MODEL_INFERENCE','device':'CPU',
-                'session_id':session,'frame_id':fid,'timestamp_s':stamp,'width':image.width,'height':image.height,
-                'image_token':token,'source_image_sha256':hashlib.sha256(source).hexdigest(),
-                'model':'YOLOv8s ONNX 640 + central and roadside focus','detector_profile':detector.profile,'ocr':'English g2 crop-only (on request)','detections':detections,'texts':texts,
-                'nlp':nlp,'inference_ms':(time.monotonic()-began)*1000,'detector_ms':detection_ms,'ocr_ms':ocr_ms,
-                'cpu_ms':(time.process_time()-cpu_began)*1000,'threads':1,'maximum_rate_hz':1/period,'ocr_regions':len(regions),
-                'semantic_publication': 'PUBLISHED' if detection_published else 'READER_LOCK_RETAINED_PREVIOUS'})
-            previous=(session,fid)
-        except urllib.error.HTTPError as error:
-            publish({'status':'WAITING' if error.code in (404,409,503) else 'ERROR','error':str(error)})
+            if not line.endswith("\n"):
+                raise ValueError("Worker request exceeds the bounded protocol")
+            request = json.loads(
+                line,
+                parse_constant=reject_nonfinite_constant,
+                object_pairs_hook=strict_json_object,
+            )
+            validate_keys(request, {"type", "requestId", "frame"}, "worker request")
+            request_id = validate_number(
+                request["requestId"],
+                "requestId",
+                1,
+                MAX_SAFE_INTEGER,
+                integer=True,
+            )
+            if request["type"] != "frame":
+                raise ValueError("Unsupported worker request")
+            result = detector.process(request["frame"])
+            send_worker_message({"type": "result", "requestId": request_id, "result": result})
         except Exception as error:
-            publish({'status':'ERROR','error':str(error)});print(str(error),flush=True)
-        time.sleep(max(.05,period-(time.monotonic()-began)))
+            message = f"{type(error).__name__}: {error}"[:2000]
+            send_worker_message({"type": "error", "requestId": request_id, "error": message})
+            print(message, file=sys.stderr, flush=True)
 
-if __name__=='__main__':main()
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--worker"]:
+        print("Use --worker for the owned local pixel-detector subprocess.", file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(run_worker())

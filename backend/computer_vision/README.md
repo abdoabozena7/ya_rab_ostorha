@@ -1,26 +1,25 @@
-# Computer Vision
+# Computer Vision Backend (`backend/computer_vision/`)
 
-This section implements the actual camera analysis worker. It does not send driving controls. RULE safety uses synchronized sensor measurements in the shared controller.
+This package implements the strict pixel-only Computer Vision backend for the standalone Three.js simulation (`metro` City and Chase modes). The standard HTTP host (`python -S`) imports `backend.computer_vision` with **zero** third-party CV packages; neural inference runs exclusively inside an isolated `.venv-perception` child process.
 
-## Inputs and outputs
+## SOLID Module Architecture
 
-Input: native CARLA RGB JPEG with its frame ID, simulation timestamp and session ID. Output: road-object bounding boxes, confidence, recognized English text crops, an annotated image and timings. The annotated image is immutable and belongs to exactly the published source frame. NLP results retain their own source frame when OCR runs less frequently.
+- **`contracts.py`** *(Single Responsibility & Interface Segregation)*: Pinned model/runtime constants, `build_model_descriptor()`, `build_vision_envelope()`, strict RGB JPEG header parsing (`parse_jpeg_dimensions`), camera calibration + ego odometry admission (`validate_frame`), worker provenance verification (`validate_worker_result`), and `describe_cv_architecture()`.
+- **`detector.py`** *(Single Responsibility)*: Stateless YOLOX-Tiny `[1, 3, 416, 416] -> [1, 3549, 85]` preprocessing, head decoding, and classwise NMS (`decode_image`, `image_tensor`, `preprocess`, `decode`). Loaded only inside the child worker.
+- **`focus_fusion.py`** *(Single Responsibility)*: Pure geometric fusion (`focus_region`, `merge_view_detections`) combining full-frame (`640x360`) and fixed central half-crop (`320x180`) detections while discarding crop-clipped pedestrian bottoms so footpoint range estimates stay grounded.
+- **`worker.py`** *(Single Responsibility)*: `PixelDetector` (verifies SHA-256 and warmup tensor shapes on `CPUExecutionProvider`) and the bounded stdin/stdout JSON-lines worker CLI (`python -B -u -m backend.computer_vision.worker --worker`).
+- **`transport.py`** *(Single Responsibility & Dependency Inversion)*: `VisionWorkerRuntime` (`typing.Protocol`), `FrameInferenceError`, and `SubprocessVisionRuntime` managing bounded JSON-lines RPC, startup/inference timeouts, and clean process teardown.
+- **`service.py`** *(Single Responsibility & Open/Closed / Dependency Inversion)*: `capabilities()` and `VisionService(runtime_factory=SubprocessVisionRuntime)` orchestrating monotonic stream generations, a single replaceable latest-frame slot, and the `750 ms` (`STALE_AFTER_S`) freshness expiry.
 
-## Algorithm and files
+## Active Model & Worker Environment
 
-- `detector.py`: letterbox to 320×320, normalize, run the existing YOLOv8n weights exported to ONNX, confidence filtering and class-wise nonmaximum suppression. Road classes only; at most 20 detections.
-- `ocr.py`: OpenCV gradient/threshold/morphology text proposals or a detected sign crop; EasyOCR `english_g2` recognizer only. Arabic and CRAFT detection weights are not loaded.
-- `worker.py`: latest-frame polling, one image per second, at most two OCR regions every three seconds, lineage verification and bounded image cache.
-- `service.py`: isolated CPU process lifecycle and result/image endpoints.
+- **Model**: `YOLOX-Tiny / COCO` (`.cache/models/cv/yolox_tiny.onnx`)
+- **Pinned SHA-256**: `427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7`
+- **Method & Provider**: `onnxruntime-yolox-tiny-416-full+center-half` on `CPUExecutionProvider`
+- **Worker Interpreter**: `.venv-perception/Scripts/python.exe` (dependencies pinned in `backend/computer_vision/requirements.txt`)
 
-ONNX Runtime uses CPUExecutionProvider and one intra/inter-op thread. Torch recognition and OpenCV also use one thread. There is no CUDA inference, image queue, model training or larger model download. `backend/perception.py` and `backend/perception_worker.py` are compatibility imports.
+## Pixel-Only Boundary & Closed-Loop Safety Authority
 
-## Runtime call and demonstration
-
-`backend/server.py` starts `PerceptionService`; it launches the worker independently of the dashboard's selected workflow step. The worker reads `/api/simulation/state` and `/api/simulation/camera.jpg`; `frontend/perception-view.js` displays its results. Run `Start-YA-RAB-OSTORHA.ps1`, watch the analysis below the native camera and inspect this folder in your code editor. Initial preparation: `scripts/setup_perception.ps1`; export uses `scripts/prepare_lightweight_perception.py` and the existing Nano weights.
-
-## Limits and discussion questions
-
-Small distant objects and tiny sign letters may be missed at 320 pixels. Text proposals are heuristics and can include buildings or road markings. Confidence is a model score, not a calibrated probability or protection guarantee. Why recognizer only? It avoids the full-frame CRAFT network. Why a separate process? Heavy imports and occasional OCR cannot block the driving worker. Why retain frame IDs? Old text must never be drawn on a newer camera image.
-
-Primary API reference: [EasyOCR Reader and recognize](https://jaided.ai/easyocr/documentation/). `detector=False` avoids loading CRAFT; `recognize` treats a provided crop as one text box.
+1. **Admitted Inputs Only**: `640x360` front-camera RGB JPEG bytes, camera calibration (`fovYDeg`, `position`, `headingRad`, `pitchRad`, `rollRad`, `groundY`), and ego vehicle odometry (`x`, `z`, `headingRad`, `speedMps`, `lengthM`, `widthM`).
+2. **Forbidden Inputs**: `world.actors` ground-truth coordinates, `world.statics` colliders, and scripted pedestrian crossing flags or future paths are rejected at every schema level.
+3. **Closed-Loop Driving Integration**: Browser-side `src/computer_vision/visual-prediction.js` projects fused image footpoints onto the flat ground plane and tracks crossing trajectories with a 2D Kalman filter, feeding `src/computer_vision/visual-speed-policy.js` for graded speed caps (`caution` / `slow` / `stop`) and active Chase pedestrian braking.

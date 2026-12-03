@@ -18,7 +18,20 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from backend.threejs import nlp, server, training, vision
+from backend.computer_vision import VisionService
+from backend.reinforcement import (
+    CHASE_PPO_CHECKPOINT_REL,
+    MAX_CHECKPOINT_BYTES,
+    PRIMARY_PPO_MODEL_ID,
+    PolicyTrainingService,
+    TrainingJob,
+    describe_rl_architecture,
+    inspect_ppo_checkpoint,
+    training_service,
+    verify_ppo_checkpoint,
+)
+from backend.threejs import nlp, server
+from backend.threejs.store import TelemetryStore
 from tests.test_threejs_vision import JPEG_BASE64, UnitRuntime, frame
 
 
@@ -108,7 +121,7 @@ class ThreeJsServerTests(unittest.TestCase):
         preview = "/api/vision/frame"
         a = {"streamId": "camera-a", "generation": 1}
         b = {"streamId": "camera-b", "generation": 2}
-        service = vision.VisionService()
+        service = VisionService(runtime_factory=UnitRuntime)
         self.addCleanup(service.close)
         original_submit = service.submit
         preview_lock = server.STORE.lock
@@ -141,8 +154,8 @@ class ThreeJsServerTests(unittest.TestCase):
             with raised.exception as response:
                 self.assertEqual(response.code, 404)
 
-        with patch.object(server, "VISION", None), patch.object(vision, "VisionService", return_value=service), \
-                patch.object(vision, "_WorkerProcess", return_value=UnitRuntime()):
+        with patch.object(server, "VISION", None), \
+                patch.object(server, "VisionService", return_value=service):
             self.post_json(registration, a, 503)
             self.assertTrue(self.post_json("/api/vision/start", {})["available"])
             self.assertEqual(self.post_json(registration, a), a)
@@ -182,7 +195,7 @@ class ThreeJsServerTests(unittest.TestCase):
         children = []
 
         def spawn(command, *args, **kwargs):
-            if command[1] != str(training.ROOT / "tools" / "train-policy.mjs"):
+            if command[1] != str(training_service.ROOT / "tools" / "train-policy.mjs"):
                 return popen(command, *args, **kwargs)
             self.assertEqual(command[2], str(fixture_weights))
             child = popen([sys.executable, "-B", "-S", "-c", "import time; time.sleep(60)"], *args, **kwargs)
@@ -198,17 +211,19 @@ class ThreeJsServerTests(unittest.TestCase):
         def probe_lock():
             result = subprocess.run(
                 [sys.executable, "-B", "-S", "-c",
-                 "import sys; from pathlib import Path; from backend.threejs.training import _claim_target;"
-                 "lease = _claim_target(Path(sys.argv[1])); print('busy' if lease is None else 'available')",
+                 "import sys; from pathlib import Path; "
+                 "from backend.reinforcement.training_service import claim_file_lease; "
+                 "lease = claim_file_lease(Path(sys.argv[1])); "
+                 "print('busy' if lease is None else 'available')",
                  str(fixture_lock)], cwd=server.ROOT, capture_output=True, text=True, timeout=5, check=True,
             )
             return result.stdout.strip()
 
         self.addCleanup(fixture_lock.unlink, missing_ok=True)
         self.addCleanup(cleanup_children)
-        with patch.object(server, "TrainingJob", side_effect=lambda: training.TrainingJob(fixture_weights)), \
-                patch.object(training.shutil, "which", return_value=sys.executable), \
-                patch.object(training.subprocess, "Popen", side_effect=spawn):
+        with patch.object(server, "TrainingJob", side_effect=lambda: TrainingJob(fixture_weights)), \
+                patch.object(training_service.shutil, "which", return_value=sys.executable), \
+                patch.object(training_service.subprocess, "Popen", side_effect=spawn):
             with self.training_server() as owner:
                 with self.training_server() as competitor:
                     self.assertTrue(self.post_json("/api/training/start", {}, 202, base=owner)["running"])
@@ -344,7 +359,7 @@ class ThreeJsServerTests(unittest.TestCase):
         connection = http.client.HTTPConnection(*self.http.server_address, timeout=3)
         try:
             connection.request("POST", "/api/state", b"{}",
-                               {"Content-Length": str(server.MAX_JSON + 1)})
+                               {"Content-Length": str(server.MAX_STATE_JSON + 1)})
             response = connection.getresponse()
             self.assertEqual(response.status, 400)
             self.assertTrue(response.will_close)
@@ -374,7 +389,13 @@ class ThreeJsServerTests(unittest.TestCase):
         self.assertFalse(result["available"])
         self.assertEqual(result["status"], "disabled")
         self.assertIsNone(result["result"])
-        self.assertIn("--perception", result["error"])
+        self.assertEqual(result["latestFrameId"], 0)
+        self.assertIn("/api/vision/start", result["error"])
+        jpeg_bytes = base64.b64decode(JPEG_BASE64)
+        with self.request("/api/frame", jpeg_bytes, content_type="image/jpeg") as frame_response:
+            self.assertEqual(json.load(frame_response)["frameId"], 1)
+        with self.request("/api/detections") as after_frame:
+            self.assertEqual(json.load(after_frame)["latestFrameId"], 1)
         with self.request("/api/training") as response:
             self.assertFalse(json.load(response)["running"])
 
@@ -441,7 +462,7 @@ class ThreeJsServerTests(unittest.TestCase):
                 time.sleep(0.6)
 
         with patch.object(server, "VISION", None), \
-                patch.object(vision, "VisionService", return_value=SlowVisionService()), \
+                patch.object(server, "VisionService", return_value=SlowVisionService()), \
                 ThreadPoolExecutor(2) as pool:
             starting = pool.submit(self.post_json, "/api/vision/start", {})
             self.assertTrue(in_start.wait(timeout=2.0))
@@ -464,6 +485,137 @@ class ThreeJsServerTests(unittest.TestCase):
             self.assertLess(close_state_elapsed, 0.2)
             self.assertEqual(during_close["speedKmh"], 34)
             self.assertEqual(stopping.result(timeout=3.0)["status"], "disabled")
+
+    def test_verify_and_inspect_ppo_checkpoint_enforces_size_schema_and_allowlist(self):
+        self.assertEqual(verify_ppo_checkpoint(), "ready")
+        shipped_info = inspect_ppo_checkpoint()
+        self.assertTrue(shipped_info["ready"])
+        self.assertEqual(shipped_info["status"], "ready")
+        self.assertEqual(shipped_info["path"], CHASE_PPO_CHECKPOINT_REL)
+        self.assertEqual(shipped_info["algorithm"], PRIMARY_PPO_MODEL_ID)
+        self.assertEqual(shipped_info["observation"], "dispatch-route-v2")
+        self.assertIsInstance(shipped_info["updates"], int)
+        self.assertIsInstance(shipped_info["transitions"], int)
+        self.assertGreater(shipped_info["parameterCount"], 13000)
+
+        fixture_dir = server.ROOT / f".rl-checkpoint-fixture-{uuid4().hex}"
+        fixture_dir.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, fixture_dir, True)
+
+        missing_path = fixture_dir / "missing.json"
+        self.assertEqual(verify_ppo_checkpoint(missing_path), "missing")
+        missing_info = inspect_ppo_checkpoint(missing_path)
+        self.assertFalse(missing_info["ready"])
+        self.assertIsNone(missing_info["sha256"])
+        self.assertIsNone(missing_info["parameterCount"])
+        self.assertEqual(
+            describe_rl_architecture(root=fixture_dir)["primaryModel"]["parameterCount"],
+            14116,
+        )
+
+        # Opening a directory as a binary file triggers an OSError -> "unreadable".
+        self.assertEqual(verify_ppo_checkpoint(fixture_dir), "unreadable")
+        self.assertEqual(inspect_ppo_checkpoint(fixture_dir)["status"], "unreadable")
+
+        invalid_json = fixture_dir / "invalid.json"
+        invalid_json.write_bytes(b"{not-valid-json")
+        self.assertEqual(verify_ppo_checkpoint(invalid_json), "invalid")
+
+        bad_observation = fixture_dir / "bad-obs.json"
+        bad_observation.write_text(json.dumps({"observation": 42, "weights": [0.1]}), encoding="utf-8")
+        self.assertEqual(verify_ppo_checkpoint(bad_observation), "invalid")
+
+        oversized = fixture_dir / "oversized.json"
+        oversized.write_bytes(b" " * (MAX_CHECKPOINT_BYTES + 1))
+        self.assertEqual(verify_ppo_checkpoint(oversized), "invalid")
+
+        custom_ckpt = fixture_dir / "custom-ppo.json"
+        custom_raw = json.dumps({
+            "algorithm": PRIMARY_PPO_MODEL_ID,
+            "observation": "dispatch-route-v2",
+            "updates": 3,
+            "transitions": 120,
+            "weights": [0.25, -0.5, 0.75, 0.0],
+        }).encode("utf-8")
+        custom_ckpt.write_bytes(custom_raw)
+        empty_allowlist = fixture_dir / "allowlist.json"
+        empty_allowlist.write_text(json.dumps({"schema": 1, "verified": []}), encoding="utf-8")
+        self.assertEqual(verify_ppo_checkpoint(custom_ckpt, empty_allowlist), "unapproved")
+        unapproved_info = inspect_ppo_checkpoint(custom_ckpt, empty_allowlist)
+        self.assertFalse(unapproved_info["ready"])
+        self.assertEqual(unapproved_info["parameterCount"], 4)
+        self.assertIsNotNone(unapproved_info["sha256"])
+
+        approved_allowlist = fixture_dir / "approved.json"
+        approved_allowlist.write_text(json.dumps({
+            "schema": 1,
+            "verified": [{
+                "sha256": unapproved_info["sha256"],
+                "observation": "dispatch-route-v2",
+            }],
+        }), encoding="utf-8")
+        self.assertEqual(verify_ppo_checkpoint(custom_ckpt, approved_allowlist), "ready")
+        self.assertTrue(inspect_ppo_checkpoint(custom_ckpt, approved_allowlist)["ready"])
+
+    def test_rl_status_and_architecture_endpoints_expose_decoupled_cv_and_rl_contracts(self):
+        with self.request("/api/rl/status") as rl_response:
+            rl_status = json.load(rl_response)
+        self.assertEqual(rl_status["domain"], "reinforcement_learning")
+        self.assertEqual(rl_status["primaryModel"]["id"], PRIMARY_PPO_MODEL_ID)
+        self.assertEqual(rl_status["primaryModel"]["checkpointPath"], CHASE_PPO_CHECKPOINT_REL)
+        self.assertEqual(rl_status["primaryModel"]["status"], "ready")
+        self.assertTrue(rl_status["primaryModel"]["ready"])
+        self.assertEqual(rl_status["secondaryPolicy"]["id"], "tabular-q-learning")
+        self.assertFalse(rl_status["secondaryPolicy"]["trainingJob"]["running"])
+        self.assertEqual(len(rl_status["observationBoundary"]), 3)
+        self.assertEqual(len(rl_status["safetyAuthority"]), 2)
+
+        with self.request("/api/architecture") as arch_response:
+            architecture = json.load(arch_response)
+        self.assertTrue(architecture["ok"])
+        self.assertEqual(architecture["service"], "ya-rab-ostorha-threejs")
+        self.assertEqual(
+            architecture["computerVision"]["activeModel"]["id"],
+            "YOLOX-Tiny / COCO",
+        )
+        self.assertEqual(architecture["reinforcementLearning"], rl_status)
+        self.assertEqual(architecture["separation"], {
+            "sharedGroundTruthForbidden": True,
+            "cvToRlCoupling": "decoupled-via-immutable-visual-decision-dto",
+            "activeVirtualEnv": ".venv-perception",
+        })
+
+    def test_server_dependency_injection_isolates_store_training_and_vision(self):
+        isolated_store = TelemetryStore()
+        isolated_weights = server.ROOT / f".di-weights-{uuid4().hex}.json"
+        self.addCleanup(isolated_weights.with_suffix(".lock").unlink, missing_ok=True)
+        isolated_training = PolicyTrainingService(isolated_weights)
+        isolated_vision = VisionService(runtime_factory=UnitRuntime)
+        self.addCleanup(isolated_vision.close)
+
+        with server.Server(
+            ("127.0.0.1", 0),
+            server.Handler,
+            store=isolated_store,
+            training=isolated_training,
+            vision_service_factory=lambda: isolated_vision,
+        ) as isolated_http:
+            thread = threading.Thread(target=isolated_http.serve_forever, daemon=True)
+            thread.start()
+            isolated_base = f"http://127.0.0.1:{isolated_http.server_port}"
+            try:
+                self.post_json("/api/state", {"speedKmh": 58, "mode": "auto"}, base=isolated_base)
+                with self.request("/api/state", base=isolated_base) as isolated_resp:
+                    self.assertEqual(json.load(isolated_resp)["speedKmh"], 58)
+                with self.request("/api/state") as default_resp:
+                    self.assertEqual(json.load(default_resp)["speedKmh"], 0)
+
+                started = self.post_json("/api/vision/start", {}, base=isolated_base)
+                self.assertTrue(started["available"])
+                self.assertIsNone(server.VISION)
+            finally:
+                isolated_http.shutdown()
+                thread.join()
 
 
 if __name__ == "__main__":

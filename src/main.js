@@ -1779,7 +1779,7 @@ function stepWorld() {
   const capture = run?.phase === "running" && run.trace;
   if (run?.phase === "running") {
     if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
-    const cameraStream = run.cityChase && !run.pako && visualClient.enabled && visualClient.status.status === "ready"
+    const cameraStream = run.cityChase && visualClient.enabled && visualClient.status.status === "ready"
       ? visualClient.streamId : null;
     const faulted = applyFrozenDispatchAction(world, run.frozenDriver, cameraStream);
     recordFrozenActuator(world, run);
@@ -2172,7 +2172,12 @@ const pursuitPanel = mountPursuitPanel({
         active.command({ type: "street-pursuit-stop" });
         throw new Error("No patrol could deploy here. Move to a clear street and try again.");
       }
-      if (simple) active.pursuit.cityChase = true;
+      if (simple) {
+        active.pursuit.cityChase = true;
+        if ((!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
+          void startLocalCamera({ fallbackOnUnavailable: true });
+        }
+      }
       if (pako) active.pursuit.pako = true;
       if (frozen) active.pursuit.frozenDriver = { ...dispatchCheckpoint, status: "active",
         lastTick: -1, decisions: 0, recoverStale: simple || useEvasionPreview,
@@ -3236,12 +3241,25 @@ visualClient = createVisualClient({
     }
   },
   onResult: (result) => {
-    if (result.streamId !== visualClient.streamId) return;
+    if (result.streamId !== visualClient.streamId || directorTimeline.mode === "review") return;
+    const referenceNowS = Math.max(world.tick / 60, world.visualPredictor?.nowS ?? 0);
+    if (
+      !Number.isFinite(result.simulationTimeS) ||
+      referenceNowS - result.simulationTimeS > 0.75 ||
+      (world.visualPredictor?.streamId === result.streamId &&
+        Number.isSafeInteger(world.visualPredictor?.lastFrameId) &&
+        result.frameId <= world.visualPredictor.lastFrameId)
+    ) {
+      return;
+    }
     world.command({ type: "visual-observation", result });
     perceptionOverlay.setExternal?.(result);
     if (pendingVisionRun && environment === "vision") {
       world.command({ type: "vision-run" });
       pendingVisionRun = false;
+    }
+    if (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") {
+      updateNeuralNetworkPanel();
     }
   },
 });
@@ -3509,6 +3527,7 @@ function frame(time) {
   const simSecNow = world.tick / 60;
   const visionIntervalTicks = 6;
   const wantVisionSample = Boolean(
+    directorTimeline.mode !== "review" &&
     (visualClient.enabled || cameraScreenVisible || cityPerception.open || (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision")) &&
       (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks),
   );

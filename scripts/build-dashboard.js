@@ -12,9 +12,6 @@ if (args.length && (args.length !== 1 || args[0] !== "--check")) {
 const check = args.length === 1;
 const script = { format: "iife", platform: "browser", target: "es2022" };
 const jobs = [
-  ["frontend/dashboard.js", "frontend/dashboard.bundle.js", script],
-  ["frontend/gta-live.js", "frontend/gta-live.bundle.js", script],
-  ["frontend/dashboard-theme.css", "frontend/dashboard.styles.css", { external: ["/public/*"] }],
   ["src/main.js", "public/threejs/game.bundle.js", script],
   ["src/reinforcement/pursuit-lab-worker.js", "public/threejs/pursuit-lab-worker.bundle.js", script],
   ["src/ui/styles.css", "public/threejs/game.styles.css"],

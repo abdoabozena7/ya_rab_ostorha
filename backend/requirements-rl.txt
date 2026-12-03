@@ -1,3 +1,0 @@
-# Optional Gate 6 environment tooling. No neural network or trainer dependency.
--r requirements.txt
-gymnasium==1.2.3

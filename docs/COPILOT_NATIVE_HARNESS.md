@@ -67,9 +67,8 @@ success-shaped fallback. The SDK helper serializes operations in its provider.
 
 The default `project` is this checkout. A checkout-relative project directory can
 isolate a representative fixture without another Git branch/worktree. The
-Windows adapter uses `.venv-carla` Python when present, otherwise `python.exe`;
-this is an interpreter choice, **not** a CARLA launch. The collector uses only
-the standard library. The operation timeout is a wall-clock safety bound, never
+Windows adapter uses `.venv-perception` Python when present, otherwise `python.exe`;
+the collector uses only the standard library. The operation timeout is a wall-clock safety bound, never
 a grant of native execution budget.
 The doctor's executable inventory uses path discovery only. It may list other
 CLIs already installed by the user; listing them does not invoke them or make

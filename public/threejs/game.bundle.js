@@ -65623,117 +65623,115 @@
     });
   }
   var HEADLIGHT_PROFILE = [
-    [0, 0.492, 0.52, 0.84, 0.877],
-    [0.032, 0.505, 0.543, 0.821, 0.915],
-    [0.095, 0.545, 0.581, 0.815, 0.954],
-    [0.21, 0.614, 0.649, 0.815, 0.984],
-    [0.39, 0.714, 0.736, 0.818, 1.004],
-    [0.58, 0.82, 0.839, 0.823, 1.016],
-    [0.72, 0.918, 0.926, 0.827, 1.021],
-    [0.84, 1, 1, 0.831, 1.018],
-    [0.94, 1.093, 1.088, 0.836, 1.013],
-    [0.985, 1.13, 1.122, 0.845, 1.002],
-    [1, 1.144, 1.135, 0.863, 0.986]
+    [0, 0.52, 0.524, 0.764, 0.806],
+    [0.07, 0.536, 0.548, 0.75, 0.854],
+    [0.165, 0.572, 0.592, 0.748, 0.9],
+    [0.285, 0.64, 0.658, 0.748, 0.938],
+    [0.415, 0.726, 0.738, 0.748, 0.958],
+    [0.53, 0.814, 0.82, 0.748, 0.964],
+    [0.64, 0.896, 0.898, 0.748, 0.964],
+    [0.77, 1, 1, 0.748, 0.964],
+    [0.9, 1.132, 1.13, 0.749, 0.963],
+    [0.975, 1.188, 1.186, 0.751, 0.959],
+    [1, 1.202, 1.2, 0.755, 0.953]
   ];
+  var CORNER_SPLIT_U = 0.64;
+  var HEADLIGHT_ARCH_ROWS = HEADLIGHT_PROFILE.filter(([, , high]) => high <= 1.001).map(([, , high, , top]) => [high, top]);
+  function sampleHeadlightPoint(front, side, u, low, high, bottom, top, row, zOffset = 0, xOffset = 0) {
+    const across = mix(low, high, row);
+    const y = mix(bottom, top, row);
+    const fender = Math.min(1, across);
+    const point4 = front(side * fender, y);
+    const wrapPast = Math.max(0, across - 1);
+    point4[0] += side * (xOffset + zOffset * fender ** 4);
+    point4[2] += zOffset * (1 - 0.82 * fender ** 6) - wrapPast * 1.32;
+    return point4;
+  }
   function headlightGeometry(front, side, cover) {
     const rows = [0, 0.17, 0.39, 0.62, 0.84, 1];
     const geometry = grid2(HEADLIGHT_PROFILE, rows, ([u, low, high, bottom, top], row) => {
-      const across = mix(low, high, row) + (cover ? u === 0 ? 8e-3 : u === 1 ? -8e-3 : 0 : 0);
-      const y = mix(bottom, top, row) + (cover ? mix(5e-3, -5e-3, row) : 0);
-      const fender = Math.min(1, across);
-      const point4 = front(side * fender, y);
-      const lift = cover ? 7e-3 + 5e-3 * Math.sin(Math.PI * u) * Math.sin(Math.PI * row) : 3e-3;
-      point4[0] += side * lift * fender ** 4;
-      point4[2] += lift * (1 - 0.75 * fender ** 6) - Math.max(0, across - 1) * 0.85;
-      return point4;
+      const edgeInset = cover ? u === 0 ? 4e-3 : u === 1 ? -4e-3 : 0 : 0;
+      const yInset = cover ? mix(2e-3, -2e-3, row) : 0;
+      const dome = cover ? 6e-3 + 5e-3 * Math.sin(Math.PI * u) * Math.sin(Math.PI * row) : -0.032 + 0.024 * Math.pow(Math.abs(row - 0.5) * 2, 2.2);
+      return sampleHeadlightPoint(
+        front,
+        side,
+        u,
+        low + edgeInset,
+        high + edgeInset,
+        bottom + yInset,
+        top + yInset,
+        row,
+        dome
+      );
     }, side < 0);
-    if (cover) geometry.setAttribute("uv", new Float32BufferAttribute(
-      rows.flatMap((row) => HEADLIGHT_PROFILE.flatMap(([u]) => [u, row])),
-      2
-    ));
+    if (cover) {
+      geometry.setAttribute("uv", new Float32BufferAttribute(
+        rows.flatMap((row) => HEADLIGHT_PROFILE.flatMap(([u]) => [u, row])),
+        2
+      ));
+    }
     return geometry;
+  }
+  function headlightReflectorGeometry(front, side) {
+    const mainStops = HEADLIGHT_PROFILE.filter(([u]) => u <= CORNER_SPLIT_U + 1e-3);
+    const rows = [0.06, 0.24, 0.5, 0.76, 0.92];
+    return grid2(mainStops, rows, ([u, low, high, bottom, top], row) => {
+      const uNorm = clamp4(u / CORNER_SPLIT_U, 0, 1);
+      const vNorm = clamp4((row - 0.06) / 0.86, 0, 1);
+      const dish = Math.sin(Math.PI * uNorm) * Math.sin(Math.PI * vNorm);
+      const facet = 2e-3 * Math.abs(Math.sin(uNorm * Math.PI * 5)) * dish;
+      const zOffset = -0.012 - 0.02 * dish + facet;
+      return sampleHeadlightPoint(front, side, u, low + 0.012, high + 0.014, bottom + 6e-3, top - 8e-3, row, zOffset);
+    }, side < 0);
+  }
+  function cornerChamberGeometry(front, side, rowLo, rowHi, zOffset) {
+    const cornerStops = HEADLIGHT_PROFILE.filter(([u]) => u >= CORNER_SPLIT_U - 1e-3);
+    const rows = [rowLo, mix(rowLo, rowHi, 0.34), mix(rowLo, rowHi, 0.68), rowHi];
+    return grid2(cornerStops, rows, ([u, low, high, bottom, top], row) => {
+      const uLocal = clamp4((u - CORNER_SPLIT_U) / (1 - CORNER_SPLIT_U), 0, 1);
+      const flute = 2e-3 * Math.sin(uLocal * Math.PI * 6);
+      return sampleHeadlightPoint(
+        front,
+        side,
+        u,
+        low,
+        high,
+        bottom + 4e-3,
+        top - 4e-3,
+        row,
+        zOffset + flute,
+        -3e-3 * (1 - uLocal * 0.3)
+      );
+    }, side < 0);
   }
   function makeHeadlightTexture() {
     return makeCanvasTexture(512, 256, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
       ctx.scale(w, h);
-      const tones = (stops) => {
-        const gradient = ctx.createLinearGradient(0, 0, 0, 1);
-        for (const [at, color] of stops) gradient.addColorStop(at, color);
-        return gradient;
-      };
-      const face = (points, fill) => {
-        ctx.beginPath();
-        points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
-      };
-      ctx.fillStyle = tones([
-        [0, "#37424a"],
-        [0.16, "#75848f"],
-        [0.39, "#a9b5be"],
-        [0.56, "#505e68"],
-        [0.78, "#9aa7ad"],
-        [1, "#3d4952"]
-      ]);
+      const gloss = ctx.createLinearGradient(0, 0, 0, 1);
+      gloss.addColorStop(0, "rgba(245, 250, 255, 0.42)");
+      gloss.addColorStop(0.22, "rgba(235, 244, 250, 0.16)");
+      gloss.addColorStop(0.52, "rgba(210, 224, 234, 0.08)");
+      gloss.addColorStop(0.84, "rgba(235, 243, 248, 0.18)");
+      gloss.addColorStop(1, "rgba(35, 42, 48, 0.48)");
+      ctx.fillStyle = gloss;
       ctx.fillRect(0, 0, 1, 1);
-      const silver = tones([
-        [0.09, "#71818a"],
-        [0.3, "#e4ecef"],
-        [0.49, "#899aa7"],
-        [0.72, "#bec9ce"],
-        [0.85, "#5e707b"],
-        [1, "#b8c2c9"]
-      ]);
-      face([[0.105, 0.2], [0.44, 0.09], [0.7, 0.16], [0.74, 0.55], [0.67, 0.89], [0.26, 0.88]], silver);
-      face([[0.151, 0.25], [0.44, 0.12], [0.67, 0.18], [0.54, 0.35], [0.32, 0.36]], "#d7dfe2");
-      face([[0.27, 0.44], [0.53, 0.42], [0.69, 0.31], [0.68, 0.55], [0.52, 0.65], [0.32, 0.62]], "#586b7a");
-      face([[0.33, 0.71], [0.56, 0.62], [0.7, 0.59], [0.65, 0.76], [0.44, 0.88]], "#e1e7eb");
-      face([[0.775, 0.12], [0.958, 0.11], [1, 0.32], [0.993, 0.59], [0.792, 0.62]], tones([
-        [0.1, "#667a86"],
-        [0.31, "#303f48"],
-        [0.49, "#566570"],
-        [0.62, "#172830"]
-      ]));
-      face(
-        [[0.775, 0.1], [0.797, 0.63], [0.775, 0.88], [0.749, 0.86], [0.768, 0.58], [0.754, 0.1]],
-        "#bac5cc"
-      );
-      face([[0.788, 0.595], [0.992, 0.565], [0.993, 0.626], [0.791, 0.654]], "#bac4c8");
-      ctx.lineWidth = 4e-3;
-      for (let x = 0.31; x < 0.96; x += 0.035) {
-        ctx.strokeStyle = x < 0.76 ? "rgba(47,60,69,.20)" : "rgba(210,223,230,.38)";
+      ctx.lineWidth = 35e-4;
+      for (let x = 0.06; x < 0.98; x += 0.026) {
+        ctx.strokeStyle = x < CORNER_SPLIT_U ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.30)";
         ctx.beginPath();
-        ctx.moveTo(x, x < 0.76 ? 0.26 : 0.16);
-        ctx.lineTo(x - 0.016, x < 0.76 ? 0.81 : 0.58);
+        ctx.moveTo(x, 0.06);
+        ctx.lineTo(x, 0.94);
         ctx.stroke();
       }
-      const bulb = ctx.createRadialGradient(0.104, 0.656, 0.012, 0.121, 0.684, 0.099);
-      bulb.addColorStop(0, "#86614c");
-      bulb.addColorStop(0.52, "#5a4741");
-      bulb.addColorStop(0.81, "#969fa5");
-      bulb.addColorStop(1, "rgba(205,214,220,0)");
-      ctx.fillStyle = bulb;
-      ctx.fillRect(0.024, 0.585, 0.2, 0.239);
-      face([
-        [0.783, 0.67],
-        [0.974, 0.64],
-        [0.991, 0.735],
-        [0.968, 0.862],
-        [0.821, 0.899],
-        [0.775, 0.827]
-      ], tones([
-        [0.64, "#74321a"],
-        [0.71, "#c77626"],
-        [0.79, "#9f4b1a"],
-        [0.89, "#bb6b21"],
-        [1, "#55271d"]
-      ]));
-      ctx.save();
-      ctx.clip();
-      ctx.fillStyle = "rgba(88,36,13,.24)";
-      for (let x = 0.78; x < 0.99; x += 0.015) ctx.fillRect(x, 0.63, 4e-3, 0.28);
-      ctx.restore();
+      ctx.fillStyle = "rgba(28, 34, 40, 0.72)";
+      ctx.fillRect(CORNER_SPLIT_U - 8e-3, 0.03, 0.016, 0.94);
+      ctx.fillStyle = "rgba(236, 243, 248, 0.78)";
+      ctx.fillRect(CORNER_SPLIT_U - 3e-3, 0.04, 6e-3, 0.92);
+      ctx.strokeStyle = "rgba(22, 26, 30, 0.75)";
+      ctx.lineWidth = 0.024;
+      ctx.strokeRect(8e-3, 0.012, 0.984, 0.976);
     });
   }
   function createKingLongModel(body2 = {}) {
@@ -65854,8 +65852,8 @@
       envMapIntensity: 1.05,
       ...finish
     }));
-    const windshield = glass("smoke windshield", 1450278, { opacity: 0.66 });
-    const frontSideGlass = glass("smoke front side glass", 1384485, { opacity: 0.74 });
+    const windshield = glass("smoke windshield", 1120799, { opacity: 0.77 });
+    const frontSideGlass = glass("smoke front side glass", 1120799, { opacity: 0.8 });
     const privacyGlass = glass("passenger privacy glass", 1054749);
     const hatchGlass = glass("dark hatch glass", 2440003, {
       roughness: 0.4,
@@ -65934,37 +65932,53 @@
       return part;
     }
     const frontRows = [
-      [sill, halfWidth - 0.086, 0.098, 0.114],
-      [0.405, halfWidth - 0.041, 0.042, 0.134],
-      [0.485, halfWidth - 0.015, 9e-3, 0.148],
-      [0.556, halfWidth - 4e-3, 0, 0.151],
-      [0.65, halfWidth, 0.011, 0.145],
-      [0.7, halfWidth, 0.031, 0.14],
-      [0.84, halfWidth, 0.049, 0.124],
-      [0.995, halfWidth, 0.062, 0.115],
-      [1.085, halfWidth - 6e-3, 0.084, 0.112],
-      [1.155, halfWidth - 0.011, 0.125, 0.108],
+      [sill, 0.836, 0.022, 0.118],
+      [0.382, 0.842, 0.01, 0.124],
+      [0.432, 0.844, 0.018, 0.128],
+      [0.495, 0.847, 0.012, 0.132],
+      [0.598, halfWidth, 5e-3, 0.134],
+      [0.66, halfWidth, 0, 0.135],
+      [0.684, halfWidth, 4e-3, 0.132],
+      [0.716, halfWidth - 2e-3, 0.036, 0.12],
+      [0.748, halfWidth - 3e-3, 0.042, 0.117],
+      [0.858, halfWidth - 5e-3, 0.059, 0.114],
+      [0.966, halfWidth - 8e-3, 0.082, 0.111],
+      [1.062, halfWidth - 0.012, 0.134, 0.108],
+      [1.15, halfWidth - 0.016, 0.185, 0.106],
       [belt, halfWidth - 0.019, 0.235, 0.105]
     ];
-    const rearRows = frontRows.map(([y, w], i) => [
-      y,
-      w,
-      [0.075, 0.025, 0, 0, 0.012, 0.027, 0.034, 0.041, 0.045, 0.053, 0.067][i],
-      [0.11, 0.126, 0.131, 0.132, 0.127, 0.121, 0.118, 0.116, 0.11, 0.11, 0.11][i]
-    ]);
-    const widths = [...frontRows, [shoulder, halfWidth - 0.098]];
+    const rearRows = [
+      [sill, halfWidth - 0.086, 0.075, 0.11],
+      [0.405, halfWidth - 0.041, 0.025, 0.126],
+      [0.485, halfWidth - 0.015, 0, 0.131],
+      [0.556, halfWidth - 4e-3, 0, 0.132],
+      [0.65, halfWidth, 0.012, 0.127],
+      [0.7, halfWidth, 0.027, 0.121],
+      [0.84, halfWidth, 0.034, 0.118],
+      [0.995, halfWidth, 0.041, 0.116],
+      [1.085, halfWidth - 6e-3, 0.045, 0.11],
+      [1.155, halfWidth - 0.011, 0.053, 0.11],
+      [belt, halfWidth - 0.019, 0.067, 0.11]
+    ];
+    const widths = [...rearRows, [shoulder, halfWidth - 0.098]];
+    const frontWidths = [...frontRows, [shoulder, halfWidth - 0.098]];
     const widthAt = (y) => interpolate2(widths, y, 1);
+    const frontWidthAt = (y) => interpolate2(frontWidths, y, 1);
     const end = (rear2) => {
       const rows = rear2 ? rearRows : frontRows, sign2 = rear2 ? -1 : 1;
+      const wFn = rear2 ? widthAt : frontWidthAt;
       return (u, y, lift = 0) => {
         const t = clamp4((y - belt) / (shoulder - belt), 0, 1);
         const setback = t ? mix(rows.at(-1)[2], rear2 ? 0.158 : 0.78, t) : interpolate2(rows, y, 2);
         const wrap = t ? rows.at(-1)[3] : interpolate2(rows, y, 3);
-        return [u * widthAt(y), y, sign2 * (halfLength - setback - wrap * Math.abs(u) ** 5 + lift)];
+        const au = Math.abs(u);
+        const plan = rear2 ? au ** 5 : 0.26 * au * au + 0.74 * au ** 5;
+        return [u * wFn(y), y, sign2 * (halfLength - setback - wrap * plan + lift)];
       };
     };
     const front = end(false), rear = end(true);
-    const yStops = frontRows.map(([y]) => y);
+    const yStops = rearRows.map(([y]) => y);
+    const frontYStops = frontRows.map(([y]) => y);
     const full = () => [-1, 1];
     const plateWell = panelShape(0, 0.909, 0.835, 0.262, 0.073, 0.045);
     const plateInset = (across, y) => smoothstep2(plateWell.limits(y)[1] - across, 0, 0.082) * smoothstep2(y, plateWell.lo, 0.819) * (1 - smoothstep2(y, 1.008, plateWell.hi));
@@ -65979,10 +65993,83 @@
       const s = panelShape(...label);
       return panel(name, endBand((u, y) => map2(u, y, lift), s.rows, s.limits, flip), m, deform, parent);
     }
+    const frontColumns = sorted([
+      ...ACROSS,
+      ...[-1, 1].flatMap((s) => [
+        0.145,
+        0.165,
+        0.265,
+        0.405,
+        0.445,
+        0.475,
+        0.505,
+        0.525,
+        0.545,
+        0.575,
+        0.615,
+        0.655,
+        0.685,
+        0.735,
+        0.785,
+        0.825,
+        0.855,
+        0.905,
+        0.965
+      ].map((u) => s * u))
+    ]);
+    const frontSplitY = 0.716;
+    const headlampTopArch = (au) => au <= HEADLIGHT_ARCH_ROWS[0][0] ? HEADLIGHT_ARCH_ROWS[0][1] : interpolate2(HEADLIGHT_ARCH_ROWS, au, 1);
+    const frontFasciaSkin = (u, y, lift = 0) => {
+      const au = Math.abs(u);
+      const gHalf = mix(0.455, 0.505, clamp4((y - 0.748) / 0.216, 0, 1));
+      const grilleWell = (1 - smoothstep2(au, gHalf - 0.025, gHalf + 0.01)) * smoothstep2(y, 0.748, 0.768) * (1 - smoothstep2(y, 0.942, 0.962));
+      const hlTop = headlampTopArch(au);
+      const hlWell = smoothstep2(au, 0.52, 0.546) * (1 - smoothstep2(au, 0.968, 0.998)) * smoothstep2(y, 0.748, 0.76) * (1 - smoothstep2(y, hlTop - 0.014, hlTop + 2e-3));
+      return front(u, y, lift - 0.028 * grilleWell - 0.038 * hlWell);
+    };
+    const frontBumperSkin = (u, y, lift = 0) => {
+      const au = Math.abs(u);
+      const intakeHalf = mix(0.515, 0.575, clamp4((y - 0.472) / 0.124, 0, 1));
+      const centerPadMask = y < 0.538 ? smoothstep2(au, 0.138, 0.158) : 1;
+      const intakeWell = centerPadMask * (1 - smoothstep2(au, intakeHalf - 0.022, intakeHalf + 0.012)) * smoothstep2(y, 0.47, 0.486) * (1 - smoothstep2(y, 0.582, 0.596));
+      const fogWell = smoothstep2(au, 0.665, 0.684) * (1 - smoothstep2(au, 0.806, 0.825)) * smoothstep2(y, 0.51, 0.522) * (1 - smoothstep2(y, 0.578, 0.59));
+      const sideFade = 1 - smoothstep2(au, 0.9, 1);
+      const chinLip = 6e-3 * sideFade * smoothstep2(y, 0.36, 0.378) * (1 - smoothstep2(y, 0.394, 0.412));
+      const pt = front(u, y, lift - 0.028 * intakeWell - 0.022 * fogWell + chinLip);
+      pt[1] += 0.01 * sideFade * (1 - smoothstep2(y, sill, 0.42)) * smoothstep2(au, 0.72, 0.9);
+      return pt;
+    };
+    const bumperRows = sorted([
+      ...frontYStops.filter((y) => y <= frontSplitY),
+      0.466,
+      0.482,
+      0.506,
+      0.52,
+      0.55,
+      0.578,
+      0.598,
+      0.638,
+      0.682,
+      frontSplitY
+    ]);
+    const fasciaRows = sorted([
+      frontSplitY,
+      ...frontYStops.filter((y) => y > frontSplitY),
+      0.734,
+      0.748,
+      0.764,
+      0.798,
+      0.832,
+      0.885,
+      0.922,
+      0.946,
+      0.964,
+      0.985
+    ]);
     const frontBumperGroup = group(shell, "king-long-front-bumper-group");
-    const frontBumperMesh = panel("king-long-front-bumper", endBand(front, yStops.slice(0, 6), full, false), paint, true, frontBumperGroup);
-    panel("king-long-front-fascia", endBand(front, yStops.slice(5), full, false), paint, true);
-    const frontBumperStripMesh = patch("king-long-front-bumper-strip", front, false, [0, 0.667, 2, 0.044, 4e-3, 0.011], black, 4e-3, true, frontBumperGroup);
+    const frontBumperMesh = panel("king-long-front-bumper", grid2(frontColumns, bumperRows, frontBumperSkin, false), paint, true, frontBumperGroup);
+    panel("king-long-front-fascia", grid2(frontColumns, fasciaRows, frontFasciaSkin, false), paint, true);
+    const frontBumperStripMesh = patch("king-long-front-bumper-strip", front, false, [0, 0.66, 2, 0.044, 4e-3, 0.01], black, 5e-3, true, frontBumperGroup);
     const rearColumns = sorted([...ACROSS, ...[-1, 1].flatMap((side) => [0.27, 0.315, 0.35, 0.38, 0.41, 0.44, 0.53, 0.73, 0.805, 0.86, 0.89, 0.96].map((u) => side * u))]);
     const bumperJoint = 0.575;
     const hatchRows = sorted([
@@ -66053,8 +66140,8 @@
       "windshield",
       front,
       false,
-      panelShape(0, 1.579, 1.917, 0.629, 0.106, 0.054),
-      panelShape(0, 1.579, 1.873, 0.602, 0.106, 0.046),
+      panelShape(0, 1.588, 1.922, 0.66, 0.108, 0.056),
+      panelShape(0, 1.591, 1.874, 0.63, 0.104, 0.046),
       windshield
     );
     function taperedHatchWindow(...dimensions) {
@@ -66144,11 +66231,16 @@
       0.73,
       0.81,
       1.01,
+      1.975,
       2.025,
+      2.09,
+      2.18,
       ...archProfile.flatMap(({ z, r }) => archSamples(z, r))
     ]);
     function sideMap(side, z, y, lift = 0) {
-      return [side * (widthAt(y) + lift), y, z];
+      const frontWing = smoothstep2(z, 1.98, 2.09);
+      const hw = mix(widthAt(y), frontWidthAt(y), frontWing);
+      return [side * (hw + lift), y, z];
     }
     const mirrorRecords = {};
     for (const side of [-1, 1]) {
@@ -66156,11 +66248,12 @@
       const map2 = (z, y, lift) => sideMap(side, z, y, lift);
       panel(`king-long-${label}-sill-and-arches`, grid2(
         [-3, ...sideStops, 3],
-        yStops,
+        frontYStops,
         (nominalZ, row) => {
           const y = Math.max(row, lowerY(nominalZ));
-          const z = nominalZ === -3 ? rear(1, y)[2] : nominalZ === 3 ? front(1, y)[2] : nominalZ;
-          return map2(z, y);
+          if (nominalZ === -3) return [side * widthAt(y), y, rear(1, y)[2]];
+          if (nominalZ === 3) return [side * frontWidthAt(y), y, front(1, y)[2]];
+          return map2(nominalZ, y);
         },
         flip
       ), paint, true);
@@ -66227,8 +66320,8 @@
         sideLine([[-1.46, 1.355], [-1.46, 1.852]], 0.016, 55e-4)
       ]), black, false);
       const molding = [
-        sideLine([[1.94, 0.667], [front(1, 0.667)[2], 0.667]], 0.042, 5e-3),
-        sideLine([[1.96, 0.415], [front(1, 0.415)[2], 0.415]], 0.022, 4e-3)
+        sideLine([[1.965, 0.66], [front(1, 0.66)[2], 0.66]], 0.044, 5e-3),
+        sideLine([[1.985, 0.408], [front(1, 0.408)[2] - 0.015, 0.408]], 0.018, 4e-3)
       ];
       panel(`king-long-${label}-slender-rubbing-strips`, merged(molding), black, true);
       const archBrows = archProfile.map(({ z, r }) => {
@@ -66247,12 +66340,12 @@
         [1.115, 0.438],
         [1.131, 0.54],
         [1.195, 0.686],
-        [1.366, 0.758],
-        [1.62, 0.769],
-        [1.875, 0.776],
-        [1.945, 0.902],
+        [1.366, 0.748],
+        [1.62, 0.748],
+        [1.968, 0.748],
+        [1.968, 0.964],
         [1.974, 1.214]
-      ], 4e-3, 12e-4), deepCrease, true);
+      ], 45e-4, 14e-4), deepCrease, true);
       if (side > 0) {
         panel("king-long-sliding-door-shutline", sideLine([
           [0.681, 1.328],
@@ -66290,15 +66383,15 @@
         handles.push(softBox(0.022, 0.145, 0.046, 8e-3).translate(...map2(0.522, 1.181, 5e-3)));
       }
       panel(`king-long-${label}-door-handles`, merged(handles), black);
-      const mirrorOrigin = [side * 0.808, 1.335, 1.892];
+      const mirrorOrigin = [side * 0.814, 1.328, 1.906];
       const mirror = group(shell, `king-long-${label}-mirror`, mirrorOrigin);
       const mirrorBase = box5(
         mirror,
         `king-long-${label}-mirror-base`,
-        [0.032, 0.092, 0.088],
-        [0, 0, 0],
+        [0.036, 0.104, 0.1],
+        [0, 4e-3, -6e-3],
         black,
-        8e-3
+        0.01
       );
       mirrorBase.castShadow = true;
       const stalk = rod(
@@ -66306,87 +66399,213 @@
         `king-long-${label}-mirror-stalk`,
         0.018,
         black,
-        [side * 0.805 - mirrorOrigin[0], 1.332 - mirrorOrigin[1], 1.892 - mirrorOrigin[2]],
-        [side * 0.905 - mirrorOrigin[0], 1.368 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]]
+        [side * 0.812 - mirrorOrigin[0], 1.332 - mirrorOrigin[1], 1.904 - mirrorOrigin[2]],
+        [side * 0.938 - mirrorOrigin[0], 1.378 - mirrorOrigin[1], 1.882 - mirrorOrigin[2]]
       );
       stalk.castShadow = true;
-      const housing = box5(
+      const mirrorShellShape = new Shape();
+      mirrorShellShape.moveTo(-0.086 * side, -0.044);
+      mirrorShellShape.lineTo(0.072 * side, -0.038);
+      mirrorShellShape.quadraticCurveTo(0.098 * side, -0.03, 0.096 * side, 0.014);
+      mirrorShellShape.quadraticCurveTo(0.09 * side, 0.048, 0.036 * side, 0.05);
+      mirrorShellShape.lineTo(-0.074 * side, 0.046);
+      mirrorShellShape.quadraticCurveTo(-0.09 * side, 0.038, -0.086 * side, -0.044);
+      const mirrorCapGeo = new ExtrudeGeometry(mirrorShellShape, {
+        depth: 0.054,
+        bevelThickness: 0.018,
+        bevelSize: 0.014,
+        bevelSegments: 3,
+        curveSegments: 10
+      }).translate(0, 0, -0.027);
+      if (side < 0) {
+        const idx = mirrorCapGeo.index;
+        if (idx) {
+          const arr = idx.array;
+          for (let k = 0; k < arr.length; k += 3) {
+            const tmp2 = arr[k + 1];
+            arr[k + 1] = arr[k + 2];
+            arr[k + 2] = tmp2;
+          }
+        }
+        mirrorCapGeo.computeVertexNormals();
+      }
+      const housing = mesh(
+        mirrorCapGeo,
+        chrome,
         mirror,
         `king-long-${label}-mirror-housing`,
-        [0.148, 0.122, 0.072],
-        [side * 0.916 - mirrorOrigin[0], 1.404 - mirrorOrigin[1], 1.878 - mirrorOrigin[2]],
-        chrome,
-        0.026
+        [side * 0.956 - mirrorOrigin[0], 1.394 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]]
       );
+      housing.rotation.x = -0.13;
       housing.castShadow = true;
       const mirrorBezel = box5(
         mirror,
         `king-long-${label}-mirror-bezel`,
-        [0.142, 0.036, 0.07],
-        [side * 0.916 - mirrorOrigin[0], 1.356 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]],
+        [0.168, 0.026, 0.062],
+        [side * 0.956 - mirrorOrigin[0], 1.352 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]],
         black,
-        9e-3
+        8e-3
       );
       const mirrorGlass = box5(
         mirror,
         `king-long-${label}-mirror-glass`,
-        [0.122, 0.094, 8e-3],
-        [side * 0.916 - mirrorOrigin[0], 1.404 - mirrorOrigin[1], 1.838 - mirrorOrigin[2]],
+        [0.152, 0.078, 8e-3],
+        [side * 0.956 - mirrorOrigin[0], 1.394 - mirrorOrigin[1], 1.838 - mirrorOrigin[2]],
         reflector,
         2e-3
       );
       mirrorRecords[label] = capturePose(mirror, [mirror, mirrorBase, stalk, housing, mirrorBezel, mirrorGlass]);
     }
-    const grilleOuter = panelShape(0, 0.92, 0.973, 0.172, 0.088, 0.044);
-    const grilleInner = panelShape(0, 0.92, 0.899, 0.132, 0.068, 0.032);
+    const hoodShutlineParts = [-1, 1].map((side) => stroke([
+      [side * 0.625, belt - 3e-3],
+      [side * 0.538, 0.972],
+      [side * 0.506, 0.718]
+    ], 5e-3, (u, y) => front(u, y, 25e-4), false));
+    hoodShutlineParts.push(stroke([
+      [-0.538, 0.972],
+      [0, 0.974],
+      [0.538, 0.972]
+    ], 45e-4, (u, y) => front(u, y, 25e-4), false));
+    panel("king-long-hood-shutline", merged(hoodShutlineParts), deepCrease, true);
+    const grilleOuter = panelShape(0, 0.858, 0.988, 0.214, 0.078, 0.048);
+    const grilleInner = panelShape(0, 0.853, 0.914, 0.168, 0.062, 0.036);
     const grilleFace = (u, y, lift) => {
-      const t = (y - grilleOuter.lo) / (grilleOuter.hi - grilleOuter.lo);
-      return front(u * mix(0.88, 1.12, t), y + 0.018 * (1 - t) * (2 * u) ** 2, lift);
+      const t = clamp4((y - grilleOuter.lo) / (grilleOuter.hi - grilleOuter.lo), 0, 1);
+      const smile = -6e-3 * (1 - t) * (1 - Math.min(1, (2 * u) ** 2));
+      return front(u * mix(0.9, 1.03, t), y + smile, lift);
     };
     const grilleGroup = group(shell, "king-long-grille-group");
     const grilleSurroundMesh = panel(
       "king-long-grille-chrome-surround",
-      windowFrame((u, y) => grilleFace(u, y, 8e-3), grilleOuter, grilleInner, false),
+      windowFrame((u, y) => grilleFace(u, y, 6e-3), grilleOuter, grilleInner, false),
       chrome,
       true,
       grilleGroup
     );
-    const slimGrilleMesh = patch("king-long-slim-black-grille", grilleFace, false, [0, 0.92, 0.897, 0.13, 0.065, 0.03], black, 5e-3, true, grilleGroup);
-    const grilleSlats = [0.878, 0.905, 0.92, 0.935, 0.962].map((y) => {
-      const shape2 = panelShape(0, y, 0.848, 95e-4, 0.022, 28e-4);
-      return endBand((u, yy) => grilleFace(u, yy, 9e-3), shape2.rows, shape2.limits, false);
+    const slimGrilleMesh = patch(
+      "king-long-slim-black-grille",
+      grilleFace,
+      false,
+      [0, 0.853, 0.922, 0.174, 0.058, 0.034],
+      black,
+      -0.018,
+      true,
+      grilleGroup
+    );
+    const grilleSlatBacking = [0.806, 0.85, 0.894].map((y) => {
+      const bodyBar = panelShape(0, y - 2e-3, 0.89, 0.014, 0.026, 3e-3);
+      return endBand((u, yy) => grilleFace(u, yy, -5e-3), bodyBar.rows, bodyBar.limits, false);
     });
-    const grilleSlatsMesh = panel("king-long-satin-grille-slats", merged(grilleSlats), satin, true, grilleGroup);
-    const grilleRibs = [-0.32, -0.16, 0, 0.16, 0.32].map((u) => {
-      const shape2 = panelShape(u, 0.92, 0.014, 0.122, 3e-3, 6e-3);
-      return endBand((uu, yy) => grilleFace(uu, yy, 7e-3), shape2.rows, shape2.limits, false);
+    const grilleSlatBright = [0.808, 0.852, 0.896].map((y) => {
+      const bevelEdge = panelShape(0, y, 0.886, 65e-4, 0.024, 2e-3);
+      return endBand((u, yy) => grilleFace(u, yy, 1e-3), bevelEdge.rows, bevelEdge.limits, false);
     });
+    const grilleSlatsMesh = panel("king-long-satin-grille-slats", merged(grilleSlatBright), satin, true, grilleGroup);
+    const grilleRibs = [
+      ...grilleSlatBacking,
+      ...[-0.3, -0.15, 0, 0.15, 0.3].map((u) => {
+        const shape2 = panelShape(u, 0.852, 0.014, 0.164, 3e-3, 6e-3);
+        return endBand((uu, yy) => grilleFace(uu, yy, -0.011), shape2.rows, shape2.limits, false);
+      })
+    ];
     const grilleRibsMesh = panel("king-long-grille-inner-ribs", merged(grilleRibs), dash, true, grilleGroup);
     const grilleRecord = capturePose(grilleGroup, [grilleGroup, grilleSurroundMesh, slimGrilleMesh, grilleSlatsMesh, grilleRibsMesh]);
-    const lowerIntakeMesh = patch("king-long-lower-pill-intake", front, false, [0, 0.466, 0.945, 0.136, 0.088, 0.056], black, 4e-3, true, frontBumperGroup);
+    const lowerIntakeFace = (u, y, lift) => {
+      const t = clamp4((y - 0.472) / 0.124, 0, 1);
+      return front(u * mix(0.9, 1, t), y, lift);
+    };
+    const lowerIntakeMesh = patch(
+      "king-long-lower-pill-intake",
+      lowerIntakeFace,
+      false,
+      [0, 0.534, 1.135, 0.124, 0.056, 0.036],
+      black,
+      -0.019,
+      true,
+      frontBumperGroup
+    );
     const bumperTrimWhite = ownMaterial(new MeshPhysicalMaterial({
       name: "King Long bumper intake trim",
       color: 16514042,
-      roughness: 0.26,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 0.85
+      roughness: 0.24,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 0.88
     }));
-    const intakeBar = panelShape(0, 0.494, 0.895, 0.022, 0.024, 6e-3);
-    const lowerDividerMesh = panel("king-long-lower-intake-divider", endBand((u, y) => front(u, y, 7e-3), intakeBar.rows, intakeBar.limits, false), bumperTrimWhite, true, frontBumperGroup);
-    const intakeVaneMeshes = [];
-    for (const y of [0.432, 0.478])
-      intakeVaneMeshes.push(patch(`king-long-lower-intake-vane-${y}`, front, false, [0, y, 0.785, 7e-3, 0.014, 25e-4], dash, 6e-3, true, frontBumperGroup));
-    const frontPlateGroup = group(shell, "king-long-front-plate-group");
-    const frontPlateMountMesh = patch("king-long-front-plate-mount", front, false, [0, 0.448, 0.195, 0.105, 0.014, 0.012], bumperTrimWhite, 8e-3, true, frontPlateGroup);
-    const frontPlateBoltMeshes = [];
-    for (const u of [-0.045, 0.045]) {
-      frontPlateBoltMeshes.push(patch(`king-long-front-plate-bolt-${u}`, front, false, [u, 0.472, 0.014, 0.012, 3e-3, 3e-3], black, 0.013, false, frontPlateGroup));
+    const intakeBar = panelShape(0, 0.538, 1.125, 0.017, 0.018, 4e-3);
+    const lowerDividerMesh = panel(
+      "king-long-lower-intake-divider",
+      endBand((u, y) => lowerIntakeFace(u, y, 3e-3), intakeBar.rows, intakeBar.limits, false),
+      bumperTrimWhite,
+      true,
+      frontBumperGroup
+    );
+    const strutShapes = [
+      ...[-0.395, -0.255, 0.255, 0.395].map((u) => {
+        const s = panelShape(u, 0.534, 0.018, 0.12, 3e-3, 3e-3);
+        return endBand((uu, yy) => lowerIntakeFace(uu, yy, 1e-3), s.rows, s.limits, false);
+      }),
+      ...[-0.128, 0, 0.128].map((u) => {
+        const s = panelShape(u, 0.568, 0.016, 0.052, 3e-3, 3e-3);
+        return endBand((uu, yy) => lowerIntakeFace(uu, yy, 1e-3), s.rows, s.limits, false);
+      })
+    ];
+    const lowerStrutsMesh = panel("king-long-lower-intake-struts", merged(strutShapes), bumperTrimWhite, true, frontBumperGroup);
+    const intakeVaneMeshes = [
+      // Subtle lower chin skirt crease across the lower white bumper (Ref 1 & 2)
+      panel("king-long-lower-chin-crease", stroke(
+        [[-0.94, 0.398], [0, 0.396], [0.94, 0.398]],
+        45e-4,
+        (u, y) => front(u, y, 2e-3),
+        false
+      ), seam, true, frontBumperGroup)
+    ];
+    for (const y of [0.504, 0.568]) {
+      intakeVaneMeshes.push(patch(
+        `king-long-lower-intake-vane-${y}`,
+        lowerIntakeFace,
+        false,
+        [0, y, 1.07, 5e-3, 0.012, 2e-3],
+        dash,
+        -9e-3,
+        true,
+        frontBumperGroup
+      ));
     }
-    const frontPlateRecord = capturePose(frontPlateGroup, [frontPlateGroup, frontPlateMountMesh, ...frontPlateBoltMeshes]);
-    const frontBumperRecord = capturePose(frontBumperGroup, [frontBumperGroup, frontBumperMesh, frontBumperStripMesh, lowerIntakeMesh, lowerDividerMesh, ...intakeVaneMeshes]);
-    const rearBumperRecord = capturePose(rearBumperGroup, [rearBumperGroup, rearBumperMesh]);
-    patch("king-long-front-tow-port", front, false, [0, 0.422, 0.032, 0.026, 8e-3, 8e-3], black, 0.013, false);
+    const frontPlateGroup = group(shell, "king-long-front-plate-group");
+    const frontPlateMountMesh = patch(
+      "king-long-front-plate-mount",
+      front,
+      false,
+      [0, 0.474, 0.278, 0.138, 0.016, 0.014],
+      bumperTrimWhite,
+      5e-3,
+      true,
+      frontPlateGroup
+    );
+    const slotGeos = [-0.072, 0, 0.072].map((u) => {
+      const s = panelShape(u, 0.51, 0.03, 0.028, 4e-3, 4e-3);
+      return endBand((uu, yy) => front(uu, yy, 9e-3), s.rows, s.limits, false);
+    });
+    const frontPlateSlotsMesh = panel("king-long-front-plate-slots", merged(slotGeos), black, false, frontPlateGroup);
+    const frontTowPortMesh = patch(
+      "king-long-front-tow-port",
+      front,
+      false,
+      [0, 0.442, 0.05, 0.044, 0.022, 0.02],
+      black,
+      9e-3,
+      false,
+      frontPlateGroup
+    );
+    const frontPlateRecord = capturePose(frontPlateGroup, [frontPlateGroup, frontPlateMountMesh, frontPlateSlotsMesh, frontTowPortMesh]);
+    const frontUndercarriage = merged([
+      softBox(1.18, 0.068, 0.16, 0.014).translate(0, 0.305, frontAxle + 0.16),
+      softBox(0.86, 0.052, 0.24, 0.012).translate(0, 0.325, 2.02),
+      softBox(0.32, 0.044, 0.12, 0.01).rotateZ(0.08).translate(-0.46, 0.295, frontAxle + 0.04),
+      softBox(0.32, 0.044, 0.12, 0.01).rotateZ(-0.08).translate(0.46, 0.295, frontAxle + 0.04)
+    ]);
+    mesh(frontUndercarriage, dash, shell, "king-long-front-undercarriage");
     const emblemTex = ownTexture(makeEmblemTexture());
     const emblemMat = ownMaterial(new MeshPhysicalMaterial({
       name: "King Long oval emblem",
@@ -66400,12 +66619,12 @@
       polygonOffset: true,
       polygonOffsetFactor: -2
     }));
-    const frontEmblemPos = front(0, 1.078, 0.012);
-    const frontEmblemTop = front(0, 1.11, 0.012);
+    const frontEmblemPos = front(0, 1.062, 0.011);
+    const frontEmblemTop = front(0, 1.094, 0.011);
     const frontEmblemPitch = Math.atan2(frontEmblemPos[2] - frontEmblemTop[2], frontEmblemTop[1] - frontEmblemPos[1]);
-    const frontEmblem = mesh(new PlaneGeometry(0.118, 0.074), emblemMat, shell, "king-long-front-emblem", frontEmblemPos);
+    const frontEmblem = mesh(new PlaneGeometry(0.126, 0.078), emblemMat, shell, "king-long-front-emblem", frontEmblemPos);
     frontEmblem.rotation.x = -frontEmblemPitch;
-    const frontEmblemRim = mesh(new TorusGeometry(0.046, 55e-4, 8, 24), chrome, shell, "king-long-front-emblem-rim", [frontEmblemPos[0], frontEmblemPos[1], frontEmblemPos[2] - 2e-3]);
+    const frontEmblemRim = mesh(new TorusGeometry(0.049, 55e-4, 8, 24), chrome, shell, "king-long-front-emblem-rim", [frontEmblemPos[0], frontEmblemPos[1], frontEmblemPos[2] - 2e-3]);
     frontEmblemRim.scale.set(1.22, 0.76, 0.55);
     frontEmblemRim.rotation.x = -frontEmblemPitch;
     const rearEmblemPos = rearSkin(0, 1.187, 0.011);
@@ -66455,6 +66674,25 @@
     const modelBadgeMesh = mesh(new PlaneGeometry(0.165, 0.044), modelBadgeMat, shell, "king-long-rear-model-badge", modelBadgePos);
     modelBadgeMesh.rotation.y = Math.PI;
     const headOpticsTex = ownTexture(makeHeadlightTexture());
+    const cornerAmberMat = ownMaterial(new MeshPhysicalMaterial({
+      name: "King Long corner indicator amber",
+      color: 14248732,
+      roughness: 0.18,
+      metalness: 0.18,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.1,
+      emissive: 8139784,
+      emissiveIntensity: 0.14
+    }));
+    const parkBulbAmberMat = ownMaterial(new MeshPhysicalMaterial({
+      name: "King Long inboard park amber dome",
+      color: 14848568,
+      roughness: 0.22,
+      metalness: 0.35,
+      clearcoat: 0.8,
+      emissive: 6961164,
+      emissiveIntensity: 0.12
+    }));
     const lamps = {
       head: /* @__PURE__ */ new Map(),
       tail: /* @__PURE__ */ new Map(),
@@ -66469,18 +66707,23 @@
       }))
     };
     const headlampRecords = {}, tailLampRecords = {};
+    const bumperFogMeshes = [];
     for (const side of [-1, 1]) {
       const part = side < 0 ? "Left" : "Right", label = part.toLowerCase();
       const head = ownMaterial(new MeshPhysicalMaterial({
         name: `King Long ${label} clear lens`,
-        color: 14148328,
+        color: 16054780,
         map: headOpticsTex,
-        roughness: 0.18,
-        metalness: 0.28,
-        clearcoat: 0.8,
-        clearcoatRoughness: 0.12,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        roughness: 0.07,
+        metalness: 0.08,
+        clearcoat: 1,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.35,
         emissive: 7898508,
-        emissiveIntensity: 0.11
+        emissiveIntensity: 0.08
       }));
       const stop = ownMaterial(new MeshPhysicalMaterial({
         name: `King Long ${label} red tail lens`,
@@ -66501,12 +66744,110 @@
       lamps.head.set(`headlamp${part}`, head);
       lamps.tail.set(`tailLamp${part}`, stop);
       lamps.reverse.set(`tailLamp${part}`, revMat);
-      panel(`king-long-${label}-headlight-seal`, headlightGeometry(front, side, false), black, true);
+      const sealMesh = panel(`king-long-${label}-headlight-seal`, headlightGeometry(front, side, false), black, true);
+      const reflMesh = panel(`king-long-${label}-headlight-reflector`, headlightReflectorGeometry(front, side), reflector, true);
+      const bulbCenter = sampleHeadlightPoint(front, side, 0.42, 0.755, 0.768, 0.748, 0.935, 0.48, -0.021);
+      const bulbCapMesh = mesh(
+        new SphereGeometry(0.022, 14, 10).scale(1.15, 0.95, 0.65),
+        chrome,
+        shell,
+        `king-long-${label}-headlight-bulb-cap`,
+        bulbCenter
+      );
+      const parkPos = sampleHeadlightPoint(front, side, 0.12, 0.585, 0.605, 0.748, 0.842, 0.36, -0.016);
+      const parkDomeMesh = mesh(
+        new SphereGeometry(0.02, 12, 10).scale(1, 1, 0.55),
+        parkBulbAmberMat,
+        shell,
+        `king-long-${label}-headlight-park-dome`,
+        parkPos
+      );
+      const divBot = sampleHeadlightPoint(front, side, CORNER_SPLIT_U, 0.896, 0.898, 0.748, 0.964, 0.03, -7e-3);
+      const divTop = sampleHeadlightPoint(front, side, CORNER_SPLIT_U, 0.896, 0.898, 0.748, 0.964, 0.97, -7e-3);
+      const dividerMesh = rod(shell, `king-long-${label}-headlight-divider`, 75e-4, chrome, divBot, divTop);
+      const cornerUpperShade = panel(
+        `king-long-${label}-corner-upper-shade`,
+        cornerChamberGeometry(front, side, 0.7, 0.96, -0.011),
+        dash,
+        true
+      );
+      const cornerReflMesh = panel(
+        `king-long-${label}-corner-reflector`,
+        cornerChamberGeometry(front, side, 0.35, 0.72, -9e-3),
+        reflector,
+        true
+      );
+      const cornerBarMesh = panel(
+        `king-long-${label}-corner-divider-bar`,
+        cornerChamberGeometry(front, side, 0.29, 0.35, -4e-3),
+        chrome,
+        true
+      );
+      const cornerAmberMesh = panel(
+        `king-long-${label}-corner-amber`,
+        cornerChamberGeometry(front, side, 0.03, 0.3, -6e-3),
+        cornerAmberMat,
+        true
+      );
       const headMesh = panel(`king-long-${label}-headlight-lens`, headlightGeometry(front, side, true), head, true);
-      headlampRecords[label] = { meshes: [headMesh], material: head, color: 14148328, emissive: 7898508, intensity: 0.11 };
-      patch(`king-long-${label}-fog-pocket`, front, false, [side * 0.712, 0.472, 0.198, 0.092, 0.03, 0.018], black, 4e-3);
-      patch(`king-long-${label}-fog-bezel`, front, false, [side * 0.712, 0.473, 0.148, 0.062, 0.018, 0.012], chrome, 7e-3);
-      patch(`king-long-${label}-fog-lamp`, front, false, [side * 0.712, 0.473, 0.126, 0.048, 0.014, 0.01], reflector, 9e-3);
+      headMesh.renderOrder = 1;
+      headlampRecords[label] = {
+        meshes: [headMesh, sealMesh, reflMesh, bulbCapMesh, parkDomeMesh, dividerMesh, cornerUpperShade, cornerReflMesh, cornerBarMesh, cornerAmberMesh],
+        material: head,
+        color: 16054780,
+        emissive: 7898508,
+        intensity: 0.08
+      };
+      const fogPocket = patch(
+        `king-long-${label}-fog-pocket`,
+        front,
+        false,
+        [side * 0.745, 0.55, 0.156, 0.08, 0.016, 0.012],
+        black,
+        -0.017,
+        true,
+        frontBumperGroup
+      );
+      const fogBezel = patch(
+        `king-long-${label}-fog-bezel`,
+        front,
+        false,
+        [side * 0.745, 0.55, 0.132, 0.062, 0.011, 8e-3],
+        chrome,
+        -7e-3,
+        true,
+        frontBumperGroup
+      );
+      const fogLamp = patch(
+        `king-long-${label}-fog-lamp`,
+        front,
+        false,
+        [side * 0.745, 0.55, 0.112, 0.048, 8e-3, 6e-3],
+        reflector,
+        -2e-3,
+        true,
+        frontBumperGroup
+      );
+      const fogBulbPos = front(side * 0.745, 0.55, -5e-3);
+      const fogBulb = mesh(
+        new SphereGeometry(0.011, 10, 8).scale(1.1, 0.9, 0.5),
+        chrome,
+        frontBumperGroup,
+        `king-long-${label}-fog-bulb`,
+        fogBulbPos
+      );
+      const fogGlass = patch(
+        `king-long-${label}-fog-lens`,
+        front,
+        false,
+        [side * 0.745, 0.55, 0.134, 0.064, 0.011, 8e-3],
+        head,
+        3e-3,
+        true,
+        frontBumperGroup
+      );
+      fogGlass.renderOrder = 1;
+      bumperFogMeshes.push(fogPocket, fogBezel, fogLamp, fogBulb, fogGlass);
       const tailCenter = side * 0.904, tailWidth = 0.145;
       patch(
         `king-long-${label}-vertical-tail-light-seal`,
@@ -66531,6 +66872,17 @@
       panel(`king-long-${label}-tail-amber-band`, tailBand(0.994, 1.044), amber, true);
       panel(`king-long-${label}-reverse-light`, tailBand(0.949, 0.992), revMat, true);
     }
+    const frontBumperRecord = capturePose(frontBumperGroup, [
+      frontBumperGroup,
+      frontBumperMesh,
+      frontBumperStripMesh,
+      lowerIntakeMesh,
+      lowerDividerMesh,
+      lowerStrutsMesh,
+      ...intakeVaneMeshes,
+      ...bumperFogMeshes
+    ]);
+    const rearBumperRecord = capturePose(rearBumperGroup, [rearBumperGroup, rearBumperMesh]);
     const centerBrake = patch(
       "king-long-high-brake-lamp",
       rear,
@@ -66587,12 +66939,14 @@
     ];
     panel("king-long-tailgate-shutline", stroke(tailgate, 9e-3, (u, y) => rearSkin(u, y, 3e-3), true), deepCrease, true);
     panel("king-long-windscreen-wipers", merged([
-      stroke([[-0.23, 1.259], [-0.58, 1.344], [-0.91, 1.371]], 0.017, (u, y) => front(u, y, 0.012), false),
-      stroke([[0.605, 1.263], [0.235, 1.336], [-0.172, 1.357]], 0.017, (u, y) => front(u, y, 0.012), false)
+      stroke([[-0.21, 1.258], [-0.54, 1.32], [-0.88, 1.344]], 0.018, (u, y) => front(u, y, 0.012), false),
+      stroke([[0.6, 1.26], [0.24, 1.318], [-0.15, 1.338]], 0.018, (u, y) => front(u, y, 0.012), false)
     ]), black);
-    for (const u of [-0.36, 0.32]) {
-      patch(`king-long-front-washer-${u}`, front, false, [u, 1.248, 0.022, 0.016, 5e-3, 5e-3], black, 0.011, false);
-    }
+    const cowlClipGeos = [-0.36, 0.04, 0.44].map((u) => {
+      const s = panelShape(u, 1.246, 0.026, 0.02, 5e-3, 5e-3);
+      return endBand((uu, yy) => front(uu, yy, 0.011), s.rows, s.limits, false);
+    });
+    panel("king-long-cowl-clips", merged(cowlClipGeos), black, false);
     const mudflapParts = [];
     for (const side of [-1, 1]) {
       mudflapParts.push(
@@ -66824,9 +67178,9 @@
       mesh(rangeHousing, black, anchor, `range-housing-${id2}`);
       const lens = mesh(rangeLens, sensorLens, anchor, `sensor-range-${id2}`);
       const side = id2.startsWith("side-");
-      const face = side ? [Math.sign(p.x) * (widthAt(p.y) - 9e-3), p.y, p.z] : (p.z > 0 ? front : rearSkin)(p.x / widthAt(p.y), p.y, -8e-3);
+      const face = side ? [Math.sign(p.x) * (widthAt(p.y) - 9e-3), p.y, p.z] : (p.z > 0 ? front : rearSkin)(p.x / (p.z > 0 ? frontWidthAt(p.y) : widthAt(p.y)), p.y, -8e-3);
       const support = section(rod(root, `range-support-${id2}`, 0.011, black, face, [p.x, p.y, p.z]));
-      if (id2.startsWith("rear-")) chaseHidden.push(anchor, support);
+      chaseHidden.push(anchor, support);
       ranges.push({ ...mount, lens });
     }
     const cameraHousing = softBox(0.054, 0.039, 0.05, 8e-3).translate(0, 0, -0.027);
@@ -66839,7 +67193,7 @@
       const lens = mesh(cameraLens, sensorLens, anchor, `sensor-${id2}`);
       const tip = id2 === "front-camera" ? [0, 1.916, front(0, 1.916)[2] - 0.065] : [0, p.y, rear(0, p.y)[2] + 7e-3];
       const support = section(rod(root, `${id2}-support`, 0.012, black, tip, [p.x, p.y, p.z]));
-      if (id2 === "rear-camera") chaseHidden.push(anchor, support);
+      chaseHidden.push(anchor, support);
       cameras.push({ ...mount, lens });
     }
     const telemetryPoint = mounts2.telemetry.position;
@@ -66894,8 +67248,9 @@
       const b = clamp4(Number.isFinite(brake2) ? brake2 : 0, 0, 1);
       for (const [key3, lamp] of lamps.head) {
         const state = states?.[key3];
-        lamp.color.setHex(state === "shattered" ? 3159093 : state === "cracked" ? 9340023 : 14148328);
-        lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.05 : 0.11;
+        lamp.color.setHex(state === "shattered" ? 3159093 : state === "cracked" ? 10134698 : 16054780);
+        lamp.opacity = state === "shattered" ? 0.78 : state === "cracked" ? 0.56 : 0.42;
+        lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.04 : 0.08;
       }
       for (const [key3, lamp] of lamps.tail) {
         const state = states?.[key3];
@@ -108387,7 +108742,7 @@ void main() {
     const capture = run?.phase === "running" && run.trace;
     if (run?.phase === "running") {
       if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
-      const cameraStream = run.cityChase && !run.pako && visualClient.enabled && visualClient.status.status === "ready" ? visualClient.streamId : null;
+      const cameraStream = run.cityChase && visualClient.enabled && visualClient.status.status === "ready" ? visualClient.streamId : null;
       const faulted = applyFrozenDispatchAction(world, run.frozenDriver, cameraStream);
       recordFrozenActuator(world, run);
       if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
@@ -108775,7 +109130,12 @@ void main() {
           active2.command({ type: "street-pursuit-stop" });
           throw new Error("No patrol could deploy here. Move to a clear street and try again.");
         }
-        if (simple) active2.pursuit.cityChase = true;
+        if (simple) {
+          active2.pursuit.cityChase = true;
+          if ((!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
+            void startLocalCamera({ fallbackOnUnavailable: true });
+          }
+        }
         if (pako) active2.pursuit.pako = true;
         if (frozen) active2.pursuit.frozenDriver = {
           ...dispatchCheckpoint,
@@ -109745,12 +110105,19 @@ void main() {
       }
     },
     onResult: (result) => {
-      if (result.streamId !== visualClient.streamId) return;
+      if (result.streamId !== visualClient.streamId || directorTimeline.mode === "review") return;
+      const referenceNowS = Math.max(world.tick / 60, world.visualPredictor?.nowS ?? 0);
+      if (!Number.isFinite(result.simulationTimeS) || referenceNowS - result.simulationTimeS > 0.75 || world.visualPredictor?.streamId === result.streamId && Number.isSafeInteger(world.visualPredictor?.lastFrameId) && result.frameId <= world.visualPredictor.lastFrameId) {
+        return;
+      }
       world.command({ type: "visual-observation", result });
       perceptionOverlay.setExternal?.(result);
       if (pendingVisionRun && environment === "vision") {
         world.command({ type: "vision-run" });
         pendingVisionRun = false;
+      }
+      if (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") {
+        updateNeuralNetworkPanel();
       }
     }
   });
@@ -109991,7 +110358,7 @@ void main() {
     const simSecNow = world.tick / 60;
     const visionIntervalTicks = 6;
     const wantVisionSample = Boolean(
-      (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks)
+      directorTimeline.mode !== "review" && (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks)
     );
     const shadowFrames = (world.config.cityVersion ?? 0) >= 4 ? isIntegratedApu ? 24 : 12 : 1;
     const currentImpactsPre = world.player?.vehicle?.damage?.impactCount ?? 0;

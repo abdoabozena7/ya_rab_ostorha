@@ -5,16 +5,15 @@ Run from the checkout root with the installed perception Python:
 Measure request-to-publication wall time in the caller, not from latencyMs.
 """
 
-import json
 import os
 import sys
 import time
 
-from backend.threejs.vision import (
-    MAX_BASE64_CHARS, MAX_SAFE_INTEGER, MAX_STREAMS, _keys, _number, validate_frame,
-)
-from backend.threejs.vision_tracking import (
-    PixelDetector, _reject_constant, _send, _strict_object, merge_view_detections,
+from backend.computer_vision.contracts import MAX_STREAMS, validate_frame
+from backend.computer_vision.focus_fusion import merge_view_detections
+from backend.computer_vision.worker import (
+    PixelDetector,
+    run_worker as run_detector_worker,
 )
 
 
@@ -60,33 +59,7 @@ class FullFrameDetector(PixelDetector):
 
 
 def run_worker():
-    try:
-        detector = FullFrameDetector()
-        _send(detector.ready())
-    except Exception as error:
-        message = f"{type(error).__name__}: {error}"[:2000]
-        _send({"type": "error", "error": message})
-        print(message, file=sys.stderr, flush=True)
-        return 1
-    while True:
-        line = sys.stdin.readline(MAX_BASE64_CHARS + 16_384)
-        if not line:
-            return 0
-        request_id = None
-        try:
-            if not line.endswith("\n"):
-                raise ValueError("Worker request exceeds the bounded protocol")
-            request = json.loads(line, parse_constant=_reject_constant, object_pairs_hook=_strict_object)
-            _keys(request, {"type", "requestId", "frame"}, "worker request")
-            request_id = _number(request["requestId"], "requestId", 1, MAX_SAFE_INTEGER, integer=True)
-            if request["type"] != "frame":
-                raise ValueError("Unsupported worker request")
-            result = detector.process(request["frame"])
-            _send({"type": "result", "requestId": request_id, "result": result})
-        except Exception as error:
-            message = f"{type(error).__name__}: {error}"[:2000]
-            _send({"type": "error", "requestId": request_id, "error": message})
-            print(message, file=sys.stderr, flush=True)
+    return run_detector_worker(FullFrameDetector)
 
 
 if __name__ == "__main__":

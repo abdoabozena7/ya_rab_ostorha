@@ -7,7 +7,7 @@ import { HarnessError, runProcess } from './process.mjs';
 export { HarnessError } from './process.mjs';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 export const PROOF = join(ROOT, '.agents', 'skills', 'prove-it', 'scripts', 'proof.py');
-const venv = join(ROOT, '.venv-carla', 'Scripts', 'python.exe');
+const venv = join(ROOT, '.venv-perception', 'Scripts', 'python.exe');
 export const PYTHON = existsSync(venv) ? venv : 'python.exe';
 const fields = {
   doctor: [],

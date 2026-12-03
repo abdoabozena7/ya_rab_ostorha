@@ -1,134 +1,122 @@
-"""Measured RGB detection with a full view and a central focus; no simulator inputs."""
-import hashlib
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+"""Stateless YOLOX-Tiny tensor preprocessing and multi-stride NMS decoding.
+
+Loaded exclusively inside the isolated `.venv-perception` worker process.
+Pre/post-processing follows the official YOLOX ONNXRuntime pipeline. Actor state
+is never accepted here; only JPEG camera pixels enter this module.
+"""
+
+import cv2
 import numpy as np
+import onnxruntime as ort
 
-def default_model_path():return Path(__file__).resolve().parents[2]/'models/yolov8s-640.onnx'
-
-ROAD_CLASSES = {0:'person', 1:'bicycle', 2:'car', 3:'motorcycle', 5:'bus',
-                7:'truck', 9:'traffic light', 11:'stop sign'}
-_ROAD_LABELS = np.array(sorted(ROAD_CLASSES))
+from .contracts import MODEL_PATH
 
 
-def decode_output(output, *, width, height, ratio, left, top):
-    """Decode one YOLOv8 view (rows x [box, classes]) into road detections.
+MODEL = MODEL_PATH
+INPUT_SIZE = 416
+STRIDES = (8, 16, 32)
+SCORE_THRESHOLD = 0.32
+NMS_THRESHOLD = 0.45
+MAX_RESULTS = 30
+LABELS = {
+    0: ("person", "شخص"),
+    1: ("bicycle", "عجلة"),
+    2: ("car", "عربية"),
+    3: ("motorcycle", "موتوسيكل"),
+    5: ("bus", "أتوبيس"),
+    7: ("truck", "نقل"),
+}
 
-    A vectorized prefilter removes rows the per-row rules would reject (same
-    argmax and the same skip comparison, including NaN handling); accepted
-    rows are decoded by the unchanged scalar arithmetic in their original order.
-    """
-    import cv2
-    classes = output[:, 4:]
-    best = classes.argmax(axis=1)
-    confidence = classes[np.arange(len(best)), best].astype(np.float64)
-    minimum = np.where(np.isin(best, (9, 11)), .65, .25)
-    candidates = np.flatnonzero(np.isin(best, _ROAD_LABELS) & ~(confidence < minimum))
-    boxes, scores, labels = [], [], []
-    for row in output[candidates]:
-        label = int(row[4:].argmax()); confidence = float(row[4+label])
-        if label not in ROAD_CLASSES or confidence < (.65 if label in (9,11) else .25): continue
-        x,y,w,h = row[:4]
-        x1,y1 = max(0.,float((x-w/2-left)/ratio)),max(0.,float((y-h/2-top)/ratio))
-        x2,y2 = min(width,float((x+w/2-left)/ratio)),min(height,float((y+h/2-top)/ratio))
-        if x2 <= x1 or y2 <= y1: continue
-        boxes.append([x1,y1,x2-x1,y2-y1]);scores.append(confidence);labels.append(label)
+
+def decode_image(jpeg):
+    """Decode RGB camera JPEG bytes into a bounded BGR image array."""
+    image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Frame is not a decodable JPEG")
+    height, width = image.shape[:2]
+    if width < 32 or height < 32 or width > 1920 or height > 1080:
+        raise ValueError("Unsupported camera frame dimensions")
+    return image
+
+
+def image_tensor(image):
+    """Letterbox an image onto a 416x416 gray canvas and return `(tensor, ratio, width, height)`."""
+    height, width = image.shape[:2]
+    ratio = min(INPUT_SIZE / height, INPUT_SIZE / width)
+    scaled = cv2.resize(image, (round(width * ratio), round(height * ratio)))
+    canvas = np.full((INPUT_SIZE, INPUT_SIZE, 3), 114, dtype=np.uint8)
+    canvas[: scaled.shape[0], : scaled.shape[1]] = scaled
+    tensor = np.ascontiguousarray(canvas.transpose(2, 0, 1), dtype=np.float32)[None]
+    return tensor, ratio, width, height
+
+
+def preprocess(jpeg):
+    """Decode JPEG bytes and prepare the `[1, 3, 416, 416]` float32 input tensor."""
+    return image_tensor(decode_image(jpeg))
+
+
+def _head_grid():
+    grids = []
+    strides = []
+    for stride in STRIDES:
+        count = INPUT_SIZE // stride
+        yy, xx = np.meshgrid(np.arange(count), np.arange(count), indexing="ij")
+        grids.append(np.stack((xx, yy), axis=-1).reshape(-1, 2))
+        strides.append(np.full((count * count, 1), stride))
+    return np.concatenate(grids), np.concatenate(strides)
+
+
+_GRID, _STRIDE = _head_grid()
+
+
+def decode(output, ratio, width, height):
+    """Decode the raw `[1, 3549, 85]` YOLOX heads and apply classwise NMS."""
+    if output.shape != (1, 3549, 85):
+        raise ValueError(f"Unexpected YOLOX output shape: {output.shape}")
+    prediction = output[0].copy()
+    prediction[:, :2] = (prediction[:, :2] + _GRID) * _STRIDE
+    prediction[:, 2:4] = np.exp(np.clip(prediction[:, 2:4], -20, 20)) * _STRIDE
+
     results = []
-    # Class-wise NMS must not suppress a person overlapping a vehicle.
-    for label in ROAD_CLASSES:
-        indices = [i for i,l in enumerate(labels) if l==label]
-        chosen = cv2.dnn.NMSBoxes([boxes[i] for i in indices], [scores[i] for i in indices], .25,.45)
-        for local in np.asarray(chosen).reshape(-1):
-            i=indices[int(local)];x,y,w,h=boxes[i]
-            results.append({'class':ROAD_CLASSES[label],'confidence':scores[i],'xyxy':[x,y,x+w,y+h],
-                'classification_status':'SUPPORTED' if scores[i]>=.65 else 'UNCERTAIN'})
-    return sorted(results,key=lambda d:d['confidence'],reverse=True)[:256]
-
-
-class RoadDetector:
-    def __init__(self, path, *, profile_id=None, execution_provider=None):
-        import cv2
-        cv2.setNumThreads(1);cv2.ocl.setUseOpenCL(False)
-        import onnxruntime as ort
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = options.inter_op_num_threads = 1
-        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        self._serial = None
-        provider = 'CPUExecutionProvider'
-        if execution_provider == 'DML' and 'DmlExecutionProvider' in ort.get_available_providers():
-            # Opt-in GPU inference (DirectML). Output equivalence and wall-clock
-            # gain are measured before use; DirectML runs views one at a time.
-            import threading
-            options.enable_mem_pattern = False
-            self.model = ort.InferenceSession(str(path), sess_options=options, providers=['DmlExecutionProvider', 'CPUExecutionProvider'])
-            provider = self.model.get_providers()[0];self._serial = threading.Lock()
-        else:
-            self.model = ort.InferenceSession(str(path), sess_options=options,
-                                             providers=['CPUExecutionProvider'])
-        self.input = self.model.get_inputs()[0].name
-        shape=self.model.get_inputs()[0].shape
-        if len(shape)!=4 or shape[2]!=shape[3] or shape[2] not in (320,640):raise ValueError('Unsupported detector input shape')
-        self.size=shape[2]
-        selected=profile_id or ('YOLOV8S_640_FRONT_AND_FOCUS_V3' if self.size==640 else 'LEGACY_320')
-        if selected not in ('YOLOV8S_640_FRONT_AND_FOCUS_V1','YOLOV8S_640_FRONT_AND_FOCUS_V2','YOLOV8S_640_FRONT_AND_FOCUS_V3','LEGACY_320'):raise ValueError('Unknown detector preprocessing profile')
-        if (self.size==320)!=(selected=='LEGACY_320'):raise ValueError('Detector model and preprocessing profile differ')
-        self.focus_divisor=2 if selected.endswith('_V1') else 4
-        self.runtime={'execution_provider':provider,'onnxruntime_version':ort.__version__}
-        self.profile={'id':selected,
-            'input_size':self.size,'model_sha256':hashlib.sha256(Path(path).read_bytes()).hexdigest()}
-        if provider != 'CPUExecutionProvider':self.profile['execution_provider'] = provider
-
-    def predict(self, rgb, *, frame_id=None):
-        import cv2
-        height,width=rgb.shape[:2]
-        views=[rgb];offsets=[(0,0)]
-        if self.size==640 and width>=600:
-            side=min(height,width//self.focus_divisor);top=(height-side)//2
-            # The full frame retains peripheral coverage. A single central
-            # enlargement resolves small crossing people without three extra
-            # CPU passes aging otherwise valid measurements out of control.
-            lefts=[(width-side)//2]
-            if self.profile['id'].endswith('_V3'):
-                if type(frame_id)is not int or frame_id<0:raise ValueError('Roadside focus requires the canonical frame identity')
-                # Keep the critical central view on every frame. One additional
-                # alternating roadside crop resolves lateral people early,
-                # without four simultaneous focus passes. Frame parity makes
-                # the exact preprocessing reproducible in the saved export.
-                lefts.append(max(0,min(width-side,(width//4 if frame_id%2==0 else 3*width//4)-side//2)))
-            for left in lefts:
-                views.append(rgb[top:top+side,left:left+side]);offsets.append((left,top))
-        if getattr(self,'_executor',None)is None:
-            # CPU EP supports concurrent Run calls. Each graph stays single
-            # threaded; the fixed three-view bound avoids serially delaying
-            # the central hazard result behind peripheral inference.
-            self._executor=ThreadPoolExecutor(max_workers=3,thread_name_prefix='rgb-view')
-        results=[]
-        for found,(left,top) in zip(self._executor.map(self._view,views),offsets):
-            for detection in found:
-                x1,y1,x2,y2=detection['xyxy'];detection['xyxy']=[x1+left,y1+top,x2+left,y2+top];results.append(detection)
-        merged=[]
-        for name in ROAD_CLASSES.values():
-            group=[r for r in results if r['class']==name]
-            boxes=[[r['xyxy'][0],r['xyxy'][1],r['xyxy'][2]-r['xyxy'][0],r['xyxy'][3]-r['xyxy'][1]] for r in group]
-            chosen=cv2.dnn.NMSBoxes(boxes,[r['confidence'] for r in group],.25,.45)
-            merged.extend(group[int(i)] for i in np.asarray(chosen).reshape(-1))
-        return sorted(merged,key=lambda d:d['confidence'],reverse=True)[:256]
-
-    def close(self):
-        executor=getattr(self,'_executor',None)
-        if executor is not None:executor.shutdown(wait=True,cancel_futures=True);self._executor=None
-
-    def _view(self, rgb):
-        import cv2
-        height, width = rgb.shape[:2]
-        size=self.size;ratio = min(size/width, size/height)
-        resized = cv2.resize(rgb, (round(width*ratio), round(height*ratio)))
-        top, left = (size-resized.shape[0])//2, (size-resized.shape[1])//2
-        padded = np.full((size,size,3), 114, np.uint8)
-        padded[top:top+resized.shape[0],left:left+resized.shape[1]] = resized
-        tensor = padded.transpose(2,0,1)[None].astype(np.float32)/255.
-        serial = getattr(self, '_serial', None)
-        if serial is not None:
-            with serial:output = self.model.run(None, {self.input:tensor})[0][0].T
-        else:output = self.model.run(None, {self.input:tensor})[0][0].T
-        return decode_output(output, width=width, height=height, ratio=ratio, left=left, top=top)
+    for class_id, (label, label_ar) in LABELS.items():
+        scores = prediction[:, 4] * prediction[:, 5 + class_id]
+        candidates = np.flatnonzero(scores >= SCORE_THRESHOLD)
+        if not len(candidates):
+            continue
+        boxes = prediction[candidates, :4]
+        x1 = (boxes[:, 0] - boxes[:, 2] / 2) / ratio
+        y1 = (boxes[:, 1] - boxes[:, 3] / 2) / ratio
+        x2 = (boxes[:, 0] + boxes[:, 2] / 2) / ratio
+        y2 = (boxes[:, 1] + boxes[:, 3] / 2) / ratio
+        x1 = np.clip(x1, 0, width)
+        y1 = np.clip(y1, 0, height)
+        x2 = np.clip(x2, 0, width)
+        y2 = np.clip(y2, 0, height)
+        valid = (x2 - x1 >= 2) & (y2 - y1 >= 2)
+        candidates = candidates[valid]
+        if not len(candidates):
+            continue
+        xywh = np.stack(
+            (x1[valid], y1[valid], x2[valid] - x1[valid], y2[valid] - y1[valid]),
+            axis=1,
+        )
+        keep = cv2.dnn.NMSBoxes(
+            xywh.tolist(),
+            scores[candidates].tolist(),
+            SCORE_THRESHOLD,
+            NMS_THRESHOLD,
+        )
+        for index in np.asarray(keep).reshape(-1):
+            box = xywh[index]
+            results.append({
+                "classId": class_id,
+                "label": label,
+                "labelAr": label_ar,
+                "confidence": round(float(scores[candidates[index]]), 3),
+                "box": [
+                    round(float(value), 1)
+                    for value in (box[0], box[1], box[0] + box[2], box[1] + box[3])
+                ],
+            })
+    results.sort(key=lambda detection: detection["confidence"], reverse=True)
+    return results[:MAX_RESULTS]

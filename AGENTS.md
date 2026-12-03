@@ -42,7 +42,7 @@
 - After editing frontend modules or theme styles, regenerate the checked-in
   JavaScript and CSS with `npm run build:dashboard`.
 - Run checks appropriate to the changes. The offline suites are `npm test` and
-  `.\.venv-carla\Scripts\python.exe -m unittest discover -s tests -p 'test_*.py'`.
+  `python -S -m unittest discover -s tests -p 'test_*.py'`.
 - Keep downloaded multi-gigabyte model weights, virtual environments, raw runs,
   local settings and scratch output out of commits. Preserve research evidence
   and accurately distinguish software verification from native acceptance.

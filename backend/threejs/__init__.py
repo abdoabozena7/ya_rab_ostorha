@@ -1,1 +1,2 @@
-"""Local simulator bridge. Vision, language and RL adapters can be added here."""
+"""Standalone Three.js HTTP server, bounded telemetry store, and local NLP bridge."""
+

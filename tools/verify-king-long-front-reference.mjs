@@ -335,7 +335,7 @@ try {
     const intakeBox = localBox("king-long-lower-pill-intake");
     const fogBox = localBox("king-long-right-fog-lamp");
 
-    const hlInner = sampleYBoundsAtX(rightLens, 0.50, 0.57);
+    const hlInner = sampleYBoundsAtX(rightLens, 0.44, 0.49);
     const hlMid = sampleYBoundsAtX(rightLens, 0.58, 0.66);
     const hlOuter = sampleYBoundsAtX(rightLens, 0.72, 0.81);
     const reflMid = sampleYBoundsAtX(rightRefl, 0.56, 0.74);

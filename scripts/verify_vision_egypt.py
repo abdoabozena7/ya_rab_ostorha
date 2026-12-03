@@ -59,7 +59,7 @@ def model_check(output):
     code = """
 import json, statistics, sys, time
 from pathlib import Path
-from backend.threejs.vision import VisionService, capabilities
+from backend.computer_vision import VisionService, capabilities
 frame=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
 service=VisionService()
 try:
