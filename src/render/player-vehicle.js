@@ -248,10 +248,21 @@ function resolveCrashStates(damage, sides) {
   const rearWindow = rwIn.tag === "cracked" || rwIn.tag === "shattered" || rwIn.raw?.glassCracked || (!rwIn.active && rwLvl >= 0.42)
     ? "cracked" : "intact";
 
+  const fBumperBodyLvl = fBumperIn.active ? fBumperIn.level : front;
+  const frontBumper = fBumperIn.tag === "detached" || (!fBumperIn.active && fBumperBodyLvl >= 0.86)
+    ? "detached"
+    : fBumperIn.tag === "sagging" || fBumperIn.tag === "loose" || fBumperBodyLvl >= 0.26 ? "sagging" : "intact";
+
+  const rBumperBodyLvl = rBumperIn.active ? rBumperIn.level : rear;
+  const rearBumper = rBumperIn.tag === "detached" || (!rBumperIn.active && rBumperBodyLvl >= 0.88)
+    ? "detached"
+    : rBumperIn.tag === "sagging" || rBumperIn.tag === "loose" || rBumperBodyLvl >= 0.26 ? "sagging" : "intact";
+
   const states = {
     hood, grille, frontPlate, headlampLeft, headlampRight, windshield,
     mirrorLeft, mirrorRight, claddingLeft, claddingRight, doorLeft, doorRight,
     tailLampLeft, tailLampRight, spareCover, exhaust, rearPlate, rearWindow,
+    frontBumper, rearBumper,
   };
   const levels = {
     hood: hoodLvl, grille: grilleLvl, frontPlate: fPlateLvl,
@@ -261,6 +272,7 @@ function resolveCrashStates(damage, sides) {
     doorLeft: dLeftLvl, doorRight: dRightLvl,
     tailLampLeft: tlLeftLvl, tailLampRight: tlRightLvl,
     spareCover: spareLvl, exhaust: exhaustLvl, rearPlate: rPlateLvl, rearWindow: rwLvl,
+    frontBumper: fBumperBodyLvl, rearBumper: rBumperBodyLvl,
   };
   const brokenParts = Object.keys(states).filter((k) => states[k] !== "intact");
   const detachedParts = Object.keys(states).filter((k) => states[k] === "detached");
@@ -298,6 +310,8 @@ const PRISTINE_STATES = Object.freeze({
   exhaust: "intact",
   rearPlate: "intact",
   rearWindow: "intact",
+  frontBumper: "intact",
+  rearBumper: "intact",
 });
 const PRISTINE_DAMAGE_SIG = `0:0:0:0:0.0000:0.0000:${Object.values(PRISTINE_STATES).join(",")}`;
 
@@ -389,7 +403,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     map: poolTexture,
     color: 0xff2a20,
     transparent: true,
-    opacity: 0.08,
+    opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
@@ -404,6 +418,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   tailPool.renderOrder = 2;
   tailPool.castShadow = false;
   tailPool.receiveShadow = false;
+  tailPool.visible = false;
   lightPools.add(tailPool);
 
   // The SUV has twin tailpipes; the microbus has one offset underfloor exit.
@@ -557,20 +572,25 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   function withSensorOverlayCulling(fn) {
     if (disposed) return fn();
     const savedNitroVis = nitroFlames.visible;
-    const savedBeams = beams.visible, savedPools = lightPools.visible;
+    const savedBeams = beams.visible;
+    const savedPools = lightPools.visible;
+    const wsCrack = model.crashParts?.cracks?.windshield?.line ?? null;
+    const rwCrack = model.crashParts?.cracks?.rearWindow?.line ?? null;
+    const savedWsCrack = wsCrack ? wsCrack.visible : false;
+    const savedRwCrack = rwCrack ? rwCrack.visible : false;
     nitroFlames.visible = false;
-    if (microbus) {
-      beams.visible = false;
-      lightPools.visible = false;
-    }
+    beams.visible = false;
+    lightPools.visible = false;
+    if (wsCrack) wsCrack.visible = false;
+    if (rwCrack) rwCrack.visible = false;
     try {
       return fn();
     } finally {
       nitroFlames.visible = savedNitroVis;
-      if (microbus) {
-        beams.visible = savedBeams;
-        lightPools.visible = savedPools;
-      }
+      beams.visible = savedBeams;
+      lightPools.visible = savedPools;
+      if (wsCrack) wsCrack.visible = savedWsCrack;
+      if (rwCrack) rwCrack.visible = savedRwCrack;
     }
   }
   const diagnostics = {
@@ -588,7 +608,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   };
   let currentActor = initialActor;
   let disposed = false, cutaway = false, cockpitMode = false, previousDamage = "";
-  let prevDamageCutaway = false, prevPoolBrake = -1;
+  let prevDamageCutaway = false, prevPoolBrake = -1, prevPoolReverse = null;
   const frontCameraCockpitParts = [
     root.getObjectByName("camera-mount-front-camera"),
     root.getObjectByName("front-camera-support"),
@@ -663,6 +683,8 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       ["mirrorLeft", cp.mirrorLeft],
       ["mirrorRight", cp.mirrorRight],
       ["grille", cp.grille],
+      ["frontBumper", cp.frontBumper],
+      ["rearBumper", cp.rearBumper],
       ["frontPlate", cp.frontPlate],
       ["rearPlate", cp.rearPlate],
       ["claddingLeft", cp.claddingLeft],
@@ -673,16 +695,21 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       ["exhaust", cp.exhaust],
     ];
     for (const [key, rec] of assemblies) {
+      if (!rec) continue;
       const detached = latestCrash.states[key] === "detached";
       const vis = !detached && (rec.cutaway ? !cutaway : true);
       for (const obj of rec.meshes) obj.visible = vis;
     }
-    cp.cracks.windshield.line.visible = !cutaway && Boolean(latestCrash.windshieldCracked);
-    cp.cracks.rearWindow.line.visible = !cutaway && Boolean(latestCrash.rearWindowCracked);
+    if (cp.cracks?.windshield?.line) {
+      cp.cracks.windshield.line.visible = !cutaway && Boolean(latestCrash.windshieldCracked);
+    }
+    if (cp.cracks?.rearWindow?.line) {
+      cp.cracks.rearWindow.line.visible = !cutaway && Boolean(latestCrash.rearWindowCracked);
+    }
     lightPools.visible = !cutaway;
   }
 
-  function syncLightPools(states = {}, brake = 0) {
+  function syncLightPools(states = {}, brake = 0, reverse = false) {
     lightPools.visible = !cutaway;
     for (const [key, pool] of [
       ["headlampLeft", leftHeadlampPool],
@@ -695,85 +722,63 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     }
     const tailWeight = (st) => st === "shattered" ? 0 : st === "cracked" ? 0.22 : 0.5;
     const tailHealth = tailWeight(states.tailLampLeft ?? "intact") + tailWeight(states.tailLampRight ?? "intact");
-    const baseRearOpacity = brake > 0.03 ? 0.16 + brake * 0.28 : 0.08;
-    const rearOpacity = baseRearOpacity * tailHealth;
-    tailPoolMat.opacity = rearOpacity;
-    tailPool.visible = rearOpacity > 0;
-    prevPoolBrake = brake;
-  }
-
-  function syncPristineTailBrakes(brake) {
-    model.updateLights?.(PRISTINE_STATES, brake);
-    const cp = model.crashParts;
-    if (cp) {
-      for (const rec of [cp.tailLamps.left, cp.tailLamps.right]) {
-        rec.material.color.setHex(rec.color);
-        rec.material.emissive.setHex(brake > 0.03 ? 0xe83b28 : rec.emissive);
-        rec.material.emissiveIntensity = brake > 0.03 ? 0.35 + brake * 0.85 : rec.intensity;
-      }
-      const chmsl = cp.tailLamps.chmsl;
-      chmsl.material.color.setHex(chmsl.color);
-      chmsl.material.emissive.setHex(brake > 0.03 ? 0xff3824 : chmsl.emissive);
-      chmsl.material.emissiveIntensity = brake > 0.03 ? 0.28 + brake * 0.95 : chmsl.intensity;
+    if (brake > 0.03) {
+      tailPoolMat.color.setHex(0xff2a20);
+      const rearOpacity = (0.16 + brake * 0.28) * tailHealth;
+      tailPoolMat.opacity = rearOpacity;
+      tailPool.visible = !cutaway && rearOpacity > 0;
+    } else if (reverse) {
+      tailPoolMat.color.setHex(0xf2f7ff);
+      const rearOpacity = 0.14 * tailHealth;
+      tailPoolMat.opacity = rearOpacity;
+      tailPool.visible = !cutaway && rearOpacity > 0;
+    } else {
+      tailPoolMat.color.setHex(0xff2a20);
+      const rearOpacity = 0.08 * tailHealth;
+      tailPoolMat.opacity = rearOpacity;
+      tailPool.visible = !cutaway && rearOpacity > 0;
     }
-    syncLightPools(PRISTINE_STATES, brake);
+    prevPoolBrake = brake;
+    prevPoolReverse = Boolean(reverse);
   }
 
-  function applyCrashParts(crash, actor, brake) {
-    if (microbus) {
-      model.updateLights(crash.states, brake);
-      syncLightPools(crash.states, brake);
+  function syncPristineTailBrakes(brake, reverse = false) {
+    model.updateLights?.(PRISTINE_STATES, brake, reverse);
+    const cp = model.crashParts;
+    if (cutaway && cp?.tailLamps?.chmsl) {
+      for (const m of cp.tailLamps.chmsl.meshes) m.visible = false;
+    }
+    syncLightPools(PRISTINE_STATES, brake, reverse);
+  }
+
+  function applyCrashParts(crash, actor, brake, reverse = false) {
+    const cp = model.crashParts;
+    if (!cp) {
+      model.updateLights?.(crash.states, brake, reverse);
+      syncLightPools(crash.states, brake, reverse);
       return;
     }
-    const cp = model.crashParts;
-    if (!cp) return;
-    const setTailLamp = (rec, state) => {
-      if (state === "shattered") {
-        rec.material.color.setHex(0x282221);
-        rec.material.emissive.setHex(0x000000);
-        rec.material.emissiveIntensity = 0;
-      } else if (state === "cracked") {
-        rec.material.color.setHex(0x6e362c);
-        rec.material.emissive.setHex(brake > 0.03 ? 0x992619 : 0x3b150f);
-        rec.material.emissiveIntensity = brake > 0.03 ? 0.22 + brake * 0.25 : 0.08;
-      } else {
-        rec.material.color.setHex(rec.color);
-        rec.material.emissive.setHex(brake > 0.03 ? 0xe83b28 : rec.emissive);
-        rec.material.emissiveIntensity = brake > 0.03 ? 0.35 + brake * 0.85 : rec.intensity;
-      }
-    };
-    const setChmsl = (shattered = false) => {
-      const rec = cp.tailLamps.chmsl;
-      if (shattered) {
-        rec.material.color.setHex(0x282221);
-        rec.material.emissive.setHex(0x000000);
-        rec.material.emissiveIntensity = 0;
-        return;
-      }
-      rec.material.color.setHex(rec.color);
-      rec.material.emissive.setHex(brake > 0.03 ? 0xff3824 : rec.emissive);
-      rec.material.emissiveIntensity = brake > 0.03 ? 0.28 + brake * 0.95 : rec.intensity;
-    };
 
     if (crash.pristine) {
       for (const rec of [
         cp.hood, cp.radiator, cp.crashBar, cp.mirrorLeft, cp.mirrorRight, cp.grille,
+        cp.frontBumper, cp.rearBumper,
         cp.frontPlate, cp.rearPlate, cp.claddingLeft, cp.claddingRight,
         cp.doorLeft, cp.doorRight, cp.spareCover, cp.exhaust,
       ]) if (rec) restoreAssembly(rec);
-      for (const rec of [cp.headlamps.left, cp.headlamps.right]) {
-        rec.material.color.setHex(rec.color);
-        rec.material.emissive.setHex(rec.emissive);
-        rec.material.emissiveIntensity = Math.max(rec.intensity, 0.85);
+      model.updateLights?.(crash.states, brake, reverse);
+      if (cutaway && cp.tailLamps?.chmsl) {
+        for (const m of cp.tailLamps.chmsl.meshes) m.visible = false;
       }
-      setTailLamp(cp.tailLamps.left, "intact");
-      setTailLamp(cp.tailLamps.right, "intact");
-      setChmsl(false);
-      cp.cracks.windshield.line.visible = false;
-      cp.cracks.windshield.material.opacity = 0.8;
-      cp.cracks.rearWindow.line.visible = false;
-      cp.cracks.rearWindow.material.opacity = 0.8;
-      syncLightPools(crash.states, brake);
+      if (cp.cracks?.windshield?.line) {
+        cp.cracks.windshield.line.visible = false;
+        cp.cracks.windshield.material.opacity = 0.8;
+      }
+      if (cp.cracks?.rearWindow?.line) {
+        cp.cracks.rearWindow.line.visible = false;
+        cp.cracks.rearWindow.material.opacity = 0.8;
+      }
+      syncLightPools(crash.states, brake, reverse);
       return;
     }
 
@@ -781,29 +786,36 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     const moveFactor = absSpeed > 1 ? clamp((absSpeed - 1) / 11, 0, 1) : 0;
     const dist = finite(actor.distance);
 
-    restoreAssembly(cp.hood, crash.states.hood !== "detached" && !cutaway);
-    if (crash.states.hood === "unlatched") {
-      const open = clamp((crash.levels.hood - 0.16) / 0.62, 0.12, 1);
-      const flutter = moveFactor * Math.abs(Math.sin(dist * 3.7)) * 0.038;
-      cp.hood.target.rotation.x = -(0.09 + 0.25 * open + flutter);
-      cp.hood.target.rotation.z = crash.frontLat * 0.055 * open;
+    if (cp.hood) {
+      restoreAssembly(cp.hood, crash.states.hood !== "detached" && !cutaway);
+      if (crash.states.hood === "unlatched") {
+        const open = clamp((crash.levels.hood - 0.16) / 0.62, 0.12, 1);
+        const flutter = moveFactor * Math.abs(Math.sin(dist * 3.7)) * 0.038;
+        cp.hood.target.rotation.x = -(0.09 + 0.25 * open + flutter);
+        cp.hood.target.rotation.z = crash.frontLat * 0.055 * open;
+      }
     }
 
-    restoreAssembly(cp.radiator);
-    restoreAssembly(cp.crashBar);
-    if (crash.levels.hood > 0.05 || crash.levels.grille > 0.05) {
+    if (cp.radiator) restoreAssembly(cp.radiator);
+    if (cp.crashBar) restoreAssembly(cp.crashBar);
+    if ((cp.radiator || cp.crashBar) && (crash.levels.hood > 0.05 || crash.levels.grille > 0.05)) {
       const crush = clamp(Math.max(crash.levels.hood, crash.levels.grille), 0, 1);
-      cp.radiator.target.position.z = cp.radiator.pristinePos.z - 0.2 * crush;
-      cp.radiator.target.rotation.x = -0.14 * crush;
-      cp.radiator.target.rotation.y = -crash.frontLat * 0.08 * crush;
-      cp.crashBar.target.position.z = cp.crashBar.pristinePos.z - 0.19 * crush;
-      cp.crashBar.target.rotation.y = -crash.frontLat * 0.1 * crush;
+      if (cp.radiator) {
+        cp.radiator.target.position.z = cp.radiator.pristinePos.z - 0.2 * crush;
+        cp.radiator.target.rotation.x = -0.14 * crush;
+        cp.radiator.target.rotation.y = -crash.frontLat * 0.08 * crush;
+      }
+      if (cp.crashBar) {
+        cp.crashBar.target.position.z = cp.crashBar.pristinePos.z - 0.19 * crush;
+        cp.crashBar.target.rotation.y = -crash.frontLat * 0.1 * crush;
+      }
     }
 
     for (const [key, rec, side] of [
       ["mirrorLeft", cp.mirrorLeft, -1],
       ["mirrorRight", cp.mirrorRight, 1],
     ]) {
+      if (!rec) continue;
       const st = crash.states[key];
       restoreAssembly(rec, st !== "detached" && (rec.cutaway ? !cutaway : true));
       if (st === "dangling") {
@@ -815,28 +827,58 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       }
     }
 
-    restoreAssembly(cp.grille, crash.states.grille !== "detached");
-    if (crash.states.grille === "broken") {
-      const g = clamp((crash.levels.grille - 0.18) / 0.7, 0.1, 1);
-      cp.grille.target.position.z = cp.grille.pristinePos.z - 0.058 * g;
-      cp.grille.target.rotation.x = 0.17 * g;
-      cp.grille.target.rotation.z = (crash.frontLat || 0.35) * 0.085 * g;
+    if (cp.grille) {
+      restoreAssembly(cp.grille, crash.states.grille !== "detached");
+      if (crash.states.grille === "broken") {
+        const g = clamp((crash.levels.grille - 0.18) / 0.7, 0.1, 1);
+        cp.grille.target.position.z = cp.grille.pristinePos.z - (microbus ? 0.042 : 0.058) * g;
+        if (microbus) {
+          cp.grille.target.position.y = cp.grille.pristinePos.y - 0.022 * g;
+          cp.grille.target.rotation.z = (crash.frontLat || 0.35) * 0.045 * g;
+        } else {
+          cp.grille.target.rotation.x = 0.17 * g;
+          cp.grille.target.rotation.z = (crash.frontLat || 0.35) * 0.085 * g;
+        }
+      }
     }
 
-    restoreAssembly(cp.frontPlate, crash.states.frontPlate !== "detached");
-    if (crash.states.frontPlate === "dangling") {
-      const fp = clamp((crash.levels.frontPlate - 0.16) / 0.62, 0.15, 1);
-      const rattle = moveFactor * Math.sin(dist * 7.1) * 0.04;
-      cp.frontPlate.target.position.z = cp.frontPlate.pristinePos.z - 0.045 * fp;
-      cp.frontPlate.target.position.y = cp.frontPlate.pristinePos.y - 0.028 * fp;
-      cp.frontPlate.target.rotation.z = (crash.frontLat || 0.65) * 0.32 * fp + rattle;
-      cp.frontPlate.target.rotation.x = 0.22 * fp;
+    if (cp.frontBumper) {
+      restoreAssembly(cp.frontBumper, crash.states.frontBumper !== "detached");
+      if (crash.states.frontBumper === "sagging") {
+        const fb = clamp((crash.levels.frontBumper - 0.24) / 0.62, 0.15, 1);
+        cp.frontBumper.target.position.y = cp.frontBumper.pristinePos.y - 0.036 * fb;
+        cp.frontBumper.target.position.z = cp.frontBumper.pristinePos.z - 0.024 * fb;
+        cp.frontBumper.target.rotation.z = (crash.frontLat || 0.45) * 0.042 * fb;
+      }
+    }
+
+    if (cp.rearBumper) {
+      restoreAssembly(cp.rearBumper, crash.states.rearBumper !== "detached");
+      if (crash.states.rearBumper === "sagging") {
+        const rb = clamp((crash.levels.rearBumper - 0.24) / 0.62, 0.15, 1);
+        cp.rearBumper.target.position.y = cp.rearBumper.pristinePos.y - 0.038 * rb;
+        cp.rearBumper.target.position.z = cp.rearBumper.pristinePos.z + 0.022 * rb;
+        cp.rearBumper.target.rotation.z = (crash.rearLat || -0.45) * 0.042 * rb;
+      }
+    }
+
+    if (cp.frontPlate) {
+      restoreAssembly(cp.frontPlate, crash.states.frontPlate !== "detached");
+      if (crash.states.frontPlate === "dangling") {
+        const fp = clamp((crash.levels.frontPlate - 0.16) / 0.62, 0.15, 1);
+        const rattle = moveFactor * Math.sin(dist * 7.1) * 0.04;
+        cp.frontPlate.target.position.z = cp.frontPlate.pristinePos.z - (microbus ? 0.028 : 0.045) * fp;
+        cp.frontPlate.target.position.y = cp.frontPlate.pristinePos.y - 0.028 * fp;
+        cp.frontPlate.target.rotation.z = (crash.frontLat || 0.65) * (microbus ? 0.06 : 0.32) * fp + rattle * (microbus ? 0.3 : 1);
+        if (!microbus) cp.frontPlate.target.rotation.x = 0.22 * fp;
+      }
     }
 
     for (const [key, rec, side] of [
       ["claddingLeft", cp.claddingLeft, -1],
       ["claddingRight", cp.claddingRight, 1],
     ]) {
+      if (!rec) continue;
       restoreAssembly(rec);
       if (crash.states[key] === "loose") {
         const cl = clamp((crash.levels[key] - 0.22) / 0.65, 0.15, 1);
@@ -862,63 +904,62 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       }
     }
 
-    restoreAssembly(cp.spareCover, crash.states.spareCover !== "detached");
-    if (crash.states.spareCover === "tilted") {
-      const sc = clamp((crash.levels.spareCover - 0.22) / 0.52, 0.18, 1);
-      cp.spareCover.target.position.y = cp.spareCover.pristinePos.y - 0.036 * sc;
-      cp.spareCover.target.position.z = cp.spareCover.pristinePos.z - 0.018 * sc;
-      cp.spareCover.target.rotation.z = (crash.rearLat || 0.72) * 0.35 * sc;
-      cp.spareCover.target.rotation.x = -0.17 * sc;
-    }
-
-    restoreAssembly(cp.exhaust, crash.states.exhaust !== "detached");
-    if (crash.states.exhaust === "sagging") {
-      const ex = clamp((crash.levels.exhaust - 0.2) / 0.68, 0.18, 1);
-      const rattle = moveFactor * Math.abs(Math.sin(dist * 8.1)) * 0.035;
-      cp.exhaust.target.rotation.x = -(0.13 + 0.21 * ex + rattle);
-      cp.exhaust.target.rotation.z = (crash.rearLat || -0.5) * 0.085 * ex;
-    }
-
-    restoreAssembly(cp.rearPlate, crash.states.rearPlate !== "detached");
-    if (crash.states.rearPlate === "dangling") {
-      const rp = clamp((crash.levels.rearPlate - 0.2) / 0.62, 0.15, 1);
-      cp.rearPlate.target.position.y = cp.rearPlate.pristinePos.y - 0.024 * rp;
-      cp.rearPlate.target.rotation.z = -0.28 * rp;
-      cp.rearPlate.target.rotation.x = -0.15 * rp;
-    }
-
-    for (const [key, rec] of [
-      ["headlampLeft", cp.headlamps.left],
-      ["headlampRight", cp.headlamps.right],
-    ]) {
-      const st = crash.states[key];
-      if (st === "shattered") {
-        rec.material.color.setHex(0x28302d);
-        rec.material.emissive.setHex(0x000000);
-        rec.material.emissiveIntensity = 0;
-      } else if (st === "cracked") {
-        rec.material.color.setHex(0x938d7c);
-        rec.material.emissive.setHex(0x6d644c);
-        rec.material.emissiveIntensity = 0.1;
-      } else {
-        rec.material.color.setHex(rec.color);
-        rec.material.emissive.setHex(rec.emissive);
-        rec.material.emissiveIntensity = Math.max(rec.intensity, 0.85);
+    if (cp.spareCover) {
+      restoreAssembly(cp.spareCover, crash.states.spareCover !== "detached");
+      if (crash.states.spareCover === "tilted") {
+        const sc = clamp((crash.levels.spareCover - 0.22) / 0.52, 0.18, 1);
+        cp.spareCover.target.position.y = cp.spareCover.pristinePos.y - 0.036 * sc;
+        cp.spareCover.target.position.z = cp.spareCover.pristinePos.z - 0.018 * sc;
+        cp.spareCover.target.rotation.z = (crash.rearLat || 0.72) * 0.35 * sc;
+        cp.spareCover.target.rotation.x = -0.17 * sc;
       }
     }
 
-    setTailLamp(cp.tailLamps.left, crash.states.tailLampLeft);
-    setTailLamp(cp.tailLamps.right, crash.states.tailLampRight);
-    setChmsl(crash.levels.rearWindow >= 0.92);
-    syncLightPools(crash.states, brake);
+    if (cp.exhaust) {
+      restoreAssembly(cp.exhaust, crash.states.exhaust !== "detached");
+      if (crash.states.exhaust === "sagging") {
+        const ex = clamp((crash.levels.exhaust - 0.2) / 0.68, 0.18, 1);
+        const rattle = moveFactor * Math.abs(Math.sin(dist * 8.1)) * 0.035;
+        if (microbus) {
+          cp.exhaust.target.position.y = cp.exhaust.pristinePos.y - (0.035 + 0.045 * ex + rattle * 0.5);
+          cp.exhaust.target.rotation.z = (crash.rearLat || -0.5) * 0.045 * ex;
+        } else {
+          cp.exhaust.target.rotation.x = -(0.13 + 0.21 * ex + rattle);
+          cp.exhaust.target.rotation.z = (crash.rearLat || -0.5) * 0.085 * ex;
+        }
+      }
+    }
 
-    cp.cracks.windshield.line.visible = !cutaway && crash.windshieldCracked;
-    cp.cracks.windshield.material.opacity = clamp(0.46 + (crash.levels.windshield - 0.42) * 0.85, 0.46, 0.92);
-    cp.cracks.rearWindow.line.visible = !cutaway && crash.rearWindowCracked;
-    cp.cracks.rearWindow.material.opacity = clamp(0.46 + (crash.levels.rearWindow - 0.42) * 0.85, 0.46, 0.92);
+    if (cp.rearPlate) {
+      restoreAssembly(cp.rearPlate, crash.states.rearPlate !== "detached");
+      if (crash.states.rearPlate === "dangling") {
+        const rp = clamp((crash.levels.rearPlate - 0.2) / 0.62, 0.15, 1);
+        cp.rearPlate.target.position.y = cp.rearPlate.pristinePos.y - 0.024 * rp;
+        cp.rearPlate.target.rotation.z = -0.28 * rp;
+        cp.rearPlate.target.rotation.x = -0.15 * rp;
+      }
+    }
+
+    const statesForLights = crash.levels.rearWindow >= 0.92
+      ? { ...crash.states, chmsl: "shattered", rearWindow: "shattered" }
+      : crash.states;
+    model.updateLights?.(statesForLights, brake, reverse);
+    if (cutaway && cp.tailLamps?.chmsl) {
+      for (const m of cp.tailLamps.chmsl.meshes) m.visible = false;
+    }
+    syncLightPools(crash.states, brake, reverse);
+
+    if (cp.cracks?.windshield?.line) {
+      cp.cracks.windshield.line.visible = !cutaway && crash.windshieldCracked;
+      cp.cracks.windshield.material.opacity = clamp(0.46 + (crash.levels.windshield - 0.42) * 0.85, 0.46, 0.92);
+    }
+    if (cp.cracks?.rearWindow?.line) {
+      cp.cracks.rearWindow.line.visible = !cutaway && crash.rearWindowCracked;
+      cp.cracks.rearWindow.material.opacity = clamp(0.46 + (crash.levels.rearWindow - 0.42) * 0.85, 0.46, 0.92);
+    }
   }
 
-  function damagePanels(vehicle, actor, brake) {
+  function damagePanels(vehicle, actor, brake, reverse = false) {
     const damage = vehicle.damage ?? {};
     if (
       previousDamage === PRISTINE_DAMAGE_SIG &&
@@ -933,8 +974,8 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       (damage.detachedCount ?? 0) === 0 &&
       !hasAnyNonIntactPart(damage.parts)
     ) {
-      if (brake !== prevPoolBrake) {
-        syncPristineTailBrakes(brake);
+      if (brake !== prevPoolBrake || Boolean(reverse) !== prevPoolReverse) {
+        syncPristineTailBrakes(brake, reverse);
       }
       diagnostics.damage.total = finite(damage.total);
       diagnostics.damage.impactCount = 0;
@@ -956,7 +997,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       impactCount: finite(damage.impactCount),
       lastImpact: damage.lastImpact ? { ...damage.lastImpact } : null,
     };
-    applyCrashParts(crash, actor, brake);
+    applyCrashParts(crash, actor, brake, reverse);
     prevDamageCutaway = cutaway;
     if (signature === previousDamage) {
       Object.assign(diagnostics.damage, metadata);
@@ -1056,14 +1097,22 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       part.geometry.computeVertexNormals();
       part.geometry.computeBoundingSphere();
     }
+    const microbusFilter = (k) =>
+      k !== "hood" &&
+      k !== "spareCover" &&
+      k !== "rearPlate" &&
+      k !== "claddingLeft" &&
+      k !== "claddingRight" &&
+      k !== "doorLeft" &&
+      k !== "doorRight";
     diagnostics.damage = {
       ...metadata,
       deformedVertices: count,
       maximumDisplacementM: maximum,
-      brokenParts: microbus ? crash.brokenParts.filter((k) => model.litDamageParts.has(k)) : crash.brokenParts,
-      detachedParts: microbus ? [] : crash.detachedParts,
+      brokenParts: microbus ? crash.brokenParts.filter(microbusFilter) : crash.brokenParts,
+      detachedParts: microbus ? crash.detachedParts.filter(microbusFilter) : crash.detachedParts,
       radiatorExposed: !microbus && crash.radiatorExposed,
-      windshieldCracked: !microbus && crash.windshieldCracked,
+      windshieldCracked: crash.windshieldCracked,
     };
   }
 
@@ -1184,13 +1233,16 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     const speed = finite(actor.speed) * 3.6;
     const gear = vehicle.controls?.gear ?? "N";
     const brake = clamp(finite(vehicle.controls?.brake), 0, 1);
+    const reverse =
+      gear === "R" ||
+      (Number.isFinite(actor.signedSpeed) ? actor.signedSpeed : finite(actor.speed)) < -0.15;
     drawDashboard?.(speed, gear, brake);
     model.cockpit.dashboard.userData.reading = { speedKmh: speed, gear, brake };
     diagnostics.cockpit = {
       steeringWheelRad: model.cockpit.steering.rotation.z,
       speedKmh: speed, gear, brake, leftHandDrive: true,
     };
-    damagePanels(vehicle, actor, brake);
+    damagePanels(vehicle, actor, brake, reverse);
     syncNitroFlames(actor, hasWrappedPlayer ? actorOrState : null);
     root.updateWorldMatrix(true, true);
     const inverseRoot = _scratchInvRoot.copy(root.matrixWorld).invert();

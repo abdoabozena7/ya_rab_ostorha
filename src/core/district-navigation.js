@@ -3,7 +3,7 @@ import {
   roadPointAt, roadProject,
 } from "./geometry.js";
 import { SpatialIndex } from "./spatial-index.js";
-import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "./vehicle-spec.js";
+import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 
 const RADIUS_M = 3.8;
 // Allow some steering reserve for tracking and the exit-lane transition.
@@ -527,7 +527,116 @@ function forwardCapEntry(district, graph, link, body, along) {
   return { body: { ...body, ...end }, advance };
 }
 
-function attachments(district, graph, pose, body, isGoal, integrity) {
+function buildSweptRecoveryJoin(district, link, pose, body, along) {
+  const remaining = link.length - along;
+  const spanCandidates = [];
+  for (const s of [12, 16, 20, 24, 30, 36, 10, 8]) {
+    if (along + s >= 0.5 && along + s <= link.length - 0.5) spanCandidates.push(s);
+  }
+  if (!spanCandidates.length && remaining >= 4.0) {
+    const clampedJoin = Math.max(0.5, link.length - 0.6);
+    if (clampedJoin > along + 2.5) spanCandidates.push(clampedJoin - along);
+  }
+  const p0 = { x: pose.x, z: pose.z };
+  const yawErr = Math.abs(angleDelta(pose.heading, link.heading));
+  const u0x = Math.sin(pose.heading), u0z = Math.cos(pose.heading);
+  const u1x = link.direction.x, u1z = link.direction.z;
+  const minR = turnRadius(body);
+  const maxCurvature = 1.08 / Math.max(1.0, minR);
+  const tangentScales = [0.65, 0.82, 0.48];
+
+  for (let cIdx = 0; cIdx < spanCandidates.length; cIdx++) {
+    const joinAlong = Math.max(0.5, Math.min(link.length - 0.5, along + spanCandidates[cIdx]));
+    const p1 = laneAt(link, joinAlong);
+    const chord = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    if (chord < 2.5) continue;
+    for (let sIdx = 0; sIdx < tangentScales.length; sIdx++) {
+      const m0 = chord * tangentScales[sIdx];
+      const m1 = chord * tangentScales[sIdx];
+      const t0x = u0x * m0, t0z = u0z * m0;
+      const t1x = u1x * m1, t1z = u1z * m1;
+      const samples = Math.max(16, Math.ceil((chord * 1.35) / SAMPLE_M));
+      let valid = true;
+      let curveLenM = 0;
+      let prevX = p0.x, prevZ = p0.z;
+      let prevHeading = pose.heading;
+      const rearGuide = [];
+
+      for (let i = 0; i <= samples; i++) {
+        const u = i / samples;
+        const u2 = u * u, u3 = u2 * u;
+        const h00 = 2 * u3 - 3 * u2 + 1;
+        const h10 = u3 - 2 * u2 + u;
+        const h01 = -2 * u3 + 3 * u2;
+        const h11 = u3 - u2;
+        const pt = {
+          x: h00 * p0.x + h10 * t0x + h01 * p1.x + h11 * t1x,
+          z: h00 * p0.z + h10 * t0z + h01 * p1.z + h11 * t1z,
+        };
+        let ptHeading;
+        if (i === 0) ptHeading = pose.heading;
+        else if (i === samples) ptHeading = link.heading;
+        else {
+          const dh00 = 6 * u2 - 6 * u;
+          const dh10 = 3 * u2 - 4 * u + 1;
+          const dh01 = -6 * u2 + 6 * u;
+          const dh11 = 3 * u2 - 2 * u;
+          const dx = dh00 * p0.x + dh10 * t0x + dh01 * p1.x + dh11 * t1x;
+          const dz = dh00 * p0.z + dh10 * t0z + dh01 * p1.z + dh11 * t1z;
+          ptHeading = Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : link.heading;
+        }
+        if (!clearPose(district, body, pt, ptHeading) || !pointOnRoad(pt, district.roads, -0.05)) {
+          valid = false;
+          break;
+        }
+        if (i > 0) {
+          const segDx = pt.x - prevX, segDz = pt.z - prevZ;
+          const segLen = Math.hypot(segDx, segDz);
+          const forwardDot = segDx * Math.sin(prevHeading) + segDz * Math.cos(prevHeading);
+          if (segLen < 0.02 || forwardDot <= 0.01) {
+            valid = false;
+            break;
+          }
+          const dYaw = Math.abs(angleDelta(ptHeading, prevHeading));
+          if (dYaw / segLen > maxCurvature) {
+            valid = false;
+            break;
+          }
+          curveLenM += segLen;
+        }
+        prevX = pt.x;
+        prevZ = pt.z;
+        prevHeading = ptHeading;
+        append(rearGuide, rearPoint({ ...body, x: pt.x, z: pt.z, heading: ptHeading }));
+      }
+      if (!valid || rearGuide.length < 3) continue;
+      const endBody = { ...body, x: p1.x, z: p1.z, heading: link.heading };
+      append(rearGuide, rearPoint(endBody));
+      for (let g = 1; g < rearGuide.length - 1; g++) {
+        const ax = rearGuide[g].x - rearGuide[g - 1].x, az = rearGuide[g].z - rearGuide[g - 1].z;
+        const bx = rearGuide[g + 1].x - rearGuide[g].x, bz = rearGuide[g + 1].z - rearGuide[g].z;
+        const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+        if (la < 1e-5 || lb < 1e-5) continue;
+        if ((ax * bx + az * bz) / (la * lb) < 0.7) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) continue;
+      return {
+        joinAlong,
+        entry: {
+          body: endBody,
+          advance: curveLenM + yawErr * 2.5,
+          guide: rearGuide,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+function attachments(district, graph, pose, body, isGoal, integrity, allowSweptRecovery = false) {
   if (![pose.x, pose.z].every(Number.isFinite)
       || !clearPose(district, body, pose, pose.heading ?? body.heading ?? 0)) return [];
   const checkedStart = integrity && !isGoal;
@@ -558,6 +667,27 @@ function attachments(district, graph, pose, body, isGoal, integrity) {
       if (entry) matches.push({ link, along: CAP_JOIN_M, lateral, entry });
     } else {
       matches.push({ link, along: Math.max(0, Math.min(link.length, along)), lateral });
+    }
+  }
+  if (!matches.length && allowSweptRecovery && !isGoal && Number.isFinite(pose.heading)) {
+    for (let i = 0; i < candidates.length; i++) {
+      const link = candidates[i];
+      if (!pointOnRoad(pose, [link.road], 0.45)) continue;
+      if (Math.abs(angleDelta(pose.heading, link.heading)) > 1.38) continue;
+      const start = laneAt(link, 0);
+      const dx = pose.x - start.x, dz = pose.z - start.z;
+      const along = dx * link.direction.x + dz * link.direction.z;
+      if (along < -3.0 || along > link.length - 4.0) continue;
+      const lateral = Math.abs(dx * link.normal.x + dz * link.normal.z);
+      const joined = buildSweptRecoveryJoin(district, link, pose, body, along);
+      if (joined) {
+        matches.push({
+          link,
+          along: joined.joinAlong,
+          lateral,
+          entry: joined.entry,
+        });
+      }
     }
   }
   return matches.sort((a, b) => a.lateral - b.lateral);
@@ -698,8 +828,10 @@ export function planDistrictRoute(district, body, goal, actors = [], options = {
       || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
   const integrity = options?.cityIntegrity === "city-integrity-v1" ||
     options?.world?.config?.cityIntegrity === "city-integrity-v1";
+  const allowSweptRecovery = options?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ||
+    options?.world?.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
   const graph = graphFor(district, body);
-  const starts = attachments(district, graph, body, body, false, integrity);
+  const starts = attachments(district, graph, body, body, false, integrity, allowSweptRecovery);
   const ends = attachments(district, graph, goal, body, true);
   if (!starts.length || !ends.length) return [];
   const rawMode = options?.mode ?? options?.world?.mode;
@@ -736,6 +868,7 @@ export function planDistrictRoute(district, body, goal, actors = [], options = {
       const path = routePath(district, graph, entry?.body ?? body, goal, links.reverse(), along, end.along);
       if (path.length > 2) {
         if (!entry) return path;
+        if (entry.guide) return entry.guide.concat(path.slice(1));
         const prefix = [rearPoint(body)];
         append(prefix, path[0]);
         return prefix.concat(path.slice(1));

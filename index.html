@@ -74,15 +74,15 @@
           <option value="max">Cairo Max</option>
         </select>
       </label>
-      <button id="chaosDriverBtn" class="chaos-bar__driver" type="button" aria-pressed="false">Defensive AI</button>
+      <button id="chaosDriverBtn" class="chaos-bar__driver" type="button" aria-pressed="false" data-chaos-driver="manual">Defensive AI</button>
       <span id="chaosHazardStatus" class="chaos-status chaos-status--hazard" role="status">Road watch</span>
       <span id="chaosReactionStatus" class="chaos-status chaos-status--reaction chaos-status--safe" role="status">Cruising</span>
       <span id="chaosStatsText" class="chaos-bar__stats">Trucks 0 &#183; Avoided 0 &#183; Contacts 0</span>
       <span id="chaosNotice" class="chaos-notice" role="status" aria-live="polite" hidden></span>
       <div class="chaos-bar__events" aria-label="Cairo Traffic scenario controls">
-        <button id="chaosTriggerGhorzBtn" type="button">+ Ghorz Cut-In</button>
-        <button id="chaosTriggerLaneBtn" type="button">+ Lane Cut</button>
-        <button id="chaosTriggerAccidentBtn" type="button">+ Accident Ahead</button>
+        <button id="chaosTriggerGhorzBtn" data-chaos-scenario="ghorz" type="button">+ Ghorz Cut-In</button>
+        <button id="chaosTriggerLaneBtn" data-chaos-scenario="lane-change" type="button">+ Lane Cut</button>
+        <button id="chaosTriggerAccidentBtn" data-chaos-scenario="accident" type="button">+ Accident Ahead</button>
       </div>
       <button id="stopChaosBtn" class="chaos-bar__stop" type="button">End mode</button>
     </section>
@@ -101,7 +101,7 @@
           <small id="driveSenseRangeStatus">Waiting for a current scan</small>
         </figure>
         <figure>
-          <figcaption>Front camera</figcaption>
+          <figcaption id="driveSenseCameraCaption">Front camera</figcaption>
           <div class="drive-sense-image">
             <canvas id="driveSenseImage" width="640" height="360" role="img" aria-label="Exact rendered front camera frame with matching detector boxes" hidden></canvas>
             <span id="driveSenseEmpty">Waiting for front RGB…</span>
@@ -471,7 +471,7 @@
     ></canvas>
     <div class="map-label" id="mapLabel">City</div>
     <section class="driving-hud">
-      <div class="speed"><strong id="speedVal">0</strong><span>km/h</span></div>
+      <div class="speed"><strong id="speedVal">0</strong><span>km/h</span><span id="gearBadge" class="gear-badge" aria-label="Gear">N</span></div>
       <div class="drive-state">
         <button id="aiToggleBtn">Manual drive</button
         ><span id="safetyStatus">Ready</span>

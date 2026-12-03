@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { KING_LONG_MICROBUS_ID } from "../core/vehicle-spec.js";
 
 const MAX_DEBRIS_PARTS = 28;
 const MAX_GLASS_SHARDS = 96;
@@ -14,6 +15,8 @@ const SPARK_GROUND_Y = 0.125;
 const SKID_GROUND_Y = 0.121;
 
 const PLAYER_OLIVE_PAINT = 0x5d6d53;
+const PLAYER_METRO_SILVER_PAINT = 0xd8dde2;
+const MICROBUS_PEARL_WHITE_PAINT = 0xf5f6f4;
 const PATROL_NAVY_PAINT = 0x263e49;
 const STEAM_COLOR_HEX = 0xeee6d8;
 const ENGINE_SMOKE_HEX = 0xa88668;
@@ -500,7 +503,7 @@ function derivePartsFromImpact(side, energyJ, damage = {}) {
 
 const PAINTED_PARTS = new Set(["hood-panel", "side-mirror", "spare-cover"]);
 
-export function createCrashEffects(scene) {
+export function createCrashEffects(scene, options = {}) {
   const layer = new THREE.Group();
   layer.name = "crash-effects-layer";
   if (scene?.add) scene.add(layer);
@@ -913,6 +916,7 @@ export function createCrashEffects(scene) {
   });
 
   let totalBurstsSpawned = 0;
+  let lastPlayerDebrisColor = null;
   const spawnedKinds = new Set();
 
   let lastPlayerImpactKey = "none:0";
@@ -1134,7 +1138,7 @@ export function createCrashEffects(scene) {
       slot.material.emissive.setHex(lensHex);
       slot.material.emissiveIntensity = 0.45;
       slot.baseOpacity = 0.82;
-    } else if (PAINTED_PARTS.has(validKind)) {
+    } else if (PAINTED_PARTS.has(validKind) || poseSpec.paintAllBody) {
       slot.material.color.setHex(poseSpec.color ?? PLAYER_OLIVE_PAINT);
       slot.material.emissive.setHex(0x000000);
       slot.material.emissiveIntensity = 0;
@@ -1534,6 +1538,7 @@ export function createCrashEffects(scene) {
     energyJ = 24000,
     parts,
     color = PLAYER_OLIVE_PAINT,
+    paintAllBody = false,
     shatterGlass = true,
     owner = "custom",
   } = {}) {
@@ -1592,6 +1597,7 @@ export function createCrashEffects(scene) {
       spawnDebrisPart(kind, {
         owner,
         color,
+        paintAllBody,
         heading,
         x: wp.x,
         y: y + mount.y,
@@ -1905,9 +1911,37 @@ export function createCrashEffects(scene) {
       }
     }
 
-    const partsToSpawn = mappedParts.length > 0
+    let partsToSpawn = mappedParts.length > 0
       ? mappedParts
       : derivePartsFromImpact(side, energyJ, damage);
+
+    const isMicrobus = player.vehicleModel === KING_LONG_MICROBUS_ID;
+    if (isMicrobus) {
+      const microbusMapped = [];
+      for (const part of partsToSpawn) {
+        const replacement = part === "hood-panel"
+          ? "grille-slat"
+          : part === "spare-cover"
+            ? "trim-cladding"
+            : part;
+        if (!microbusMapped.includes(replacement)) microbusMapped.push(replacement);
+      }
+      if (microbusMapped.length === 0) microbusMapped.push("bumper-corner", "license-plate");
+      partsToSpawn = microbusMapped;
+    }
+
+    const isMetroOrV5 = Boolean(
+      options?.cityV5 ||
+      options?.metro ||
+      world?.environment === "metro" ||
+      (world?.config?.cityVersion ?? 0) >= 5,
+    );
+    const debrisPaint = player.paintColor ?? (
+      isMicrobus
+        ? MICROBUS_PEARL_WHITE_PAINT
+        : (isMetroOrV5 ? PLAYER_METRO_SILVER_PAINT : PLAYER_OLIVE_PAINT)
+    );
+    lastPlayerDebrisColor = debrisPaint;
 
     const shatterGlass = closingSpeedMps >= 3.5 || brokenLampOrGlass;
     const { vx, vz } = actorWorldVelocity(player);
@@ -1925,7 +1959,8 @@ export function createCrashEffects(scene) {
       side,
       energyJ: Math.max(energyJ, closingSpeedMps >= 3.5 ? 12000 : 6000),
       parts: partsToSpawn,
-      color: player.paintColor ?? PLAYER_OLIVE_PAINT,
+      color: debrisPaint,
+      paintAllBody: isMicrobus,
       shatterGlass,
       owner: "player",
     });
@@ -2777,6 +2812,7 @@ export function createCrashEffects(scene) {
       activeGlass: activeGlassShards,
       activeSmoke: activeSmokePuffs,
       totalBurstsSpawned,
+      lastPlayerDebrisColor,
       spawnedPartKinds: kinds,
       partKinds: kinds,
       smokeGeometryType: smokeMesh.geometry.type,

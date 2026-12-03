@@ -113,6 +113,7 @@
   // src/core/vehicle-spec.js
   var JETOUR_T2_ID = "jetour-t2";
   var KING_LONG_MICROBUS_ID = "king-long-microbus";
+  var LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1";
   var PLAYER_VEHICLE = Object.freeze({
     lengthM: 4.2,
     widthM: 1.85,
@@ -1053,6 +1054,10 @@
   var CURB_CELL_M = 24;
   var CURB_INV_CELL = 1 / CURB_CELL_M;
   var curbGridCache = /* @__PURE__ */ new WeakMap();
+  var manualCurbPoses = /* @__PURE__ */ new WeakSet();
+  function markManualCurbPose(pose5) {
+    if (pose5 && typeof pose5 === "object") manualCurbPoses.add(pose5);
+  }
   var scratchPoint = { x: 0, z: 0 };
   var scratchCorners = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
   function fillScratchCorners(pose5, s, c) {
@@ -1700,6 +1705,38 @@
     }
     return pointRectDistance(x, z, site);
   }
+  function propGapSidewalkHeight(wx, wz, roads) {
+    scratchPoint.x = wx;
+    scratchPoint.z = wz;
+    if (!pointOnRoad(scratchPoint, roads, -2.54) || pointOnRoad(scratchPoint, roads, 0)) return null;
+    let bestOut = Infinity;
+    let bestRoad = null;
+    for (let i = 0; i < roads.length; i++) {
+      const road4 = roads[i];
+      if (!road4 || road4.parkingBay || road4.supportApron) continue;
+      const hw = road4.width / 2;
+      let alongOk = false;
+      let out = Infinity;
+      if (road4.axis === "x") {
+        alongOk = wx >= road4.min - hw && wx <= road4.max + hw;
+        if (alongOk) out = Math.abs(wz - road4.fixed) - hw;
+      } else if (road4.axis === "z") {
+        alongOk = wz >= road4.min - hw && wz <= road4.max + hw;
+        if (alongOk) out = Math.abs(wx - road4.fixed) - hw;
+      } else if (road4.axis === "diag") {
+        const dx = wx - road4.x1, dz = wz - road4.z1;
+        const along2 = dx * road4.ux + dz * road4.uz;
+        alongOk = along2 >= -hw && along2 <= road4.length + hw;
+        if (alongOk) out = Math.abs(-dx * road4.uz + dz * road4.ux) - hw;
+      }
+      if (alongOk && out >= 0 && out < 2.54 && out < bestOut) {
+        bestOut = out;
+        bestRoad = road4;
+      }
+    }
+    if (!bestRoad) return null;
+    return (bestRoad.width >= 12 ? wheelSurface(bestOut) : streetWheelSurface(bestOut)) - ASPHALT_Y;
+  }
   function cityWheelHeights(curb, roads, pose5) {
     const grid2 = getCurbGrid(curb);
     const { trackM, wheelbaseM, axleCenterZM = 0 } = playerVehicleDimensions(pose5);
@@ -1745,6 +1782,9 @@
         activeSite ??= site;
         const out = siteOutwardM(wx, wz, site);
         heights[w] = (site.avenue ? wheelSurface(out) : streetWheelSurface(out)) - ASPHALT_Y;
+      } else if (manualCurbPoses.has(pose5) && roads) {
+        const gapH = propGapSidewalkHeight(wx, wz, roads);
+        heights[w] = gapH !== null ? gapH : inCourt ? COURT_Y - ASPHALT_Y : 0;
       } else {
         heights[w] = inCourt ? COURT_Y - ASPHALT_Y : 0;
       }
@@ -3535,8 +3575,11 @@
     const specBraking = rawSpec?.braking !== void 0 ? rawSpec.braking : VEHICLE.braking;
     const specSteerRate = rawSpec?.steerRate !== void 0 ? rawSpec.steerRate : VEHICLE.steerRate;
     const specMaxSteer = rawSpec?.maxSteer !== void 0 ? rawSpec.maxSteer : VEHICLE.maxSteer;
-    const specReverseSpeed = rawSpec?.reverseSpeed !== void 0 ? rawSpec.reverseSpeed : VEHICLE.reverseSpeed;
-    const specAcceleration = rawSpec?.acceleration !== void 0 ? rawSpec.acceleration : VEHICLE.acceleration;
+    const microbus = body.vehicleModel === KING_LONG_MICROBUS_ID;
+    const baseReverseSpeed = rawSpec?.reverseSpeed !== void 0 ? rawSpec.reverseSpeed : VEHICLE.reverseSpeed;
+    const specReverseSpeed = rawSpec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && command?.manualDrive === true ? rawSpec.liveManualReverseSpeed ?? (rawSpec.reverseSpeed !== void 0 && rawSpec.reverseSpeed > 4 ? rawSpec.reverseSpeed : microbus ? 3.2 : 4) : baseReverseSpeed;
+    const baseAcceleration = rawSpec?.acceleration !== void 0 ? rawSpec.acceleration : VEHICLE.acceleration;
+    const specAcceleration = rawSpec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && command?.manualDrive === true && Number.isFinite(rawSpec.liveManualAcceleration) ? Math.max(baseAcceleration, rawSpec.liveManualAcceleration) : baseAcceleration;
     const specWheelbase = rawSpec?.wheelbase !== void 0 ? rawSpec.wheelbase : VEHICLE.wheelbase;
     const specTireGrip = rawSpec?.tireGripMps2 !== void 0 ? rawSpec.tireGripMps2 : VEHICLE.tireGripMps2;
     const specContactResponse = rawSpec?.contactResponse !== void 0 ? rawSpec.contactResponse : VEHICLE.contactResponse;
@@ -3560,7 +3603,6 @@
     const hasActiveSurface = Boolean(
       rawSurface && (surfGripMult !== 1 || surfGradeSin !== 0 || surfRollingDrag !== 0 || surfHydroCoeff !== 0 || surfaceKind === "water")
     );
-    const microbus = body.vehicleModel === KING_LONG_MICROBUS_ID;
     const allowSlopeOverspeed = !microbus && rawSpec?.hardSpeedCap !== true;
     const maxForwardSpeed = (body.maxSpeed ?? 13.89) * (allowSlopeOverspeed && hasActiveSurface && surfGradeSin < -0.02 ? 1.12 : 1);
     const requested = clamp(
@@ -3571,9 +3613,10 @@
     const coastingDrag = realistic && command.coasting === true && !explicitDeceleration && Math.abs(requested) < 0.05 && absSpeed > 0.2;
     const braking = explicitDeceleration ? command.decelerationMps2 : coastingDrag ? 1.65 + 18e-4 * (body.speed ?? 0) ** 2 : specBraking;
     const v0 = body.speed ?? 0;
-    const reversing = v0 * requested < 0;
+    const hillLaunch = hasActiveSurface && Math.abs(v0) < 0.45 && requested * (-9.81 * surfGradeSin) < 0;
+    const reversing = v0 * requested < 0 && !hillLaunch;
     const target = reversing ? 0 : requested;
-    const slowing = Math.abs(target) < absSpeed || reversing;
+    const slowing = !(hillLaunch && v0 * requested <= 0) && (Math.abs(target) < absSpeed || reversing);
     const rate = slowing ? braking : specAcceleration;
     const baseGrip = realistic ? Number.isFinite(specTireGrip) && specTireGrip > 0 ? specTireGrip : hasActiveSurface ? 8 : Infinity : Infinity;
     const grip = hasActiveSurface && Number.isFinite(baseGrip) ? baseGrip * surfGripMult : baseGrip;
@@ -3606,7 +3649,7 @@
       } else if (Math.abs(requested) < 1e-6) {
         const brakeCap = Math.min(braking, grip);
         const passiveAssist = Math.min(0.45, surfRollingDrag * 0.25 + hydroDrag * 0.02);
-        if (absSpeed < 0.08 && Math.abs(surfGradeSin) < 0.25 && Math.abs(slopeAccel) <= brakeCap) {
+        if (absSpeed < 0.08 && Math.abs(surfGradeSin) < 0.32 && Math.abs(slopeAccel) <= brakeCap) {
           if (v0 === 0) {
             speed = 0;
           } else {
@@ -3640,7 +3683,9 @@
         tireLongitudinal = Math.min(grip, Math.min(brakeCap, Math.abs(target - v0) / dt));
       } else {
         const wantDir = Math.sign(requested);
-        const driveCap = Math.min(specAcceleration, grip);
+        const minClimbNet = microbus ? 0.95 : 1.45;
+        const gradeAssist = wantDir * slopeAccel < 0 && Math.abs(slopeAccel) > 1.25 ? Math.max(0, Math.abs(slopeAccel) + minClimbNet - specAcceleration) * (1 - clamp(absSpeed / 6, 0, 1)) : 0;
+        const driveCap = Math.min(specAcceleration + gradeAssist, grip);
         const neededAccel = Math.abs(requested - v0) / dt;
         const driveDragFactor = 0.42 + 0.25 * clamp(absSpeed / 8, 0, 1);
         const resistDecel = surfRollingDrag * driveDragFactor + hydroDrag;
@@ -6871,7 +6916,113 @@
     if (!clearRoadOnly(district.roads, sweep2, center, body.heading) || !clearStaticsOnly(graph.staticEntry, sweep2, center, body.heading)) return null;
     return { body: { ...body, ...end }, advance };
   }
-  function attachments(district, graph, pose5, body, isGoal, integrity) {
+  function buildSweptRecoveryJoin(district, link, pose5, body, along2) {
+    const remaining = link.length - along2;
+    const spanCandidates = [];
+    for (const s of [12, 16, 20, 24, 30, 36, 10, 8]) {
+      if (along2 + s >= 0.5 && along2 + s <= link.length - 0.5) spanCandidates.push(s);
+    }
+    if (!spanCandidates.length && remaining >= 4) {
+      const clampedJoin = Math.max(0.5, link.length - 0.6);
+      if (clampedJoin > along2 + 2.5) spanCandidates.push(clampedJoin - along2);
+    }
+    const p0 = { x: pose5.x, z: pose5.z };
+    const yawErr = Math.abs(angleDelta(pose5.heading, link.heading));
+    const u0x = Math.sin(pose5.heading), u0z = Math.cos(pose5.heading);
+    const u1x = link.direction.x, u1z = link.direction.z;
+    const minR = turnRadius(body);
+    const maxCurvature = 1.08 / Math.max(1, minR);
+    const tangentScales = [0.65, 0.82, 0.48];
+    for (let cIdx = 0; cIdx < spanCandidates.length; cIdx++) {
+      const joinAlong = Math.max(0.5, Math.min(link.length - 0.5, along2 + spanCandidates[cIdx]));
+      const p1 = laneAt(link, joinAlong);
+      const chord = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      if (chord < 2.5) continue;
+      for (let sIdx = 0; sIdx < tangentScales.length; sIdx++) {
+        const m0 = chord * tangentScales[sIdx];
+        const m1 = chord * tangentScales[sIdx];
+        const t0x = u0x * m0, t0z = u0z * m0;
+        const t1x = u1x * m1, t1z = u1z * m1;
+        const samples = Math.max(16, Math.ceil(chord * 1.35 / SAMPLE_M));
+        let valid = true;
+        let curveLenM = 0;
+        let prevX = p0.x, prevZ = p0.z;
+        let prevHeading = pose5.heading;
+        const rearGuide = [];
+        for (let i = 0; i <= samples; i++) {
+          const u = i / samples;
+          const u2 = u * u, u3 = u2 * u;
+          const h00 = 2 * u3 - 3 * u2 + 1;
+          const h10 = u3 - 2 * u2 + u;
+          const h01 = -2 * u3 + 3 * u2;
+          const h11 = u3 - u2;
+          const pt = {
+            x: h00 * p0.x + h10 * t0x + h01 * p1.x + h11 * t1x,
+            z: h00 * p0.z + h10 * t0z + h01 * p1.z + h11 * t1z
+          };
+          let ptHeading;
+          if (i === 0) ptHeading = pose5.heading;
+          else if (i === samples) ptHeading = link.heading;
+          else {
+            const dh00 = 6 * u2 - 6 * u;
+            const dh10 = 3 * u2 - 4 * u + 1;
+            const dh01 = -6 * u2 + 6 * u;
+            const dh11 = 3 * u2 - 2 * u;
+            const dx = dh00 * p0.x + dh10 * t0x + dh01 * p1.x + dh11 * t1x;
+            const dz = dh00 * p0.z + dh10 * t0z + dh01 * p1.z + dh11 * t1z;
+            ptHeading = Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : link.heading;
+          }
+          if (!clearPose(district, body, pt, ptHeading) || !pointOnRoad(pt, district.roads, -0.05)) {
+            valid = false;
+            break;
+          }
+          if (i > 0) {
+            const segDx = pt.x - prevX, segDz = pt.z - prevZ;
+            const segLen = Math.hypot(segDx, segDz);
+            const forwardDot = segDx * Math.sin(prevHeading) + segDz * Math.cos(prevHeading);
+            if (segLen < 0.02 || forwardDot <= 0.01) {
+              valid = false;
+              break;
+            }
+            const dYaw = Math.abs(angleDelta(ptHeading, prevHeading));
+            if (dYaw / segLen > maxCurvature) {
+              valid = false;
+              break;
+            }
+            curveLenM += segLen;
+          }
+          prevX = pt.x;
+          prevZ = pt.z;
+          prevHeading = ptHeading;
+          append(rearGuide, rearPoint({ ...body, x: pt.x, z: pt.z, heading: ptHeading }));
+        }
+        if (!valid || rearGuide.length < 3) continue;
+        const endBody = { ...body, x: p1.x, z: p1.z, heading: link.heading };
+        append(rearGuide, rearPoint(endBody));
+        for (let g = 1; g < rearGuide.length - 1; g++) {
+          const ax = rearGuide[g].x - rearGuide[g - 1].x, az = rearGuide[g].z - rearGuide[g - 1].z;
+          const bx = rearGuide[g + 1].x - rearGuide[g].x, bz = rearGuide[g + 1].z - rearGuide[g].z;
+          const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+          if (la < 1e-5 || lb < 1e-5) continue;
+          if ((ax * bx + az * bz) / (la * lb) < 0.7) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid) continue;
+        return {
+          joinAlong,
+          entry: {
+            body: endBody,
+            advance: curveLenM + yawErr * 2.5,
+            guide: rearGuide
+          }
+        };
+      }
+    }
+    return null;
+  }
+  function attachments(district, graph, pose5, body, isGoal, integrity, allowSweptRecovery = false) {
     if (![pose5.x, pose5.z].every(Number.isFinite) || !clearPose(district, body, pose5, pose5.heading ?? body.heading ?? 0)) return [];
     const checkedStart = integrity && !isGoal;
     const k = Math.floor(pose5.x * LINK_INV_CELL) << 16 ^ Math.floor(pose5.z * LINK_INV_CELL) & 65535;
@@ -6897,6 +7048,27 @@
         if (entry) matches.push({ link, along: CAP_JOIN_M, lateral: lateral2, entry });
       } else {
         matches.push({ link, along: Math.max(0, Math.min(link.length, along2)), lateral: lateral2 });
+      }
+    }
+    if (!matches.length && allowSweptRecovery && !isGoal && Number.isFinite(pose5.heading)) {
+      for (let i = 0; i < candidates2.length; i++) {
+        const link = candidates2[i];
+        if (!pointOnRoad(pose5, [link.road], 0.45)) continue;
+        if (Math.abs(angleDelta(pose5.heading, link.heading)) > 1.38) continue;
+        const start = laneAt(link, 0);
+        const dx = pose5.x - start.x, dz = pose5.z - start.z;
+        const along2 = dx * link.direction.x + dz * link.direction.z;
+        if (along2 < -3 || along2 > link.length - 4) continue;
+        const lateral2 = Math.abs(dx * link.normal.x + dz * link.normal.z);
+        const joined = buildSweptRecoveryJoin(district, link, pose5, body, along2);
+        if (joined) {
+          matches.push({
+            link,
+            along: joined.joinAlong,
+            lateral: lateral2,
+            entry: joined.entry
+          });
+        }
       }
     }
     return matches.sort((a, b) => a.lateral - b.lateral);
@@ -7019,8 +7191,9 @@
   function planDistrictRoute(district, body, goal, actors = [], options2 = {}) {
     if (!district || !body || !goal || !Number.isFinite(body.heading) || !Number.isFinite(body.width) || !Number.isFinite(body.length)) return [];
     const integrity = options2?.cityIntegrity === "city-integrity-v1" || options2?.world?.config?.cityIntegrity === "city-integrity-v1";
+    const allowSweptRecovery = options2?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE || options2?.world?.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
     const graph = graphFor(district, body);
-    const starts = attachments(district, graph, body, body, false, integrity);
+    const starts = attachments(district, graph, body, body, false, integrity, allowSweptRecovery);
     const ends = attachments(district, graph, goal, body, true);
     if (!starts.length || !ends.length) return [];
     const rawMode = options2?.mode ?? options2?.world?.mode;
@@ -7050,6 +7223,7 @@
         const path = routePath(district, graph, entry?.body ?? body, goal, links.reverse(), along2, end.along);
         if (path.length > 2) {
           if (!entry) return path;
+          if (entry.guide) return entry.guide.concat(path.slice(1));
           const prefix = [rearPoint(body)];
           append(prefix, path[0]);
           return prefix.concat(path.slice(1));
@@ -8190,14 +8364,19 @@
     if (typeof copyMotion === "function") copyMotion(actor, boosted);
     return boosted;
   }
-  function pursuitCommand(body, action, dt = STEP) {
+  function pursuitCommand(body, action, dt = STEP, options2 = null) {
+    const manualFlags = options2?.manualDrive ? { manualDrive: true } : {};
     const maxSteer = body.spec?.maxSteer ?? VEHICLE.maxSteer;
     const steer = action.steer * maxSteer;
     if (action.brake > 0) return {
       steer,
       targetSpeed: 0,
-      decelerationMps2: (body.spec?.braking ?? VEHICLE.braking) * action.brake
+      decelerationMps2: (body.spec?.braking ?? VEHICLE.braking) * action.brake,
+      ...manualFlags
     };
+    if (action.throttle === 0 && Boolean(options2?.coastingDrag)) {
+      return { steer, targetSpeed: 0, coasting: true, ...manualFlags };
+    }
     const speed = body.speed ?? 0;
     if ((action?.nitro ?? 0) >= 0.5 && isNitroEngaged(body, action)) {
       const boost = nitroBoostLimits(body);
@@ -8211,13 +8390,15 @@
       return {
         steer,
         targetSpeed: targetSpeed2,
-        ...boost
+        ...boost,
+        ...manualFlags
       };
     }
-    const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed;
+    const reverseLimit = options2?.manualDrive && body.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? body.spec?.liveManualReverseSpeed ?? body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed : body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed;
+    const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : reverseLimit;
     const acceleration = (body.spec?.acceleration ?? VEHICLE.acceleration) * action.throttle;
     const targetSpeed = action.throttle === 0 ? Math.sign(speed) * Math.max(0, Math.abs(speed) - 0.18 * dt) : action.gear * clamp(speed * action.gear + acceleration * dt, acceleration * dt, limit);
-    return { steer, targetSpeed };
+    return { steer, targetSpeed, ...manualFlags };
   }
 
   // src/core/pursuit-gta.js
@@ -9392,13 +9573,16 @@
   var distantSafeCache = /* @__PURE__ */ new WeakMap();
   function safeSpeed(world, car, command, usePlannedPath = true) {
     const district = world.environment === "egypt" || world.environment === "metro";
-    let speed = command.targetSpeed, reason = district ? command.reason ?? (speed > 0 ? "driving" : "idle") : speed > 0 ? "driving" : "idle", blockedBy = district ? command.blockedBy ?? null : null;
+    const liveManualProfile = world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+    const liveManualPlayer = liveManualProfile && car === world.player && world.mode === "manual" && !world.pursuit;
+    let speed = command.targetSpeed, reason = district ? command.reason ?? (speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle") : speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle", blockedBy = district ? command.blockedBy ?? null : null;
     const softStop = district && speed === 0 && car.speed > 0 && Number.isFinite(command.decelerationMps2) && command.decelerationMps2 > 0 && command.decelerationMps2 < VEHICLE.braking;
     const survival = world.pursuit?.phase === "running" ? world.pursuit.survival : null;
     const manual = survival && car === world.player && world.mode === "manual" && speed >= 0;
     const giant = survival?.active?.kind === "giant" && car === world.player && speed >= 0;
     function danger(body) {
       if (body === car || survival && survivalGhostPair(world, car, body)) return false;
+      if (liveManualPlayer) return body.type === "pedestrian";
       if ((manual || giant) && (body.pursuitWreck || world.pursuit.patrols.has(body))) return false;
       return !manual || body.type !== "static";
     }
@@ -9423,6 +9607,40 @@
       }
       return { ...command, reason: command.reason ?? "reversing" };
     }
+    if (speed < 0) {
+      if (liveManualProfile && world.actorIndex) {
+        const probe2 = vehicleProbe(car, -Math.max(1.2, Math.abs(car.speed ?? 0)));
+        const brakingRate = car.spec?.braking ?? VEHICLE.braking;
+        const horizon2 = Math.max(2.5, 1.1 + probe2.speed ** 2 / (2 * brakingRate) + Math.abs(car.speed ?? 0) * 0.35);
+        const peds = world.actorIndex.near(car, horizon2 + 6).filter((body) => body !== car && body.type === "pedestrian");
+        if (peds.length > 0) {
+          const backwards = { steer: command.steer, targetSpeed: probe2.speed };
+          let travel2 = 0;
+          for (let i = 0; i < 40 && travel2 < horizon2; i++) {
+            const { x, z } = probe2;
+            integrateVehicle(probe2, backwards, 0.1, probe2);
+            travel2 += Math.hypot(probe2.x - x, probe2.z - z);
+            const blocker = peds.find(
+              (ped) => overlaps(probe2, ped, 0.3) && (!overlaps(car, ped, 0.05) || Math.hypot(probe2.x - ped.x, probe2.z - ped.z) < Math.hypot(car.x - ped.x, car.z - ped.z))
+            );
+            if (blocker) {
+              const limit = Math.sqrt(Math.max(0, travel2 - 0.5) * 2 * 3.5);
+              if (limit < -speed - 0.05) {
+                return {
+                  ...command,
+                  targetSpeed: -limit,
+                  decelerationMps2: Math.min(brakingRate, car.spec?.braking ?? 6.2),
+                  reason: "pedestrian-aeb",
+                  blockedBy: blocker.id
+                };
+              }
+              break;
+            }
+          }
+        }
+      }
+      return { ...command, reason: "reversing" };
+    }
     let physicalStop = false;
     if (speed <= 0 && !softStop) return { ...command, reason };
     const distantV5Traffic = (world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" && car !== world.player && !world.pursuit.patrols.has(car) && Math.hypot(car.x - world.player.x, car.z - world.player.z) > 85;
@@ -9443,7 +9661,7 @@
       car.speed * car.speed / (2 * VEHICLE.braking) + car.speed * 0.55 + 2
     );
     let travelled = 0;
-    const nearby = world.actorIndex.near(car, horizon + 8).concat(world.staticIndex.near(car, horizon + 10)).filter(danger);
+    const nearby = liveManualPlayer ? world.actorIndex.near(car, horizon + 8).filter(danger) : world.actorIndex.near(car, horizon + 8).concat(world.staticIndex.near(car, horizon + 10)).filter(danger);
     let probeCursor = car.cursor;
     const probeCommand = { steer: 0, targetSpeed: 0, arcadeDrift: command.arcadeDrift };
     for (let i = 0; i < 45 && travelled < horizon; i++) {
@@ -9460,26 +9678,28 @@
         const softStoppingDistance = softStop ? car.speed ** 2 / (2 * command.decelerationMps2) + car.speed * 0.16 + 0.5 : 0;
         if (!district || limit < speed || softStop && travelled <= softStoppingDistance) {
           speed = Math.min(speed, limit);
-          reason = "yielding";
+          reason = liveManualPlayer && blocker.type === "pedestrian" ? "pedestrian-aeb" : "yielding";
           blockedBy = blocker.id;
           physicalStop = softStop;
         }
         break;
       }
     }
-    const junction = junctionLimit(world, car);
-    if (junction.limit < speed || softStop && junction.limit < car.speed) {
-      speed = Math.min(speed, junction.limit);
-      reason = "junction";
-      blockedBy = junction.blockedBy;
-      physicalStop = softStop;
-    }
-    const signalCap = signalSpeedLimit(world, car);
-    if (signalCap < speed || signalCap < Infinity && reason === "junction" && speed < 0.15 || softStop && signalCap < car.speed) {
-      speed = Math.min(speed, signalCap);
-      reason = "red-light";
-      blockedBy = null;
-      physicalStop = softStop;
+    if (!liveManualPlayer) {
+      const junction = junctionLimit(world, car);
+      if (junction.limit < speed || softStop && junction.limit < car.speed) {
+        speed = Math.min(speed, junction.limit);
+        reason = "junction";
+        blockedBy = junction.blockedBy;
+        physicalStop = softStop;
+      }
+      const signalCap = signalSpeedLimit(world, car);
+      if (signalCap < speed || signalCap < Infinity && reason === "junction" && speed < 0.15 || softStop && signalCap < car.speed) {
+        speed = Math.min(speed, signalCap);
+        reason = "red-light";
+        blockedBy = null;
+        physicalStop = softStop;
+      }
     }
     if (distantV5Traffic) {
       distantSafeCache.set(car, {
@@ -9491,6 +9711,12 @@
       });
     }
     const result = { ...command, targetSpeed: speed, reason, blockedBy };
+    if (liveManualPlayer && reason === "pedestrian-aeb" && speed < command.targetSpeed - 0.05) {
+      const brakingRate = car.spec?.braking ?? VEHICLE.braking;
+      result.decelerationMps2 = Math.min(brakingRate, car.spec?.braking ?? 6.2);
+      delete result.coasting;
+      return result;
+    }
     if (district && (speed < command.targetSpeed || physicalStop))
       delete result.decelerationMps2;
     return result;
@@ -10250,17 +10476,27 @@
     const loadScale = weight / Object.values(wheelLoadsN).reduce((a, b) => a + b, 0);
     for (const name of wheelNames) wheelLoadsN[name] *= loadScale;
     const effectiveControlCmd = driverCommand ?? command;
-    const requested = Number.isFinite(effectiveControlCmd.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
+    const requested = Number.isFinite(effectiveControlCmd?.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
+    const isCoasting = effectiveControlCmd?.coasting === true;
+    const explicitBrakeHeld = effectiveControlCmd?.brakeHeld === true || (effectiveControlCmd?.action?.brake ?? 0) > 0.05;
     const reversing = oldSpeed * requested < 0;
     const driverHoldingForward = Boolean(
-      driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing
+      driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing && !isCoasting && !explicitBrakeHeld
     );
     const slowing = !driverHoldingForward && (Math.abs(requested) < Math.abs(oldSpeed) || reversing);
     const stoppedAtContact = Boolean(contact && Math.abs(speed) <= 0.25);
+    let gear;
+    if (speed < -0.05 || requested < -0.05 && speed <= 0.05 || effectiveControlCmd?.action?.gear === -1 && speed <= 0.05) {
+      gear = "R";
+    } else if (speed > 0.05 || requested > 0.05 || effectiveControlCmd?.action?.gear === 1 && (effectiveControlCmd?.action?.throttle ?? 0) > 0.05) {
+      gear = "D";
+    } else {
+      gear = "N";
+    }
     const controls = {
-      throttle: !stoppedAtContact && (driverHoldingForward || !slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact))) ? 1 : 0,
-      brake: stoppedAtContact || slowing && Math.abs(oldSpeed) > 1e-8 ? 1 : 0,
-      gear: Math.abs(speed) > 1e-8 ? speed > 0 ? "D" : "R" : requested === 0 ? "N" : requested > 0 ? "D" : "R"
+      throttle: isCoasting || explicitBrakeHeld ? 0 : !stoppedAtContact && (driverHoldingForward || !slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact))) ? 1 : 0,
+      brake: isCoasting ? 0 : explicitBrakeHeld || stoppedAtContact || slowing && Math.abs(oldSpeed) > 1e-8 ? 1 : 0,
+      gear
     };
     let latchedContact = previous.contact;
     if (latchedContact) {
@@ -14548,13 +14784,72 @@
         event(world, person, "resume", "bounded-hesitation-complete");
       }
     }
-    if (!state.caseId && state.stage === "retreating" && distance(working, state.origin) < 0.3 && working.speed < 0.08) {
+    if (!state.caseId && state.stage === "retreating" && state.origin && distance(working, state.origin) < 0.3 && working.speed < 0.08) {
       state.stage = "moving";
       state.holdAtTarget = false;
-      working.target = { ...state.destination };
+      if (state.destination) working.target = { ...state.destination };
       working.walkRoute = null;
       working.crossing = true;
       event(world, person, "resume", "accepted-retreat-arrival");
+    }
+    if (!state.caseId && world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual" && world.player) {
+      const ego = world.player;
+      const egoSpeed = ego.speed ?? 0;
+      const absEgoSpeed = Math.abs(egoSpeed);
+      if (absEgoSpeed > 1.2) {
+        const moveSign = egoSpeed >= 0 ? 1 : -1;
+        const sEgo = Math.sin(ego.heading) * moveSign;
+        const cEgo = Math.cos(ego.heading) * moveSign;
+        const dxEgo = working.x - ego.x;
+        const dzEgo = working.z - ego.z;
+        const halfLen = (ego.length ?? 4.2) * 0.5;
+        const halfWid = (ego.width ?? 1.85) * 0.5;
+        const bumperForwardM = dxEgo * sEgo + dzEgo * cEgo - halfLen;
+        const signedLatM = dxEgo * cEgo - dzEgo * sEgo;
+        const absLatM = Math.abs(signedLatM);
+        const centerDistM = Math.hypot(dxEgo, dzEgo);
+        const corridorLimitM = halfWid + 1.1;
+        if (bumperForwardM > -0.6 && (bumperForwardM <= 7.5 || centerDistM <= 7.5) && absLatM < corridorLimitM && Math.max(0, bumperForwardM) / absEgoSpeed < 1.9) {
+          const innerBumperHalfW = halfWid + (working.radius ?? 0.38) + 0.3;
+          if (absLatM < innerBumperHalfW) {
+            const outSign = signedLatM >= 0 ? 1 : -1;
+            const stepOutTarget = {
+              x: working.x + cEgo * outSign * 1.4,
+              z: working.z - sEgo * outSign * 1.4
+            };
+            if (state.origin && distance(working, state.origin) > 0.25 && Math.abs((state.origin.x - ego.x) * cEgo - (state.origin.z - ego.z) * sEgo) > absLatM + 0.2) {
+              working.target = { ...state.origin };
+              working.walkRoute = null;
+              working.crossing = false;
+              working.pause = 0;
+              state.stage = "retreating";
+              state.holdAtTarget = true;
+              hold = false;
+            } else if (walkSegmentClear(working, working, stepOutTarget, world.statics ?? [], 0.12, true)) {
+              state.destination ??= working.target ? { ...working.target } : { ...stepOutTarget };
+              state.origin = { ...stepOutTarget };
+              working.target = stepOutTarget;
+              working.walkRoute = [stepOutTarget];
+              working.pause = 0;
+              state.stage = "retreating";
+              state.holdAtTarget = true;
+              hold = false;
+            } else {
+              hold = true;
+              state.stage = "yielding-manual";
+              state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
+            }
+          } else {
+            const nextWp = working.walkRoute?.[0] ?? working.target;
+            const movingInward = !nextWp || Math.abs((nextWp.x - ego.x) * cEgo - (nextWp.z - ego.z) * sEgo) < absLatM + 0.05;
+            if (movingInward) {
+              hold = true;
+              state.stage = "yielding-manual";
+              state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
+            }
+          }
+        }
+      }
     }
     const requestedMode = working.motionMode;
     if (hold) working.motionMode = "stop";
@@ -15224,6 +15519,7 @@
     }
     state.lastTick = world.tick;
     const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
+    const liveManualPlayer = world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual" ? world.player : null;
     const actorIndex = world.config?.densityProfile ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors) : null;
     state.approaches = {};
     state.holds = {};
@@ -15379,17 +15675,19 @@
           const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route, actorIndex);
           const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone, actorIndex);
           if (blocker) {
-            if (entryBlocker) state.metrics.entryQueueHolds++;
-            else state.metrics.exitStorageHolds++;
-            state.holds[candidate.id] = {
-              zoneId: zone.id,
-              blockedBy: blocker,
-              reason: entryBlocker ? "district-entry-queue" : "district-exit-storage",
-              distanceM: state.approaches[candidate.id].distanceM,
-              stopBeforeM: queueClearance(world, candidate, zone),
-              ticket: entry.ticket,
-              waitS: entry.waitS
-            };
+            if (candidate !== liveManualPlayer) {
+              if (entryBlocker) state.metrics.entryQueueHolds++;
+              else state.metrics.exitStorageHolds++;
+              state.holds[candidate.id] = {
+                zoneId: zone.id,
+                blockedBy: blocker,
+                reason: entryBlocker ? "district-entry-queue" : "district-exit-storage",
+                distanceM: state.approaches[candidate.id].distanceM,
+                stopBeforeM: queueClearance(world, candidate, zone),
+                ticket: entry.ticket,
+                waitS: entry.waitS
+              };
+            }
             continue;
           }
           queue.splice(index, 1);
@@ -15438,7 +15736,7 @@
         const activeOwner = byId.get(reservation.ownerId);
         if (activeOwner && occupants.includes(activeOwner)) {
           for (const intruder of occupants) {
-            if (intruder === activeOwner || intruder.district?.caseId || state.holds[intruder.id]) continue;
+            if (intruder === activeOwner || intruder === liveManualPlayer || intruder.district?.caseId || state.holds[intruder.id]) continue;
             if (onRoadLimit(world, intruder).width > 4.5 && Array.isArray(intruder.path)) {
               const c0 = Math.max(0, intruder.cursor ?? 0);
               const cEnd = Math.min(intruder.path.length, c0 + 90);
@@ -15466,7 +15764,7 @@
       }
       for (const entry of queue) {
         const car = byId.get(entry.actorId);
-        if (occupants.includes(car) || admitted?.has(car)) continue;
+        if (car === liveManualPlayer || occupants.includes(car) || admitted?.has(car)) continue;
         const route = routes.get(`${zone.id}:${car.id}`);
         state.holds[car.id] ??= {
           zoneId: zone.id,
@@ -15678,6 +15976,9 @@
   function districtTrafficCommand(world, car, command) {
     if (!isDistrict(world)) return command;
     initializeDistrictActor(world, car);
+    if (world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && car === world.player && world.mode === "manual" && !world.pursuit) {
+      return { ...command };
+    }
     const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
     const result = { ...command };
     const originalSign = command.targetSpeed < 0 ? -1 : 1;
@@ -20950,6 +21251,7 @@
             braking: 9.6,
             steerRate: 2.35,
             reverseSpeed: 7.2,
+            ...player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? { liveManualReverseSpeed: 7.2 } : {},
             ...isTacticalPursuit(state) ? { realisticDynamics: true } : {}
           };
           player.maxSpeed = 32;
@@ -21099,6 +21401,26 @@
     }
     const citySpec = streetCitySpecs.get(state);
     if (citySpec) world.player.spec = citySpec;
+    if (world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.player.spec) {
+      const isVan = world.player.vehicleModel === KING_LONG_MICROBUS_ID;
+      if (world.player.spec.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE || world.player.spec.liveManualReverseSpeed !== (isVan ? 3.2 : 4) || world.player.spec.liveManualAcceleration !== (isVan ? 3.8 : 4.2)) {
+        world.player.spec = {
+          ...world.player.spec,
+          manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+          liveManualReverseSpeed: isVan ? 3.2 : 4,
+          liveManualAcceleration: isVan ? 3.8 : 4.2
+        };
+      }
+    }
+    if (world.player.curbSupportId) {
+      if (bodyOnRoad(world.player, world.roads)) {
+        world.player.y = world.player.supportHeightM = 0;
+        world.player.curbSupportId = null;
+        if (world.player.vehicle?.suspension) world.player.vehicle.suspension.terrainOffsetsM = null;
+      } else if (world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+        returnEgoFromCityCurb(world, state);
+      }
+    }
     if (citySpec || world.config?.cityIntegrity === CITY_INTEGRITY2) clearVehicleMotion(world.player);
     world.player.nitroActive = false;
     state.reviewUntilTick = null;
@@ -21120,7 +21442,8 @@
       if (ego.vehicle?.suspension) ego.vehicle.suspension.terrainOffsetsM = null;
       return true;
     }
-    const site = state.gta?.curb?.sites?.find((item) => item.id === ego.curbSupportId);
+    const curbSource = state.gta?.curb ?? world.curbs;
+    const site = curbSource?.sites?.find((item) => item.id === ego.curbSupportId);
     const primaryRoad = site && world.drivingRoads.find((item) => item.id === site.roadId);
     const roadDistSq = (road4) => {
       const proj = roadProject(road4, ego);
@@ -21187,6 +21510,8 @@
           throw new Error("Return to the roadway before ending Metro Dispatch.");
         if (!returnEgoFromCityCurb(world, state))
           throw new Error("Move clear of traffic before ending Chase.");
+      } else if (world.player.curbSupportId && (world.curbs?.mode === METRO_CITY_CURBS || world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE)) {
+        returnEgoFromCityCurb(world, state);
       }
       if (state.phase === "running") state.phase = "stopped";
       cleanupStreetPursuit(world);
@@ -22450,7 +22775,8 @@
       };
       const nitroAllowed = actor === world.player && (Boolean(world.pursuit.street && world.pursuit.variant && world.pursuit.variant !== "legacy") || Object.prototype.hasOwnProperty.call(action, "nitro"));
       const playerAction = actor === world.player && !nitroAllowed && Object.prototype.hasOwnProperty.call(action, "nitro") ? { steer: action.steer, throttle: action.throttle, brake: action.brake, gear: action.gear } : action;
-      command = actor === world.player ? (pack ? packCommand : pursuitCommand)(actor, playerAction, STEP) : gta ? world.pursuit.response.dispatch && gtaJunctionCommand(world, actor) || gtaPatrolCommand(world, actor, gtaStreetRoute, gtaDirectApproach, gtaSpacingSteer(actor, world.pursuit.patrols)) : !streetHooks || world.pursuit.patrols.has(actor) ? npcCommand(world, actor) : null;
+      const manualPursuitControl = actor === world.player && world.config?.manualDriveProfile === "live-manual-v1" && world.mode === "manual" && world.pursuit?.frozenDriver?.status !== "active" && !world.pursuit?.driver;
+      command = actor === world.player ? pack ? packCommand(actor, playerAction, STEP) : pursuitCommand(actor, playerAction, STEP, manualPursuitControl ? { coastingDrag: true, manualDrive: true } : null) : gta ? world.pursuit.response.dispatch && gtaJunctionCommand(world, actor) || gtaPatrolCommand(world, actor, gtaStreetRoute, gtaDirectApproach, gtaSpacingSteer(actor, world.pursuit.patrols)) : !streetHooks || world.pursuit.patrols.has(actor) ? npcCommand(world, actor) : null;
       if (actor === world.player && pack && nitroAllowed && (playerAction.nitro ?? 0) >= 0.5 && isNitroEngaged(actor, playerAction) && command.targetSpeed > 0) {
         const boostedMaxSpeed = Math.min(
           NITRO_SPEC.maxBoostSpeedMps,
@@ -23008,6 +23334,9 @@
       } else if (!s.street) {
         next.y = next.supportHeightM = heightOnSupport(s, next);
       } else if ((a === player || canPatrolUseCurbPrivilege(world, a) || s.crazy?.cars.get(a)?.curbPullout) && (p.curb || a.curbSupportId)) {
+        if (a === player && world.config?.manualDriveProfile === "live-manual-v1" && world.mode === "manual" && s.frozenDriver?.status !== "active" && !s.driver) {
+          markManualCurbPose(next);
+        }
         terrainOffsets = acceptCurbPose(s.gta.curb, world.roads, next);
       }
       if (s.gta && a === player && world.mode === "manual") next.districtSources = null;
@@ -23018,7 +23347,8 @@
       if (a === player) {
         moved = acceptedDistance;
         const blocked = ego.guard === "road-boundary";
-        const applied = !blocked ? p.command : s.street ? { ...p.command, targetSpeed: 0, reason: p.guard } : pursuitCommand(a, s.action, STEP);
+        const manualPursuitStep = world.config?.manualDriveProfile === "live-manual-v1" && world.mode === "manual" && s.frozenDriver?.status !== "active" && !s.driver;
+        const applied = !blocked ? p.command : s.street ? { ...p.command, targetSpeed: 0, reason: p.guard } : pursuitCommand(a, s.action, STEP, manualPursuitStep ? { coastingDrag: true, manualDrive: true } : null);
         if (s.street || s.packLab) s.appliedCommand = {
           steer: applied.steer,
           targetSpeed: applied.targetSpeed,
@@ -23035,7 +23365,11 @@
           next.nitroActive = Boolean(a.nitroActive);
           next.nitroIntensity = Number.isFinite(a.nitroIntensity) ? a.nitroIntensity : 0;
           next.nitroSuppressedByPedestrian = stepSuppressed;
-          stepNitroTank(next, s.action, STEP);
+          const pinnedInPursuit = Boolean(
+            p.hit || p.guard !== "clear" || Math.abs(next.speed ?? 0) <= 0.05 && Math.abs(a?.speed ?? 0) <= 0.05 && (s.action?.throttle ?? 0) > 0
+          );
+          const pursuitNitroAction = pinnedInPursuit ? { ...s.action, nitro: 0, throttle: 0, brake: 1 } : s.action;
+          stepNitroTank(next, pursuitNitroAction, STEP);
           next.nitroSuppressedByPedestrian = stepSuppressed;
         } else {
           next.nitroCharge = Number.isFinite(a.nitroCharge) ? a.nitroCharge : 1;
@@ -23068,7 +23402,8 @@
           freshImpacts,
           surface: playerSurface,
           curbScrub,
-          scraping: gtaPlayerScrape
+          scraping: gtaPlayerScrape,
+          driverCommand: a.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? { ...applied, action: s.action } : null
         });
         if (impact && next.vehicle.contact) {
           const geometry = impactGeometryMap.get(impact);
@@ -24855,7 +25190,8 @@
     if (world.mode === "auto" && (ego.speed ?? 0) < 1.4) return fail(state, "ghorz: waiting for car to pick up speed");
     const ef = egoFrameOf(world);
     if (!ef) return fail(state, "ghorz: player is not on a wide avenue");
-    const runway = clamp((ego.speed ?? 0) * 3.6 + 10, 30, 52);
+    const minRunway = world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual" && (ego.speed ?? 0) < 1.5 ? 16 : 30;
+    const runway = clamp((ego.speed ?? 0) * 3.6 + 10, minRunway, 52);
     if (zoneAheadM(world, ef, ef.s) < runway) return fail(state, `ghorz: junction too close ahead (${Math.round(zoneAheadM(world, ef, ef.s))} m < ${Math.round(runway)} m)`);
     let weaver = ghorzCandidate(world, ef);
     const adopted = Boolean(weaver);
@@ -25762,15 +26098,18 @@
     }
     state.metrics.distanceM = Math.max(0, (ego.distance ?? 0) - state.startDistance);
     for (const other of world.actors) {
-      if (other === ego || other.type !== "vehicle" || Math.abs(other.x - ego.x) > 14 || Math.abs(other.z - ego.z) > 14) continue;
-      if (!(isChaosSpawn(other) || maneuvers.has(other))) continue;
-      let entry = state.nearMiss.get(other.id);
-      const close = overlaps(ego, other, 1.4);
-      if (close && !entry) state.nearMiss.set(other.id, { impacts, minGap: true });
-      else if (!close && entry && !overlaps(ego, other, 3.2)) {
-        if (impacts === entry.impacts) state.metrics.nearMissesAvoided++;
-        state.nearMiss.delete(other.id);
+      if (other === ego || other.type !== "vehicle") continue;
+      const entry = state.nearMiss.get(other.id);
+      if (entry) {
+        if (!overlaps(ego, other, 3.2)) {
+          if (impacts === entry.impacts) state.metrics.nearMissesAvoided++;
+          state.nearMiss.delete(other.id);
+        }
+        continue;
       }
+      if (Math.abs(other.x - ego.x) > 14 || Math.abs(other.z - ego.z) > 14) continue;
+      if (!(isChaosSpawn(other) || maneuvers.has(other))) continue;
+      if (overlaps(ego, other, 2.4)) state.nearMiss.set(other.id, { impacts, minGap: true });
     }
   }
   function processCleanup(world, state) {
@@ -26316,13 +26655,21 @@
       return result.soft * weights.soft + progressLoss + shift2 + lowSpeed + blockedPenalty + result.cross * weights.cross + result.steerSum * weights.steer;
     };
   }
-  function selectReaction({ chosen, clear, threat, hardT, speed, passing, commandOffset }) {
+  function selectReaction({ chosen, clear, threat, hardT, speed, ego, passing, commandOffset }) {
     const wreck = Boolean(threat?.wreck);
-    if (speed > 1.2 && !threat?.passing && (chosen.boxed || chosen.factor <= 0.25 && hardT < 1.2 && Math.abs(chosen.offset) < 0.6)) return "emergency-brake";
-    if (passing) return "evasive-shift";
-    if (Math.abs(chosen.offset) >= 0.6 && !clear) return wreck ? "accident-bypass" : "evasive-shift";
+    const egoSpeed = Number.isFinite(speed) ? speed : Number.isFinite(ego?.speed) ? ego.speed : null;
+    const stationaryOrStoppedPlan = chosen?.factor === 0 || egoSpeed !== null && Math.abs(egoSpeed) < 0.2;
+    if ((egoSpeed ?? 0) > 1.2 && !threat?.passing && (chosen.boxed || chosen.factor <= 0.25 && hardT < 1.2 && Math.abs(chosen.offset) < 0.6)) return "emergency-brake";
+    if (passing) return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+    if (Math.abs(chosen.offset) >= 0.6 && !clear) {
+      if (wreck) return "accident-bypass";
+      return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+    }
     if (chosen.factor < 0.95 && !clear) return "defensive-yield";
-    if (!clear && Math.abs(commandOffset) >= 0.6) return wreck ? "accident-bypass" : "evasive-shift";
+    if (!clear && Math.abs(commandOffset) >= 0.6) {
+      if (wreck) return "accident-bypass";
+      return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+    }
     return "cruising";
   }
   var DEFAULTS2 = Object.freeze({
@@ -29372,8 +29719,24 @@
     return normalized;
   }
   var isPlayerVehicleModel = (model) => model === JETOUR_T2_ID || model === KING_LONG_MICROBUS_ID;
+  function manualDriveReason(actor, cmd) {
+    const targetSpeed = Number(cmd?.targetSpeed) || 0;
+    const speed = actor?.speed ?? 0;
+    if (targetSpeed < -0.05 || !cmd?.coasting && !cmd?.brakeHeld && speed < -0.05) return "reversing";
+    if (cmd?.coasting && Math.abs(speed) > 0.08) return "coasting";
+    if (cmd?.brakeHeld && Math.abs(speed) > 0.05) return "braking";
+    if (speed < -0.05) return "reversing";
+    if (Math.abs(targetSpeed) > 0.05) return "driving";
+    return "idle";
+  }
   function cityPlayerSpec(config, model) {
     const integrity = config.cityIntegrity === CITY_INTEGRITY_V12 ? { cityIntegrity: config.cityIntegrity } : {};
+    const isLiveManual = config.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+    const liveManual = isLiveManual ? {
+      manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+      liveManualReverseSpeed: model === KING_LONG_MICROBUS_ID ? 3.2 : 4,
+      liveManualAcceleration: model === KING_LONG_MICROBUS_ID ? 3.8 : 4.2
+    } : {};
     if (model === KING_LONG_MICROBUS_ID) {
       const van = KING_LONG_MICROBUS;
       return {
@@ -29388,7 +29751,8 @@
         contactResponse: "inelastic-slide-v1",
         massKg: van.massKg,
         ...config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {},
-        ...integrity
+        ...integrity,
+        ...liveManual
       };
     }
     return {
@@ -29401,7 +29765,8 @@
         massKg: PLAYER_VEHICLE.massKg,
         ...config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}
       } : {},
-      ...integrity
+      ...integrity,
+      ...liveManual
     };
   }
   function contactStatics(world, point2, reach) {
@@ -29543,6 +29908,16 @@
         popDefaults ? { ...popDefaults, speedLimit: grand ? 52 : 48, ...options2 } : options2,
         popLimits
       );
+      if (options2.manualDriveProfile !== void 0) {
+        if (options2.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE)
+          throw new Error("Unsupported manual drive profile");
+        this.config.manualDriveProfile = LIVE_MANUAL_DRIVE_PROFILE;
+      }
+      if (environment === "vehicle" && options2.playerVehicleModel !== void 0) {
+        if (!isPlayerVehicleModel(options2.playerVehicleModel))
+          throw new Error("Unknown player vehicle.");
+        this.config.playerVehicleModel = options2.playerVehicleModel;
+      }
       if (grand) {
         if (densityProfile) this.config.densityProfile = densityProfile;
         if (options2.cityIntegrity) this.config.cityIntegrity = options2.cityIntegrity;
@@ -29713,6 +30088,10 @@
     }
     makeVehicle(id, kind, position2, rng = this.rng) {
       const tuk = kind === "tuktuk";
+      const initialModel = id === "player" && this.environment === "vehicle" && this.config.playerVehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+      const playerDims = id === "player" ? playerVehicleDimensions({ vehicleModel: initialModel }) : PLAYER_VEHICLE;
+      const playerMicrobus = initialModel === KING_LONG_MICROBUS_ID;
+      const baseMaxSpeed = this.config.speedLimit / 3.6 * (tuk ? 0.7 : 1);
       return {
         id,
         type: "vehicle",
@@ -29720,10 +30099,10 @@
         ...position2,
         speed: 0,
         steer: 0,
-        length: id === "player" ? PLAYER_VEHICLE.lengthM : tuk ? 2.9 : VEHICLE.length,
-        width: id === "player" ? PLAYER_VEHICLE.widthM : tuk ? 1.5 : VEHICLE.width,
-        spec: id === "player" ? cityPlayerSpec(this.config) : tuk ? { wheelbase: 1.9 } : null,
-        maxSpeed: this.config.speedLimit / 3.6 * (tuk ? 0.7 : 1),
+        length: id === "player" ? playerDims.lengthM : tuk ? 2.9 : VEHICLE.length,
+        width: id === "player" ? playerDims.widthM : tuk ? 1.5 : VEHICLE.width,
+        spec: id === "player" ? cityPlayerSpec(this.config, initialModel) : tuk ? { wheelbase: 1.9 } : null,
+        maxSpeed: id === "player" && playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed,
         path: [],
         cursor: 0,
         distance: 0,
@@ -29732,13 +30111,14 @@
         phase: rng.next(),
         reckless: id !== "player" && rng.next() < this.config.chaos,
         ...id === "player" ? {
-          height: PLAYER_VEHICLE.heightM,
-          vehicle: createVehicleState(),
+          height: playerDims.heightM,
+          ...playerMicrobus ? { vehicleModel: KING_LONG_MICROBUS_ID } : {},
+          vehicle: createVehicleState(playerMicrobus ? { vehicleModel: KING_LONG_MICROBUS_ID } : void 0),
           nitroCharge: 1,
           nitroActive: false,
           nitroIntensity: 0,
           nitroSuppressedByPedestrian: false,
-          ...this.config.vehicleDynamics === "city-realism-v1" ? { chaseSlipRad: 0 } : {}
+          ...this.config.vehicleDynamics === "city-realism-v1" || playerMicrobus ? { chaseSlipRad: 0 } : {}
         } : {}
       };
     }
@@ -29760,7 +30140,9 @@
       const preview = pursuitCommand(this.player, normalized, STEP);
       this.input = {
         targetSpeed: preview.targetSpeed,
-        steer: preview.steer
+        steer: preview.steer,
+        ...preview.coasting ? { coasting: true } : {},
+        ...this.player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && brake2 > 0.05 ? { brakeHeld: true } : {}
       };
       if (this.pursuit?.phase === "running") {
         this.pursuit.manualAction = { ...normalized };
@@ -29997,6 +30379,9 @@
         return { ok: false, error: "Stop and idle the player vehicle before changing models." };
       const dimensions = playerVehicleDimensions({ vehicleModel: model });
       const footprint = { ...copyPose2(player), length: dimensions.lengthM, width: dimensions.widthM };
+      const candidateOnRoad = bodyOnRoad(footprint, this.roads);
+      if (!candidateOnRoad && !(this.curbs && isPoseSupportedWithCurbs(this.curbs, this.roads, footprint)))
+        return { ok: false, error: "Return to the roadway before changing models." };
       if (this.statics.some((body) => overlaps(footprint, body)) || this.actors.some((body) => body !== player && overlaps(footprint, body)))
         return { ok: false, error: "There is not enough clear space for the selected vehicle." };
       if (cityIntegrity) {
@@ -30021,6 +30406,17 @@
       });
       if (microbus) player.vehicleModel = model;
       else delete player.vehicleModel;
+      if (!candidateOnRoad && this.curbs) {
+        if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(player);
+        const curbOffsets = acceptCurbPose(this.curbs, this.roads, player);
+        if (curbOffsets && player.vehicle?.suspension?.wheelOffsetsM) {
+          Object.assign(player.vehicle.suspension.wheelOffsetsM, curbOffsets);
+        }
+      } else if (player.curbSupportId) {
+        player.curbSupportId = null;
+        player.y = 0;
+        player.supportHeightM = 0;
+      }
       if (this.terrain?.flyover) player.ground = sampleVehicleGround(this.terrain, player);
       if (player.spec.realisticDynamics) player.chaseSlipRad = 0;
       else delete player.chaseSlipRad;
@@ -30229,34 +30625,37 @@
             this.events.push({ tick: this.tick, command: structuredClone(command) });
           this.mode = "manual";
           this.input = { targetSpeed: 0, steer: 0 };
+          const resetModel = this.player.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+          const resetDims = playerVehicleDimensions({ vehicleModel: resetModel });
+          const resetMicrobus = resetModel === KING_LONG_MICROBUS_ID;
+          const baseLimit = this.config.speedLimit / 3.6;
           Object.assign(this.player, {
             x: vehicleStart.x,
             z: vehicleStart.z,
             y: 0,
             heading: vehicleStart.heading,
+            length: resetDims.lengthM,
+            width: resetDims.widthM,
+            height: resetDims.heightM,
             speed: 0,
             steer: 0,
             path: [],
             parking: null,
             cursor: 0,
-            maxSpeed: this.config.speedLimit / 3.6,
-            spec: {
-              wheelbase: PLAYER_VEHICLE.wheelbaseM,
-              maxSteer: PLAYER_VEHICLE.maxSteerRad,
-              ...this.config.vehicleDynamics === "city-realism-v1" ? {
-                realisticDynamics: true,
-                tireGripMps2: 8,
-                contactResponse: "inelastic-slide-v1",
-                massKg: PLAYER_VEHICLE.massKg,
-                ...this.config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}
-              } : {}
-            },
-            vehicle: createVehicleState(),
+            maxSpeed: resetMicrobus ? Math.min(baseLimit, resetDims.maxSpeedMps) : baseLimit,
+            spec: cityPlayerSpec(this.config, resetModel),
+            vehicle: createVehicleState(resetMicrobus ? { vehicleModel: resetModel } : void 0),
             nitroCharge: 1,
             nitroActive: false,
             nitroIntensity: 0,
             nitroSuppressedByPedestrian: false
           });
+          if (resetMicrobus) {
+            this.player.vehicleModel = KING_LONG_MICROBUS_ID;
+            this.player.chaseSlipRad = 0;
+          } else {
+            delete this.player.vehicleModel;
+          }
           manualControlMap.delete(this);
           driveNitroMap.delete(this);
           delete this.player.previous;
@@ -30340,6 +30739,8 @@
         return false;
       if (this.environment === "metro" && (this.pursuit?.phase === "running" || this.pursuit?.reviewUntilTick) && (command.type === "destination" || command.type === "mode" && command.mode === "auto" && this.player.vehicleModel === KING_LONG_MICROBUS_ID))
         return false;
+      if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && command.type === "mode" && command.mode === "auto" && this.environment === "metro" && this.pursuit?.phase !== "running" && (this.player.curbSupportId || !bodyOnRoad(this.player, this.roads)))
+        return false;
       if (command.type === "policy" && command.weights)
         validatePolicy(command.weights);
       if (record)
@@ -30353,26 +30754,35 @@
           -(microbus ? this.player.spec.maxSteer : VEHICLE.maxSteer),
           microbus ? this.player.spec.maxSteer : VEHICLE.maxSteer
         );
+        const coasting = Boolean(command.coasting);
+        const brakeHeld = Boolean(command.brakeHeld);
         if (command.nitro !== void 0) {
-          const nitro = clamp(Number(command.nitro) || 0, 0, 1);
+          const nitro = command.nitro ? clamp(Number(command.nitro) || 0, 0, 1) : 0;
           const maxSteer = this.player.spec?.maxSteer ?? VEHICLE.maxSteer;
-          driveNitroMap.set(this, {
+          const action = {
             steer: clamp(clampedSteer / maxSteer, -1, 1),
-            throttle: rawTargetSpeed > 0 ? 1 : 0,
-            brake: 0,
+            throttle: rawTargetSpeed > 0 && !coasting && !brakeHeld ? 1 : 0,
+            brake: brakeHeld ? 1 : 0,
             gear: rawTargetSpeed < 0 ? -1 : 1,
             nitro
-          });
+          };
+          driveNitroMap.set(this, action);
+          if (this.pursuit?.phase === "running") {
+            this.pursuit.manualAction = { ...action };
+          }
         } else {
           driveNitroMap.delete(this);
         }
+        const maxReverse = this.player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? this.player.spec?.liveManualReverseSpeed ?? (microbus ? this.player.spec.reverseSpeed : 2.5) : microbus ? this.player.spec.reverseSpeed : 2.5;
         this.input = {
           targetSpeed: clamp(
             rawTargetSpeed,
-            microbus ? -this.player.spec.reverseSpeed : -2.5,
+            -maxReverse,
             this.player.maxSpeed
           ),
-          steer: clampedSteer
+          steer: clampedSteer,
+          ...coasting ? { coasting: true } : {},
+          ...brakeHeld ? { brakeHeld: true } : {}
         };
       }
       if (command.type === "mode") {
@@ -30434,11 +30844,17 @@
     }
     planDistrictTrip(body, goal) {
       const district = this.config.cityIntegrity === CITY_INTEGRITY_V12 && this.district.statics !== this.statics ? { ...this.district, statics: this.statics } : this.district;
-      const options2 = this.config.cityIntegrity === CITY_INTEGRITY_V12 ? { ...this.config, mode: this.mode, player: this.player } : this.config;
+      const options2 = this.config.cityIntegrity === CITY_INTEGRITY_V12 || this.config.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? { ...this.config, mode: this.mode, player: this.player } : this.config;
       return planDistrictRoute(district, body, goal, this.actors, options2);
     }
     districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
-      const behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+      const liveManualPlayer = this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && actor === this.player && this.mode === "manual";
+      if (liveManualPlayer) initializeDistrictActor(this, actor);
+      const behavior = liveManualPlayer ? {
+        ...requested,
+        reason: requested.reason ?? manualDriveReason(actor, requested),
+        blockedBy: requested.blockedBy ?? null
+      } : capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
       const previousState = this.districtSpeedState;
       const predictive = actor === this.player && this.mode === "auto";
       const composed = predictive ? composeDistrictSpeed(behavior, {
@@ -30458,9 +30874,44 @@
       }) : behavior;
       if (predictive) this.districtSpeedState = composed.nextState;
       let safe = this.safeSpeed(actor, composed, usePlannedPath);
-      if (actor === this.player && this.mode === "manual" && this.statics.some((site) => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL)))
+      let manualBlockedPed = false;
+      if (liveManualPlayer) {
+        manualBlockedPed = Boolean(
+          safe.blockedBy && this.actors.some((a) => a.id === safe.blockedBy && a.type === "pedestrian")
+        );
+        if (manualBlockedPed) {
+          const aebReduced = Math.abs(safe.targetSpeed) < Math.abs(composed.targetSpeed) - 0.05;
+          safe = {
+            ...composed,
+            targetSpeed: safe.targetSpeed,
+            decelerationMps2: Math.min(actor.spec?.braking ?? VEHICLE.braking, actor.spec?.braking ?? 6.2),
+            reason: aebReduced ? "pedestrian-aeb" : composed.reason,
+            blockedBy: safe.blockedBy
+          };
+        } else {
+          safe = composed;
+        }
+      } else if (actor === this.player && this.mode === "manual" && this.statics.some((site) => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL))) {
         safe = composed;
+      }
       const command = attributeDistrictApplied({ requested, behavior, composed, safe });
+      if (liveManualPlayer && manualBlockedPed && Math.abs(safe.targetSpeed) < Math.abs(composed.targetSpeed) - 0.05) {
+        command.targetSpeed = safe.targetSpeed;
+        command.decelerationMps2 = safe.decelerationMps2;
+        command.reason = "pedestrian-aeb";
+        command.blockedBy = safe.blockedBy;
+        command.districtSources = {
+          ...command.districtSources,
+          finalMps: safe.targetSpeed,
+          appliedSource: "physical-guard"
+        };
+        delete command.coasting;
+      } else {
+        if (requested.coasting) command.coasting = true;
+        if (requested.brakeHeld) command.brakeHeld = true;
+      }
+      if (requested.brakeHeld) command.brakeHeld = true;
+      if (requested.manualDrive) command.manualDrive = true;
       actor.districtSources = command.districtSources;
       if (actor === this.player && this.districtCase && this.districtCase.id !== "ambient") {
         if (safe.targetSpeed < composed.targetSpeed - 0.05 && this.districtCase.firstReactiveBrakeS === null)
@@ -30936,12 +31387,22 @@
               const driveNitro = driveNitroMap.get(this);
               if (explicitManual) {
                 manualActionForNitro = explicitManual;
-                command = pursuitCommand(actor, explicitManual, STEP);
+                const liveManual = this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+                command = pursuitCommand(
+                  actor,
+                  explicitManual,
+                  STEP,
+                  liveManual ? { coastingDrag: true, manualDrive: true } : null
+                );
+                if (liveManual && explicitManual.brake > 0.05) {
+                  command = { ...command, brakeHeld: true };
+                }
               } else if (driveNitro) {
                 manualActionForNitro = driveNitro;
                 if ((driveNitro.nitro ?? 0) >= 0.5 && isNitroEngaged(actor, driveNitro) && this.input.targetSpeed > 0) {
                   const boost = nitroBoostLimits(actor);
                   command = {
+                    ...this.input,
                     targetSpeed: boost.maxSpeed,
                     steer: this.input.steer,
                     ...boost
@@ -30951,6 +31412,10 @@
                 }
               } else {
                 command = { ...this.input };
+              }
+              if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+                command.reason = manualDriveReason(actor, command);
+                command.manualDrive = true;
               }
             } else {
               if (!actor.path.length && actor !== this.player && !(this.districtCase && this.districtCase.id !== "ambient") && (crazyTrafficResumeDue(actor, this.tick) ?? this.tick % 120 === 0))
@@ -31338,6 +31803,7 @@
           let terrainOffsets = null;
           let curbScrub = null;
           if (allowCityCurb && guard.safe) {
+            if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(next);
             terrainOffsets = acceptCurbPose(this.curbs, this.roads, next);
             curbScrub = computeCurbWheelScrub(actor, next, this.curbs, this.roads, STEP, {
               applyDeflection: !contact
@@ -31346,10 +31812,11 @@
               const scrubGuard = sweepSafeWithCurbs(actor, curbScrub.adjustedPose, filteredNearby, this.roads, this.curbs);
               if (scrubGuard.safe) {
                 next = curbScrub.adjustedPose;
+                if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(next);
                 terrainOffsets = acceptCurbPose(this.curbs, this.roads, next);
               }
             }
-          } else if (actor.curbSupportId && !this.pursuit) {
+          } else if (actor.curbSupportId && this.pursuit?.phase !== "running") {
             next.y = next.supportHeightM = 0;
             next.curbSupportId = null;
           }
@@ -31373,7 +31840,8 @@
             next.nitroActive = Boolean(actor.nitroActive);
             next.nitroIntensity = Number.isFinite(actor.nitroIntensity) ? actor.nitroIntensity : 0;
             next.nitroSuppressedByPedestrian = stepSuppressed;
-            const actionToStep = !guard.safe || contact ? { ...manualActionForNitro ?? PURSUIT_STOP, throttle: 0, brake: 1 } : manualActionForNitro ?? PURSUIT_STOP;
+            const pinnedStationary = !guard.safe || Boolean(contact) || Math.abs(next.speed) <= 0.15 && Math.abs(appliedCommand?.targetSpeed ?? 1) <= 0.05 || Math.abs(next.speed) <= 5e-3 && Math.abs(actor.speed) <= 5e-3;
+            const actionToStep = pinnedStationary ? { ...manualActionForNitro ?? PURSUIT_STOP, nitro: 0, throttle: 0, brake: 1 } : manualActionForNitro ?? PURSUIT_STOP;
             stepNitroTank(next, actionToStep, STEP);
             next.nitroSuppressedByPedestrian = stepSuppressed;
           } else {
@@ -31389,7 +31857,7 @@
             surface: playerSurface,
             curbScrub,
             scraping: contact?.scraping ?? null,
-            driverCommand: this.mode === "manual" && !controlledTest ? this.input : null
+            driverCommand: this.mode === "manual" && !controlledTest ? manualActionForNitro && actor.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? { ...this.input, action: manualActionForNitro } : this.input : null
           });
           if (playerSurface?.wheelSamples) {
             for (const [wheel, sample] of Object.entries(playerSurface.wheelSamples))
@@ -39756,7 +40224,7 @@
     const wasBraking = Boolean(memory.lastAction && memory.lastAction.brake > 0.15);
     const needsCorridorSearch = nominal.gear !== 1 || Boolean(nominalConflict) || Boolean(nominalGuard.reason) || pedTooClose || nominal.brake > 0.05 || planned.reason === "SAFETY_INTERVENTION" || activeEvadeSide !== 0 || wasBraking || memory.lowSpeedTicks >= 18;
     let action = nominal;
-    let reason = nominalGuard.reason ?? (usingRoute ? null : planned.reason);
+    let reason = nominalGuard.reason ?? (usingRoute ? null : planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && nominal.gear !== -1 ? null : planned.reason);
     let maneuver = usingRoute ? "route-cruise" : planned.maneuver;
     let reportedConflict = nominalConflict;
     let emergencySteer = false;
@@ -39812,7 +40280,8 @@
             action = { ...action, nitro: planned.action.nitro };
           }
           action = smoothGasBrakeTransition(action, memory.lastAction, speed, false);
-          reason = Math.abs(action.steer - ctx.nominalSteer) > 0.12 ? "PREDICTIVE_EVADE_LANE" : planned.reason === "SAFETY_INTERVENTION" ? "PREDICTIVE_EVADE_LANE" : usingRoute ? null : planned.reason;
+          const fallbackPlannedReason = planned.reason === "SAFETY_INTERVENTION" || planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && action.gear !== -1 ? "PREDICTIVE_EVADE_LANE" : planned.reason;
+          reason = Math.abs(action.steer - ctx.nominalSteer) > 0.12 ? "PREDICTIVE_EVADE_LANE" : usingRoute ? null : fallbackPlannedReason;
           maneuver = pedTooClose ? "early-pedestrian-bypass" : "powered-evade-corridor";
           emergencySteer = Boolean(nominalConflict || nominalGuard.reason);
           memory.brakeUntil = -1;
@@ -39851,7 +40320,7 @@
           action = reversePivot.action;
           reason = "PREDICTIVE_REVERSE_ESCAPE";
           maneuver = "unstuck-reverse-pivot";
-        } else if (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && !nominalGuard.reason && Boolean(searchReversePivot(world, model))) {
+        } else if (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && nominal.gear === -1 && !nominalGuard.reason && Boolean(searchReversePivot(world, model))) {
           memory.brakeUntil = -1;
           memory.brakeHoldUntil = -1;
           memory.brakeConflict = null;
@@ -39867,7 +40336,7 @@
             memory.brakeConflict = null;
             action = smoothGasBrakeTransition(planned4, memory.lastAction, speed, false);
             action = smoothSteerAction(world, scan, action, memory, true);
-            reason = planned.reason ?? "PREDICTIVE_EVADE_LANE";
+            reason = planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && action.gear !== -1 ? "PREDICTIVE_EVADE_LANE" : planned.reason ?? "PREDICTIVE_EVADE_LANE";
             maneuver = planned.maneuver ?? "evasive-fallback";
           } else {
             const guardConflict = nominalGuard.reason ? synthesizeGuardConflict(model, nominalGuard.reason, speed) : null;
@@ -39932,13 +40401,15 @@
       [],
       memory.reverseRecovery?.travelled ? [...memory.reverseRecovery.travelled] : []
     ) : void 0;
+    const rawFinalReason = checked.reason ?? reason;
+    const finalReason = rawFinalReason === "PREDICTIVE_REVERSE_ESCAPE" && checked.action.gear !== -1 ? "PREDICTIVE_EVADE_LANE" : rawFinalReason;
     memory.lastAction = checked.action;
     memory.tick = world.tick;
     return {
       ...planned,
       controller: SMART_ESCAPE_CONTROL,
       action: checked.action,
-      reason: checked.reason ?? reason,
+      reason: finalReason,
       maneuver,
       nitroSuppressedByPedestrian: pedSuppressed || reportedConflict?.kind === "pedestrian",
       escapeDestination: memory.goal,

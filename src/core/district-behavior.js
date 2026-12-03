@@ -21,6 +21,7 @@ import {
 } from "./vehicle.js";
 import { planDistrictRoute } from "./district-navigation.js";
 import { SpatialIndex } from "./spatial-index.js";
+import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 
 const HISTORY_LIMIT = 96;
 const WALK_TARGET_GAP = 0.12;
@@ -539,13 +540,87 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
     }
   }
   if (!state.caseId && state.stage === "retreating" &&
-      distance(working, state.origin) < 0.3 && working.speed < 0.08) {
+      state.origin && distance(working, state.origin) < 0.3 && working.speed < 0.08) {
     state.stage = "moving";
     state.holdAtTarget = false;
-    working.target = { ...state.destination };
+    if (state.destination) working.target = { ...state.destination };
     working.walkRoute = null;
     working.crossing = true;
     event(world, person, "resume", "accepted-retreat-arrival");
+  }
+  if (
+    !state.caseId &&
+    world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+    world.mode === "manual" &&
+    world.player
+  ) {
+    const ego = world.player;
+    const egoSpeed = ego.speed ?? 0;
+    const absEgoSpeed = Math.abs(egoSpeed);
+    if (absEgoSpeed > 1.2) {
+      const moveSign = egoSpeed >= 0 ? 1 : -1;
+      const sEgo = Math.sin(ego.heading) * moveSign;
+      const cEgo = Math.cos(ego.heading) * moveSign;
+      const dxEgo = working.x - ego.x;
+      const dzEgo = working.z - ego.z;
+      const halfLen = (ego.length ?? 4.2) * 0.5;
+      const halfWid = (ego.width ?? 1.85) * 0.5;
+      const bumperForwardM = dxEgo * sEgo + dzEgo * cEgo - halfLen;
+      const signedLatM = dxEgo * cEgo - dzEgo * sEgo;
+      const absLatM = Math.abs(signedLatM);
+      const centerDistM = Math.hypot(dxEgo, dzEgo);
+      const corridorLimitM = halfWid + 1.1;
+      if (
+        bumperForwardM > -0.6 &&
+        (bumperForwardM <= 7.5 || centerDistM <= 7.5) &&
+        absLatM < corridorLimitM &&
+        Math.max(0, bumperForwardM) / absEgoSpeed < 1.9
+      ) {
+        const innerBumperHalfW = halfWid + (working.radius ?? 0.38) + 0.3;
+        if (absLatM < innerBumperHalfW) {
+          const outSign = signedLatM >= 0 ? 1 : -1;
+          const stepOutTarget = {
+            x: working.x + cEgo * outSign * 1.4,
+            z: working.z - sEgo * outSign * 1.4,
+          };
+          if (
+            state.origin &&
+            distance(working, state.origin) > 0.25 &&
+            Math.abs((state.origin.x - ego.x) * cEgo - (state.origin.z - ego.z) * sEgo) > absLatM + 0.2
+          ) {
+            working.target = { ...state.origin };
+            working.walkRoute = null;
+            working.crossing = false;
+            working.pause = 0;
+            state.stage = "retreating";
+            state.holdAtTarget = true;
+            hold = false;
+          } else if (walkSegmentClear(working, working, stepOutTarget, world.statics ?? [], 0.12, true)) {
+            state.destination ??= working.target ? { ...working.target } : { ...stepOutTarget };
+            state.origin = { ...stepOutTarget };
+            working.target = stepOutTarget;
+            working.walkRoute = [stepOutTarget];
+            working.pause = 0;
+            state.stage = "retreating";
+            state.holdAtTarget = true;
+            hold = false;
+          } else {
+            hold = true;
+            state.stage = "yielding-manual";
+            state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
+          }
+        } else {
+          const nextWp = working.walkRoute?.[0] ?? working.target;
+          const movingInward = !nextWp ||
+            Math.abs((nextWp.x - ego.x) * cEgo - (nextWp.z - ego.z) * sEgo) < absLatM + 0.05;
+          if (movingInward) {
+            hold = true;
+            state.stage = "yielding-manual";
+            state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
+          }
+        }
+      }
+    }
   }
   const requestedMode = working.motionMode;
   if (hold) working.motionMode = "stop";
@@ -1286,6 +1361,10 @@ export function updateDistrictTraffic(world) {
   }
   state.lastTick = world.tick;
   const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
+  const liveManualPlayer =
+    world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual"
+      ? world.player
+      : null;
   const actorIndex = world.config?.densityProfile
     ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors)
     : null;
@@ -1441,15 +1520,17 @@ export function updateDistrictTraffic(world) {
         const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route, actorIndex);
         const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone, actorIndex);
         if (blocker) {
-          if (entryBlocker) state.metrics.entryQueueHolds++;
-          else state.metrics.exitStorageHolds++;
-          state.holds[candidate.id] = {
-            zoneId: zone.id, blockedBy: blocker,
-            reason: entryBlocker ? "district-entry-queue" : "district-exit-storage",
-            distanceM: state.approaches[candidate.id].distanceM,
-            stopBeforeM: queueClearance(world, candidate, zone),
-            ticket: entry.ticket, waitS: entry.waitS,
-          };
+          if (candidate !== liveManualPlayer) {
+            if (entryBlocker) state.metrics.entryQueueHolds++;
+            else state.metrics.exitStorageHolds++;
+            state.holds[candidate.id] = {
+              zoneId: zone.id, blockedBy: blocker,
+              reason: entryBlocker ? "district-entry-queue" : "district-exit-storage",
+              distanceM: state.approaches[candidate.id].distanceM,
+              stopBeforeM: queueClearance(world, candidate, zone),
+              ticket: entry.ticket, waitS: entry.waitS,
+            };
+          }
           continue;
         }
         queue.splice(index, 1);
@@ -1496,7 +1577,7 @@ export function updateDistrictTraffic(world) {
       const activeOwner = byId.get(reservation.ownerId);
       if (activeOwner && occupants.includes(activeOwner)) {
         for (const intruder of occupants) {
-          if (intruder === activeOwner || intruder.district?.caseId || state.holds[intruder.id]) continue;
+          if (intruder === activeOwner || intruder === liveManualPlayer || intruder.district?.caseId || state.holds[intruder.id]) continue;
           if (onRoadLimit(world, intruder).width > 4.5 && Array.isArray(intruder.path)) {
             const c0 = Math.max(0, intruder.cursor ?? 0);
             const cEnd = Math.min(intruder.path.length, c0 + 90);
@@ -1524,7 +1605,7 @@ export function updateDistrictTraffic(world) {
     }
     for (const entry of queue) {
       const car = byId.get(entry.actorId);
-      if (occupants.includes(car) || admitted?.has(car)) continue;
+      if (car === liveManualPlayer || occupants.includes(car) || admitted?.has(car)) continue;
       const route = routes.get(`${zone.id}:${car.id}`);
       state.holds[car.id] ??= {
         zoneId: zone.id, blockedBy: reservation?.ownerId ?? zone.id,
@@ -1751,6 +1832,14 @@ function constructMidBlockBypass(world, car, blocker, road) {
 export function districtTrafficCommand(world, car, command) {
   if (!isDistrict(world)) return command;
   initializeDistrictActor(world, car);
+  if (
+    world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+    car === world.player &&
+    world.mode === "manual" &&
+    !world.pursuit
+  ) {
+    return { ...command };
+  }
   const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
   const result = { ...command };
   const originalSign = command.targetSpeed < 0 ? -1 : 1;

@@ -25,10 +25,13 @@ function setText(el, nextText) {
 function authorityBadgeText(frame) {
   if (!frame) return { text: "Standby", state: "standby" };
   if (!frame.available) {
-    return {
-      text: frame.kind === "cv-vision" ? "Detector standby" : "Standby",
-      state: "standby",
-    };
+    if (frame.kind === "cv-vision") {
+      if (frame.meta?.error) return { text: "Detector error", state: "alert" };
+      if (frame.meta?.stale) return { text: "Updating detector…", state: "standby" };
+      if (frame.meta?.starting) return { text: "Starting detector…", state: "standby" };
+      return { text: "Detector standby", state: "standby" };
+    }
+    return { text: "Standby", state: "standby" };
   }
   switch (frame.mode) {
     case "active-control":
@@ -588,8 +591,10 @@ export function mountNeuralNetworkPanel({
     setText(subtitle, lastFrame.subtitle ?? "");
     if (startCvBtn) {
       const isStarting = Boolean(lastFrame.meta?.starting);
+      const isEnabled = Boolean(lastFrame.meta?.enabled);
       startCvBtn.hidden = !(
         activeTab === "cv-vision" &&
+        !isEnabled &&
         !lastFrame.available &&
         !isStarting &&
         typeof onStartDetector === "function"
@@ -625,7 +630,14 @@ export function mountNeuralNetworkPanel({
     if (lastFrame && !panel.hidden) {
       redrawCurrent();
     } else if (!panel.hidden && startCvBtn) {
-      startCvBtn.hidden = !(activeTab === "cv-vision" && typeof onStartDetector === "function");
+      const cvCached = cachedFrames.get("cv-vision");
+      startCvBtn.hidden = !(
+        activeTab === "cv-vision" &&
+        !cvCached?.meta?.enabled &&
+        !cvCached?.available &&
+        !cvCached?.meta?.starting &&
+        typeof onStartDetector === "function"
+      );
     }
     onTabChange?.(activeTab);
   }

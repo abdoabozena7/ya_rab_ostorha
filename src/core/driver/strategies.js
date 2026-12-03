@@ -33,14 +33,22 @@ export function weightedScorer(weights) {
 
 // Names the manoeuvre the planner just chose: emergency braking needs a genuine contact within 1.2 s,
 // never a mere lateral squeeze.
-export function selectReaction({ chosen, clear, threat, hardT, speed, passing, commandOffset }) {
+export function selectReaction({ chosen, clear, threat, hardT, speed, ego, passing, commandOffset }) {
   const wreck = Boolean(threat?.wreck);
-  if (speed > 1.2 && !threat?.passing &&
+  const egoSpeed = Number.isFinite(speed) ? speed : (Number.isFinite(ego?.speed) ? ego.speed : null);
+  const stationaryOrStoppedPlan = chosen?.factor === 0 || (egoSpeed !== null && Math.abs(egoSpeed) < 0.2);
+  if ((egoSpeed ?? 0) > 1.2 && !threat?.passing &&
       (chosen.boxed || (chosen.factor <= 0.25 && hardT < 1.2 && Math.abs(chosen.offset) < 0.6))) return "emergency-brake";
-  if (passing) return "evasive-shift";
-  if (Math.abs(chosen.offset) >= 0.6 && !clear) return wreck ? "accident-bypass" : "evasive-shift";
+  if (passing) return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+  if (Math.abs(chosen.offset) >= 0.6 && !clear) {
+    if (wreck) return "accident-bypass";
+    return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+  }
   if (chosen.factor < 0.95 && !clear) return "defensive-yield";
-  if (!clear && Math.abs(commandOffset) >= 0.6) return wreck ? "accident-bypass" : "evasive-shift";
+  if (!clear && Math.abs(commandOffset) >= 0.6) {
+    if (wreck) return "accident-bypass";
+    return stationaryOrStoppedPlan ? "yielding" : "evasive-shift";
+  }
   return "cruising";
 }
 

@@ -52,7 +52,7 @@ export function createPursuitCamera() {
   const pivot = new Vector3(), ideal = new Vector3(), target = new Vector3();
   const eye = new Vector3(), proposal = new Vector3(), lastClearPivot = new Vector3();
   const aim = new Vector3(), forwardAim = new Vector3();
-  const cabin = new Vector3(), lifted = new Vector3();
+  const cabin = new Vector3(), rearCheck = new Vector3(), lifted = new Vector3();
   const reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
   let initialized = false, packMode = false, room = 0, stretch = 0, avenue = 0, bearing = 0, reviewMix = 0;
   let lastHeading = 0, turnRate = 0, yawLead = 0, chasingFovActive = false, baseFov = 62, lastFov = 62;
@@ -217,6 +217,8 @@ export function createPursuitCamera() {
           : (TRAILING_CLASS_HEIGHT_M[kindKey] ?? 1.47);
         if (effectiveHeight >= 1.7 && dx * sin + dz * cos < 0 && distSq > 0.25 && distSq < 18 ** 2) {
           const baseY = body.y ?? (0.12 + (typeof terrainElevationAt === "function" ? terrainElevationAt(body.x, body.z) : 0));
+          const behindM = -(dx * sin + dz * cos);
+          const rearBumperGapM = Math.max(0, behindM - body.length * 0.5 - 2.1);
           blockers.push({
             x: body.x,
             z: body.z,
@@ -227,34 +229,66 @@ export function createPursuitCamera() {
             height: effectiveHeight,
             kind: body.kind,
             distM: Math.sqrt(distSq),
+            rearBumperGapM,
           });
         }
       }
       if (blockers.length) {
         cabin.set(position.x, smoothedY + 1.26, position.z);
+        rearCheck.set(position.x - 1.85 * sin, smoothedY + 0.62, position.z - 1.85 * cos);
         const ordinary = sweepFraction(pivot, ideal, sites);
         proposal.lerpVectors(pivot, ideal, ordinary);
-        if (sweepFraction(cabin, proposal, blockers) < 1) {
+        let closeBlockerTopY = -Infinity;
+        for (const b of blockers) {
+          if (
+            b.height >= 1.75 &&
+            (b.distM < 9.5 || b.rearBumperGapM < 9.5) &&
+            (sweepFraction(cabin, proposal, [b]) < 1 || sweepFraction(rearCheck, proposal, [b]) < 1)
+          ) {
+            closeBlockerTopY = Math.max(closeBlockerTopY, b.y + b.height);
+          }
+        }
+        if (sweepFraction(cabin, proposal, blockers) < 1 || Number.isFinite(closeBlockerTopY)) {
           let cleared = false;
-          for (const [shorten, lift] of [[.64, 3.2], [.49, 4], [.36, 4.7]]) {
-            lifted.set(position.x - back * shorten * sin + shoulder * cos,
-              ideal.y + lift, position.z - back * shorten * cos - shoulder * sin);
-            if (sweepFraction(pivot, lifted, sites) !== 1 || sweepFraction(cabin, lifted, blockers) !== 1) continue;
-            ideal.copy(lifted);
-            avoidedTrailing = true;
-            cleared = true;
-            break;
+          if (followMix > 0.5 && Number.isFinite(closeBlockerTopY)) {
+            const closeFollowY = Math.max(ideal.y + 0.65, closeBlockerTopY + 1.45);
+            for (const shorten of [0.48, 0.42, 0.56]) {
+              lifted.set(
+                position.x - back * shorten * sin + shoulder * cos,
+                closeFollowY,
+                position.z - back * shorten * cos - shoulder * sin,
+              );
+              if (sweepFraction(pivot, lifted, sites) !== 1 || sweepFraction(cabin, lifted, blockers) !== 1) continue;
+              ideal.copy(lifted);
+              avoidedTrailing = true;
+              cleared = true;
+              break;
+            }
           }
           if (!cleared) {
-            let blockerTopY = -Infinity;
+            for (const [shorten, lift] of [[.64, 3.2], [.49, 4], [.36, 4.7]]) {
+              const targetY = Number.isFinite(closeBlockerTopY)
+                ? Math.max(ideal.y + lift, closeBlockerTopY + 1.45)
+                : ideal.y + lift;
+              lifted.set(position.x - back * shorten * sin + shoulder * cos,
+                targetY, position.z - back * shorten * cos - shoulder * sin);
+              if (sweepFraction(pivot, lifted, sites) !== 1 || sweepFraction(cabin, lifted, blockers) !== 1) continue;
+              ideal.copy(lifted);
+              avoidedTrailing = true;
+              cleared = true;
+              break;
+            }
+          }
+          if (!cleared) {
+            let blockerTopY = closeBlockerTopY;
             for (const b of blockers) {
               if (b.height >= 1.75 && b.distM >= 1.5 && b.distM <= 12.5 && sweepFraction(cabin, proposal, [b]) < 1) {
                 blockerTopY = Math.max(blockerTopY, b.y + b.height);
               }
             }
             if (Number.isFinite(blockerTopY)) {
-              const overTopY = Math.max(ideal.y, blockerTopY + 0.92);
-              for (const shorten of [0.48, 0.42, 0.55]) {
+              const overTopY = Math.max(ideal.y, blockerTopY + 1.45);
+              for (const shorten of [0.45, 0.38, 0.52]) {
                 lifted.set(
                   position.x - back * shorten * sin + shoulder * cos,
                   overTopY,
@@ -268,9 +302,9 @@ export function createPursuitCamera() {
               }
               if (!avoidedTrailing) {
                 ideal.set(
-                  position.x - back * 0.48 * sin + shoulder * cos,
+                  position.x - back * 0.45 * sin + shoulder * cos,
                   overTopY,
-                  position.z - back * 0.48 * cos - shoulder * sin,
+                  position.z - back * 0.45 * cos - shoulder * sin,
                 );
                 avoidedTrailing = true;
               }
@@ -369,7 +403,7 @@ export function createPursuitCamera() {
     // physical eye is still retracted near the car after a corner.
     const eyeBack = (position.x - eye.x) * sin + (position.z - eye.z) * cos;
     const foreground = avenue * (0.7 + 5.25 * stretch) * MathUtils.smoothstep(eyeBack, 5, back * 0.9);
-    const followWideLead = FOLLOW_BUMPER_OFFSET_M + 4.8;
+    const followWideLead = avoidedTrailing ? 0.8 : FOLLOW_BUMPER_OFFSET_M + 4.8;
     const chasingWideLead = MathUtils.lerp(3.6 - 3.8 * stretch - foreground * 0.65, 1.8, packFrame);
     const autoWideLead = 4.1 - 4.65 * stretch - foreground;
     const wideLead = pack ? (labFraming ? 0.4 : -3.4 + 0.9 * pace)

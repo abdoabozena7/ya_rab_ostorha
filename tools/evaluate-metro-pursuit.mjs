@@ -207,13 +207,17 @@ export async function publicMetroReleaseProfile() {
   const base = "cityVersion:5,densityProfile:METRO_DENSE_CITY,terrainProfile:CITY_FLYOVER_PROFILE";
   const integrity = boot === `${base},cityIntegrity:CITY_INTEGRITY` &&
     main.includes('const CITY_INTEGRITY = "city-integrity-v1"');
-  if ((boot !== base && !integrity) ||
+  const liveManual = boot === `${base},cityIntegrity:CITY_INTEGRITY,manualDriveProfile:LIVE_MANUAL_DRIVE_PROFILE` &&
+    main.includes('const CITY_INTEGRITY = "city-integrity-v1"') &&
+    main.includes('LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1"');
+  if ((boot !== base && !integrity && !liveManual) ||
       !main.includes('worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID })'))
     throw new Error("Public Metro boot profile changed; review the release adapter before scoring.");
   return {
     environment: "metro", cityVersion: 5, densityProfile: METRO_DENSE_CITY,
     terrainProfile: CITY_FLYOVER_PROFILE, cityPropProfile: CITY_PROP_PROFILE,
-    ...(integrity ? { cityIntegrity: "city-integrity-v1" } : {}),
+    ...(integrity || liveManual ? { cityIntegrity: "city-integrity-v1" } : {}),
+    ...(liveManual ? { manualDriveProfile: "live-manual-v1" } : {}),
     vehicle: KING_LONG_MICROBUS_ID, vehicleDynamics: "city-realism-v1",
     population: GRAND_CITY_DENSE_DEFAULTS, episodeSeconds: protocol.episodeSeconds,
     chase: "standard", actuator: SMART_ESCAPE_CONTROL, evasionProfile: "bounded-recovery-v1",

@@ -1,5 +1,5 @@
 import { STEP, VEHICLE, clamp } from "./config.js";
-import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "./vehicle-spec.js";
+import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 
 export const PURSUIT_STOP = Object.freeze({ steer: 0, throttle: 0, brake: 1, gear: 1 });
 export const OBSERVED_CORRIDOR_MEMORY = "observed-corridor-memory-v1";
@@ -110,13 +110,18 @@ export function buildNitroBoostPose(actor, command, copyMotion = null) {
   return boosted;
 }
 
-export function pursuitCommand(body, action, dt = STEP) {
+export function pursuitCommand(body, action, dt = STEP, options = null) {
+  const manualFlags = options?.manualDrive ? { manualDrive: true } : {};
   const maxSteer = body.spec?.maxSteer ?? VEHICLE.maxSteer;
   const steer = action.steer * maxSteer;
   if (action.brake > 0) return {
     steer, targetSpeed: 0,
     decelerationMps2: (body.spec?.braking ?? VEHICLE.braking) * action.brake,
+    ...manualFlags,
   };
+  if (action.throttle === 0 && Boolean(options?.coastingDrag)) {
+    return { steer, targetSpeed: 0, coasting: true, ...manualFlags };
+  }
   const speed = body.speed ?? 0;
   if ((action?.nitro ?? 0) >= 0.5 && isNitroEngaged(body, action)) {
     const boost = nitroBoostLimits(body);
@@ -131,12 +136,17 @@ export function pursuitCommand(body, action, dt = STEP) {
       steer,
       targetSpeed,
       ...boost,
+      ...manualFlags,
     };
   }
-  const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : (body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed);
+  const reverseLimit =
+    options?.manualDrive && body.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+      ? (body.spec?.liveManualReverseSpeed ?? body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed)
+      : (body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed);
+  const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : reverseLimit;
   const acceleration = (body.spec?.acceleration ?? VEHICLE.acceleration) * action.throttle;
   const targetSpeed = action.throttle === 0
     ? Math.sign(speed) * Math.max(0, Math.abs(speed) - 0.18 * dt)
     : action.gear * clamp(speed * action.gear + acceleration * dt, acceleration * dt, limit);
-  return { steer, targetSpeed };
+  return { steer, targetSpeed, ...manualFlags };
 }

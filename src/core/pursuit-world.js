@@ -30,7 +30,7 @@ import {
   recycleTrailingChasePatrols, scoreAggressiveDeploymentSlots,
 } from "./pako-aggressive-police.js";
 import {
-  METRO_CITY_CURBS, acceptCurbPose, curbClearance, curbCommand, nearCurb, surveyMetroCurb, sweepSafeWithCurbs,
+  METRO_CITY_CURBS, acceptCurbPose, curbClearance, curbCommand, markManualCurbPose, nearCurb, surveyMetroCurb, sweepSafeWithCurbs,
 } from "./pako-curb.js";
 import { patrolChainYield, patrolLateralYield, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
 import {
@@ -68,7 +68,12 @@ import {
   clearVehicleMotion,
   copyVehicleMotion,
 } from "./vehicle.js";
-import { KING_LONG_MICROBUS, playerVehicleDimensions } from "./vehicle-spec.js";
+import {
+  KING_LONG_MICROBUS,
+  KING_LONG_MICROBUS_ID,
+  LIVE_MANUAL_DRIVE_PROFILE,
+  playerVehicleDimensions,
+} from "./vehicle-spec.js";
 import { advanceVehicleState } from "./vehicle-state.js";
 import { PursuitScanner, PURSUIT_SCAN_TICKS } from "../signal_processing/pursuit-scanner.js";
 
@@ -1410,6 +1415,7 @@ export function beginStreetPursuit(world, level = 1, variant = "legacy", config)
           braking: 9.6,
           steerRate: 2.35,
           reverseSpeed: 7.2,
+          ...(player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE ? { liveManualReverseSpeed: 7.2 } : {}),
           ...(isTacticalPursuit(state) ? { realisticDynamics: true } : {}),
         };
         player.maxSpeed = 32;
@@ -1575,6 +1581,30 @@ function cleanupStreetPursuit(world) {
   }
   const citySpec = streetCitySpecs.get(state);
   if (citySpec) world.player.spec = citySpec;
+  if (world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.player.spec) {
+    const isVan = world.player.vehicleModel === KING_LONG_MICROBUS_ID;
+    if (
+      world.player.spec.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE ||
+      world.player.spec.liveManualReverseSpeed !== (isVan ? 3.2 : 4.0) ||
+      world.player.spec.liveManualAcceleration !== (isVan ? 3.8 : 4.2)
+    ) {
+      world.player.spec = {
+        ...world.player.spec,
+        manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+        liveManualReverseSpeed: isVan ? 3.2 : 4.0,
+        liveManualAcceleration: isVan ? 3.8 : 4.2,
+      };
+    }
+  }
+  if (world.player.curbSupportId) {
+    if (bodyOnRoad(world.player, world.roads)) {
+      world.player.y = world.player.supportHeightM = 0;
+      world.player.curbSupportId = null;
+      if (world.player.vehicle?.suspension) world.player.vehicle.suspension.terrainOffsetsM = null;
+    } else if (world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+      returnEgoFromCityCurb(world, state);
+    }
+  }
   if (citySpec || world.config?.cityIntegrity === CITY_INTEGRITY) clearVehicleMotion(world.player);
   world.player.nitroActive = false;
   state.reviewUntilTick = null;
@@ -1601,7 +1631,8 @@ function returnEgoFromCityCurb(world, state) {
     return true;
   }
 
-  const site = state.gta?.curb?.sites?.find(item => item.id === ego.curbSupportId);
+  const curbSource = state.gta?.curb ?? world.curbs;
+  const site = curbSource?.sites?.find(item => item.id === ego.curbSupportId);
   const primaryRoad = site && world.drivingRoads.find(item => item.id === site.roadId);
   const roadDistSq = road => {
     const proj = roadProject(road, ego);
@@ -1674,6 +1705,11 @@ export function endStreetPursuit(world) {
         throw new Error("Return to the roadway before ending Metro Dispatch.");
       if (!returnEgoFromCityCurb(world, state))
         throw new Error("Move clear of traffic before ending Chase.");
+    } else if (
+      world.player.curbSupportId &&
+      (world.curbs?.mode === METRO_CITY_CURBS || world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE)
+    ) {
+      returnEgoFromCityCurb(world, state);
     }
     if (state.phase === "running") state.phase = "stopped";
     cleanupStreetPursuit(world);
@@ -3027,7 +3063,17 @@ function motionPlan(world, actor, action, streetHooks) {
     const playerAction = actor === world.player && !nitroAllowed && Object.prototype.hasOwnProperty.call(action, "nitro")
       ? { steer: action.steer, throttle: action.throttle, brake: action.brake, gear: action.gear }
       : action;
-    command = actor === world.player ? (pack ? packCommand : pursuitCommand)(actor, playerAction, STEP) :
+    const manualPursuitControl =
+      actor === world.player &&
+      world.config?.manualDriveProfile === "live-manual-v1" &&
+      world.mode === "manual" &&
+      world.pursuit?.frozenDriver?.status !== "active" &&
+      !world.pursuit?.driver;
+    command = actor === world.player
+      ? (pack
+        ? packCommand(actor, playerAction, STEP)
+        : pursuitCommand(actor, playerAction, STEP, manualPursuitControl ? { coastingDrag: true, manualDrive: true } : null))
+      :
       gta ? (world.pursuit.response.dispatch && gtaJunctionCommand(world, actor)) ||
         gtaPatrolCommand(world, actor, gtaStreetRoute, gtaDirectApproach, gtaSpacingSteer(actor, world.pursuit.patrols)) :
       !streetHooks || world.pursuit.patrols.has(actor) ? npcCommand(world, actor) : null;
@@ -3605,6 +3651,10 @@ export function stepPursuit(world, action, streetHooks = null) {
       next.y = next.supportHeightM = heightOnSupport(s, next);
     } else if ((a === player || canPatrolUseCurbPrivilege(world, a) || s.crazy?.cars.get(a)?.curbPullout) &&
         (p.curb || a.curbSupportId)) {
+      if (a === player && world.config?.manualDriveProfile === "live-manual-v1" &&
+          world.mode === "manual" && s.frozenDriver?.status !== "active" && !s.driver) {
+        markManualCurbPose(next);
+      }
       terrainOffsets = acceptCurbPose(s.gta.curb, world.roads, next);
     }
     if (s.gta && a === player && world.mode === "manual") next.districtSources = null;
@@ -3617,9 +3667,14 @@ export function stepPursuit(world, action, streetHooks = null) {
     if (a === player) {
       moved = acceptedDistance;
       const blocked = ego.guard === "road-boundary";
+      const manualPursuitStep =
+        world.config?.manualDriveProfile === "live-manual-v1" &&
+        world.mode === "manual" &&
+        s.frozenDriver?.status !== "active" &&
+        !s.driver;
       const applied = !blocked ? p.command : s.street
         ? { ...p.command, targetSpeed: 0, reason: p.guard }
-        : pursuitCommand(a, s.action, STEP);
+        : pursuitCommand(a, s.action, STEP, manualPursuitStep ? { coastingDrag: true, manualDrive: true } : null);
       if (s.street || s.packLab) s.appliedCommand = { steer: applied.steer, targetSpeed: applied.targetSpeed,
         reason: applied.reason ?? null, blockedBy: applied.blockedBy ?? null,
         ...(applied.decelerationMps2 === undefined ? {} : { decelerationMps2: applied.decelerationMps2 }) };
@@ -3635,7 +3690,15 @@ export function stepPursuit(world, action, streetHooks = null) {
         next.nitroActive = Boolean(a.nitroActive);
         next.nitroIntensity = Number.isFinite(a.nitroIntensity) ? a.nitroIntensity : 0;
         next.nitroSuppressedByPedestrian = stepSuppressed;
-        stepNitroTank(next, s.action, STEP);
+        const pinnedInPursuit = Boolean(
+          p.hit ||
+          p.guard !== "clear" ||
+          (Math.abs(next.speed ?? 0) <= 0.05 && Math.abs(a?.speed ?? 0) <= 0.05 && (s.action?.throttle ?? 0) > 0),
+        );
+        const pursuitNitroAction = pinnedInPursuit
+          ? { ...s.action, nitro: 0, throttle: 0, brake: 1 }
+          : s.action;
+        stepNitroTank(next, pursuitNitroAction, STEP);
         next.nitroSuppressedByPedestrian = stepSuppressed;
       } else {
         next.nitroCharge = Number.isFinite(a.nitroCharge) ? a.nitroCharge : 1;
@@ -3671,6 +3734,9 @@ export function stepPursuit(world, action, streetHooks = null) {
           surface: playerSurface,
           curbScrub,
           scraping: gtaPlayerScrape,
+          driverCommand: a.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+            ? { ...applied, action: s.action }
+            : null,
         });
       if (impact && next.vehicle.contact) {
         const geometry = impactGeometryMap.get(impact);

@@ -260,7 +260,7 @@ function pakoActiveLearningText(state, driver, terrain, escapeGuidance = "") {
     ? "Camera forecast: braking for person"
     : maneuver === "observed-corridor-backtrack" && submitted?.gear === -1
       ? "Backtracking along a checked route"
-    : reason === "PREDICTIVE_REVERSE_ESCAPE" || submitted?.gear === -1
+    : submitted?.gear === -1
       ? "Reversing & turning out"
       : driver.shieldReason && submitted?.brake === 1
         ? `Range safety yield: ${driver.shieldReason}`
@@ -268,7 +268,7 @@ function pakoActiveLearningText(state, driver, terrain, escapeGuidance = "") {
           ? "Cutting through alley"
           : terrain?.active || reason === "PREDICTIVE_CURB_BYPASS"
             ? "Climbing clear curb to evade"
-            : ["PREDICTIVE_EVADE_LANE", "PREDICTIVE_RECOVERY", "PREDICTIVE_QUEUE"].includes(reason)
+            : ["PREDICTIVE_EVADE_LANE", "PREDICTIVE_RECOVERY", "PREDICTIVE_QUEUE", "PREDICTIVE_REVERSE_ESCAPE"].includes(reason)
               ? "Changing path around obstacle"
               : driver.shieldReason
                 ? `Range safety yield: ${driver.shieldReason}`
@@ -1236,7 +1236,8 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       const active = survival?.active, held = survival?.held;
       power.hidden = !running || pako;
       power.dataset.kind = active?.kind ?? held ?? "";
-      text(powerLabel, active ? `${POWERS[active.kind]} · ${active.timeLeftS.toFixed(1)} s`
+      text(powerLabel, active
+        ? `${POWERS[active.kind]} · ${active.timeLeftS.toFixed(1)} s${held ? ` · ${POWERS[held]} ready (E)` : ""}`
         : held ? `${POWERS[held]} ready` : "Collect a power-up");
       fire.hidden = !held;
       text(fire, held ? `Use ${POWERS[held]} (E)` : "Use");

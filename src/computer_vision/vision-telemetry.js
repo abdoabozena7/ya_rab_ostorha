@@ -16,13 +16,19 @@ export function buildVisionNetworkFrame({
 
   const availabilityError =
     typeof evidence?.availability === "object" ? (evidence?.availability?.error ?? null) : null;
-  const isStarting = availabilityStatus === "starting" || availabilityStatus === "loading";
-  const isStaleOrError =
+  const isStarting =
+    availabilityStatus === "starting" ||
+    availabilityStatus === "loading" ||
+    availabilityStatus === "waiting";
+  const isStale =
     availabilityStatus === "stale" ||
-    availabilityStatus === "error" ||
-    Boolean(availabilityError) ||
-    visual?.status === "stale" ||
-    visual?.status === "error";
+    (availabilityStatus !== "error" && visual?.status === "stale");
+  const isError =
+    !isStale &&
+    (availabilityStatus === "error" ||
+      visual?.status === "error" ||
+      Boolean(availabilityError));
+  const isStaleOrError = isStale || isError;
   const availabilityReady =
     !isStaleOrError &&
     !isStarting &&
@@ -173,8 +179,7 @@ export function buildVisionNetworkFrame({
     focusS16 = 0.12;
   }
 
-  const isStale = isStaleOrError;
-  const tensorHealth = available ? 1 : isStaleOrError ? -0.6 : 0;
+  const tensorHealth = available ? 1 : isError ? -0.6 : isStale ? -0.25 : 0;
 
   const layer1Nodes = [
     { id: "fpn-full-s8", label: "Full S8 · 52×52", rawValue: fullS8, bias: 0, activation: fullS8, signed: fullS8 },
@@ -393,16 +398,25 @@ export function buildVisionNetworkFrame({
   }
 
   const modelId = result?.model?.id ?? visual?.model?.id ?? "YOLOX-Tiny ONNX";
+  let statusLabel = "Detector standby";
   let subtitle;
-  if (availabilityStatus === "error" || availabilityError) {
+  if (isError) {
+    statusLabel = "Detector error";
     subtitle = `Detector error · standby — ${availabilityError || "startup or inference failed; retry detector"}`;
+  } else if (isStale) {
+    statusLabel = "Updating detector…";
+    subtitle = `Updating detector… · ${availabilityError || "awaiting next fresh RGB inference"}`;
   } else if (isStarting) {
+    statusLabel = "Starting detector…";
     subtitle = "Detector starting · standby until first analysed RGB frame arrives";
   } else if (!enabled || availabilityStatus === "disabled") {
+    statusLabel = "Detector standby";
     subtitle = "Detector off · standby — start detector in Camera or Car's view";
   } else if (!available) {
-    subtitle = `Detector standby (${availabilityStatus}) — waiting for matched RGB inference`;
+    statusLabel = "Updating detector…";
+    subtitle = `Updating detector… (${availabilityStatus}) — waiting for matched RGB inference`;
   } else {
+    statusLabel = "Live perception";
     subtitle = `${modelId} · Frame #${result?.frameId ?? visual?.frameId ?? 0} · ${detections.length} det · ${tracks.length} tracks · ${latencyMs.toFixed(1)} ms`;
   }
 
@@ -414,8 +428,12 @@ export function buildVisionNetworkFrame({
     subtitle,
     meta: {
       model: modelId,
+      enabled,
       availabilityStatus,
+      statusLabel,
       starting: isStarting,
+      stale: isStale,
+      error: isError,
       frameId: result?.frameId ?? visual?.frameId ?? null,
       latencyMs: available ? latencyMs : null,
       detectionCount: detections.length,

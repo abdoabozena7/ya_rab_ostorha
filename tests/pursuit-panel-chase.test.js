@@ -381,7 +381,7 @@ test("running pako chase renders patrol count + nearest distance and distinct RL
       lastDecision: { planner: { reason: "PREDICTIVE_REVERSE_ESCAPE" }, submitted: { gear: 1 } },
     },
   });
-  assert.equal(byId("pursuitLearning").textContent, "RL PPO · Reversing & turning out");
+  assert.equal(byId("pursuitLearning").textContent, "RL PPO · Changing path around obstacle");
 
   panel.update({
     ...baseRunning,

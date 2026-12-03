@@ -6,6 +6,7 @@ import {
 } from "./lane-geometry.js";
 import { SpatialIndex } from "./spatial-index.js";
 import { followPath, integrateVehicle, markImmutablePath } from "./vehicle.js";
+import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 import { getPatrolVisualDamage, recordActorVisualCrash } from "./pursuit-world.js";
 
 // Re-exported so existing street-chaos importers keep working.
@@ -830,7 +831,11 @@ function startGhorz(world, state) {
   const ef = egoFrameOf(world);
   if (!ef) return fail(state, "ghorz: player is not on a wide avenue");
   // The weaver needs room to overtake, cut in and settle before the next junction.
-  const runway = clamp((ego.speed ?? 0) * 3.6 + 10, 30, 52);
+  const minRunway =
+    world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual" && (ego.speed ?? 0) < 1.5
+      ? 16
+      : 30;
+  const runway = clamp((ego.speed ?? 0) * 3.6 + 10, minRunway, 52);
   if (zoneAheadM(world, ef, ef.s) < runway) return fail(state, `ghorz: junction too close ahead (${Math.round(zoneAheadM(world, ef, ef.s))} m < ${Math.round(runway)} m)`);
   let weaver = ghorzCandidate(world, ef);
   const adopted = Boolean(weaver);
@@ -1646,15 +1651,18 @@ function trackEgo(world, state) {
   }
   state.metrics.distanceM = Math.max(0, (ego.distance ?? 0) - state.startDistance);
   for (const other of world.actors) {
-    if (other === ego || other.type !== "vehicle" || Math.abs(other.x - ego.x) > 14 || Math.abs(other.z - ego.z) > 14) continue;
-    if (!(isChaosSpawn(other) || maneuvers.has(other))) continue;
-    let entry = state.nearMiss.get(other.id);
-    const close = overlaps(ego, other, 1.4);
-    if (close && !entry) state.nearMiss.set(other.id, { impacts, minGap: true });
-    else if (!close && entry && !overlaps(ego, other, 3.2)) {
-      if (impacts === entry.impacts) state.metrics.nearMissesAvoided++;
-      state.nearMiss.delete(other.id);
+    if (other === ego || other.type !== "vehicle") continue;
+    const entry = state.nearMiss.get(other.id);
+    if (entry) {
+      if (!overlaps(ego, other, 3.2)) {
+        if (impacts === entry.impacts) state.metrics.nearMissesAvoided++;
+        state.nearMiss.delete(other.id);
+      }
+      continue;
     }
+    if (Math.abs(other.x - ego.x) > 14 || Math.abs(other.z - ego.z) > 14) continue;
+    if (!(isChaosSpawn(other) || maneuvers.has(other))) continue;
+    if (overlaps(ego, other, 2.4)) state.nearMiss.set(other.id, { impacts, minGap: true });
   }
 }
 
@@ -1856,4 +1864,135 @@ export function streetChaosSnapshot(world) {
       ticksActive: m.ticksActive,
     },
   };
+}
+
+export function getStreetChaosHazardTrajectories(world, maxCount = 3) {
+  const state = activeState(world);
+  const ego = world?.player;
+  if (!state || !ego) return [];
+  const cap = Math.max(0, Math.floor(Number.isFinite(maxCount) ? maxCount : 3));
+  if (cap === 0) return [];
+
+  const candidates = [];
+  for (let i = 0; i < world.actors.length; i++) {
+    const actor = world.actors[i];
+    if (!actor || actor === ego || actor.type !== "vehicle") continue;
+    if (Math.abs(actor.speed ?? 0) < 0.35) continue;
+    const dist = Math.hypot(actor.x - ego.x, actor.z - ego.z);
+    if (dist > 75) continue;
+
+    const man = maneuvers.get(actor);
+    let priority = -1;
+    let kind = null;
+    if (man && !man.done && man.phase !== "wreck") {
+      priority = 0;
+      kind = man.kind ?? "hazard";
+    } else {
+      const activeEv = state.events.find((ev) => ev.actorIds?.includes(actor.id));
+      const traits = state.trafficTraits.get(actor);
+      if (activeEv) {
+        priority = 1;
+        kind = activeEv.kind ?? "hazard";
+      } else if (traits?.bypass) {
+        priority = 2;
+        kind = "accident-bypass";
+      } else if (typeof actor.id === "string" && actor.id.startsWith("chaos-event-")) {
+        priority = 2;
+        kind = "chaos-event";
+      } else if (Math.abs(traits?.offLaneOffsetM ?? 0) >= 0.38) {
+        priority = 3;
+        kind = "off-lane";
+      }
+    }
+    if (priority < 0) continue;
+    candidates.push({ actor, man: man ?? null, kind, priority, dist });
+  }
+  candidates.sort((a, b) => a.priority - b.priority || a.dist - b.dist);
+
+  const horizonS = 1.8;
+  const sampleCount = 10;
+  const results = [];
+  for (let cIdx = 0; cIdx < candidates.length && results.length < cap; cIdx++) {
+    const { actor, man, kind } = candidates[cIdx];
+    const h0 = actor.heading ?? 0;
+    const halfLen = (actor.length ?? 4.2) / 2;
+    const startX = actor.x + Math.sin(h0) * (halfLen + 0.12);
+    const startZ = actor.z + Math.cos(h0) * (halfLen + 0.12);
+    const wf = laneFrame(world, actor, { maxPsi: 1.2 });
+    const points = [{ x: startX, z: startZ }];
+
+    if (
+      wf &&
+      (man?.kind === "ghorz" ||
+        man?.kind === "lane-change" ||
+        (man && Number.isFinite(man.cutLat) && man.cutLat !== 0) ||
+        kind === "accident-bypass")
+    ) {
+      const bumperCoords = coordsOn(wf.road, wf.d, { x: startX, z: startZ });
+      const s0 = bumperCoords.s;
+      const lat0 = bumperCoords.lat;
+      let targetLat = lat0;
+      if (man?.kind === "ghorz") {
+        if ((man.phase === "cut" || man.phase === "settle") && Number.isFinite(man.cutLat)) {
+          targetLat = man.cutLat;
+        } else if (man.phase === "approach") {
+          const e = egoOn(wf, ego);
+          targetLat = clamp(e.lat, -(wf.halfW - (actor.width ?? 1.85) / 2 - 0.3), -0.3 - (actor.width ?? 1.85) / 2);
+        } else if (man.phase === "abort") {
+          targetLat = man.lastPass ?? lat0;
+        } else {
+          targetLat = -wf.laneOffset;
+        }
+      } else if (man?.kind === "lane-change") {
+        if ((man.phase === "cut" || man.phase === "settle") && Number.isFinite(man.cutLat)) {
+          targetLat = man.cutLat;
+        } else if (man.phase === "hold") {
+          const e = egoOn(wf, ego);
+          targetLat = clamp(e.lat, -(wf.halfW - (actor.width ?? 1.85) / 2 - 0.3), -0.3 - (actor.width ?? 1.85) / 2);
+        } else {
+          targetLat = -wf.laneOffset;
+        }
+      } else if (man && Number.isFinite(man.cutLat) && man.cutLat !== 0) {
+        targetLat = man.cutLat;
+      } else {
+        targetLat = -wf.laneOffset;
+      }
+
+      const speedMag = Math.max(Math.abs(actor.speed ?? 0), 2.0);
+      const spanM = Math.max(3.6, speedMag * horizonS);
+      for (let i = 1; i < sampleCount; i++) {
+        const u = i / (sampleCount - 1);
+        const smooth = u * u * (3 - 2 * u);
+        const p = lanePoint(wf.road, wf.d, s0 + spanM * u, lat0 + (targetLat - lat0) * smooth);
+        points.push({ x: p.x, z: p.z });
+      }
+    } else {
+      const signedV = actor.speed ?? 0;
+      const dirSign = signedV < 0 ? -1 : 1;
+      const totalDist = Math.max(3.6, Math.abs(signedV) * horizonS);
+      const stepDist = totalDist / (sampleCount - 1);
+      const wb = actor.spec?.wheelbase ?? VEHICLE.wheelbase;
+      const tanSteer = Math.tan(actor.steer ?? 0);
+      let x = startX;
+      let z = startZ;
+      let yaw = h0;
+      for (let i = 1; i < sampleCount; i++) {
+        const dYaw = ((dirSign * stepDist) / wb) * tanSteer;
+        const midYaw = yaw + dYaw * 0.5;
+        x += Math.sin(midYaw) * dirSign * stepDist;
+        z += Math.cos(midYaw) * dirSign * stepDist;
+        yaw += dYaw;
+        points.push({ x, z });
+      }
+    }
+
+    let totalLen = 0;
+    for (let i = 1; i < points.length; i++) {
+      totalLen += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
+    }
+    if (totalLen >= 3.0) {
+      results.push({ points, actorId: actor.id, kind });
+    }
+  }
+  return results;
 }

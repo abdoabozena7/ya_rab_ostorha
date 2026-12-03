@@ -2,7 +2,7 @@ import { STEP, VEHICLE, clamp } from "./config.js";
 import {
   angleDelta, bodyOnRoad, corners, distance, interpolate, overlaps, pointOnRoad, roadRect,
 } from "./geometry.js";
-import { playerVehicleDimensions } from "./vehicle-spec.js";
+import { LIVE_MANUAL_DRIVE_PROFILE, playerVehicleDimensions } from "./vehicle-spec.js";
 
 export const METRO_CURB_SUPPORT = "metro-survey-v1";
 export const METRO_CITY_CURBS = "metro-city-curbs-v2";
@@ -24,6 +24,10 @@ const WHEELS = [
 const CURB_CELL_M = 24;
 const CURB_INV_CELL = 1 / CURB_CELL_M;
 const curbGridCache = new WeakMap();
+const manualCurbPoses = new WeakSet();
+export function markManualCurbPose(pose) {
+  if (pose && typeof pose === "object") manualCurbPoses.add(pose);
+}
 const scratchPoint = { x: 0, z: 0 };
 const scratchCorners = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
 
@@ -775,6 +779,39 @@ function pointSiteDistance(x, z, site) {
   return pointRectDistance(x, z, site);
 }
 
+function propGapSidewalkHeight(wx, wz, roads) {
+  scratchPoint.x = wx;
+  scratchPoint.z = wz;
+  if (!pointOnRoad(scratchPoint, roads, -2.54) || pointOnRoad(scratchPoint, roads, 0)) return null;
+  let bestOut = Infinity;
+  let bestRoad = null;
+  for (let i = 0; i < roads.length; i++) {
+    const road = roads[i];
+    if (!road || road.parkingBay || road.supportApron) continue;
+    const hw = road.width / 2;
+    let alongOk = false;
+    let out = Infinity;
+    if (road.axis === "x") {
+      alongOk = wx >= road.min - hw && wx <= road.max + hw;
+      if (alongOk) out = Math.abs(wz - road.fixed) - hw;
+    } else if (road.axis === "z") {
+      alongOk = wz >= road.min - hw && wz <= road.max + hw;
+      if (alongOk) out = Math.abs(wx - road.fixed) - hw;
+    } else if (road.axis === "diag") {
+      const dx = wx - road.x1, dz = wz - road.z1;
+      const along = dx * road.ux + dz * road.uz;
+      alongOk = along >= -hw && along <= road.length + hw;
+      if (alongOk) out = Math.abs(-dx * road.uz + dz * road.ux) - hw;
+    }
+    if (alongOk && out >= 0 && out < 2.54 && out < bestOut) {
+      bestOut = out;
+      bestRoad = road;
+    }
+  }
+  if (!bestRoad) return null;
+  return (bestRoad.width >= 12 ? wheelSurface(bestOut) : streetWheelSurface(bestOut)) - ASPHALT_Y;
+}
+
 function cityWheelHeights(curb, roads, pose) {
   const grid = getCurbGrid(curb);
   const { trackM, wheelbaseM, axleCenterZM = 0 } = playerVehicleDimensions(pose);
@@ -822,6 +859,9 @@ function cityWheelHeights(curb, roads, pose) {
       activeSite ??= site;
       const out = siteOutwardM(wx, wz, site);
       heights[w] = (site.avenue ? wheelSurface(out) : streetWheelSurface(out)) - ASPHALT_Y;
+    } else if (manualCurbPoses.has(pose) && roads) {
+      const gapH = propGapSidewalkHeight(wx, wz, roads);
+      heights[w] = gapH !== null ? gapH : (inCourt ? COURT_Y - ASPHALT_Y : 0);
     } else {
       heights[w] = inCourt ? COURT_Y - ASPHALT_Y : 0;
     }

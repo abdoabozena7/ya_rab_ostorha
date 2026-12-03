@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import { VEHICLE } from "./core/config.js";
 import { World, setPinnedActorId } from "./core/world.js";
-import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID } from "./core/vehicle-spec.js";
+import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID, playerVehicleDimensions } from "./core/vehicle-spec.js";
+import { advanceVehicleState, createVehicleState } from "./core/vehicle-state.js";
 import { CITY_FLYOVER_PROFILE } from "./core/city-flyover.js";
 import {
   GRAND_CITY_POPULATION_LIMITS,
@@ -42,7 +44,7 @@ import { CITY_SUSTAINED_PACK, isSustainedCityPack, TACTICAL_PURSUIT_MODE } from 
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT } from "./core/pako-curb.js";
 import { PATROL_LATERAL_YIELD } from "./core/pako-patrol-yield.js";
 import { SURVIVAL_GIANT_PHYSICS } from "./core/pursuit-survival.js";
-import { OBSERVED_CORRIDOR_RETREAT, PURSUIT_STOP } from "./core/pursuit-controls.js";
+import { nitroBoostLimits, OBSERVED_CORRIDOR_RETREAT, PURSUIT_STOP } from "./core/pursuit-controls.js";
 import { PACK_DRILLS } from "./reinforcement/pack-drills.js";
 import { mountPursuitPanel } from "./ui/pursuit-panel.js";
 import { mountPursuitStrobe } from "./ui/pursuit-strobe.js";
@@ -85,6 +87,7 @@ const maxDisplayEdge = Math.min(renderer.capabilities.maxTextureSize, gl.getPara
 const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
 const MAX_METRO_DISPLAY_PIXELS = 3840 * 2160;
 const CITY_INTEGRITY = "city-integrity-v1";
+const LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1";
 const CRAZY_BACKLOG_SECONDS = 0.1;
 renderer.domElement.className = "scene";
 document.body.prepend(renderer.domElement);
@@ -127,6 +130,24 @@ const previewBlitMat = new THREE.MeshBasicMaterial({
 const previewBlitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), previewBlitMat);
 previewBlitQuad.frustumCulled = false;
 previewBlitScene.add(previewBlitQuad);
+const VISION_PREVIEW_RING_SIZE = 12;
+const visionPreviewRing = Array.from({ length: VISION_PREVIEW_RING_SIZE }, () => ({
+  streamId: null,
+  frameId: -1,
+  frame: null,
+  target: new THREE.WebGLRenderTarget(240, 135, {
+    samples: 0,
+    depthBuffer: false,
+    stencilBuffer: false,
+    colorSpace: THREE.SRGBColorSpace,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+  }),
+}));
+let visionPreviewRingCursor = 0;
+let inspectionSteerRad = 0;
+let inspectionPreviewActor = null;
 const pursuitCamera = createPursuitCamera();
 const cinematicPost = createCinematicPost(renderer, {
   samples: isIntegratedApu ? 0 : 4,
@@ -134,8 +155,10 @@ const cinematicPost = createCinematicPost(renderer, {
 });
 const metroReflections = createMetroPlanarReflections(renderer);
 let lastImpactWorld = null, lastImpactCount = 0, cameraImpactPulse = 0;
+let reverseStopLatchUntilMs = 0, curbGuardNoticeUntilMs = 0, wasInspectionSteering = false;
 const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY,
-  terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: CITY_INTEGRITY }, "metro") };
+  terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: CITY_INTEGRITY,
+  manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE }, "metro") };
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
 const views = new Map();
 const scenePauses = new WeakMap();
@@ -274,6 +297,8 @@ function setCarView(mode) {
     runningGearSavedCutaway = null;
   }
   cameraMode = mode;
+  inspectionSteerRad = 0;
+  inspectionPreviewActor = null;
   focusedPersonId = null;
   setPinnedActorId(world, null);
   if (view) {
@@ -284,8 +309,11 @@ function setCarView(mode) {
   camera.fov = mode === "cockpit" ? 60 : 62;
   camera.near = mode === "cockpit" ? 0.025 : 0.1;
   camera.updateProjectionMatrix();
-  keys.clear();
-  touchPursuit.clear();
+  if (mode === "inspection" || mode === "running-gear") {
+    keys.clear();
+    touchPursuit.clear();
+    reverseStopLatchUntilMs = 0;
+  }
   cameraSnap = true;
   $("pauseBtn").textContent = paused ? "Resume" : "Pause";
 }
@@ -301,6 +329,7 @@ function carAction(action, value) {
     keys.clear();
     touchPursuit.clear();
     touchNitroActive = false;
+    reverseStopLatchUntilMs = 0;
     lastInput = "";
     freeCameraShotOverride = null;
     cameraSnap = true;
@@ -447,7 +476,9 @@ function startLocalCamera({ fallbackOnUnavailable = false } = {}) {
 
 function requestCityDriver(target) {
   if (!hasCityCameraDriver(target)) return;
-  if (target.visualMode !== cityDriver) target.command({ type: "visual-mode", mode: cityDriver });
+  if (target.visualMode !== cityDriver) {
+    target.command({ type: "visual-mode", mode: cityDriver });
+  }
   if (cityDriver === "vision-first" && (!visualClient.enabled || visualClient.restartRequired)) {
     cityCameraError = null;
     void startLocalCamera({ fallbackOnUnavailable: true });
@@ -517,9 +548,28 @@ function peopleAction(action, value) {
 }
 function activate(next) {
   cancelReplayLoad();
+  inspectionSteerRad = 0;
+  inspectionPreviewActor = null;
   if (next !== "lab" && labPpoWorker) stopLabPpo("Update stopped. Completed checkpoints are retained.");
   if (next !== "lab" && $("settingsPanel")?.hasAttribute("data-pako-workspace")) settingsOpen(false);
-  const nextWorld = worlds[next] ?? new World(world.config, next);
+  if (next === "metro") visionPanel?.close();
+  if (next === "vehicle" && worlds.metro) {
+    const desiredVehicleModel = worlds.metro.player.vehicleModel ?? JETOUR_T2_ID;
+    if (worlds.vehicle && (worlds.vehicle.player.vehicleModel ?? JETOUR_T2_ID) !== desiredVehicleModel) {
+      views.get(worlds.vehicle)?.dispose();
+      views.delete(worlds.vehicle);
+      delete worlds.vehicle;
+    }
+  }
+  const nextConfig = next === "vehicle" && worlds.metro
+    ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID }
+    : next === "metro"
+      ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE }
+      : world.config;
+  const nextWorld = worlds[next] ?? new World(nextConfig, next);
+  if (next === "vehicle" && !worlds.vehicle) {
+    nextWorld.command({ type: "vehicle-test", operation: "reset" }, false);
+  }
   const graphicsChanged = hasMetroGraphics(world) !== hasMetroGraphics(nextWorld);
   const sceneTransition = next !== environment;
   if (sceneTransition) {
@@ -571,6 +621,7 @@ function activate(next) {
   clock = new FixedClock();
   cameraSnap = true;
   keys.clear();
+  reverseStopLatchUntilMs = 0;
   lastInput = "";
   $("environmentLabel").textContent =
     next === "pursuit" ? (world.pursuit.packLab ? "Pursuit lab" : "Pursuit replay") : next === "egypt" ? "Egyptian district replay" :
@@ -652,6 +703,7 @@ function reset(options) {
   const replacement = new World(environment === "metro"
     ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile,
       terrainProfile: world.config.terrainProfile, cityIntegrity: world.config.cityIntegrity,
+      manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
       ...options } : options, environment);
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
@@ -909,10 +961,11 @@ let savedCairoVisualMode = null;
 function stopCairoChaos() {
   if (environment !== "metro" || !world.streetChaos?.active) return currentCairoChaosState();
   world.command({ type: "street-chaos-stop" });
-  if (savedCairoVisualMode === "vision-first" && visualClient.enabled && world.visualMode !== "vision-first") {
-    world.command({ type: "visual-mode", mode: "vision-first" });
+  if (savedCairoVisualMode && world.visualMode !== savedCairoVisualMode) {
+    world.command({ type: "visual-mode", mode: savedCairoVisualMode });
   }
   savedCairoVisualMode = null;
+  reverseStopLatchUntilMs = 0;
   lastInput = "";
   updateUI();
   return currentCairoChaosState();
@@ -957,13 +1010,28 @@ function triggerCairoChaosEvent(kind) {
 }
 function autoToggle() {
   if (environment === "vehicle" || environment === "vision") return;
-  if (isPursuing() && world.pursuit.frozenDriver) {
+  if (isPursuing() && (world.pursuit.frozenDriver || (world.pursuit.cityChase && dispatchCheckpoint))) {
+    if (!world.pursuit.frozenDriver && dispatchCheckpoint) {
+      const release = approvedPakoPolicy();
+      if (release) world.pursuit.pako = true;
+      world.pursuit.frozenDriver = {
+        ...dispatchCheckpoint,
+        savedPolicy: dispatchCheckpoint.policy,
+        status: "manual",
+        lastTick: -1,
+        decisions: 0,
+        recoverStale: true,
+        evasion: release ? release.evasionProfile === "bounded-recovery-v1" : useEvasionPreview,
+        evasiveControl: SMART_ESCAPE_CONTROL,
+      };
+    }
     const driver = world.pursuit.frozenDriver;
     if (driver.status === "manual" && (driver.savedPolicy || dispatchCheckpoint?.policy)) {
       driver.policy = driver.savedPolicy ?? dispatchCheckpoint.policy;
       driver.status = "active";
       driver.lastTick = -1;
       recordFrozenActuator(world, world.pursuit);
+      reverseStopLatchUntilMs = 0;
       lastInput = "";
       updateUI();
     } else {
@@ -971,14 +1039,38 @@ function autoToggle() {
     }
     return;
   }
+  if (
+    world.mode !== "auto" &&
+    world.environment === "metro" &&
+    world.pursuit?.phase !== "running" &&
+    world.player.curbSupportId
+  ) {
+    curbGuardNoticeUntilMs = performance.now() + 2800;
+    $("safetyStatus").textContent = "Steer back onto the road before Self Driving";
+    return;
+  }
+  const wasManual = world.mode === "manual";
   world.command({
     type: "mode",
     mode: world.mode === "auto" ? "manual" : "auto",
   });
-  const defaultPlace = world.district?.showcaseRoutes[0]?.goal ?? placesForWorld()[0];
-  if (world.mode === "auto" && !world.player.path.length && !isPursuing() && defaultPlace)
-    choosePlace(defaultPlace);
-  else if (world.mode === "auto" && !isPursuing()) requestCityDriver(world);
+  if (world.mode === "auto" && !isPursuing()) {
+    if (wasManual && world.environment === "metro" && world.destination) {
+      const pathLen = world.player.path?.length ?? 0;
+      const curIdx = Math.max(0, Math.min(pathLen - 1, world.player.cursor ?? 0));
+      const wp = pathLen > 0 ? world.player.path[curIdx] : null;
+      const driftM = wp ? Math.hypot(world.player.x - wp.x, world.player.z - wp.z) : Infinity;
+      if (pathLen <= 1 || driftM > 3.5) {
+        world.command({ type: "destination", place: world.destination });
+      }
+      requestCityDriver(world);
+    } else {
+      const defaultPlace = world.district?.showcaseRoutes[0]?.goal ?? placesForWorld()[0];
+      if (!world.player.path.length && defaultPlace) choosePlace(defaultPlace);
+      else requestCityDriver(world);
+    }
+  }
+  updateUI();
 }
 function choosePlace(place) {
   const accepted = world.command({ type: "destination", place });
@@ -994,6 +1086,9 @@ vehiclePanel = mountVehiclePanel({
   toolbar: $("cityToolItems"),
   onAction: carAction,
 });
+document.querySelector('[data-car-view="running-gear"]')?.setAttribute("data-car-action", "running-gear");
+$("carImpactBayBtn")?.setAttribute("data-car-action", "impact-bay");
+$("carReturnBtn")?.setAttribute("data-car-action", "return-city");
 visionPanel = mountVisionPanel({
   toolbar: $("cityToolItems"),
   onAction: visionAction,
@@ -1025,6 +1120,18 @@ peoplePanel = mountPeoplePanel({
 });
 cityPerception = mountCityPerception($, {
   onVisibility: visible => {
+    if (visible) {
+      neuralNetPanel?.show(false);
+      cameraScreen?.close();
+      peoplePanel?.close();
+      vehiclePanel?.close();
+      visionPanel?.close();
+      settingsOpen(false);
+      $("inGamePhone").hidden = true;
+      $("phoneToggleBtn").setAttribute("aria-expanded", "false");
+      $("inspectorPanel").hidden = true;
+      $("inspectorBtn").setAttribute("aria-expanded", "false");
+    }
     document.body.toggleAttribute("data-city-sense", visible);
     visualClient?.setPreviewEnabled(visible || cameraScreenVisible || Boolean(neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"));
     if (!visible && environment !== "metro") {
@@ -1032,12 +1139,6 @@ cityPerception = mountCityPerception($, {
       lastSenseScanTick = -1;
       senseForecasts = [];
       pedestrianForecastView.update([]);
-    } else if (visible) {
-      settingsOpen(false);
-      $("inGamePhone").hidden = true;
-      $("phoneToggleBtn").setAttribute("aria-expanded", "false");
-      $("inspectorPanel").hidden = true;
-      $("inspectorBtn").setAttribute("aria-expanded", "false");
     }
     updatePreview();
   },
@@ -1047,12 +1148,16 @@ neuralNetPanel = mountNeuralNetworkPanel({
   button: $("neuralNetBtn"),
   panel: $("neuralNetPanel"),
   onOpenChange: visible => {
-    visualClient?.setPreviewEnabled(cameraScreenVisible || Boolean(cityPerception?.open) || Boolean(visible && neuralNetPanel?.activeTab === "cv-vision"));
     if (visible) {
+      cityPerception?.show(false);
       settingsOpen(false);
       cameraScreen?.close();
       peoplePanel?.close();
       vehiclePanel?.close();
+      visionPanel?.close();
+    }
+    visualClient?.setPreviewEnabled(cameraScreenVisible || Boolean(cityPerception?.open) || Boolean(visible && neuralNetPanel?.activeTab === "cv-vision"));
+    if (visible) {
       updateNeuralNetworkPanel();
     }
     updatePreview();
@@ -1062,6 +1167,45 @@ neuralNetPanel = mountNeuralNetworkPanel({
     updateNeuralNetworkPanel();
   },
   onStartDetector: () => cameraAction("start"),
+});
+function closeRightSidePanels(keep) {
+  if (keep !== "car") vehiclePanel?.close();
+  if (keep !== "people") peoplePanel?.close();
+  if (keep !== "phone" && $("inGamePhone")) {
+    $("inGamePhone").hidden = true;
+    $("phoneToggleBtn")?.setAttribute("aria-expanded", "false");
+  }
+  if (keep !== "inspector" && $("inspectorPanel")) {
+    $("inspectorPanel").hidden = true;
+    $("inspectorBtn")?.setAttribute("aria-expanded", "false");
+  }
+  if (keep !== "pursuit" && streetPursuitOpen) {
+    streetPursuitOpen = false;
+    pakoPanelOpen = false;
+    updatePursuitNavigation();
+  }
+  if (keep !== "vision") visionPanel?.close();
+}
+$("carToggleBtn")?.addEventListener("click", () => {
+  if (!$("carPanel")?.hidden) {
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    closeRightSidePanels("car");
+  }
+});
+$("peopleToggleBtn")?.addEventListener("click", () => {
+  if (!$("peoplePanel")?.hidden) {
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    closeRightSidePanels("people");
+  }
+});
+$("phoneToggleBtn")?.addEventListener("click", () => {
+  if (!$("inGamePhone")?.hidden) {
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    closeRightSidePanels("phone");
+  }
 });
 cairoChaosHud = mountStreetChaosHud({
   button: $("cairoChaosBtn"), bar: $("chaosBar"), intensity: $("chaosIntensitySelect"),
@@ -1106,14 +1250,30 @@ document.querySelector(".topbar nav").addEventListener("click", (event) => {
   if (id) $("cityTools").open = false;
   if (id && id !== "cameraScreenToggleBtn") cameraScreen.close();
   if (id && id !== "peopleToggleBtn") peoplePanel.close();
-  if (id && $("cityToolItems").contains(event.target)) cityPerception.show(false);
+  if (id && $("cityToolItems").contains(event.target)) {
+    cityPerception.show(false);
+    neuralNetPanel?.show(false);
+  }
 });
 document.addEventListener("click", event => {
   if (!$("cityTools").contains(event.target)) $("cityTools").open = false;
 });
 const isEditing = (target) =>
-  ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+  ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName);
+const drivingKeyCodes = new Set([
+  "KeyW", "KeyA", "KeyS", "KeyD",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Space",
+]);
+let audioUnlockedByGesture = false;
+const unlockAudioOnce = () => {
+  if (audioUnlockedByGesture) return;
+  audioUnlockedByGesture = true;
+  void pursuitAudio.unlock();
+};
+addEventListener("pointerdown", unlockAudioOnce, { passive: true });
 addEventListener("keydown", (event) => {
+  unlockAudioOnce();
   const inSettings = event.target.closest?.("#settingsPanel:not([hidden]):not([data-pako-workspace])");
   const openTools = event.target.closest?.("#cityTools[open]");
   if (event.code === "Escape") {
@@ -1131,7 +1291,11 @@ addEventListener("keydown", (event) => {
     $("inspectorBtn").setAttribute("aria-expanded", "false");
   }
   if (graphicsSuspended || inSettings || openTools || isEditing(event.target)) return;
-  if (event.code === "Space" && event.target.closest?.("button, summary, a[href]")) return;
+  const inPhoneForm = Boolean(event.target.closest?.("#inGamePhone:not([hidden])"));
+  if (drivingKeyCodes.has(event.code) && !inPhoneForm && document.activeElement?.tagName === "BUTTON") {
+    document.activeElement.blur();
+  }
+  if (event.code === "Space" && (inPhoneForm || event.target.closest?.("summary, a[href]"))) return;
   if (
     ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
       event.code,
@@ -1171,11 +1335,13 @@ addEventListener("blur", () => {
   keys.clear();
   touchPursuit.clear();
   touchNitroActive = false;
+  reverseStopLatchUntilMs = 0;
 });
 document.addEventListener("visibilitychange", () => {
   keys.clear();
   touchPursuit.clear();
   touchNitroActive = false;
+  reverseStopLatchUntilMs = 0;
   lastTime = null;
   clock = new FixedClock();
 });
@@ -1209,7 +1375,10 @@ if ($("switchCarBtn")) {
     }
   };
 }
-$("aiToggleBtn").onclick = autoToggle;
+$("aiToggleBtn").onclick = (event) => {
+  event.currentTarget?.blur?.();
+  autoToggle();
+};
 $("labBtn").onclick = () => activate(isCity(environment) ? "lab" : cityResumeEnvironment);
 function updatePursuitNavigation() {
   $("pakoBtn").setAttribute("aria-expanded", String(environment === "metro" && streetPursuitOpen && pakoPanelOpen));
@@ -1217,23 +1386,22 @@ function updatePursuitNavigation() {
 }
 $("pakoBtn").onclick = () => {
   if (environment !== "metro") return;
+  visionPanel?.close();
   streetPursuitOpen = !streetPursuitOpen || !pakoPanelOpen;
   pakoPanelOpen = true;
   updatePursuitNavigation();
   settingsOpen(false);
   if (streetPursuitOpen) {
-    $("inGamePhone").hidden = true;
-    $("phoneToggleBtn").setAttribute("aria-expanded", "false");
-    $("inspectorPanel").hidden = true;
-    $("inspectorBtn").setAttribute("aria-expanded", "false");
-    vehiclePanel?.close();
-    peoplePanel?.close();
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    closeRightSidePanels("pursuit");
     cameraScreen?.close();
   }
   updateUI();
   if (streetPursuitOpen) $("pursuitLevel").focus();
 };
-$("selfDrivingBtn").onclick = () => {
+$("selfDrivingBtn").onclick = (event) => {
+  event.currentTarget?.blur?.();
   if (environment !== "metro" || world.player.curbSupportId) return;
   stopCairoChaos();
   endCityPursuit();
@@ -1243,7 +1411,8 @@ $("selfDrivingBtn").onclick = () => {
   if (world.mode !== "auto") autoToggle();
   updateUI();
 };
-$("cairoChaosBtn").onclick = () => {
+$("cairoChaosBtn").onclick = (event) => {
+  event.currentTarget?.blur?.();
   if (environment !== "metro") return;
   if (world.streetChaos?.active) stopCairoChaos();
   else startCairoChaos({
@@ -1268,20 +1437,30 @@ $("streetPursuitBtn").onclick = () => {
   if (!isGtaStyle(streetPursuitStyle)) streetPursuitLevel = Math.min(4, streetPursuitLevel);
   updatePursuitNavigation();
   settingsOpen(false);
+  if (streetPursuitOpen) {
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    closeRightSidePanels("pursuit");
+    cameraScreen?.close();
+  }
   updateUI();
 };
 if ($("chaseCamBtn")) {
-  $("chaseCamBtn").onclick = () =>
+  $("chaseCamBtn").onclick = (event) => {
+    event.currentTarget?.blur?.();
     setChaseCameraStyle(chaseCameraStyle === "chasing" ? "follow" : "chasing");
+  };
   $("chaseCamBtn").setAttribute("aria-pressed", "false");
 }
-$("cameraBtn").onclick = () => {
+$("cameraBtn").onclick = (event) => {
+  event.currentTarget?.blur?.();
   const run = activeCinematic();
   if (run) pursuitPreview = { run, show: !previewVisible(run) };
   else showCamera = !showCamera;
   updatePreview();
 };
-$("pauseBtn").onclick = () => {
+$("pauseBtn").onclick = (event) => {
+  event.currentTarget?.blur?.();
   const canceledImport = cancelReplayLoad();
   if (isInspection()) {
     setCarView("chase");
@@ -1295,6 +1474,7 @@ $("pauseBtn").onclick = () => {
   }
   keys.clear();
   touchPursuit.clear();
+  reverseStopLatchUntilMs = 0;
   $("pauseBtn").textContent = paused ? "Resume" : "Pause";
 };
 function settingsOpen(open, pako = false) {
@@ -1387,7 +1567,9 @@ function updateSurvivalFeedback() {
     heardEvent = 0;
   }
   const audible = Boolean(active && !paused && !document.hidden);
-  pursuitAudio.update(world, audible);
+  if (audible || cameraImpactPulse <= 0.08) {
+    pursuitAudio.update(world, audible);
+  }
   if (active && run?.survival) for (const event of run.survival.effects) {
     if (event.id <= heardEvent) continue;
     heardEvent = event.id;
@@ -1878,6 +2060,21 @@ const pursuitPanel = mountPursuitPanel({
         lastTick: -1, decisions: 0, recoverStale: simple || useEvasionPreview,
         evasion: pako ? release.evasionProfile === "bounded-recovery-v1" : useEvasionPreview,
         ...(simple ? { evasiveControl: SMART_ESCAPE_CONTROL } : {}) };
+      else if (simple && rushCity && pakoDriverMode === "manual" && dispatchCheckpoint) {
+        const manualRelease = approvedPakoPolicy();
+        if (manualRelease) active.pursuit.pako = true;
+        active.pursuit.frozenDriver = {
+          policy: null,
+          savedPolicy: dispatchCheckpoint.policy,
+          sha256: dispatchCheckpoint.sha256,
+          status: "manual",
+          lastTick: -1,
+          decisions: 0,
+          recoverStale: true,
+          evasion: manualRelease ? manualRelease.evasionProfile === "bounded-recovery-v1" : useEvasionPreview,
+          evasiveControl: SMART_ESCAPE_CONTROL,
+        };
+      }
       recordFrozenActuator(active, active.pursuit);
       if (isDispatchStyle(style)) active.pursuit.trace =
         new PursuitDecisionTrace(`city-${Date.now()}-${++cityTraceSequence}`);
@@ -1985,6 +2182,7 @@ function endCityPursuit() {
     else run.trace.append(finishPursuitDecision(world, stopping));
   }
   touchPursuit.clear();
+  reverseStopLatchUntilMs = 0;
   rememberPackPractice(world);
   lastInput = "";
 }
@@ -2207,6 +2405,44 @@ $("applyPolicyBtn").onclick = async () => {
 updateTrainingStatus();
 setInterval(updateTrainingStatus, 2500);
 
+function stepInspectionSteering(delta) {
+  if (!isInspection() || Math.abs(world.player.speed ?? 0) > 1e-6 || isEditing(document.activeElement) || focusedPersonId) {
+    wasInspectionSteering = false;
+    inspectionSteerRad = 0;
+    inspectionPreviewActor = null;
+    return;
+  }
+  const steerDir = Number(keys.has("KeyA") || keys.has("ArrowLeft")) -
+    Number(keys.has("KeyD") || keys.has("ArrowRight"));
+  if (steerDir === 0 && (!wasInspectionSteering || Math.abs(inspectionSteerRad) <= 1e-5)) {
+    wasInspectionSteering = false;
+    return;
+  }
+  wasInspectionSteering = steerDir !== 0 || Math.abs(inspectionSteerRad) > 1e-5;
+  const dt = Math.min(Math.max(delta || 1 / 60, 1 / 240), 0.05);
+  const maxSteer = world.player.spec?.maxSteer ?? VEHICLE.maxSteer;
+  const steerRate = Math.max(1.4, world.player.spec?.steerRate ?? 1.8);
+  const targetSteer = steerDir * maxSteer;
+  const currentSteer = inspectionSteerRad;
+  const maxStep = steerRate * dt;
+  const nextSteer = Math.abs(targetSteer - currentSteer) <= maxStep
+    ? targetSteer
+    : currentSteer + Math.sign(targetSteer - currentSteer) * maxStep;
+  const prevPose = inspectionPreviewActor ?? { ...world.player };
+  inspectionSteerRad = nextSteer;
+  const nextPreview = { ...world.player, steer: nextSteer };
+  nextPreview.vehicle = advanceVehicleState(
+    prevPose,
+    nextPreview,
+    { targetSpeed: 0, steer: nextSteer },
+    dt,
+    { tick: world.tick, surface: world.player.vehicle?.surface ?? null },
+  );
+  nextPreview.previous = null;
+  inspectionPreviewActor = nextPreview;
+  updateUI();
+}
+
 function input() {
   const editing = isEditing(document.activeElement) || isInspection() || Boolean(focusedPersonId),
     pressed = (code) => !editing && (keys.has(code) ||
@@ -2226,19 +2462,49 @@ function input() {
     if (paused) return;
     const frozen = world.pursuit.frozenDriver;
     if (frozen && frozen.status !== "manual") {
-      if (!["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight", "Space"].some(pressed))
-        return;
+      if (!chaosManualPressed) return;
       takeDispatchControl();
     }
-    if (pressed("Space") && world.mode === "auto") world.command({ type: "mode", mode: "manual" });
+    if (chaosManualPressed && world.mode === "auto") world.command({ type: "mode", mode: "manual" });
     if (world.mode !== "manual") return;
+    const forward = pressed("KeyW") || pressed("ArrowUp");
     const reverse = pressed("KeyS") || pressed("ArrowDown");
-    const command = { type: "pursuit-drive", action: {
-      steer: cameraSteer,
-      throttle: Number(reverse || pressed("KeyW") || pressed("ArrowUp") || nitroHeld),
-      brake: Number(pressed("Space")), gear: reverse ? -1 : 1,
-      ...(nitroHeld && !reverse && !pressed("Space") ? { nitro: 1 } : {}),
-    } };
+    const brakeHeld = pressed("Space");
+    const nowMs = performance.now();
+    const signedSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
+    let action;
+    if (brakeHeld || (forward && reverse)) {
+      if (forward && reverse && signedSpeed > 0.35) {
+        reverseStopLatchUntilMs = nowMs + 200;
+      } else if (brakeHeld) {
+        reverseStopLatchUntilMs = 0;
+      }
+      action = { steer: cameraSteer, throttle: 0, brake: 1, gear: 1, nitro: 0 };
+    } else if (reverse) {
+      if (signedSpeed > 0.35) {
+        reverseStopLatchUntilMs = nowMs + 200;
+        action = { steer: cameraSteer, throttle: 0, brake: 1, gear: 1, nitro: 0 };
+      } else if (nowMs < reverseStopLatchUntilMs) {
+        action = { steer: cameraSteer, throttle: 0, brake: 1, gear: 1, nitro: 0 };
+      } else {
+        reverseStopLatchUntilMs = 0;
+        action = { steer: cameraSteer, throttle: 1, brake: 0, gear: -1, nitro: 0 };
+      }
+    } else if (forward || nitroHeld) {
+      reverseStopLatchUntilMs = 0;
+      const nitro = nitroHeld && (world.player.nitroCharge ?? 1) > 0.02 ? 1 : 0;
+      action = {
+        steer: cameraSteer,
+        throttle: 1,
+        brake: 0,
+        gear: 1,
+        nitro,
+      };
+    } else {
+      reverseStopLatchUntilMs = 0;
+      action = { steer: cameraSteer, throttle: 0, brake: 0, gear: 1, nitro: 0 };
+    }
+    const command = { type: "pursuit-drive", action };
     const signature = JSON.stringify(command);
     if (signature !== lastInput) {
       world.command(command);
@@ -2246,27 +2512,53 @@ function input() {
     }
     return;
   }
-  const microbusSpec = world.player.vehicleModel === KING_LONG_MICROBUS_ID ? world.player.spec : null;
-  const targetSpeed = pressed("Space")
-    ? 0
-    : pressed("KeyW") || pressed("ArrowUp") || nitroHeld
-      ? world.player.maxSpeed
-      : pressed("KeyS") || pressed("ArrowDown")
-        ? -(microbusSpec?.reverseSpeed ?? 2.5)
-        : 0;
+  const brakeHeld = pressed("Space");
   if (environment === "vision") {
-    if (pressed("Space") && !world.visionLab.error) {
+    if (brakeHeld && !world.visionLab.error) {
       pendingVisionRun = false;
       world.command({ type: "stop" });
     }
     return;
   }
-  const command = {
-    type: "drive",
-    targetSpeed,
-    steer: cameraSteer * (microbusSpec?.maxSteer ?? .62),
-    ...(nitroHeld && targetSpeed > 0 ? { nitro: 1 } : {}),
-  };
+  const forward = pressed("KeyW") || pressed("ArrowUp");
+  const reverse = pressed("KeyS") || pressed("ArrowDown");
+  const manualSteer = cameraSteer * (world.player.spec?.maxSteer ?? VEHICLE.maxSteer);
+  const nowMs = performance.now();
+  const currentSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
+  let command;
+  if ((forward && reverse) || brakeHeld) {
+    if (forward && reverse && currentSpeed > 0.3) {
+      reverseStopLatchUntilMs = nowMs + 200;
+    } else if (brakeHeld) {
+      reverseStopLatchUntilMs = 0;
+    }
+    command = { type: "drive", targetSpeed: 0, steer: manualSteer, brakeHeld: true };
+  } else if (reverse) {
+    if (currentSpeed > 0.3) {
+      reverseStopLatchUntilMs = nowMs + 200;
+      command = { type: "drive", targetSpeed: 0, steer: manualSteer, brakeHeld: true };
+    } else if (nowMs < reverseStopLatchUntilMs) {
+      command = { type: "drive", targetSpeed: 0, steer: manualSteer, brakeHeld: true };
+    } else {
+      reverseStopLatchUntilMs = 0;
+      const revSpeed = -(world.player.spec?.liveManualReverseSpeed ?? world.player.spec?.reverseSpeed ?? VEHICLE.reverseSpeed);
+      command = { type: "drive", targetSpeed: revSpeed, steer: manualSteer };
+    }
+  } else if (forward) {
+    reverseStopLatchUntilMs = 0;
+    const nitro = nitroHeld && (world.player.nitroCharge ?? 1) > 0.02;
+    const nitroLimits = nitro ? nitroBoostLimits(world.player) : null;
+    const forwardSpeed = world.player.maxSpeed * (nitro ? nitroLimits.maxSpeed / Math.max(1e-6, world.player.maxSpeed) : 1);
+    command = {
+      type: "drive",
+      targetSpeed: forwardSpeed,
+      steer: manualSteer,
+      ...(nitro ? { nitro: 1 } : {}),
+    };
+  } else {
+    reverseStopLatchUntilMs = 0;
+    command = { type: "drive", targetSpeed: 0, steer: manualSteer, coasting: true };
+  }
   const signature = JSON.stringify(command);
   if (signature !== lastInput) {
     world.command(command);
@@ -2287,10 +2579,14 @@ const reasons = {
   ready: "Ready",
   driving: "Road clear",
   idle: "Stopped",
+  reversing: "Reversing",
+  coasting: "Coasting",
+  braking: "Braking",
   yielding: "Maintaining clearance",
   junction: "Waiting at junction",
   "red-light": "Red light",
   occupied: "Safety brake",
+  "pedestrian-aeb": "Pedestrian emergency brake",
   "road-boundary": "Road boundary",
   "evasive-shift": "Steering around obstacle",
   "accident-bypass": "Bypassing street incident",
@@ -2300,11 +2596,22 @@ const reasons = {
   "district-merge": "Merging at intersection",
   "curb-speed-limit": "Riding clear curb safely",
   contact: "Recovering from contact",
+  "vehicle-contact": "Contact — steer or reverse clear",
+  "stopped-obstacle": "Stopped for obstacle",
   "camera-evidence-mismatch": "Starting local camera detector",
   "visual-prediction": "Visual forecast: braking for a crossing trajectory",
   "observed-approach-slow": "Camera: slowing before a crossing",
+  "observed-approach-caution": "Approaching detected obstacle",
+  "observed-vehicle-view-caution": "Slowing for vehicle ahead",
+  "observed-corridor-occupancy-slow": "Slowing for occupied lane",
   "observed-person-crossing-conflict": "Camera: braking for a crossing",
   "observed-motion-crossing-conflict": "Camera: braking for a crossing",
+  "awaiting-visual-clearance": "Waiting for clear camera view",
+  "committed-visual-stop": "Holding for camera hazard",
+  "camera-cap-release": "Accelerating as view clears",
+  "camera-evidence-hold": "Checking camera corridor",
+  "camera-geometry-unsupported": "Slowing over ramp crest",
+  "camera-and-mapped-caution": "Slowing for road & camera caution",
   "camera-evidence-unavailable": "Waiting for a fresh camera frame",
   "camera-support-stale": "Camera evidence too old",
   "camera-recovering": "Camera recovering",
@@ -2312,6 +2619,16 @@ const reasons = {
   "no-route": "No legal route",
   arrived: "Arrived",
 };
+function formatSafetyReason(rawReason) {
+  if (typeof rawReason !== "string" || !rawReason.trim() || rawReason === "undefined") {
+    return "Ready";
+  }
+  const baseKey = rawReason.split(":")[0].trim();
+  if (Object.hasOwn(reasons, rawReason)) return reasons[rawReason];
+  if (Object.hasOwn(reasons, baseKey)) return reasons[baseKey];
+  const words = baseKey.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Ready";
+}
 function updateUI() {
   const drivingPursuit = world.pursuit?.phase === "running" ? world.pursuit : null;
   const dispatchDriving = drivingPursuit?.gta?.config.ruleset === "dispatch-v1";
@@ -2339,6 +2656,7 @@ function updateUI() {
     egoSpeedMps: world.player.speed,
     egoReason: world.player.reason,
   } : null);
+  $("chaosDriverBtn")?.setAttribute("data-chaos-driver", cairoState?.driverMode === "manual" ? "auto" : "manual");
   document.body.classList.toggle("cairo-active", Boolean(cairoState?.active));
   document.body.classList.toggle("chase-active", isPursuing());
   $("phoneToggleBtn").disabled = environment === "vehicle" || environment === "vision" || environment === "pursuit" || isPursuing();
@@ -2348,6 +2666,24 @@ function updateUI() {
   }
   $("cairoChaosBtn").hidden = environment !== "metro";
   $("speedVal").textContent = Math.round(Math.abs(world.player.speed) * 3.6);
+  const signedPlayerSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
+  const rawGear = world.player.vehicle?.controls?.gear;
+  const gearLabel = rawGear === "D" || rawGear === "N" || rawGear === "R"
+    ? rawGear
+    : rawGear === -1
+      ? "R"
+      : rawGear === 1
+        ? (signedPlayerSpeed > 0.05 ? "D" : "N")
+        : signedPlayerSpeed < -0.05
+          ? "R"
+          : (world.player.speed ?? 0) > 0.05
+            ? "D"
+            : "N";
+  const gearBadge = $("gearBadge");
+  if (gearBadge) {
+    if (gearBadge.textContent !== gearLabel) gearBadge.textContent = gearLabel;
+    if (gearBadge.dataset.gear !== gearLabel) gearBadge.dataset.gear = gearLabel;
+  }
   const frozen = drivingPursuit?.frozenDriver;
   $("selfDrivingBtn").disabled = Boolean(world.player.curbSupportId);
   $("aiToggleBtn").textContent = frozen?.status === "active" ? "PPO · Take over"
@@ -2361,20 +2697,42 @@ function updateUI() {
     $("chaseCamBtn").textContent = chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car";
     $("chaseCamBtn").setAttribute("aria-pressed", String(chaseCameraStyle === "chasing"));
   }
+  const coldBootVisionStarting = Boolean(
+    environment === "metro" &&
+    !isPursuing() &&
+    !world.streetChaos?.active &&
+    world.mode === "auto" &&
+    cityDriver === "vision-first" &&
+    (cameraStartup || (visualClient?.enabled && visualClient.status?.status !== "ready")) &&
+    ["camera-evidence-unavailable", "driving", "ready", "district-road-limit"].includes(world.player.reason),
+  );
+  const resolvedSafetyReason =
+    signedPlayerSpeed < -0.05 && ["driving", "ready"].includes(world.player.reason)
+      ? "Reversing"
+      : formatSafetyReason(world.player.reason);
+  const curbGuardNoticeActive =
+    performance.now() < curbGuardNoticeUntilMs &&
+    Boolean(world.player.curbSupportId) &&
+    world.mode !== "auto" &&
+    !isPursuing();
   $("safetyStatus").textContent = graphicsSuspended ? "Graphics lost · waiting for restoration"
     : paused
     ? "Simulation paused"
+    : curbGuardNoticeActive
+    ? "Steer back onto the road before Self Driving"
     : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} · Take over with I`
     : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan"
     : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person"
     : world.destination && !world.player.path.length &&
         !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed)
       ? "Destination reached"
-      : (reasons[world.player.reason] ?? world.player.reason);
+      : coldBootVisionStarting
+        ? "Starting local camera detector…"
+        : resolvedSafetyReason;
   const controlBasis = frozen?.status === "active" ? "Frozen PPO"
     : isPursuing() ? world.mode === "auto" ? "Virtual ranging" : "Manual" : "Control";
   const cameraControlReason = isPursuing() && world.player.reason === "driving" ? "Driving" :
-    (reasons[world.player.reason] ?? world.player.reason);
+    resolvedSafetyReason;
   $("cameraDecision").textContent =
     `${controlBasis}: ${cameraControlReason}${world.player.blockedBy ? ` · ${world.player.blockedBy}` : ""}`;
   $("tripLabel").textContent = world.destination
@@ -2405,7 +2763,9 @@ function updateUI() {
   inspector.update(world, perceptionOverlay.latest, { checkpointAvailable: Boolean(dispatchCheckpoint) });
   updateNeuralNetworkPanel();
   vehiclePanel?.update({
-    world, actor: world.player, rig: view.playerRig,
+    world,
+    actor: isInspection() && inspectionPreviewActor ? inspectionPreviewActor : world.player,
+    rig: view.playerRig,
     mode: cameraMode, cutaway, sensors: sensorView, sensorCamera,
   });
   const switchCarBtn = $("switchCarBtn");
@@ -2448,6 +2808,11 @@ function updateUI() {
     $("loadingStatus").textContent = world.visionLab.error
       ?? `Visual prediction · ${world.visionLab.phase} · live camera pixels`;
   $("cameraLabel").firstChild.textContent = sensorCamera === "rear" ? "Rear camera " : "Front camera ";
+  const driveSenseCaption = $("driveSenseCameraCaption") ?? document.querySelector("#driveSense .drive-sense-views figure:nth-child(2) figcaption");
+  if (driveSenseCaption) {
+    const nextSenseCaption = sensorCamera === "rear" ? "Rear camera" : "Front camera";
+    if (driveSenseCaption.textContent !== nextSenseCaption) driveSenseCaption.textContent = nextSenseCaption;
+  }
   if (environment === "metro") {
     const roadReading = onRoadLimit(world, world.player);
     const { roadId, width } = roadReading;
@@ -2804,8 +3169,8 @@ function sampleShadowPpoObservation(policy) {
     ...world.player,
     gtaSlipMps: Number.isFinite(world.player.gtaSlipMps)
       ? world.player.gtaSlipMps
-      : Number.isFinite(world.player.chaseSlip)
-        ? world.player.chaseSlip
+      : Number.isFinite(world.player.chaseSlipRad)
+        ? world.player.chaseSlipRad
         : 0,
     health: Number.isFinite(world.player.health) ? world.player.health : 100,
     maxHealth: Number.isFinite(world.player.maxHealth) && world.player.maxHealth > 0 ? world.player.maxHealth : 100,
@@ -2927,8 +3292,14 @@ function getRigOverlayNodes(rig) {
   if (!cached) {
     cached = {
       debugRays: rig.root.getObjectByName("vehicle-sensor-rays") ?? null,
-      wsCracks: rig.root.getObjectByName("suv-windshield-cracks") ?? null,
-      rwCracks: rig.root.getObjectByName("suv-rear-window-cracks") ?? null,
+      wsCracks:
+        rig.root.getObjectByName("suv-windshield-cracks") ??
+        rig.root.getObjectByName("king-long-windshield-cracks") ??
+        null,
+      rwCracks:
+        rig.root.getObjectByName("suv-rear-window-cracks") ??
+        rig.root.getObjectByName("king-long-hatch-cracks") ??
+        null,
       roadPools: rig.root.getObjectByName("suv-road-light-pools") ?? null,
       nitroFlames: rig.nitroFlames ?? rig.root.getObjectByName("player-nitro-flames") ?? null,
     };
@@ -2949,7 +3320,10 @@ function frame(time) {
   lastTime = time;
   const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
   const replayCity = perspective && views.get(worlds.metro);
-  if (!replayCity) input();
+  if (!replayCity) {
+    stepInspectionSteering(delta);
+    input();
+  }
   const survivalReview = world.pursuit?.survival && world.pursuit.reviewUntilTick;
   const tickBeforeAdvance = world.tick;
   const crazyBudget = world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
@@ -2988,7 +3362,10 @@ function frame(time) {
       ? (activePursuitPreSync.frozenDriver.lastDecision?.planner?.routePreview ?? null)
       : null,
   );
-  const player = view.sync(clock.alpha);
+  const player = view.sync(isInspection() ? 1 : clock.alpha);
+  if (isInspection() && inspectionPreviewActor) {
+    view.playerRig?.update(inspectionPreviewActor, 1);
+  }
   const cinematic = activeCinematic();
   const preview = previewVisible(cinematic);
   // Keep the full scene and camera cadence; the static sun's depth map
@@ -3044,6 +3421,13 @@ function frame(time) {
   } else if (currentImpacts > lastImpactCount) {
     cameraImpactPulse = 1;
     lastImpactCount = currentImpacts;
+    if (environment === "metro" && !world.pursuit?.survival && !paused && !document.hidden) {
+      const intensity = Math.min(1, (world.player.vehicle?.damage?.lastImpact?.closingSpeedMps ?? 4) / 14);
+      if (pursuitAudio.audible && pursuitAudio.master && !world.pursuit?.cityChase) {
+        pursuitAudio.master.gain.setValueAtTime(0.43 * Math.max(0.25, intensity), pursuitAudio.context.currentTime);
+      }
+      pursuitAudio.play({ type: "impact", intensity });
+    }
   } else {
     cameraImpactPulse *= Math.exp(-5.5 * Math.max(0, Math.min(delta || 0, 0.1)));
     if (cameraImpactPulse < 1e-4) cameraImpactPulse = 0;
@@ -3122,7 +3506,7 @@ function frame(time) {
       impactReview: Boolean(pursuitShot && (pursuitShot.metrics.terminalCause === "pedestrian-impact" || Boolean(survivalReview && !reducedMotion.matches))),
       cinematicMotion: grandCityMetro && !packActive,
       accelMps2,
-      slipRad: world.player.chaseSlip ?? world.player.arcadeSlip ?? 0,
+      slipRad: world.player.chaseSlipRad ?? world.player.arcadeSlip ?? 0,
       surfaceRoughness,
       impactPulse: Math.max(cameraImpactPulse, scrapeIntensity * 0.28),
     });
@@ -3267,6 +3651,22 @@ function frame(time) {
       lastVisionCaptureTick = world.tick;
       visionCaptureFrames++;
       didVisionCaptureThisFrame = true;
+      if (visualClient.previewTarget && visualClient.previewFrame) {
+        const slot = visionPreviewRing[visionPreviewRingCursor];
+        visionPreviewRingCursor = (visionPreviewRingCursor + 1) % VISION_PREVIEW_RING_SIZE;
+        slot.streamId = visualClient.previewFrame.streamId;
+        slot.frameId = visualClient.previewFrame.frameId;
+        slot.frame = visualClient.previewFrame;
+        const prevTarget = renderer.getRenderTarget();
+        const prevScissor = renderer.getScissorTest();
+        previewBlitMat.map = visualClient.previewTarget.texture;
+        renderer.setScissorTest(false);
+        renderer.setRenderTarget(slot.target);
+        renderer.setViewport(0, 0, slot.target.width, slot.target.height);
+        renderer.render(previewBlitScene, previewBlitCam);
+        renderer.setRenderTarget(prevTarget);
+        renderer.setScissorTest(prevScissor);
+      }
     }
   }
   renderer.setScissorTest(false);
@@ -3383,7 +3783,21 @@ function frame(time) {
     const { x, y, width, height } = previewViewport;
     let activePreviewTarget = frontPreviewTarget;
     let displayedFrame = null;
-    if (didVisionCaptureThisFrame && sensorCamera === "front" && visualClient?.previewTexture) {
+    if (visualClient?.enabled && sensorCamera === "front" && visualClient.previewTarget && visualClient.previewFrame) {
+      const latestRes = visualClient.status?.result;
+      const matchedSlot = latestRes
+        ? visionPreviewRing.find(
+            (slot) => slot.streamId === latestRes.streamId && slot.frameId === latestRes.frameId && slot.frame,
+          )
+        : null;
+      if (matchedSlot) {
+        activePreviewTarget = matchedSlot.target;
+        displayedFrame = matchedSlot.frame;
+      } else {
+        activePreviewTarget = visualClient.previewTarget;
+        displayedFrame = visualClient.previewFrame;
+      }
+    } else if (didVisionCaptureThisFrame && sensorCamera === "front" && visualClient?.previewTexture) {
       activePreviewTarget = visualClient.previewTarget;
       displayedFrame = visualClient.previewFrame;
     } else {
@@ -3452,6 +3866,7 @@ renderer.domElement.addEventListener("webglcontextlost", event => {
   keys.clear();
   touchPursuit.clear();
   touchNitroActive = false;
+  reverseStopLatchUntilMs = 0;
   lastInput = "";
   lastTime = null;
   clock = new FixedClock();
@@ -3522,6 +3937,8 @@ window.sim = {
     };
   },
   cockpitDiagnostics: () => view?.playerRig?.cockpitDiagnostics?.() ?? null,
+  cameraMode: () => cameraMode,
+  inspectionPreview: () => inspectionPreviewActor,
   playerInspectionState: () => ({ cutaway, sensors: sensorView, mode: cameraMode }),
   carActionForTest: (action, val) => carAction(action, val),
   focusPersonForTest: (id, motionMode) => {

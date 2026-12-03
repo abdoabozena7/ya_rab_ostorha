@@ -45,6 +45,137 @@ function readPointXZ(pt) {
   return Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null;
 }
 
+function polylineArcLengthM(points) {
+  if (!Array.isArray(points) || points.length < 2) return 0;
+  let total = 0;
+  let prev = null;
+  for (let i = 0; i < points.length; i++) {
+    const pt = readPointXZ(points[i]);
+    if (!pt) continue;
+    if (prev) total += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+    prev = pt;
+  }
+  return total;
+}
+
+function computeChaosVehicleArc(v) {
+  const vSpeed = Number.isFinite(v.signedSpeed) ? v.signedSpeed : (v.speed ?? 0);
+  if (Math.abs(vSpeed) < 0.4) return null;
+  const dirSign = vSpeed < 0 ? -1 : 1;
+  const vLen = v.length ?? 4.2;
+  const bumperOffset = dirSign * (vLen * 0.5 + 0.12);
+  const wheelbase = v.spec?.wheelbase ?? 2.6;
+  const maxSteer = v.spec?.maxSteer ?? 0.56;
+  const baseSpec = v.spec && typeof v.spec === "object" ? v.spec : {};
+  const probe = {
+    type: "vehicle",
+    x: v.x ?? 0,
+    z: v.z ?? 0,
+    heading: v.heading ?? 0,
+    speed: vSpeed,
+    steer: v.steer ?? 0,
+    maxSpeed: Math.max(v.maxSpeed ?? 24, Math.abs(vSpeed) + 1),
+    width: v.width ?? 1.85,
+    length: vLen,
+    spec: {
+      ...baseSpec,
+      cityIntegrity: undefined,
+      realisticDynamics: false,
+      ...(vSpeed < 0
+        ? { reverseSpeed: Math.max(baseSpec.reverseSpeed ?? 3.0, Math.abs(vSpeed) + 1) }
+        : {}),
+    },
+  };
+  const path = Array.isArray(v.path) && v.path.length >= 2 ? v.path : null;
+  let pathCursor = Math.max(0, Math.min((path?.length ?? 1) - 1, v.cursor ?? 0));
+  const pts = [{
+    x: probe.x + Math.sin(probe.heading) * bumperOffset,
+    z: probe.z + Math.cos(probe.heading) * bumperOffset,
+  }];
+  const stepDt = 0.2;
+  for (let step = 0; step < 9; step++) {
+    let targetSteer = probe.steer;
+    if (path && dirSign > 0 && Math.abs(v.steer ?? 0) < 0.02) {
+      while (pathCursor + 1 < path.length) {
+        const dp = readPointXZ(path[pathCursor]);
+        if (!dp || Math.hypot(dp.x - probe.x, dp.z - probe.z) >= 7.5) break;
+        pathCursor++;
+      }
+      const aimPt = readPointXZ(path[pathCursor]);
+      if (aimPt) {
+        const dx = aimPt.x - probe.x;
+        const dz = aimPt.z - probe.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.5) {
+          const desiredHeading = Math.atan2(dx, dz);
+          const alpha = angleDelta(desiredHeading, probe.heading);
+          targetSteer = Math.max(
+            -maxSteer,
+            Math.min(maxSteer, Math.atan2(2 * wheelbase * Math.sin(alpha), Math.max(5.5, dist))),
+          );
+        }
+      }
+    }
+    integrateVehicle(probe, { steer: targetSteer, targetSpeed: vSpeed }, stepDt, probe);
+    pts.push({
+      x: probe.x + Math.sin(probe.heading) * bumperOffset,
+      z: probe.z + Math.cos(probe.heading) * bumperOffset,
+    });
+  }
+  return polylineArcLengthM(pts) >= 2.5 ? pts : null;
+}
+
+function collectStreetChaosHazards(world, px, pz) {
+  const chaos = world?.streetChaos;
+  if (!chaos?.active) return [];
+  if (Array.isArray(chaos.hazardTrajectories) && chaos.hazardTrajectories.length > 0) {
+    return chaos.hazardTrajectories;
+  }
+  const eventActorIds = new Set();
+  if (Array.isArray(chaos.events)) {
+    for (const evt of chaos.events) {
+      if (Array.isArray(evt?.actorIds)) {
+        for (const id of evt.actorIds) eventActorIds.add(id);
+      }
+    }
+  }
+  const managedSet = chaos.managed instanceof Set ? chaos.managed : null;
+  const crashedSet = chaos.crashed instanceof Set ? chaos.crashed : null;
+  const accidentIds = Array.isArray(chaos.accidentActorIds) ? chaos.accidentActorIds : [];
+  const truckList = Array.isArray(chaos.trucks) ? chaos.trucks : [];
+
+  const candidates = [];
+  for (const v of world.actors ?? []) {
+    if (!v || v === world.player || v.type !== "vehicle") continue;
+    const vSpeed = Number.isFinite(v.signedSpeed) ? v.signedSpeed : (v.speed ?? 0);
+    if (Math.abs(vSpeed) < 0.4) continue;
+    if (crashedSet?.has(v)) continue;
+    if (accidentIds.includes(v.id) && Math.abs(vSpeed) < 1.5) continue;
+    const dist = Math.hypot((v.x ?? 0) - px, (v.z ?? 0) - pz);
+    if (dist > 72) continue;
+    const idStr = String(v.id ?? "");
+    const isManeuver = Boolean(
+      managedSet?.has(v) ||
+        eventActorIds.has(v.id) ||
+        idStr.startsWith("chaos-event-") ||
+        v.chaosManeuver,
+    );
+    const isTruck = Boolean(
+      truckList.includes(v) || v.kind === "truck" || idStr.startsWith("chaos-truck-"),
+    );
+    const tier = isManeuver ? 0 : isTruck ? 1 : 2;
+    candidates.push({ v, tier, dist });
+  }
+  candidates.sort((a, b) => a.tier - b.tier || a.dist - b.dist);
+
+  const arcs = [];
+  for (let i = 0; i < candidates.length && arcs.length < 3; i++) {
+    const arc = computeChaosVehicleArc(candidates[i].v);
+    if (arc) arcs.push(arc);
+  }
+  return arcs;
+}
+
 function buildGroundRibbonGeometry(points, {
   width = 0.42,
   stepM = 1.4,
@@ -1207,6 +1338,22 @@ export class WorldView {
     this.buildRoads();
     if (this.cinematicRoadTextures) this.applyCinematicRoadSurfaces();
     this.streetSurfaces = this.metro && world.terrain ? createStreetSurfacesView(scene, world) : null;
+    if (this.streetSurfaces) {
+      const roadMeshes = [
+        ...this.surfaces.pavement,
+        ...this.surfaces.road,
+        ...(this._roadMarkingsMesh ? [this._roadMarkingsMesh] : []),
+      ];
+      this.streetSurfaces.group = {
+        traverse: (fn) => {
+          for (const m of roadMeshes) m.traverse(fn);
+          this.streetSurfaces.root?.traverse?.(fn);
+        },
+      };
+      if (typeof this.streetSurfaces.diagnostics === "function" && this._terrainRoadDiagnostics) {
+        this.streetSurfaces.diagnostics.totalTriangles = this._terrainRoadDiagnostics.totalTriangles;
+      }
+    }
     this.cityProps = world.config?.cityPropProfile === CITY_PROP_PROFILE ? createCityPropsView(scene, world) : null;
     if (this.cityProps) {
       for (const name of ["street-trees-trunks-instanced", "street-trees-canopies-instanced"]) {
@@ -1322,6 +1469,9 @@ export class WorldView {
       this.trajectoryOverlays.add(mesh);
       return mesh;
     });
+    this.trajectoryOverlays.egoMesh = this._egoArcMesh;
+    this.trajectoryOverlays.hazardMesh = this._hazardMeshes[0];
+    this.trajectoryOverlays.hazardMeshes = this._hazardMeshes;
     scene.add(this.trajectoryOverlays);
     this.trajectoryOverlays.updateMatrixWorld(true);
   }
@@ -1336,6 +1486,7 @@ export class WorldView {
           flyover: this.world.terrain?.flyover,
           flyoverWalls: this.world.terrain?.flyover ? this.world.statics.filter(body => body.kind === FLYOVER_WALL) : [] },
       );
+      this._terrainRoadDiagnostics = terrainRoadParts?.diagnostics ?? null;
       this.sampleRoadElevationAt = terrainRoadParts?.sampleRoadElevationAt ?? this.world.terrainElevationAt ?? (() => 0);
       const { pavementParts, roadParts, markingParts, retainingParts } = terrainRoadParts;
       if (retainingParts.length) {
@@ -1358,6 +1509,7 @@ export class WorldView {
         paint.name = "road-markings";
         if (this.cityStreetFinish) paint.material.vertexColors = true;
         else paint.castShadow = true;
+        this._roadMarkingsMesh = paint;
       }
       return;
     }
@@ -2799,8 +2951,15 @@ export class WorldView {
         (!Number.isFinite(rawPreview.tick) || (world.tick >= rawPreview.tick && world.tick - rawPreview.tick <= 20)),
     );
 
+    const signedSpeed = Number.isFinite(player.signedSpeed)
+      ? player.signedSpeed
+      : ((player.vehicle?.controls?.gear === "R" && (player.speed ?? 0) > 0.05)
+          ? -(player.speed ?? 0)
+          : (player.speed ?? 0));
+    const isReversing = signedSpeed < -0.25;
+
     let egoPoints = null;
-    if (freshDriverPreview && Array.isArray(rawPreview.egoArc) && rawPreview.egoArc.length >= 2) {
+    if (!isReversing && freshDriverPreview && Array.isArray(rawPreview.egoArc) && rawPreview.egoArc.length >= 2) {
       const bumperDist = (player.length ?? 4.2) * 0.5 + 0.12;
       const frontStart = { x: px + fx * bumperDist, z: pz + fz * bumperDist };
       const parsed = [];
@@ -2815,10 +2974,11 @@ export class WorldView {
         egoPoints = dFirst > 0.2 ? [frontStart, ...parsed] : parsed;
       }
     }
-    if ((!egoPoints || egoPoints.length < 2) && Math.abs(player.speed ?? 0) > 0.45) {
-      const speed = player.speed ?? 0;
+    if ((!egoPoints || egoPoints.length < 2) && Math.abs(signedSpeed) > 0.25) {
+      const speed = signedSpeed;
       const dirSign = speed < 0 ? -1 : 1;
       const bumperOffset = dirSign * ((player.length ?? 4.2) * 0.5 + 0.12);
+      const baseSpec = player.spec && typeof player.spec === "object" ? player.spec : {};
       const probe = {
         type: "vehicle",
         x: px,
@@ -2826,11 +2986,18 @@ export class WorldView {
         heading: pHeading,
         speed,
         steer: player.steer ?? 0,
-        maxSpeed: player.maxSpeed ?? 28,
+        maxSpeed: Math.max(player.maxSpeed ?? 28, Math.abs(speed) + 1),
         width: player.width ?? 1.85,
         length: player.length ?? 4.2,
         ...(player.vehicleModel ? { vehicleModel: player.vehicleModel } : {}),
-        spec: player.spec ? { ...player.spec, cityIntegrity: undefined, realisticDynamics: false } : undefined,
+        spec: {
+          ...baseSpec,
+          cityIntegrity: undefined,
+          realisticDynamics: false,
+          ...(speed < 0
+            ? { reverseSpeed: Math.max(baseSpec.reverseSpeed ?? 4.0, Math.abs(speed) + 1) }
+            : {}),
+        },
       };
       const cmd = { steer: probe.steer, targetSpeed: speed };
       egoPoints = [{
@@ -2866,15 +3033,25 @@ export class WorldView {
       this._egoArcActive = false;
     }
 
-    const rawHazards = freshDriverPreview && Array.isArray(rawPreview?.hazards) ? rawPreview.hazards : [];
-    let activeHazards = 0;
-    for (let i = 0; i < this._hazardMeshes.length; i++) {
-      const mesh = this._hazardMeshes[i];
-      const item = rawHazards[i];
+    let candidateHazards = freshDriverPreview && Array.isArray(rawPreview?.hazards) ? rawPreview.hazards : [];
+    if (candidateHazards.length === 0 && world.streetChaos?.active) {
+      candidateHazards = collectStreetChaosHazards(world, px, pz);
+    }
+    const filteredHazards = [];
+    for (let hIdx = 0; hIdx < candidateHazards.length && filteredHazards.length < this._hazardMeshes.length; hIdx++) {
+      const item = candidateHazards[hIdx];
       const srcPts = Array.isArray(item)
         ? item
         : (item?.points ?? item?.path ?? item?.arc ?? item?.trajectory ?? null);
-      const hazardGeom = Array.isArray(srcPts) && srcPts.length >= 2
+      if (Array.isArray(srcPts) && srcPts.length >= 2 && polylineArcLengthM(srcPts) >= 2.5) {
+        filteredHazards.push(srcPts);
+      }
+    }
+    let activeHazards = 0;
+    for (let i = 0; i < this._hazardMeshes.length; i++) {
+      const mesh = this._hazardMeshes[i];
+      const srcPts = filteredHazards[i] ?? null;
+      const hazardGeom = srcPts
         ? buildGroundRibbonGeometry(srcPts, {
             width: 0.36,
             stepM: 1.2,

@@ -1349,7 +1349,11 @@ export function planSmartEscapeAction(world, requestedAction) {
     memory.lowSpeedTicks >= 18;
 
   let action = nominal;
-  let reason = nominalGuard.reason ?? (usingRoute ? null : planned.reason);
+  let reason = nominalGuard.reason ?? (
+    usingRoute
+      ? null
+      : (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && nominal.gear !== -1 ? null : planned.reason)
+  );
   let maneuver = usingRoute ? "route-cruise" : planned.maneuver;
   let reportedConflict = nominalConflict;
   let emergencySteer = false;
@@ -1426,9 +1430,14 @@ export function planSmartEscapeAction(world, requestedAction) {
           action = { ...action, nitro: planned.action.nitro };
         }
         action = smoothGasBrakeTransition(action, memory.lastAction, speed, false);
+        const fallbackPlannedReason =
+          planned.reason === "SAFETY_INTERVENTION" ||
+          (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && action.gear !== -1)
+            ? "PREDICTIVE_EVADE_LANE"
+            : planned.reason;
         reason = Math.abs(action.steer - ctx.nominalSteer) > 0.12
           ? "PREDICTIVE_EVADE_LANE"
-          : (planned.reason === "SAFETY_INTERVENTION" ? "PREDICTIVE_EVADE_LANE" : (usingRoute ? null : planned.reason));
+          : (usingRoute ? null : fallbackPlannedReason);
         maneuver = pedTooClose ? "early-pedestrian-bypass" : "powered-evade-corridor";
         emergencySteer = Boolean(nominalConflict || nominalGuard.reason);
         memory.brakeUntil = -1;
@@ -1474,7 +1483,7 @@ export function planSmartEscapeAction(world, requestedAction) {
         action = reversePivot.action;
         reason = "PREDICTIVE_REVERSE_ESCAPE";
         maneuver = "unstuck-reverse-pivot";
-      } else if (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && !nominalGuard.reason &&
+      } else if (planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && nominal.gear === -1 && !nominalGuard.reason &&
           Boolean(searchReversePivot(world, model))) {
         memory.brakeUntil = -1;
         memory.brakeHoldUntil = -1;
@@ -1499,7 +1508,9 @@ export function planSmartEscapeAction(world, requestedAction) {
           memory.brakeConflict = null;
           action = smoothGasBrakeTransition(planned4, memory.lastAction, speed, false);
           action = smoothSteerAction(world, scan, action, memory, true);
-          reason = planned.reason ?? "PREDICTIVE_EVADE_LANE";
+          reason = planned.reason === "PREDICTIVE_REVERSE_ESCAPE" && action.gear !== -1
+            ? "PREDICTIVE_EVADE_LANE"
+            : (planned.reason ?? "PREDICTIVE_EVADE_LANE");
           maneuver = planned.maneuver ?? "evasive-fallback";
         } else {
         const guardConflict = nominalGuard.reason
@@ -1580,13 +1591,17 @@ export function planSmartEscapeAction(world, requestedAction) {
         memory.reverseRecovery?.travelled ? [...memory.reverseRecovery.travelled] : [],
       )
     : undefined;
+  const rawFinalReason = checked.reason ?? reason;
+  const finalReason = rawFinalReason === "PREDICTIVE_REVERSE_ESCAPE" && checked.action.gear !== -1
+    ? "PREDICTIVE_EVADE_LANE"
+    : rawFinalReason;
   memory.lastAction = checked.action;
   memory.tick = world.tick;
   return {
     ...planned,
     controller: SMART_ESCAPE_CONTROL,
     action: checked.action,
-    reason: checked.reason ?? reason,
+    reason: finalReason,
     maneuver,
     nitroSuppressedByPedestrian: pedSuppressed || reportedConflict?.kind === "pedestrian",
     escapeDestination: memory.goal,

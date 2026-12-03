@@ -14,8 +14,8 @@
   top: 82px;
   left: 24px;
   width: min(492px, calc(100vw - 48px));
-  max-height: calc(100vh - 216px);
-  max-height: calc(100dvh - 216px);
+  max-height: calc(100vh - 256px);
+  max-height: calc(100dvh - 256px);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -55,8 +55,8 @@
 body:has(#chaseBar:not([hidden])) .neural-net-panel,
 body:has(#chaosBar:not([hidden])) .neural-net-panel {
   top: 100px;
-  max-height: calc(100vh - 232px);
-  max-height: calc(100dvh - 232px);
+  max-height: calc(100vh - 274px);
+  max-height: calc(100dvh - 274px);
 }
 
 #neuralNetBtn[aria-expanded="true"] {
@@ -244,8 +244,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: calc(100vh - 368px);
-  max-height: calc(100dvh - 368px);
+  max-height: calc(100vh - 408px);
+  max-height: calc(100dvh - 408px);
   aspect-ratio: 520 / 540;
 }
 
@@ -325,7 +325,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
     left: 14px;
     top: 76px;
     width: min(500px, calc(100vw - 28px));
-    max-height: calc(100dvh - 134px);
+    max-height: calc(100vh - 256px);
+    max-height: calc(100dvh - 256px);
   }
 }
 
@@ -335,7 +336,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
     right: 10px;
     top: 108px;
     width: auto;
-    max-height: calc(100dvh - 168px);
+    max-height: calc(100vh - 284px);
+    max-height: calc(100dvh - 284px);
     padding: 10px 11px;
   }
 

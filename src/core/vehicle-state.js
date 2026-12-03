@@ -736,17 +736,45 @@ export function advanceVehicleState(
   for (const name of wheelNames) wheelLoadsN[name] *= loadScale;
 
   const effectiveControlCmd = driverCommand ?? command;
-  const requested = Number.isFinite(effectiveControlCmd.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
+  const requested = Number.isFinite(effectiveControlCmd?.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
+  const isCoasting = effectiveControlCmd?.coasting === true;
+  const explicitBrakeHeld =
+    effectiveControlCmd?.brakeHeld === true ||
+    (effectiveControlCmd?.action?.brake ?? 0) > 0.05;
   const reversing = oldSpeed * requested < 0;
   const driverHoldingForward = Boolean(
-    driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing,
+    driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing && !isCoasting && !explicitBrakeHeld,
   );
   const slowing = !driverHoldingForward && (Math.abs(requested) < Math.abs(oldSpeed) || reversing);
   const stoppedAtContact = Boolean(contact && Math.abs(speed) <= 0.25);
+  let gear;
+  if (
+    speed < -0.05 ||
+    (requested < -0.05 && speed <= 0.05) ||
+    (effectiveControlCmd?.action?.gear === -1 && speed <= 0.05)
+  ) {
+    gear = "R";
+  } else if (
+    speed > 0.05 ||
+    requested > 0.05 ||
+    (effectiveControlCmd?.action?.gear === 1 && (effectiveControlCmd?.action?.throttle ?? 0) > 0.05)
+  ) {
+    gear = "D";
+  } else {
+    gear = "N";
+  }
   const controls = {
-    throttle: !stoppedAtContact && (driverHoldingForward || (!slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact)))) ? 1 : 0,
-    brake: stoppedAtContact || (slowing && Math.abs(oldSpeed) > 1e-8) ? 1 : 0,
-    gear: Math.abs(speed) > 1e-8 ? (speed > 0 ? "D" : "R") : requested === 0 ? "N" : requested > 0 ? "D" : "R",
+    throttle: isCoasting || explicitBrakeHeld
+      ? 0
+      : !stoppedAtContact && (driverHoldingForward || (!slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact))))
+        ? 1
+        : 0,
+    brake: isCoasting
+      ? 0
+      : explicitBrakeHeld || stoppedAtContact || (slowing && Math.abs(oldSpeed) > 1e-8)
+        ? 1
+        : 0,
+    gear,
   };
   let latchedContact = previous.contact;
   if (latchedContact) {

@@ -410,7 +410,6 @@ export function createKingLongModel(body = {}) {
     clearcoat: 0.72, clearcoatRoughness: 0.1, envMapIntensity: 1.15,
   }));
   const amber = material("rear indicator lens", 0xca812e, { roughness: 0.27, metalness: 0.16 });
-  const reverseLens = material("clear reverse lens", 0xc3cdd0, { roughness: 0.24, metalness: 0.24 });
   const rubber = material("road tire", 0x1c1e20, { roughness: 0.89 });
   const gearMetal = material("galvanized running gear", 0x767e84, { metalness: 0.45, roughness: 0.52 });
   const lining = material("cabin headliner", 0xb3afa5);
@@ -431,13 +430,64 @@ export function createKingLongModel(body = {}) {
   const root = group(null, "player-vehicle");
   const chassis = group(root, "player-chassis");
   const shell = section(group(chassis, "king-long-shell"));
+  const capturePose = (target, meshes = [target], isCutaway = false) => ({
+    target,
+    meshes,
+    cutaway: isCutaway,
+    pristinePos: target.position.clone(),
+    pristineRot: target.rotation.clone(),
+    pristineScale: target.scale.clone(),
+  });
+  function spiderwebCrackGeometry(sample, hubs) {
+    const positions = [];
+    const pushSegment = (a, b) => {
+      positions.push(...sample(a[0], a[1]), ...sample(b[0], b[1]));
+    };
+    for (const { u: cu, v: cv, rays, rings, scaleU, scaleV, phase = 0 } of hubs) {
+      const dirs = Array.from({ length: rays }, (_, i) => {
+        const a = phase + (i / rays) * Math.PI * 2 + Math.sin(i * 2.7 + phase) * 0.14;
+        const reach = 0.72 + 0.28 * Math.cos(i * 1.9 + 0.4);
+        return [Math.cos(a) * scaleU * reach, Math.sin(a) * scaleV * reach];
+      });
+      const clampPoint = (du, dv, t) => [
+        clamp(cu + du * t, -0.92, 0.92),
+        clamp(cv + dv * t, 0.06, 0.94),
+      ];
+      for (let i = 0; i < rays; i++) {
+        const [du, dv] = dirs[i];
+        let prev = [cu, cv];
+        for (let r = 1; r <= rings; r++) {
+          const t = r / rings;
+          const jag = r < rings ? Math.sin(i * 3.1 + r * 2.3) * 0.025 : 0;
+          const next = clampPoint(du - dv * jag, dv + du * jag, t);
+          pushSegment(prev, next);
+          prev = next;
+        }
+      }
+      for (let r = 1; r <= rings - 1; r++) {
+        const t = (r / rings) * 0.86;
+        for (let i = 0; i < rays; i++) {
+          const j = (i + 1) % rays;
+          const wobbleA = 1 + 0.08 * Math.sin(i * 2.1 + r);
+          const wobbleB = 1 + 0.08 * Math.sin(j * 2.1 + r);
+          pushSegment(
+            clampPoint(dirs[i][0], dirs[i][1], t * wobbleA),
+            clampPoint(dirs[j][0], dirs[j][1], t * wobbleB),
+          );
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    return g;
+  }
 
-  function panel(name, geometry, m = paint, deform = false) {
+  function panel(name, geometry, m = paint, deform = false, parent = shell) {
     if (deform || m === paint) {
       const count = geometry.attributes.position.count;
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(count * 3).fill(1), 3));
     }
-    const part = mesh(geometry, m, shell, name);
+    const part = mesh(geometry, m, parent, name);
     part.castShadow = m === paint || (deform && m.vertexColors);
     if (deform) {
       const { position, normal } = geometry.attributes;
@@ -485,14 +535,15 @@ export function createKingLongModel(body = {}) {
       0.016 * hatchShoulder(y);
     return rear(u, y, lift - lowerHatch * sideBlend - 0.057 * plateInset(across, y));
   };
-  function patch(name, map, flip, label, m, lift = 0.004, deform = true) {
+  function patch(name, map, flip, label, m, lift = 0.004, deform = true, parent = shell) {
     const s = panelShape(...label);
-    return panel(name, endBand((u, y) => map(u, y, lift), s.rows, s.limits, flip), m, deform);
+    return panel(name, endBand((u, y) => map(u, y, lift), s.rows, s.limits, flip), m, deform, parent);
   }
 
-  panel("king-long-front-bumper", endBand(front, yStops.slice(0, 6), full, false), paint, true);
+  const frontBumperGroup = group(shell, "king-long-front-bumper-group");
+  const frontBumperMesh = panel("king-long-front-bumper", endBand(front, yStops.slice(0, 6), full, false), paint, true, frontBumperGroup);
   panel("king-long-front-fascia", endBand(front, yStops.slice(5), full, false), paint, true);
-  patch("king-long-front-bumper-strip", front, false, [0, 0.667, 2, 0.044, 0.004, 0.011], black);
+  const frontBumperStripMesh = patch("king-long-front-bumper-strip", front, false, [0, 0.667, 2, 0.044, 0.004, 0.011], black, 0.004, true, frontBumperGroup);
 
   // Both panels sample the same boundary so the stamped hatch stays closed against the bumper.
   const rearColumns = sorted([...ACROSS, ...[-1, 1].flatMap(side =>
@@ -501,12 +552,13 @@ export function createKingLongModel(body = {}) {
   const hatchRows = sorted([bumperJoint, ...yStops.filter(y => y > bumperJoint),
     0.578, 0.601, 0.62, 0.704, 0.74, 0.766, 0.78, 0.797, 0.81, 0.819, 0.826,
     0.963, 1.008, 1.027, ...plateWell.rows]);
-  panel("king-long-rear-bumper", grid(rearColumns, [...yStops.filter(y => y < bumperJoint), bumperJoint],
+  const rearBumperGroup = group(shell, "king-long-rear-bumper-group");
+  const rearBumperMesh = panel("king-long-rear-bumper", grid(rearColumns, [...yStops.filter(y => y < bumperJoint), bumperJoint],
     (u, y) => {
       const point = rearSkin(u, y);
       point[1] += 0.044 * (1 - smoothstep(y, sill, 0.485)) * (1 - smoothstep(Math.abs(u), 0.84, 1));
       return point;
-    }, true), paint, true);
+    }, true), paint, true, rearBumperGroup);
   const hatch = grid(rearColumns, hatchRows, rearSkin, true);
   const hatchV = y => (y - bumperJoint) / (belt - bumperJoint);
   hatch.setAttribute("uv", new THREE.Float32BufferAttribute(hatchRows.flatMap(y =>
@@ -547,6 +599,37 @@ export function createKingLongModel(body = {}) {
     taperedHatchWindow(0, 1.6165, 1.821, 0.605, 0.117, 0.102),
     taperedHatchWindow(0, 1.616, 1.773, 0.58, 0.106, 0.091), hatchGlass);
 
+  const windshieldCrackMat = ownMaterial(new THREE.LineBasicMaterial({
+    name: "King Long windshield cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
+  }));
+  const windshieldCracks = new THREE.LineSegments(
+    ownGeometry(spiderwebCrackGeometry(
+      (u, t) => front(u * 0.86, mix(1.30, 1.85, t), 0.006),
+      [
+        { u: -0.32, v: 0.45, rays: 10, rings: 3, scaleU: 0.56, scaleV: 0.44, phase: 0.18 },
+        { u: 0.35, v: 0.55, rays: 7, rings: 2, scaleU: 0.40, scaleV: 0.34, phase: 0.92 },
+      ],
+    )),
+    windshieldCrackMat,
+  );
+  windshieldCracks.name = "king-long-windshield-cracks";
+  windshieldCracks.visible = false;
+  shell.add(windshieldCracks);
+
+  const hatchCrackMat = ownMaterial(new THREE.LineBasicMaterial({
+    name: "King Long hatch cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
+  }));
+  const hatchCracks = new THREE.LineSegments(
+    ownGeometry(spiderwebCrackGeometry(
+      (u, t) => rear(u * 0.82, mix(1.35, 1.88, t), 0.006),
+      [{ u: 0.14, v: 0.48, rays: 9, rings: 3, scaleU: 0.60, scaleV: 0.44, phase: 0.40 }],
+    )),
+    hatchCrackMat,
+  );
+  hatchCracks.name = "king-long-hatch-cracks";
+  hatchCracks.visible = false;
+  shell.add(hatchCracks);
+
   const roofSteps = [0, 0.008, 0.022, 0.044, 0.072, 0.14, 0.5, 0.86, 0.928, 0.956, 0.978, 0.992, 1];
   const roof = (u, t, inside = false) => {
     const rise = Math.sqrt(1 - (1 - Math.min(1, t / 0.072, (1 - t) / 0.072)) ** 2);
@@ -572,6 +655,7 @@ export function createKingLongModel(body = {}) {
     0.81, 1.01, 2.025, ...archProfile.flatMap(({ z, r }) => archSamples(z, r))]);
   function sideMap(side, z, y, lift = 0) { return [side * (widthAt(y) + lift), y, z]; }
 
+  const mirrorRecords = {};
   for (const side of [-1, 1]) {
     const label = side < 0 ? "left" : "right", flip = side > 0;
     const map = (z, y, lift) => sideMap(side, z, y, lift);
@@ -662,21 +746,24 @@ export function createKingLongModel(body = {}) {
     }
     panel(`king-long-${label}-door-handles`, merged(handles), black);
     // Chrome-capped wing mirrors with black base bracket & reflective mirror face (Ref 1 & 3)
-    const mirror = group(shell, `king-long-${label}-mirror`);
+    const mirrorOrigin = [side * 0.808, 1.335, 1.892];
+    const mirror = group(shell, `king-long-${label}-mirror`, mirrorOrigin);
     const mirrorBase = box(mirror, `king-long-${label}-mirror-base`, [0.032, 0.092, 0.088],
-      [side * 0.808, 1.335, 1.892], black, 0.008);
+      [0, 0, 0], black, 0.008);
     mirrorBase.castShadow = true;
     const stalk = rod(mirror, `king-long-${label}-mirror-stalk`, 0.018, black,
-      [side * 0.805, 1.332, 1.892], [side * 0.905, 1.368, 1.874]);
+      [side * 0.805 - mirrorOrigin[0], 1.332 - mirrorOrigin[1], 1.892 - mirrorOrigin[2]],
+      [side * 0.905 - mirrorOrigin[0], 1.368 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]]);
     stalk.castShadow = true;
     const housing = box(mirror, `king-long-${label}-mirror-housing`, [0.148, 0.122, 0.072],
-      [side * 0.916, 1.404, 1.878], chrome, 0.026);
+      [side * 0.916 - mirrorOrigin[0], 1.404 - mirrorOrigin[1], 1.878 - mirrorOrigin[2]], chrome, 0.026);
     housing.castShadow = true;
     // Lower black bezel trim on mirror housing
-    box(mirror, `king-long-${label}-mirror-bezel`, [0.142, 0.036, 0.070],
-      [side * 0.916, 1.356, 1.874], black, 0.009);
-    box(mirror, `king-long-${label}-mirror-glass`, [0.122, 0.094, 0.008],
-      [side * 0.916, 1.404, 1.838], reflector, 0.002);
+    const mirrorBezel = box(mirror, `king-long-${label}-mirror-bezel`, [0.142, 0.036, 0.070],
+      [side * 0.916 - mirrorOrigin[0], 1.356 - mirrorOrigin[1], 1.874 - mirrorOrigin[2]], black, 0.009);
+    const mirrorGlass = box(mirror, `king-long-${label}-mirror-glass`, [0.122, 0.094, 0.008],
+      [side * 0.916 - mirrorOrigin[0], 1.404 - mirrorOrigin[1], 1.838 - mirrorOrigin[2]], reflector, 0.002);
+    mirrorRecords[label] = capturePose(mirror, [mirror, mirrorBase, stalk, housing, mirrorBezel, mirrorGlass]);
   }
 
   const grilleOuter = panelShape(0, 0.920, 0.973, 0.172, 0.088, 0.044);
@@ -685,36 +772,44 @@ export function createKingLongModel(body = {}) {
     const t = (y - grilleOuter.lo) / (grilleOuter.hi - grilleOuter.lo);
     return front(u * mix(.88, 1.12, t), y + .018 * (1 - t) * (2 * u) ** 2, lift);
   };
-  panel("king-long-grille-chrome-surround",
-    windowFrame((u, y) => grilleFace(u, y, 0.008), grilleOuter, grilleInner, false), chrome, true);
-  patch("king-long-slim-black-grille", grilleFace, false, [0, 0.920, 0.897, 0.130, 0.065, 0.030], black, 0.005);
+  const grilleGroup = group(shell, "king-long-grille-group");
+  const grilleSurroundMesh = panel("king-long-grille-chrome-surround",
+    windowFrame((u, y) => grilleFace(u, y, 0.008), grilleOuter, grilleInner, false), chrome, true, grilleGroup);
+  const slimGrilleMesh = patch("king-long-slim-black-grille", grilleFace, false, [0, 0.920, 0.897, 0.130, 0.065, 0.030], black, 0.005, true, grilleGroup);
   const grilleSlats = [0.878, 0.905, 0.920, 0.935, 0.962].map((y) => {
     const shape = panelShape(0, y, 0.848, 0.0095, 0.022, 0.0028);
     return endBand((u, yy) => grilleFace(u, yy, 0.009), shape.rows, shape.limits, false);
   });
-  panel("king-long-satin-grille-slats", merged(grilleSlats), satin, true);
+  const grilleSlatsMesh = panel("king-long-satin-grille-slats", merged(grilleSlats), satin, true, grilleGroup);
   // Subtle vertical black louver bars behind the satin grille slats
   const grilleRibs = [-0.32, -0.16, 0, 0.16, 0.32].map((u) => {
     const shape = panelShape(u, 0.920, 0.014, 0.122, 0.003, 0.006);
     return endBand((uu, yy) => grilleFace(uu, yy, 0.007), shape.rows, shape.limits, false);
   });
-  panel("king-long-grille-inner-ribs", merged(grilleRibs), dash, true);
+  const grilleRibsMesh = panel("king-long-grille-inner-ribs", merged(grilleRibs), dash, true, grilleGroup);
+  const grilleRecord = capturePose(grilleGroup, [grilleGroup, grilleSurroundMesh, slimGrilleMesh, grilleSlatsMesh, grilleRibsMesh]);
 
   // Lower bumper intake grille with twin horizontal dividers & center plate mount (Ref 1 & 3)
-  patch("king-long-lower-pill-intake", front, false, [0, 0.466, 0.945, 0.136, 0.088, 0.056], black, 0.004);
+  const lowerIntakeMesh = patch("king-long-lower-pill-intake", front, false, [0, 0.466, 0.945, 0.136, 0.088, 0.056], black, 0.004, true, frontBumperGroup);
   const bumperTrimWhite = ownMaterial(new THREE.MeshPhysicalMaterial({
     name: "King Long bumper intake trim", color: 0xfbfbfa, roughness: 0.26,
     clearcoat: 0.85, clearcoatRoughness: 0.14, envMapIntensity: 0.85,
   }));
   const intakeBar = panelShape(0, 0.494, 0.895, 0.022, 0.024, 0.006);
-  panel("king-long-lower-intake-divider", endBand((u, y) => front(u, y, 0.007), intakeBar.rows, intakeBar.limits, false), bumperTrimWhite, true);
+  const lowerDividerMesh = panel("king-long-lower-intake-divider", endBand((u, y) => front(u, y, 0.007), intakeBar.rows, intakeBar.limits, false), bumperTrimWhite, true, frontBumperGroup);
+  const intakeVaneMeshes = [];
   for (const y of [0.432, 0.478])
-    patch(`king-long-lower-intake-vane-${y}`, front, false, [0, y, 0.785, 0.007, 0.014, 0.0025], dash, 0.006);
+    intakeVaneMeshes.push(patch(`king-long-lower-intake-vane-${y}`, front, false, [0, y, 0.785, 0.007, 0.014, 0.0025], dash, 0.006, true, frontBumperGroup));
   // Center white license-plate bracket pad inside lower intake (matches Ref 1 & 3!)
-  patch("king-long-front-plate-mount", front, false, [0, 0.448, 0.195, 0.105, 0.014, 0.012], bumperTrimWhite, 0.008, true);
+  const frontPlateGroup = group(shell, "king-long-front-plate-group");
+  const frontPlateMountMesh = patch("king-long-front-plate-mount", front, false, [0, 0.448, 0.195, 0.105, 0.014, 0.012], bumperTrimWhite, 0.008, true, frontPlateGroup);
+  const frontPlateBoltMeshes = [];
   for (const u of [-0.045, 0.045]) {
-    patch(`king-long-front-plate-bolt-${u}`, front, false, [u, 0.472, 0.014, 0.012, 0.003, 0.003], black, 0.013, false);
+    frontPlateBoltMeshes.push(patch(`king-long-front-plate-bolt-${u}`, front, false, [u, 0.472, 0.014, 0.012, 0.003, 0.003], black, 0.013, false, frontPlateGroup));
   }
+  const frontPlateRecord = capturePose(frontPlateGroup, [frontPlateGroup, frontPlateMountMesh, ...frontPlateBoltMeshes]);
+  const frontBumperRecord = capturePose(frontBumperGroup, [frontBumperGroup, frontBumperMesh, frontBumperStripMesh, lowerIntakeMesh, lowerDividerMesh, ...intakeVaneMeshes]);
+  const rearBumperRecord = capturePose(rearBumperGroup, [rearBumperGroup, rearBumperMesh]);
   patch("king-long-front-tow-port", front, false, [0, 0.422, 0.032, 0.026, 0.008, 0.008], black, 0.013, false);
 
   // Authentic King Long oval chrome front & rear emblems + rear KING LONG wordmark & model badge (Ref 1, 2, 3)
@@ -786,12 +881,13 @@ export function createKingLongModel(body = {}) {
 
   const headOpticsTex = ownTexture(makeHeadlightTexture());
   const lamps = {
-    head: new Map(), tail: new Map(),
+    head: new Map(), tail: new Map(), reverse: new Map(),
     high: ownMaterial(new THREE.MeshPhysicalMaterial({
       name: "King Long high brake lens", color: 0xbd1d20, roughness: 0.18, clearcoat: 0.8,
-      emissive: 0x8c1414, emissiveIntensity: 0.42,
+      emissive: 0x8c1414, emissiveIntensity: 0,
     })),
   };
+  const headlampRecords = {}, tailLampRecords = {};
   for (const side of [-1, 1]) {
     const part = side < 0 ? "Left" : "Right", label = part.toLowerCase();
     const head = ownMaterial(new THREE.MeshPhysicalMaterial({
@@ -803,12 +899,17 @@ export function createKingLongModel(body = {}) {
     const stop = ownMaterial(new THREE.MeshPhysicalMaterial({
       name: `King Long ${label} red tail lens`, color: 0xb8161d,
       roughness: 0.16, metalness: 0.12, clearcoat: 0.92, clearcoatRoughness: 0.08,
-      emissive: 0xa4131c, emissiveIntensity: 0.26,
+      emissive: 0xa4131c, emissiveIntensity: 0.22,
     }));
+    const revMat = material(`${label} clear reverse lens`, 0xc3cdd0, {
+      roughness: 0.24, metalness: 0.24, emissive: 0x000000, emissiveIntensity: 0,
+    });
     lamps.head.set(`headlamp${part}`, head);
     lamps.tail.set(`tailLamp${part}`, stop);
+    lamps.reverse.set(`tailLamp${part}`, revMat);
     panel(`king-long-${label}-headlight-seal`, headlightGeometry(front, side, false), black, true);
-    panel(`king-long-${label}-headlight-lens`, headlightGeometry(front, side, true), head, true);
+    const headMesh = panel(`king-long-${label}-headlight-lens`, headlightGeometry(front, side, true), head, true);
+    headlampRecords[label] = { meshes: [headMesh], material: head, color: 0xd7e2e8, emissive: 0x78858c, intensity: 0.11 };
     // Recessed square fog lamp pocket with chrome inner bezel & bright reflector (Ref 1 & 3)
     patch(`king-long-${label}-fog-pocket`, front, false, [side * 0.712, 0.472, 0.198, 0.092, 0.030, 0.018], black, 0.004);
     patch(`king-long-${label}-fog-bezel`, front, false, [side * 0.712, 0.473, 0.148, 0.062, 0.018, 0.012], chrome, 0.007);
@@ -821,11 +922,12 @@ export function createKingLongModel(body = {}) {
     const tailBand = (lo, hi) => endBand(
       (u, y) => rearSkin(u, y, 0.008 + 0.008 * (1 - (2 * (u - tailCenter) / tailWidth) ** 2)),
       sorted([lo, ...tail.rows.filter(y => y > lo && y < hi), hi]), tail.limits, true);
-    panel(`king-long-${label}-vertical-tail-light`, merged([
+    const tailMesh = panel(`king-long-${label}-vertical-tail-light`, merged([
       tailBand(tail.lo, 0.945), tailBand(1.047, tail.hi),
     ]), stop, true);
+    tailLampRecords[label] = { meshes: [tailMesh], material: stop, color: 0xb8161d, emissive: 0xa4131c, intensity: 0.22 };
     panel(`king-long-${label}-tail-amber-band`, tailBand(0.994, 1.044), amber, true);
-    panel(`king-long-${label}-reverse-light`, tailBand(0.949, 0.992), reverseLens, true);
+    panel(`king-long-${label}-reverse-light`, tailBand(0.949, 0.992), revMat, true);
   }
   const centerBrake = patch("king-long-high-brake-lamp", rear, true,
     [0, 1.857, 0.265, 0.018, 0.012, 0.006], lamps.high, 0.006, false);
@@ -1014,11 +1116,13 @@ export function createKingLongModel(body = {}) {
   rod(runningGear, "king-long-rear-axle-housing", 0.041, gearMetal, [-0.53, 0.322, rearAxle], [0.53, 0.322, rearAxle]);
   box(runningGear, "king-long-rear-differential", [0.209, 0.181, 0.192], [0, 0.322, rearAxle], gearMetal, 0.04);
   const exhaust = [0.491, 0.28, -halfLength + 0.067];
-  box(runningGear, "king-long-underfloor-silencer", [0.197, 0.091, 0.434],
+  const exhaustGroup = group(runningGear, "king-long-exhaust-group");
+  const silencerMesh = box(exhaustGroup, "king-long-underfloor-silencer", [0.197, 0.091, 0.434],
     [exhaust[0], exhaust[1], -1.66], gearMetal, 0.03);
   const tailpipe = new THREE.CylinderGeometry(0.027, 0.027, 0.535, 12, 1, true).rotateX(Math.PI / 2);
-  mesh(tailpipe, gearMetal, runningGear, "king-long-single-tailpipe",
+  const tailpipeMesh = mesh(tailpipe, gearMetal, exhaustGroup, "king-long-single-tailpipe",
     [exhaust[0], exhaust[1], exhaust[2] + 0.2675]);
+  const exhaustRecord = capturePose(exhaustGroup, [exhaustGroup, silencerMesh, tailpipeMesh]);
   chaseHidden.push(runningGear);
 
   const tire = tireGeometry(wheelRadiusM, wheelWidthM);
@@ -1107,23 +1211,73 @@ export function createKingLongModel(body = {}) {
   box(telemetry, "king-long-roof-telemetry-foot", [0.061, 0.014, 0.056],
     [0, -0.027, 0], dash, 0.004);
 
-  function updateLights(states, brake) {
+  const crashParts = {
+    mirrorLeft: mirrorRecords.left,
+    mirrorRight: mirrorRecords.right,
+    frontBumper: frontBumperRecord,
+    rearBumper: rearBumperRecord,
+    grille: grilleRecord,
+    frontPlate: frontPlateRecord,
+    exhaust: exhaustRecord,
+    headlampLeft: headlampRecords.left,
+    headlampRight: headlampRecords.right,
+    taillampLeft: tailLampRecords.left,
+    taillampRight: tailLampRecords.right,
+    tailLampLeft: tailLampRecords.left,
+    tailLampRight: tailLampRecords.right,
+    windshieldCracks: { line: windshieldCracks, material: windshieldCrackMat },
+    hatchCracks: { line: hatchCracks, material: hatchCrackMat },
+    headlamps: {
+      left: headlampRecords.left,
+      right: headlampRecords.right,
+    },
+    tailLamps: {
+      left: tailLampRecords.left,
+      right: tailLampRecords.right,
+      chmsl: { meshes: [centerBrake], material: lamps.high, color: 0xbd1d20, emissive: 0x8c1414, intensity: 0 },
+    },
+    cracks: {
+      windshield: { line: windshieldCracks, material: windshieldCrackMat },
+      rearWindow: { line: hatchCracks, material: hatchCrackMat },
+    },
+  };
+
+  function updateLights(states = {}, brake = 0, reverse = false) {
+    const b = clamp(Number.isFinite(brake) ? brake : 0, 0, 1);
     for (const [key, lamp] of lamps.head) {
-      const state = states[key];
+      const state = states?.[key];
       lamp.color.setHex(state === "shattered" ? 0x303435 : state === "cracked" ? 0x8e8477 : 0xd7e2e8);
       lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.05 : 0.11;
     }
     for (const [key, lamp] of lamps.tail) {
-      const state = states[key];
+      const state = states?.[key];
       lamp.color.setHex(state === "shattered" ? 0x392020 : state === "cracked" ? 0x863330 : 0xb8161d);
-      lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.13 + brake * 0.3 : 0.26 + brake * 1.25;
+      lamp.emissiveIntensity = state === "shattered"
+        ? 0
+        : state === "cracked"
+          ? 0.12 + (b > 0.03 ? b * 0.30 : 0)
+          : (b > 0.03 ? 0.22 + b * 1.13 : 0.22);
     }
-    centerBrake.visible = brake > 0.02;
-    lamps.high.emissiveIntensity = 0.42 + brake * 1.4;
+    for (const [key, revLamp] of lamps.reverse) {
+      const state = states?.[key];
+      const broken = state === "shattered";
+      if (reverse && !broken) {
+        revLamp.color.setHex(0xf6fbff);
+        revLamp.emissive.setHex(0xf2f7ff);
+        revLamp.emissiveIntensity = state === "cracked" ? 0.45 : 1.35;
+      } else {
+        revLamp.color.setHex(broken ? 0x303435 : 0xc3cdd0);
+        revLamp.emissive.setHex(0x000000);
+        revLamp.emissiveIntensity = 0;
+      }
+    }
+    const chmslBroken = states?.rearWindow === "shattered";
+    centerBrake.visible = b > 0.03 && !chmslBroken;
+    lamps.high.emissiveIntensity = centerBrake.visible ? 0.35 + b * 1.05 : 0;
   }
 
   return {
-    root, chassis, wheels, links, bodyPanels, cutawayParts, chaseHidden, exhaust,
+    root, chassis, wheels, links, bodyPanels, cutawayParts, chaseHidden, crashParts, exhaust,
     updateLights, litDamageParts: new Set([...lamps.head.keys(), ...lamps.tail.keys()]),
     cockpit: { steering, dashboard, displayMaterial },
     sensors: { ranges, cameras, telemetry },

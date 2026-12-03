@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { isDiagonalRoad, pointOnRoad, roadFrame } from "../core/geometry.js";
 import { avenueCrossings } from "../core/district-behavior.js";
-import { FLYOVER_WALL, flyoverWallHeightAt } from "../core/city-flyover.js";
+import { addFlyoverHeight, FLYOVER_WALL, flyoverWallHeightAt } from "../core/city-flyover.js";
 import { PLAYER_VEHICLE } from "../core/vehicle-spec.js";
 
 export const ROAD_TOP_OFFSET_M = 0.115;
@@ -648,6 +648,7 @@ function buildConformedMarking({
     for (let i = 0; i < allRoadSurfaces.length; i++) {
       const other = allRoadSurfaces[i];
       if (other === roadSurface) continue;
+      if (!roadSurface.isFlyoverRoad && other.isFlyoverRoad) continue;
       if (
         wx < other.minX ||
         wx > other.maxX ||
@@ -977,6 +978,11 @@ export function buildTerrainRoadParts(
   const retainingThresholdM =
     options.retainingThresholdM ?? RETAINING_MIN_ELEV_M;
   const flyover = options.flyover;
+  const isFlyoverRoad = (road) =>
+    Boolean(flyover && (road === flyover.road || (flyover.road?.id && road?.id === flyover.road.id)));
+  const groundElev = flyover
+    ? (x, z) => elev(x, z) - addFlyoverHeight(flyover, x, z)
+    : elev;
 
   const pavementParts = [];
   const roadParts = [];
@@ -990,6 +996,7 @@ export function buildTerrainRoadParts(
 
   // 1. Build adaptive 3D sidewalk / pavement slabs + Cairo overpass retaining walls
   for (const road of roads) {
+    const roadElev = isFlyoverRoad(road) ? elev : groundElev;
     const basis = extractRoadBasis(road);
     const pavementHalfW = road.width / 2 + PAVEMENT_SIDEWALK_MARGIN_M;
     const sMin = -pavementHalfW;
@@ -999,7 +1006,7 @@ export function buildTerrainRoadParts(
       sMin,
       sMax,
       pavementHalfW,
-      elev,
+      roadElev,
       options,
     );
     const lateralStrips = !sGrid.anyTerrain
@@ -1018,7 +1025,7 @@ export function buildTerrainRoadParts(
         !flyover && e >= retainingThresholdM + 0.1
           ? e - 0.24
           : Math.min(minBaseSkirtY, e - 0.16),
-      elev,
+      elev: roadElev,
       tileMetres: PAVEMENT_TILE_METRES,
     });
     pavementParts.push(pavementSlab.geometry);
@@ -1118,11 +1125,13 @@ export function buildTerrainRoadParts(
 
   // 2. Build adaptive 3D asphalt road slabs (with cross-camber strips on avenues)
   for (const road of roads) {
+    const roadIsFlyover = isFlyoverRoad(road);
+    const roadElev = roadIsFlyover ? elev : groundElev;
     const basis = extractRoadBasis(road);
     const halfW = road.width / 2;
     const sMin = -halfW;
     const sMax = basis.length + halfW;
-    const sGrid = buildAdaptiveSGrid(basis, sMin, sMax, halfW, elev, options);
+    const sGrid = buildAdaptiveSGrid(basis, sMin, sMax, halfW, roadElev, options);
     const lateralStrips = !sGrid.anyTerrain
       ? 1
       : road.width >= 11
@@ -1137,7 +1146,7 @@ export function buildTerrainRoadParts(
       ...grid,
       topOffset: ROAD_TOP_OFFSET_M,
       bottomFn: (e) => ROAD_BOTTOM_OFFSET_M + e,
-      elev,
+      elev: roadElev,
       tileMetres: ROAD_TILE_METRES,
     });
     roadParts.push(roadSlab.geometry);
@@ -1147,6 +1156,7 @@ export function buildTerrainRoadParts(
     const bounds = computeSurfaceBounds(basis, sMin, sMax, halfW);
     roadSurfaces.push({
       road,
+      isFlyoverRoad: roadIsFlyover,
       basis,
       halfW,
       sMin,
@@ -1161,6 +1171,7 @@ export function buildTerrainRoadParts(
   for (let rIdx = 0; rIdx < roadSurfaces.length; rIdx++) {
     const roadSurface = roadSurfaces[rIdx];
     const { road, basis } = roadSurface;
+    const markElev = roadSurface.isFlyoverRoad ? elev : groundElev;
 
     if (isDiagonalRoad(road)) {
       const crossings = metro
@@ -1180,7 +1191,7 @@ export function buildTerrainRoadParts(
               tCenter: offset,
               markWidth: 0.48,
               markLength: 2.2,
-              elev,
+              elev: markElev,
               cityStreetFinish,
             }),
           );
@@ -1209,7 +1220,7 @@ export function buildTerrainRoadParts(
               tCenter: 0,
               markWidth: 0.12,
               markLength: 2.8,
-              elev,
+              elev: markElev,
               cityStreetFinish,
             }),
           );
@@ -1236,7 +1247,7 @@ export function buildTerrainRoadParts(
             tCenter,
             markWidth: 0.48,
             markLength: 2.2,
-            elev,
+            elev: markElev,
             cityStreetFinish,
           }),
         );
@@ -1266,7 +1277,7 @@ export function buildTerrainRoadParts(
           tCenter: 0,
           markWidth: 0.11,
           markLength: 2.8,
-          elev,
+          elev: markElev,
           cityStreetFinish,
         }),
       );
@@ -1300,6 +1311,7 @@ export function buildTerrainRoadParts(
       markingCount: markingParts.length,
       retainingCount: retainingParts.length,
       triangles: totalTriangles,
+      totalTriangles,
     },
   };
 }
@@ -1402,3 +1414,6 @@ export function buildElevatedRoadMeshes(world, options = {}) {
     },
   };
 }
+
+export const createElevatedRoadMeshes = buildElevatedRoadMeshes;
+

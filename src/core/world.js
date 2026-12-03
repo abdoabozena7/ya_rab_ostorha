@@ -33,7 +33,12 @@ import {
 import { integrateVehicle, followPath, resolveVehicleContact, copyVehicleMotion, clearVehicleMotion, vehicleVelocity } from "./vehicle.js";
 import { createVehicleState, advanceVehicleState } from "./vehicle-state.js";
 import {
-  JETOUR_T2_ID, KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, PLAYER_VEHICLE, playerVehicleDimensions,
+  JETOUR_T2_ID,
+  KING_LONG_MICROBUS,
+  KING_LONG_MICROBUS_ID,
+  LIVE_MANUAL_DRIVE_PROFILE,
+  PLAYER_VEHICLE,
+  playerVehicleDimensions,
 } from "./vehicle-spec.js";
 import { roadLayout } from "./roads.js";
 import { cityFootprints } from "./scenery.js";
@@ -82,6 +87,8 @@ import { stepUnifiedDriver } from "./driver/unified-driver.js";
 import {
   METRO_CITY_CURBS,
   acceptCurbPose,
+  isPoseSupportedWithCurbs,
+  markManualCurbPose,
   surveyMetroCurb,
   sweepSafeWithCurbs,
 } from "./pako-curb.js";
@@ -216,17 +223,38 @@ export function getActorTerrain(actor) {
 
 const isPlayerVehicleModel = (model) => model === JETOUR_T2_ID || model === KING_LONG_MICROBUS_ID;
 
+function manualDriveReason(actor, cmd) {
+  const targetSpeed = Number(cmd?.targetSpeed) || 0;
+  const speed = actor?.speed ?? 0;
+  if (targetSpeed < -0.05 || (!cmd?.coasting && !cmd?.brakeHeld && speed < -0.05)) return "reversing";
+  if (cmd?.coasting && Math.abs(speed) > 0.08) return "coasting";
+  if (cmd?.brakeHeld && Math.abs(speed) > 0.05) return "braking";
+  if (speed < -0.05) return "reversing";
+  if (Math.abs(targetSpeed) > 0.05) return "driving";
+  return "idle";
+}
+
 function cityPlayerSpec(config, model) {
   const integrity = config.cityIntegrity === CITY_INTEGRITY_V1 ? { cityIntegrity: config.cityIntegrity } : {};
+  const isLiveManual = config.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+  const liveManual = isLiveManual
+    ? {
+        manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+        liveManualReverseSpeed: model === KING_LONG_MICROBUS_ID ? 3.2 : 4.0,
+        liveManualAcceleration: model === KING_LONG_MICROBUS_ID ? 3.8 : 4.2,
+      }
+    : {};
   if (model === KING_LONG_MICROBUS_ID) {
     const van = KING_LONG_MICROBUS;
     return {
       wheelbase: van.wheelbaseM, maxSteer: van.maxSteerRad, steerRate: van.steerRateRadS,
-      acceleration: van.accelerationMps2, braking: van.brakingMps2, reverseSpeed: van.reverseSpeedMps,
+      acceleration: van.accelerationMps2,
+      braking: van.brakingMps2, reverseSpeed: van.reverseSpeedMps,
       realisticDynamics: true, tireGripMps2: van.tireGripMps2,
       contactResponse: "inelastic-slide-v1", massKg: van.massKg,
       ...(config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}),
       ...integrity,
+      ...liveManual,
     };
   }
   return {
@@ -238,6 +266,7 @@ function cityPlayerSpec(config, model) {
       ...(config.interactionProfile === WHEEL_SCRUB_MODE ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE } : {}),
     } : {}),
     ...integrity,
+    ...liveManual,
   };
 }
 
@@ -407,6 +436,16 @@ export class World {
       popDefaults ? { ...popDefaults, speedLimit: grand ? 52 : 48, ...options } : options,
       popLimits,
     );
+    if (options.manualDriveProfile !== undefined) {
+      if (options.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE)
+        throw new Error("Unsupported manual drive profile");
+      this.config.manualDriveProfile = LIVE_MANUAL_DRIVE_PROFILE;
+    }
+    if (environment === "vehicle" && options.playerVehicleModel !== undefined) {
+      if (!isPlayerVehicleModel(options.playerVehicleModel))
+        throw new Error("Unknown player vehicle.");
+      this.config.playerVehicleModel = options.playerVehicleModel;
+    }
     if (grand) {
       if (densityProfile) this.config.densityProfile = densityProfile;
       if (options.cityIntegrity) this.config.cityIntegrity = options.cityIntegrity;
@@ -616,6 +655,15 @@ export class World {
   }
   makeVehicle(id, kind, position, rng = this.rng) {
     const tuk = kind === "tuktuk";
+    const initialModel =
+      id === "player" &&
+      this.environment === "vehicle" &&
+      this.config.playerVehicleModel === KING_LONG_MICROBUS_ID
+        ? KING_LONG_MICROBUS_ID
+        : JETOUR_T2_ID;
+    const playerDims = id === "player" ? playerVehicleDimensions({ vehicleModel: initialModel }) : PLAYER_VEHICLE;
+    const playerMicrobus = initialModel === KING_LONG_MICROBUS_ID;
+    const baseMaxSpeed = (this.config.speedLimit / 3.6) * (tuk ? 0.7 : 1);
     return {
       id,
       type: "vehicle",
@@ -623,10 +671,10 @@ export class World {
       ...position,
       speed: 0,
       steer: 0,
-      length: id === "player" ? PLAYER_VEHICLE.lengthM : tuk ? 2.9 : VEHICLE.length,
-      width: id === "player" ? PLAYER_VEHICLE.widthM : tuk ? 1.5 : VEHICLE.width,
-      spec: id === "player" ? cityPlayerSpec(this.config) : tuk ? { wheelbase: 1.9 } : null,
-      maxSpeed: (this.config.speedLimit / 3.6) * (tuk ? 0.7 : 1),
+      length: id === "player" ? playerDims.lengthM : tuk ? 2.9 : VEHICLE.length,
+      width: id === "player" ? playerDims.widthM : tuk ? 1.5 : VEHICLE.width,
+      spec: id === "player" ? cityPlayerSpec(this.config, initialModel) : tuk ? { wheelbase: 1.9 } : null,
+      maxSpeed: id === "player" && playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed,
       path: [],
       cursor: 0,
       distance: 0,
@@ -636,13 +684,14 @@ export class World {
       reckless: id !== "player" && rng.next() < this.config.chaos,
       ...(id === "player"
         ? {
-            height: PLAYER_VEHICLE.heightM,
-            vehicle: createVehicleState(),
+            height: playerDims.heightM,
+            ...(playerMicrobus ? { vehicleModel: KING_LONG_MICROBUS_ID } : {}),
+            vehicle: createVehicleState(playerMicrobus ? { vehicleModel: KING_LONG_MICROBUS_ID } : undefined),
             nitroCharge: 1,
             nitroActive: false,
             nitroIntensity: 0,
             nitroSuppressedByPedestrian: false,
-            ...(this.config.vehicleDynamics === "city-realism-v1"
+            ...(this.config.vehicleDynamics === "city-realism-v1" || playerMicrobus
               ? { chaseSlipRad: 0 } : {}),
           }
         : {}),
@@ -667,6 +716,10 @@ export class World {
     this.input = {
       targetSpeed: preview.targetSpeed,
       steer: preview.steer,
+      ...(preview.coasting ? { coasting: true } : {}),
+      ...(this.player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && brake > 0.05
+        ? { brakeHeld: true }
+        : {}),
     };
     if (this.pursuit?.phase === "running") {
       this.pursuit.manualAction = { ...normalized };
@@ -930,6 +983,9 @@ export class World {
 
     const dimensions = playerVehicleDimensions({ vehicleModel: model });
     const footprint = { ...copyPose(player), length: dimensions.lengthM, width: dimensions.widthM };
+    const candidateOnRoad = bodyOnRoad(footprint, this.roads);
+    if (!candidateOnRoad && !(this.curbs && isPoseSupportedWithCurbs(this.curbs, this.roads, footprint)))
+      return { ok: false, error: "Return to the roadway before changing models." };
     // At selection time check live bodies directly rather than accepting a stale index
     // or rejecting merely because the candidate is within the driving safety margin.
     if (this.statics.some((body) => overlaps(footprint, body)) ||
@@ -959,6 +1015,17 @@ export class World {
     });
     if (microbus) player.vehicleModel = model;
     else delete player.vehicleModel;
+    if (!candidateOnRoad && this.curbs) {
+      if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(player);
+      const curbOffsets = acceptCurbPose(this.curbs, this.roads, player);
+      if (curbOffsets && player.vehicle?.suspension?.wheelOffsetsM) {
+        Object.assign(player.vehicle.suspension.wheelOffsetsM, curbOffsets);
+      }
+    } else if (player.curbSupportId) {
+      player.curbSupportId = null;
+      player.y = 0;
+      player.supportHeightM = 0;
+    }
     if (this.terrain?.flyover) player.ground = sampleVehicleGround(this.terrain, player);
     if (player.spec.realisticDynamics) player.chaseSlipRad = 0;
     else delete player.chaseSlipRad;
@@ -1174,34 +1241,40 @@ export class World {
           this.events.push({ tick: this.tick, command: structuredClone(command) });
         this.mode = "manual";
         this.input = { targetSpeed: 0, steer: 0 };
+        const resetModel =
+          this.player.vehicleModel === KING_LONG_MICROBUS_ID
+            ? KING_LONG_MICROBUS_ID
+            : JETOUR_T2_ID;
+        const resetDims = playerVehicleDimensions({ vehicleModel: resetModel });
+        const resetMicrobus = resetModel === KING_LONG_MICROBUS_ID;
+        const baseLimit = this.config.speedLimit / 3.6;
         Object.assign(this.player, {
           x: vehicleStart.x,
           z: vehicleStart.z,
           y: 0,
           heading: vehicleStart.heading,
+          length: resetDims.lengthM,
+          width: resetDims.widthM,
+          height: resetDims.heightM,
           speed: 0,
           steer: 0,
           path: [],
           parking: null,
           cursor: 0,
-          maxSpeed: this.config.speedLimit / 3.6,
-          spec: {
-            wheelbase: PLAYER_VEHICLE.wheelbaseM,
-            maxSteer: PLAYER_VEHICLE.maxSteerRad,
-            ...(this.config.vehicleDynamics === "city-realism-v1" ? {
-              realisticDynamics: true, tireGripMps2: 8,
-              contactResponse: "inelastic-slide-v1", massKg: PLAYER_VEHICLE.massKg,
-              ...(this.config.interactionProfile === WHEEL_SCRUB_MODE
-                ? { wheelInteractionPhysics: WHEEL_SCRUB_MODE }
-                : {}),
-            } : {}),
-          },
-          vehicle: createVehicleState(),
+          maxSpeed: resetMicrobus ? Math.min(baseLimit, resetDims.maxSpeedMps) : baseLimit,
+          spec: cityPlayerSpec(this.config, resetModel),
+          vehicle: createVehicleState(resetMicrobus ? { vehicleModel: resetModel } : undefined),
           nitroCharge: 1,
           nitroActive: false,
           nitroIntensity: 0,
           nitroSuppressedByPedestrian: false,
         });
+        if (resetMicrobus) {
+          this.player.vehicleModel = KING_LONG_MICROBUS_ID;
+          this.player.chaseSlipRad = 0;
+        } else {
+          delete this.player.vehicleModel;
+        }
         manualControlMap.delete(this);
         driveNitroMap.delete(this);
         delete this.player.previous;
@@ -1296,6 +1369,15 @@ export class World {
         (command.type === "destination" || (command.type === "mode" && command.mode === "auto" &&
           this.player.vehicleModel === KING_LONG_MICROBUS_ID)))
       return false;
+    if (
+      this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+      command.type === "mode" &&
+      command.mode === "auto" &&
+      this.environment === "metro" &&
+      this.pursuit?.phase !== "running" &&
+      (this.player.curbSupportId || !bodyOnRoad(this.player, this.roads))
+    )
+      return false;
     if (command.type === "policy" && command.weights)
       validatePolicy(command.weights);
     if (record)
@@ -1309,26 +1391,37 @@ export class World {
         -(microbus ? this.player.spec.maxSteer : VEHICLE.maxSteer),
         microbus ? this.player.spec.maxSteer : VEHICLE.maxSteer,
       );
+      const coasting = Boolean(command.coasting);
+      const brakeHeld = Boolean(command.brakeHeld);
       if (command.nitro !== undefined) {
-        const nitro = clamp(Number(command.nitro) || 0, 0, 1);
+        const nitro = command.nitro ? clamp(Number(command.nitro) || 0, 0, 1) : 0;
         const maxSteer = this.player.spec?.maxSteer ?? VEHICLE.maxSteer;
-        driveNitroMap.set(this, {
+        const action = {
           steer: clamp(clampedSteer / maxSteer, -1, 1),
-          throttle: rawTargetSpeed > 0 ? 1 : 0,
-          brake: 0,
+          throttle: rawTargetSpeed > 0 && !coasting && !brakeHeld ? 1 : 0,
+          brake: brakeHeld ? 1 : 0,
           gear: rawTargetSpeed < 0 ? -1 : 1,
           nitro,
-        });
+        };
+        driveNitroMap.set(this, action);
+        if (this.pursuit?.phase === "running") {
+          this.pursuit.manualAction = { ...action };
+        }
       } else {
         driveNitroMap.delete(this);
       }
+      const maxReverse = this.player.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+        ? (this.player.spec?.liveManualReverseSpeed ?? (microbus ? this.player.spec.reverseSpeed : 2.5))
+        : (microbus ? this.player.spec.reverseSpeed : 2.5);
       this.input = {
         targetSpeed: clamp(
           rawTargetSpeed,
-          microbus ? -this.player.spec.reverseSpeed : -2.5,
+          -maxReverse,
           this.player.maxSpeed,
         ),
         steer: clampedSteer,
+        ...(coasting ? { coasting: true } : {}),
+        ...(brakeHeld ? { brakeHeld: true } : {}),
       };
     }
     if (command.type === "mode") {
@@ -1403,13 +1496,26 @@ export class World {
     const district = this.config.cityIntegrity === CITY_INTEGRITY_V1 && this.district.statics !== this.statics
       ? { ...this.district, statics: this.statics }
       : this.district;
-    const options = this.config.cityIntegrity === CITY_INTEGRITY_V1
-      ? { ...this.config, mode: this.mode, player: this.player }
-      : this.config;
+    const options =
+      this.config.cityIntegrity === CITY_INTEGRITY_V1 ||
+      this.config.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+        ? { ...this.config, mode: this.mode, player: this.player }
+        : this.config;
     return planDistrictRoute(district, body, goal, this.actors, options);
   }
   districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
-    const behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+    const liveManualPlayer =
+      this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+      actor === this.player &&
+      this.mode === "manual";
+    if (liveManualPlayer) initializeDistrictActor(this, actor);
+    const behavior = liveManualPlayer
+      ? {
+          ...requested,
+          reason: requested.reason ?? manualDriveReason(actor, requested),
+          blockedBy: requested.blockedBy ?? null,
+        }
+      : capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
     const previousState = this.districtSpeedState;
     const predictive = actor === this.player && this.mode === "auto";
     const composed = predictive ? composeDistrictSpeed(behavior, {
@@ -1424,10 +1530,45 @@ export class World {
     }) : behavior;
     if (predictive) this.districtSpeedState = composed.nextState;
     let safe = this.safeSpeed(actor, composed, usePlannedPath);
-    if (actor === this.player && this.mode === "manual" &&
-        this.statics.some(site => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL)))
+    let manualBlockedPed = false;
+    if (liveManualPlayer) {
+      manualBlockedPed = Boolean(
+        safe.blockedBy && this.actors.some((a) => a.id === safe.blockedBy && a.type === "pedestrian"),
+      );
+      if (manualBlockedPed) {
+        const aebReduced = Math.abs(safe.targetSpeed) < Math.abs(composed.targetSpeed) - 0.05;
+        safe = {
+          ...composed,
+          targetSpeed: safe.targetSpeed,
+          decelerationMps2: Math.min(actor.spec?.braking ?? VEHICLE.braking, actor.spec?.braking ?? 6.2),
+          reason: aebReduced ? "pedestrian-aeb" : composed.reason,
+          blockedBy: safe.blockedBy,
+        };
+      } else {
+        safe = composed;
+      }
+    } else if (actor === this.player && this.mode === "manual" &&
+        this.statics.some(site => site.id === safe.blockedBy && (site.propImpact || site.kind === FLYOVER_WALL))) {
       safe = composed;
+    }
     const command = attributeDistrictApplied({ requested, behavior, composed, safe });
+    if (liveManualPlayer && manualBlockedPed && Math.abs(safe.targetSpeed) < Math.abs(composed.targetSpeed) - 0.05) {
+      command.targetSpeed = safe.targetSpeed;
+      command.decelerationMps2 = safe.decelerationMps2;
+      command.reason = "pedestrian-aeb";
+      command.blockedBy = safe.blockedBy;
+      command.districtSources = {
+        ...command.districtSources,
+        finalMps: safe.targetSpeed,
+        appliedSource: "physical-guard",
+      };
+      delete command.coasting;
+    } else {
+      if (requested.coasting) command.coasting = true;
+      if (requested.brakeHeld) command.brakeHeld = true;
+    }
+    if (requested.brakeHeld) command.brakeHeld = true;
+    if (requested.manualDrive) command.manualDrive = true;
     actor.districtSources = command.districtSources;
     if (actor === this.player && this.districtCase && this.districtCase.id !== "ambient") {
       if (safe.targetSpeed < composed.targetSpeed - 0.05 && this.districtCase.firstReactiveBrakeS === null)
@@ -1971,12 +2112,22 @@ export class World {
           const driveNitro = driveNitroMap.get(this);
           if (explicitManual) {
             manualActionForNitro = explicitManual;
-            command = pursuitCommand(actor, explicitManual, STEP);
+            const liveManual = this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+            command = pursuitCommand(
+              actor,
+              explicitManual,
+              STEP,
+              liveManual ? { coastingDrag: true, manualDrive: true } : null,
+            );
+            if (liveManual && explicitManual.brake > 0.05) {
+              command = { ...command, brakeHeld: true };
+            }
           } else if (driveNitro) {
             manualActionForNitro = driveNitro;
             if ((driveNitro.nitro ?? 0) >= 0.5 && isNitroEngaged(actor, driveNitro) && this.input.targetSpeed > 0) {
               const boost = nitroBoostLimits(actor);
               command = {
+                ...this.input,
                 targetSpeed: boost.maxSpeed,
                 steer: this.input.steer,
                 ...boost,
@@ -1986,6 +2137,10 @@ export class World {
             }
           } else {
             command = { ...this.input };
+          }
+          if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+            command.reason = manualDriveReason(actor, command);
+            command.manualDrive = true;
           }
         } else {
           if (
@@ -2475,6 +2630,7 @@ export class World {
         let terrainOffsets = null;
         let curbScrub = null;
         if (allowCityCurb && guard.safe) {
+          if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(next);
           terrainOffsets = acceptCurbPose(this.curbs, this.roads, next);
           curbScrub = computeCurbWheelScrub(actor, next, this.curbs, this.roads, STEP, {
             applyDeflection: !contact,
@@ -2483,10 +2639,11 @@ export class World {
             const scrubGuard = sweepSafeWithCurbs(actor, curbScrub.adjustedPose, filteredNearby, this.roads, this.curbs);
             if (scrubGuard.safe) {
               next = curbScrub.adjustedPose;
+              if (this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) markManualCurbPose(next);
               terrainOffsets = acceptCurbPose(this.curbs, this.roads, next);
             }
           }
-        } else if (actor.curbSupportId && !this.pursuit) {
+        } else if (actor.curbSupportId && this.pursuit?.phase !== "running") {
           next.y = next.supportHeightM = 0;
           next.curbSupportId = null;
         }
@@ -2520,8 +2677,13 @@ export class World {
           next.nitroActive = Boolean(actor.nitroActive);
           next.nitroIntensity = Number.isFinite(actor.nitroIntensity) ? actor.nitroIntensity : 0;
           next.nitroSuppressedByPedestrian = stepSuppressed;
-          const actionToStep = !guard.safe || contact
-            ? { ...(manualActionForNitro ?? PURSUIT_STOP), throttle: 0, brake: 1 }
+          const pinnedStationary =
+            !guard.safe ||
+            Boolean(contact) ||
+            (Math.abs(next.speed) <= 0.15 && Math.abs(appliedCommand?.targetSpeed ?? 1) <= 0.05) ||
+            (Math.abs(next.speed) <= 0.005 && Math.abs(actor.speed) <= 0.005);
+          const actionToStep = pinnedStationary
+            ? { ...(manualActionForNitro ?? PURSUIT_STOP), nitro: 0, throttle: 0, brake: 1 }
             : (manualActionForNitro ?? PURSUIT_STOP);
           stepNitroTank(next, actionToStep, STEP);
           next.nitroSuppressedByPedestrian = stepSuppressed;
@@ -2538,7 +2700,11 @@ export class World {
           surface: playerSurface,
           curbScrub,
           scraping: contact?.scraping ?? null,
-          driverCommand: this.mode === "manual" && !controlledTest ? this.input : null,
+          driverCommand: this.mode === "manual" && !controlledTest
+            ? (manualActionForNitro && actor.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+              ? { ...this.input, action: manualActionForNitro }
+              : this.input)
+            : null,
         });
         if (playerSurface?.wheelSamples) {
           for (const [wheel, sample] of Object.entries(playerSurface.wheelSamples))

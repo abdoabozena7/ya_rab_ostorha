@@ -2,7 +2,12 @@ import { STEP, VEHICLE, clamp } from "./config.js";
 import {
   angleDelta, corners, distance, interpolate, overlaps, tyreContactNormal, tyreSteerTravelM,
 } from "./geometry.js";
-import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID, playerVehicleDimensions } from "./vehicle-spec.js";
+import {
+  KING_LONG_MICROBUS,
+  KING_LONG_MICROBUS_ID,
+  LIVE_MANUAL_DRIVE_PROFILE,
+  playerVehicleDimensions,
+} from "./vehicle-spec.js";
 import {
   WHEEL_SCRUB_MODE,
   applyScrapingContactResponse,
@@ -142,8 +147,23 @@ export function integrateVehicle(body, command, dt, out = null) {
   const specBraking = rawSpec?.braking !== undefined ? rawSpec.braking : VEHICLE.braking;
   const specSteerRate = rawSpec?.steerRate !== undefined ? rawSpec.steerRate : VEHICLE.steerRate;
   const specMaxSteer = rawSpec?.maxSteer !== undefined ? rawSpec.maxSteer : VEHICLE.maxSteer;
-  const specReverseSpeed = rawSpec?.reverseSpeed !== undefined ? rawSpec.reverseSpeed : VEHICLE.reverseSpeed;
-  const specAcceleration = rawSpec?.acceleration !== undefined ? rawSpec.acceleration : VEHICLE.acceleration;
+  const microbus = body.vehicleModel === KING_LONG_MICROBUS_ID;
+  const baseReverseSpeed = rawSpec?.reverseSpeed !== undefined ? rawSpec.reverseSpeed : VEHICLE.reverseSpeed;
+  const specReverseSpeed =
+    rawSpec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+    command?.manualDrive === true
+      ? (rawSpec.liveManualReverseSpeed ??
+        (rawSpec.reverseSpeed !== undefined && rawSpec.reverseSpeed > 4.0
+          ? rawSpec.reverseSpeed
+          : (microbus ? 3.2 : 4.0)))
+      : baseReverseSpeed;
+  const baseAcceleration = rawSpec?.acceleration !== undefined ? rawSpec.acceleration : VEHICLE.acceleration;
+  const specAcceleration =
+    rawSpec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE &&
+    command?.manualDrive === true &&
+    Number.isFinite(rawSpec.liveManualAcceleration)
+      ? Math.max(baseAcceleration, rawSpec.liveManualAcceleration)
+      : baseAcceleration;
   const specWheelbase = rawSpec?.wheelbase !== undefined ? rawSpec.wheelbase : VEHICLE.wheelbase;
   const specTireGrip = rawSpec?.tireGripMps2 !== undefined ? rawSpec.tireGripMps2 : VEHICLE.tireGripMps2;
   const specContactResponse = rawSpec?.contactResponse !== undefined ? rawSpec.contactResponse : VEHICLE.contactResponse;
@@ -189,7 +209,6 @@ export function integrateVehicle(body, command, dt, out = null) {
         surfaceKind === "water"),
   );
 
-  const microbus = body.vehicleModel === KING_LONG_MICROBUS_ID;
   const allowSlopeOverspeed = !microbus && rawSpec?.hardSpeedCap !== true;
   const maxForwardSpeed = (body.maxSpeed ?? 13.89) * (allowSlopeOverspeed && hasActiveSurface && surfGradeSin < -0.02 ? 1.12 : 1.0);
   const requested = clamp(
@@ -208,9 +227,10 @@ export function integrateVehicle(body, command, dt, out = null) {
       ? 1.65 + 0.0018 * (body.speed ?? 0) ** 2
       : specBraking;
   const v0 = body.speed ?? 0;
-  const reversing = v0 * requested < 0;
+  const hillLaunch = hasActiveSurface && Math.abs(v0) < 0.45 && requested * (-9.81 * surfGradeSin) < 0;
+  const reversing = v0 * requested < 0 && !hillLaunch;
   const target = reversing ? 0 : requested;
-  const slowing = Math.abs(target) < absSpeed || reversing;
+  const slowing = !(hillLaunch && v0 * requested <= 0) && (Math.abs(target) < absSpeed || reversing);
   const rate = slowing ? braking : specAcceleration;
   const baseGrip = realistic
     ? Number.isFinite(specTireGrip) && specTireGrip > 0
@@ -254,7 +274,7 @@ export function integrateVehicle(body, command, dt, out = null) {
     } else if (Math.abs(requested) < 1e-6) {
       const brakeCap = Math.min(braking, grip);
       const passiveAssist = Math.min(0.45, surfRollingDrag * 0.25 + hydroDrag * 0.02);
-      if (absSpeed < 0.08 && Math.abs(surfGradeSin) < 0.25 && Math.abs(slopeAccel) <= brakeCap) {
+      if (absSpeed < 0.08 && Math.abs(surfGradeSin) < 0.32 && Math.abs(slopeAccel) <= brakeCap) {
         if (v0 === 0) {
           speed = 0;
         } else {
@@ -290,7 +310,11 @@ export function integrateVehicle(body, command, dt, out = null) {
       tireLongitudinal = Math.min(grip, Math.min(brakeCap, Math.abs(target - v0) / dt));
     } else {
       const wantDir = Math.sign(requested);
-      const driveCap = Math.min(specAcceleration, grip);
+      const minClimbNet = microbus ? 0.95 : 1.45;
+      const gradeAssist = wantDir * slopeAccel < 0 && Math.abs(slopeAccel) > 1.25
+        ? Math.max(0, Math.abs(slopeAccel) + minClimbNet - specAcceleration) * (1 - clamp(absSpeed / 6, 0, 1))
+        : 0;
+      const driveCap = Math.min(specAcceleration + gradeAssist, grip);
       const neededAccel = Math.abs(requested - v0) / dt;
       const driveDragFactor = 0.42 + 0.25 * clamp(absSpeed / 8, 0, 1);
       const resistDecel = surfRollingDrag * driveDragFactor + hydroDrag;

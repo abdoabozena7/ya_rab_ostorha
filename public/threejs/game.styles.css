@@ -1864,8 +1864,8 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   top: 82px;
   left: 24px;
   width: min(492px, calc(100vw - 48px));
-  max-height: calc(100vh - 216px);
-  max-height: calc(100dvh - 216px);
+  max-height: calc(100vh - 256px);
+  max-height: calc(100dvh - 256px);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -1901,8 +1901,8 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 body:has(#chaseBar:not([hidden])) .neural-net-panel,
 body:has(#chaosBar:not([hidden])) .neural-net-panel {
   top: 100px;
-  max-height: calc(100vh - 232px);
-  max-height: calc(100dvh - 232px);
+  max-height: calc(100vh - 274px);
+  max-height: calc(100dvh - 274px);
 }
 #neuralNetBtn[aria-expanded=true] {
   color: #10241b;
@@ -2070,8 +2070,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: calc(100vh - 368px);
-  max-height: calc(100dvh - 368px);
+  max-height: calc(100vh - 408px);
+  max-height: calc(100dvh - 408px);
   aspect-ratio: 520 / 540;
 }
 .neural-net-inspector {
@@ -2140,7 +2140,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
     left: 14px;
     top: 76px;
     width: min(500px, calc(100vw - 28px));
-    max-height: calc(100dvh - 134px);
+    max-height: calc(100vh - 256px);
+    max-height: calc(100dvh - 256px);
   }
 }
 @media (max-width: 660px) {
@@ -2149,7 +2150,8 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
     right: 10px;
     top: 108px;
     width: auto;
-    max-height: calc(100dvh - 168px);
+    max-height: calc(100vh - 284px);
+    max-height: calc(100dvh - 284px);
     padding: 10px 11px;
   }
   .neural-net-tabs button {
@@ -2680,6 +2682,40 @@ select:focus-visible {
 }
 .speed span {
   font-size: 11px;
+}
+.driving-hud .gear-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 7px;
+  border: 1px solid #9ab4a46e;
+  border-radius: 6px;
+  background: #1d2d25db;
+  color: #dce9df;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  align-self: center;
+  text-shadow: none;
+}
+.driving-hud .gear-badge[data-gear=D] {
+  border-color: #9fe0bc88;
+  color: #d7f5e4;
+  background: #1a3529e0;
+}
+.driving-hud .gear-badge[data-gear=R] {
+  border-color: #f6cb86cc;
+  color: #231a0d;
+  background: #f5deb3;
 }
 .drive-state {
   display: grid;

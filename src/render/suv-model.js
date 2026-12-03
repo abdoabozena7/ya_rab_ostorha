@@ -280,7 +280,13 @@ export function createSuvModel(body = {}) {
       roughness: 0.20, emissive: 0xe61919, emissiveIntensity: 1.15,
     }),
     chmsl: material("SUV high-mount brake lamp", 0xff3024, {
-      roughness: 0.20, emissive: 0xd91814, emissiveIntensity: 0.85,
+      roughness: 0.20, emissive: 0xd91814, emissiveIntensity: 0,
+    }),
+    reverseLeft: material("SUV left reverse lamp", 0x3b444b, {
+      roughness: 0.20, emissive: 0x000000, emissiveIntensity: 0,
+    }),
+    reverseRight: material("SUV right reverse lamp", 0x3b444b, {
+      roughness: 0.20, emissive: 0x000000, emissiveIntensity: 0,
     }),
     dark: material("SUV recesses", 0x1e2924),
   };
@@ -514,11 +520,12 @@ export function createSuvModel(body = {}) {
   const grilleMesh = mesh(mergeParts(grille), palette.trim, chassis, "suv-grille-lattice", [0, 0.825, 2.075]);
   const grilleRecord = capturePose(grilleMesh);
   const reflectors = [], indicators = [];
-  const headlampMeshes = { left: [], right: [] }, tailLampMeshes = {};
+  const headlampMeshes = { left: [], right: [] }, tailLampMeshes = {}, reverseLampMeshes = {};
   for (const side of [-1, 1]) {
     const label = side < 0 ? "left" : "right";
     const lampMat = side < 0 ? palette.lampLeft : palette.lampRight;
     const tailMat = side < 0 ? palette.tailLeft : palette.tailRight;
+    const revMat = side < 0 ? palette.reverseLeft : palette.reverseRight;
     box(chassis, `suv-headlamp-well-${side}`, [0.29, 0.22, 0.035], [side * 0.65, 0.856, 2.047], palette.dark, 0.025);
     for (const x of [0.61, 0.69]) {
       reflectors.push(new THREE.CylinderGeometry(0.026, 0.036, 0.012, 8)
@@ -534,6 +541,7 @@ export function createSuvModel(body = {}) {
       );
     box(chassis, `suv-rear-lamp-well-${side}`, [0.17, 0.32, 0.06], [side * 0.724, 0.995, -1.979], palette.dark);
     tailLampMeshes[label] = box(chassis, `suv-rear-lamp-${side}`, [0.064, 0.255, 0.015], [side * 0.724, 1.01, -2.014], tailMat, 0.009);
+    reverseLampMeshes[label] = box(chassis, `suv-${label}-reverse-light`, [0.062, 0.038, 0.014], [side * 0.724, 0.858, -2.014], revMat, 0.006);
   }
   mesh(mergeParts(reflectors), palette.metal, chassis, "suv-headlamp-reflectors");
   mesh(mergeParts(indicators), palette.spring, chassis, "suv-amber-marker-lenses");
@@ -559,6 +567,7 @@ export function createSuvModel(body = {}) {
   const rearPlateMesh = box(chassis, "suv-rear-plate", [0.25, 0.07, 0.016], [-0.48, 0.54, -2.08], palette.seatInset, 0.008);
   const rearPlateRecord = capturePose(rearPlateMesh);
   const chmslMesh = section(box(chassis, "suv-chmsl", [0.36, 0.026, 0.02], [0, 1.69, -1.962], palette.chmsl, 0.005));
+  chmslMesh.visible = false;
   const exhaustPivot = new THREE.Group();
   exhaustPivot.name = "suv-exhaust-pivot";
   exhaustPivot.position.set(0, 0.36, -1.68);
@@ -986,17 +995,92 @@ export function createSuvModel(body = {}) {
       right: { meshes: headlampMeshes.right, material: palette.lampRight, color: 0xf6fbff, emissive: 0xe8f4ff, intensity: 1.65 },
     },
     tailLamps: {
-      left: { meshes: [tailLampMeshes.left], material: palette.tailLeft, color: 0xff2a22, emissive: 0xe61919, intensity: 1.15 },
-      right: { meshes: [tailLampMeshes.right], material: palette.tailRight, color: 0xff2a22, emissive: 0xe61919, intensity: 1.15 },
-      chmsl: { meshes: [chmslMesh], material: palette.chmsl, color: 0xff3024, emissive: 0xd91814, intensity: 0.85 },
+      left: { meshes: [tailLampMeshes.left], material: palette.tailLeft, color: 0xff2a22, emissive: 0xe61919, intensity: 0.20 },
+      right: { meshes: [tailLampMeshes.right], material: palette.tailRight, color: 0xff2a22, emissive: 0xe61919, intensity: 0.20 },
+      chmsl: { meshes: [chmslMesh], material: palette.chmsl, color: 0xff3024, emissive: 0xd91814, intensity: 0 },
+    },
+    reverseLamps: {
+      left: { meshes: [reverseLampMeshes.left], material: palette.reverseLeft },
+      right: { meshes: [reverseLampMeshes.right], material: palette.reverseRight },
     },
     cracks: {
       windshield: { line: windshieldCracks, material: windshieldCrackMat },
       rearWindow: { line: rearWindowCracks, material: rearCrackMat },
     },
   };
+
+  function updateLights(states = {}, brake = 0, reverse = false) {
+    const b = THREE.MathUtils.clamp(Number.isFinite(brake) ? brake : 0, 0, 1);
+    for (const [key, rec] of [
+      ["headlampLeft", crashParts.headlamps.left],
+      ["headlampRight", crashParts.headlamps.right],
+    ]) {
+      const st = states?.[key] ?? "intact";
+      if (st === "shattered") {
+        rec.material.color.setHex(0x28302d);
+        rec.material.emissive.setHex(0x000000);
+        rec.material.emissiveIntensity = 0;
+      } else if (st === "cracked") {
+        rec.material.color.setHex(0x938d7c);
+        rec.material.emissive.setHex(0x6d644c);
+        rec.material.emissiveIntensity = 0.1;
+      } else {
+        rec.material.color.setHex(rec.color);
+        rec.material.emissive.setHex(rec.emissive);
+        rec.material.emissiveIntensity = Math.max(rec.intensity, 0.85);
+      }
+    }
+    for (const [key, rec] of [
+      ["tailLampLeft", crashParts.tailLamps.left],
+      ["tailLampRight", crashParts.tailLamps.right],
+    ]) {
+      const st = states?.[key] ?? "intact";
+      if (st === "shattered") {
+        rec.material.color.setHex(0x282221);
+        rec.material.emissive.setHex(0x000000);
+        rec.material.emissiveIntensity = 0;
+      } else if (st === "cracked") {
+        rec.material.color.setHex(0x6e362c);
+        rec.material.emissive.setHex(b > 0.03 ? 0x992619 : 0x3b150f);
+        rec.material.emissiveIntensity = b > 0.03 ? 0.22 + b * 0.25 : 0.08;
+      } else {
+        rec.material.color.setHex(rec.color);
+        rec.material.emissive.setHex(b > 0.03 ? 0xe83b28 : rec.emissive);
+        rec.material.emissiveIntensity = b > 0.03 ? 0.20 + b * 1.15 : 0.20;
+      }
+    }
+    const chmslBroken = states?.chmsl === "shattered" || states?.rearWindow === "shattered";
+    if (chmslBroken || b <= 0.03) {
+      chmslMesh.visible = false;
+      palette.chmsl.color.setHex(chmslBroken ? 0x282221 : 0xff3024);
+      palette.chmsl.emissive.setHex(0x000000);
+      palette.chmsl.emissiveIntensity = 0;
+    } else {
+      chmslMesh.visible = true;
+      palette.chmsl.color.setHex(0xff3024);
+      palette.chmsl.emissive.setHex(0xff3824);
+      palette.chmsl.emissiveIntensity = 0.35 + 1.05 * b;
+    }
+    for (const [key, mat] of [
+      ["tailLampLeft", palette.reverseLeft],
+      ["tailLampRight", palette.reverseRight],
+    ]) {
+      const st = states?.[key] ?? "intact";
+      const broken = st === "shattered";
+      if (reverse && !broken) {
+        mat.color.setHex(0xf6fbff);
+        mat.emissive.setHex(0xf2f7ff);
+        mat.emissiveIntensity = st === "cracked" ? 0.45 : 1.35;
+      } else {
+        mat.color.setHex(broken ? 0x24282b : 0x3b444b);
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+  }
+
   return {
-    root, chassis, wheels, links, bodyPanels, cutawayParts, crashParts,
+    root, chassis, wheels, links, bodyPanels, cutawayParts, crashParts, updateLights,
     cockpit: { steering, steeringMount, dashboard, displayMaterial },
     sensors: { mounts, ranges: sensorRecords, cameras: cameraRecords, telemetry },
     resources: { geometries, materials, textures },

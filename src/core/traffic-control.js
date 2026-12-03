@@ -1,6 +1,7 @@
 import { VEHICLE } from "./config.js";
 import { overlaps } from "./geometry.js";
 import { integrateVehicle, followPath, vehicleProbe } from "./vehicle.js";
+import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 import { junctionLimit } from "./junctions.js";
 import { signalSpeedLimit } from "./signals.js";
 import { isCityHunt, survivalGhostPair } from "./pursuit-survival.js";
@@ -8,10 +9,13 @@ const distantSafeCache = new WeakMap();
 
 export function safeSpeed(world, car, command, usePlannedPath = true) {
   const district = world.environment === "egypt" || world.environment === "metro";
+  const liveManualProfile = world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
+  const liveManualPlayer =
+    liveManualProfile && car === world.player && world.mode === "manual" && !world.pursuit;
   let speed = command.targetSpeed,
     reason = district
-      ? command.reason ?? (speed > 0 ? "driving" : "idle")
-      : speed > 0 ? "driving" : "idle",
+      ? command.reason ?? (speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle")
+      : speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle",
     blockedBy = district ? command.blockedBy ?? null : null;
   const softStop = district && speed === 0 && car.speed > 0 &&
     Number.isFinite(command.decelerationMps2) &&
@@ -21,6 +25,7 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
   const giant = survival?.active?.kind === "giant" && car === world.player && speed >= 0;
   function danger(body) {
     if (body === car || (survival && survivalGhostPair(world, car, body))) return false;
+    if (liveManualPlayer) return body.type === "pedestrian";
     if ((manual || giant) && (body.pursuitWreck || world.pursuit.patrols.has(body))) return false;
     return !manual || body.type !== "static";
   }
@@ -41,6 +46,45 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
       }
     }
     return { ...command, reason: command.reason ?? "reversing" };
+  }
+  if (speed < 0) {
+    if (liveManualProfile && world.actorIndex) {
+      const probe = vehicleProbe(car, -Math.max(1.2, Math.abs(car.speed ?? 0)));
+      const brakingRate = car.spec?.braking ?? VEHICLE.braking;
+      const horizon = Math.max(2.5, 1.1 + probe.speed ** 2 / (2 * brakingRate) + Math.abs(car.speed ?? 0) * 0.35);
+      const peds = world.actorIndex
+        .near(car, horizon + 6)
+        .filter((body) => body !== car && body.type === "pedestrian");
+      if (peds.length > 0) {
+        const backwards = { steer: command.steer, targetSpeed: probe.speed };
+        let travel = 0;
+        for (let i = 0; i < 40 && travel < horizon; i++) {
+          const { x, z } = probe;
+          integrateVehicle(probe, backwards, 0.10, probe);
+          travel += Math.hypot(probe.x - x, probe.z - z);
+          const blocker = peds.find(
+            (ped) =>
+              overlaps(probe, ped, 0.3) &&
+              (!overlaps(car, ped, 0.05) ||
+                Math.hypot(probe.x - ped.x, probe.z - ped.z) < Math.hypot(car.x - ped.x, car.z - ped.z)),
+          );
+          if (blocker) {
+            const limit = Math.sqrt(Math.max(0, travel - 0.5) * 2 * 3.5);
+            if (limit < -speed - 0.05) {
+              return {
+                ...command,
+                targetSpeed: -limit,
+                decelerationMps2: Math.min(brakingRate, car.spec?.braking ?? 6.2),
+                reason: "pedestrian-aeb",
+                blockedBy: blocker.id,
+              };
+            }
+            break;
+          }
+        }
+      }
+    }
+    return { ...command, reason: "reversing" };
   }
   let physicalStop = false;
   if (speed <= 0 && !softStop) return { ...command, reason };
@@ -65,9 +109,11 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
     (car.speed * car.speed) / (2 * VEHICLE.braking) + car.speed * 0.55 + 2,
   );
   let travelled = 0;
-  const nearby = world.actorIndex
-    .near(car, horizon + 8)
-    .concat(world.staticIndex.near(car, horizon + 10)).filter(danger);
+  const nearby = liveManualPlayer
+    ? world.actorIndex.near(car, horizon + 8).filter(danger)
+    : world.actorIndex
+        .near(car, horizon + 8)
+        .concat(world.staticIndex.near(car, horizon + 10)).filter(danger);
   let probeCursor = car.cursor;
   const probeCommand = { steer: 0, targetSpeed: 0, arcadeDrift: command.arcadeDrift };
   for (let i = 0; i < 45 && travelled < horizon; i++) {
@@ -87,31 +133,33 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
         ? car.speed ** 2 / (2 * command.decelerationMps2) + car.speed * 0.16 + 0.5 : 0;
       if (!district || limit < speed || (softStop && travelled <= softStoppingDistance)) {
         speed = Math.min(speed, limit);
-        reason = "yielding";
+        reason = liveManualPlayer && blocker.type === "pedestrian" ? "pedestrian-aeb" : "yielding";
         blockedBy = blocker.id;
         physicalStop = softStop;
       }
       break;
     }
   }
-  const junction = junctionLimit(world, car);
-  if (junction.limit < speed || (softStop && junction.limit < car.speed)) {
-    speed = Math.min(speed, junction.limit);
-    reason = "junction";
-    blockedBy = junction.blockedBy;
-    physicalStop = softStop;
-  }
-  // A stopped car relinquishes its junction reservation at a red light.
-  const signalCap = signalSpeedLimit(world, car);
-  if (
-    signalCap < speed ||
-    (signalCap < Infinity && reason === "junction" && speed < 0.15) ||
-    (softStop && signalCap < car.speed)
-  ) {
-    speed = Math.min(speed, signalCap);
-    reason = "red-light";
-    blockedBy = null;
-    physicalStop = softStop;
+  if (!liveManualPlayer) {
+    const junction = junctionLimit(world, car);
+    if (junction.limit < speed || (softStop && junction.limit < car.speed)) {
+      speed = Math.min(speed, junction.limit);
+      reason = "junction";
+      blockedBy = junction.blockedBy;
+      physicalStop = softStop;
+    }
+    // A stopped car relinquishes its junction reservation at a red light.
+    const signalCap = signalSpeedLimit(world, car);
+    if (
+      signalCap < speed ||
+      (signalCap < Infinity && reason === "junction" && speed < 0.15) ||
+      (softStop && signalCap < car.speed)
+    ) {
+      speed = Math.min(speed, signalCap);
+      reason = "red-light";
+      blockedBy = null;
+      physicalStop = softStop;
+    }
   }
   if (distantV5Traffic) {
     distantSafeCache.set(car, {
@@ -123,6 +171,12 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
     });
   }
   const result = { ...command, targetSpeed: speed, reason, blockedBy };
+  if (liveManualPlayer && reason === "pedestrian-aeb" && speed < command.targetSpeed - 0.05) {
+    const brakingRate = car.spec?.braking ?? VEHICLE.braking;
+    result.decelerationMps2 = Math.min(brakingRate, car.spec?.braking ?? 6.2);
+    delete result.coasting;
+    return result;
+  }
   if (district && (speed < command.targetSpeed || physicalStop))
     delete result.decelerationMps2;
   return result;

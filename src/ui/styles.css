@@ -516,6 +516,36 @@ select:focus-visible {
 .speed span {
   font-size: 11px;
 }
+.driving-hud .gear-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 7px;
+  border: 1px solid #9ab4a46e;
+  border-radius: 6px;
+  background: #1d2d25db;
+  color: #dce9df;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  align-self: center;
+  text-shadow: none;
+}
+.driving-hud .gear-badge[data-gear="D"] {
+  border-color: #9fe0bc88;
+  color: #d7f5e4;
+  background: #1a3529e0;
+}
+.driving-hud .gear-badge[data-gear="R"] {
+  border-color: #f6cb86cc;
+  color: #231a0d;
+  background: #f5deb3;
+}
 .drive-state {
   display: grid;
   gap: 7px;
