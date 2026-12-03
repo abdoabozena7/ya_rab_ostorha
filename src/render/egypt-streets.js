@@ -1191,11 +1191,15 @@ function buildMetroSite(site, index, atlasBatch, solidBatch, roads, counts,
   const solid = new Writer(solidBatch, site, index, 0, baseY);
   const groundFinish = market ? (grand ? GRAND_GROUND_FINISHES : GROUND_FINISHES)[style] : null;
   const palette = grand ? GRAND_COLORS : COLORS;
-  if (grand && elevationAt) {
-    // Deep foundation plinth skirt anchors buildings solidly into sloped hills/ramps
-    solid.box(0, -0.72, 0, site.width, 1.76, site.length, 0, palette.mortar, 0, [5]);
+  if (grand) {
+    // Deep foundation plinth skirt anchors buildings solidly to y <= -0.12 across hills/ramps & ground plane
+    const worldPlinthBottom = Math.min(-0.12, baseY - (elevationAt ? 1.60 : 0.24));
+    const localPlinthBottom = worldPlinthBottom - baseY;
+    const plinthHeight = 0.16 - localPlinthBottom;
+    const plinthCenterY = (0.16 + localPlinthBottom) * 0.5;
+    solid.box(0, plinthCenterY, 0, site.width, plinthHeight, site.length, 0, palette.mortar, 0, [5]);
   } else {
-    solid.box(0, 0.08, 0, site.width, 0.16, site.length, 0, grand ? palette.mortar : trim, 0, [5]);
+    solid.box(0, 0.08, 0, site.width, 0.16, site.length, 0, trim, 0, [5]);
   }
   for (const [f, face] of faces.entries()) {
     const main = f === streets.primary, frontage = streets.shops.has(f);
@@ -1253,10 +1257,16 @@ function buildMetroProxy(site, plan, batch, elevationAt = null) {
     crown, roof, ground, floors, pitch, grand } = plan;
   const [tile, tint, trim] = finish;
   const siteElev = grand && elevationAt ? elevationAt(site.x, site.z) : 0;
-  const w = new Writer(batch, site, plan.info.index, 0, GROUND + siteElev);
+  const baseY = GROUND + siteElev;
+  const w = new Writer(batch, site, plan.info.index, 0, baseY);
   w.box(0, roof / 2, 0, width, roof, length, tile, tint, 0, [5]);
-  if (grand && elevationAt) w.box(0, -0.72, 0, site.width, 1.76, site.length, 0, GRAND_COLORS.mortar, 0, [4, 5]);
-  else w.box(0, 0.08, 0, site.width, 0.16, site.length, 0, grand ? GRAND_COLORS.mortar : trim, 0, grand ? [4, 5] : [5]);
+  if (grand) {
+    const worldPlinthBottom = Math.min(-0.12, baseY - (elevationAt ? 1.60 : 0.24));
+    const localPlinthBottom = worldPlinthBottom - baseY;
+    w.box(0, (0.16 + localPlinthBottom) * 0.5, 0, site.width, 0.16 - localPlinthBottom, site.length, 0, GRAND_COLORS.mortar, 0, [4, 5]);
+  } else {
+    w.box(0, 0.08, 0, site.width, 0.16, site.length, 0, trim, 0, [5]);
+  }
   w.box(0, ground - 0.095, 0, site.width, 0.19, site.length, 0, trim, 0, grand ? [4, 5] : [5]);
   w.box(0, roof, 0, site.width, 0.20, site.length, 0, trim, 0, [5]);
   w.box(width * .19, roof + crown * .5, -length * .15,

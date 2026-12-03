@@ -4,6 +4,7 @@
 @import "./people.css";
 @import "./pursuit.css";
 @import "./neural-network.css";
+@import "./director.css";
 
 :root {
   font-family: Tahoma, Arial, sans-serif;

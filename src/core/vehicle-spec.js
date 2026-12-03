@@ -1,6 +1,7 @@
 export const JETOUR_T2_ID = "jetour-t2";
 export const KING_LONG_MICROBUS_ID = "king-long-microbus";
 export const LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1";
+export const SAFE_SPACE_PROFILE = "safe-space-v1";
 
 export const PLAYER_VEHICLE = Object.freeze({
   lengthM: 4.2,

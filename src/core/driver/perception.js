@@ -2,12 +2,14 @@ import { STEP, clamp } from "../config.js";
 import { angleDelta, overlaps, pointOnRoad } from "../geometry.js";
 import { onRoadLimit } from "../district-behavior.js";
 import { laneFrame } from "../lane-geometry.js";
+import { SAFE_SPACE_PROFILE } from "../vehicle-spec.js";
 
 const FINE_DT = 0.1;
 const FINE_STEPS = 22;
 const COARSE_DT = 0.25;
 const COARSE_STEPS = 12;
 const PEDESTRIAN_HORIZON_S = 2.4;
+const SAFE_SPACE_PEDESTRIAN_HORIZON_S = 2.8;
 const SIDEWALK_HORIZON_S = 0.7;
 const ZONE_LOOKAHEAD_M = 75;
 const ZONE_ENTRY_HORIZON_S = 2.2;
@@ -23,6 +25,15 @@ export const DEFAULT_GAPS = Object.freeze({
   passing: Object.freeze({ hard: 0.30, soft1: 0.45, soft2: 0.9 }),
   // A wreck leaves a roadway only a little wider than the car; threading it slowly at half a metre is the plan.
   wreck: Object.freeze({ hard: 0.30, soft1: 0.5, soft2: 1.0 }),
+});
+
+export const SAFE_SPACE_GAPS = Object.freeze({
+  vehicle: Object.freeze({ hard: 0.62, soft1: 1.22, soft2: 2.0 }),
+  pedestrian: Object.freeze({ hard: 1.55, soft1: 2.15, soft2: 2.9 }),
+  sidewalk: Object.freeze({ hard: 0.85, soft1: 1.25, soft2: 1.75 }),
+  static: DEFAULT_GAPS.static,
+  passing: Object.freeze({ hard: 0.48, soft1: 0.85, soft2: 1.35 }),
+  wreck: Object.freeze({ hard: 0.40, soft1: 0.72, soft2: 1.25 }),
 });
 
 export const TIMES = (() => {
@@ -75,13 +86,15 @@ function predictVehicle(actor, obstacle) {
 // A walker on the roadway, crossing, or facing it close enough to step in keeps the full safety margin;
 // one strolling along the pavement is not a reason to swerve or stop.
 function walkerHeadsForRoadway(world, actor, speed) {
+  const safeSpace = world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
   if (actor.crossing || pointOnRoad(actor, world.roads, 0)) return true;
   const hx = Math.sin(actor.heading ?? 0);
   const hz = Math.cos(actor.heading ?? 0);
-  const reach = Math.max(1.8, speed * PEDESTRIAN_HORIZON_S);
+  const horizonS = safeSpace ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
+  const reach = Math.max(safeSpace ? 2.2 : 1.8, speed * horizonS);
   for (let d = 0.6; d <= reach + 1e-6; d += 0.6)
     if (pointOnRoad({ x: actor.x + hx * d, z: actor.z + hz * d }, world.roads, 0)) return true;
-  return speed < 0.3 && pointOnRoad(actor, world.roads, -0.4);
+  return speed < (safeSpace ? 0.55 : 0.3) && pointOnRoad(actor, world.roads, safeSpace ? -0.85 : -0.4);
 }
 
 function predictPedestrian(world, actor, obstacle, gaps) {
@@ -89,7 +102,9 @@ function predictPedestrian(world, actor, obstacle, gaps) {
   const sx = Math.sin(actor.heading ?? 0) * speed;
   const sz = Math.cos(actor.heading ?? 0) * speed;
   const roadway = walkerHeadsForRoadway(world, actor, speed);
-  const horizon = roadway ? PEDESTRIAN_HORIZON_S : SIDEWALK_HORIZON_S;
+  const pedHorizon = world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE
+    ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
+  const horizon = roadway ? pedHorizon : SIDEWALK_HORIZON_S;
   obstacle.gaps = roadway ? gaps.pedestrian : gaps.sidewalk;
   obstacle.roadway = roadway;
   for (let k = 0; k < TIMES.length; k++) {

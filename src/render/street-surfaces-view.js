@@ -2052,9 +2052,9 @@ function createStreetTreeCanopyGeometry() {
 
 function createStreetFurnitureGeometry() {
   const f = partFacets();
-  // 1. Weathered muted traffic-ochre & charcoal Egyptian concrete bollard (-0.22, -0.34)
+  // 1. Weathered muted traffic-ochre & charcoal Egyptian concrete bollard (-0.22, -0.32)
   const bx = -0.22;
-  const bz = -0.34;
+  const bz = -0.32;
   const stripeY = [0.0, 0.16, 0.32, 0.48, 0.64, 0.80];
   for (let i = 0; i < stripeY.length - 1; i++) {
     const r0 = lerp(0.125, 0.105, i / 5);
@@ -2064,18 +2064,18 @@ function createStreetFurnitureGeometry() {
   }
   f.frustumY(bx, bz, 0.80, 0.87, 0.105, 0.03, 8, 0x222629);
 
-  // 2. Cairo sidewalk cafe bistro table + muted burgundy & aged-canvas parasol (+0.11, -0.04)
-  const tx = 0.11;
-  const tz = -0.04;
-  f.frustumY(tx, tz, 0.0, 0.05, 0.17, 0.14, 6, 0x262b2d);
+  // 2. Cairo sidewalk cafe bistro table + muted burgundy & aged-canvas parasol (+0.06, -0.03)
+  const tx = 0.06;
+  const tz = -0.03;
+  f.frustumY(tx, tz, 0.0, 0.05, 0.16, 0.13, 6, 0x262b2d);
   f.frustumY(tx, tz, 0.05, 0.72, 0.032, 0.028, 6, 0x262b2d);
-  f.frustumY(tx, tz, 0.72, 0.76, 0.29, 0.30, 8, 0xbab2a0);
+  f.frustumY(tx, tz, 0.72, 0.76, 0.26, 0.27, 8, 0xbab2a0);
   f.frustumY(tx, tz, 0.76, 2.04, 0.022, 0.020, 6, 0x5c503c);
   const parasolSides = 8;
   for (let i = 0; i < parasolSides; i++) {
     const a0 = (i * TAU) / parasolSides;
     const a1 = ((i + 1) * TAU) / parasolSides;
-    const rOuter = 0.42;
+    const rOuter = 0.38;
     const pTop = [tx, 2.24, tz];
     const p0 = [tx + Math.sin(a0) * rOuter, 1.96, tz + Math.cos(a0) * rOuter];
     const p1 = [tx + Math.sin(a1) * rOuter, 1.96, tz + Math.cos(a1) * rOuter];
@@ -2084,31 +2084,31 @@ function createStreetFurnitureGeometry() {
     f.face([pTop, p1, p0], 0x54231c);
   }
 
-  // 3. Municipal sidewalk waste bin (+0.18, +0.38)
-  const mx = 0.18;
-  const mz = 0.38;
-  f.frustumY(mx, mz, 0.0, 0.08, 0.13, 0.14, 7, 0x242827);
-  f.frustumY(mx, mz, 0.08, 0.64, 0.142, 0.155, 7, 0x2e3d33);
-  f.frustumY(mx, mz, 0.64, 0.69, 0.162, 0.158, 7, 0x7f6c43);
-  f.frustumY(mx, mz, 0.69, 0.78, 0.15, 0.07, 7, 0x25322a);
+  // 3. Municipal sidewalk waste bin (+0.22, +0.29)
+  const mx = 0.22;
+  const mz = 0.29;
+  f.frustumY(mx, mz, 0.0, 0.08, 0.125, 0.135, 7, 0x242827);
+  f.frustumY(mx, mz, 0.08, 0.64, 0.138, 0.150, 7, 0x2e3d33);
+  f.frustumY(mx, mz, 0.64, 0.69, 0.155, 0.150, 7, 0x7f6c43);
+  f.frustumY(mx, mz, 0.69, 0.78, 0.145, 0.07, 7, 0x25322a);
 
-  // 4. Egyptian roadside electrical/telecom feeder pillar (0.36 x 0.96 x 0.24 m, 0x565b5e / 0x363b3e / 0x9e7b32)
-  const cx = -0.32;
-  const cz = 0.30;
+  // 4. Egyptian roadside electrical/telecom feeder pillar (-0.28, +0.25)
+  const cx = -0.28;
+  const cz = 0.25;
   // Dark concrete/iron plinth (y = 0 .. 0.12)
-  f.box(cx, 0.06, cz, 0.25, 0.12, 0.37, 0x363b3e);
-  // Weathered grey-steel cabinet body (0.24 x 0.80 x 0.36 m, y = 0.12 .. 0.92)
-  f.box(cx, 0.52, cz, 0.24, 0.80, 0.36, 0x565b5e);
+  f.box(cx, 0.06, cz, 0.23, 0.12, 0.35, 0x363b3e);
+  // Weathered grey-steel cabinet body (0.22 x 0.80 x 0.34 m, y = 0.12 .. 0.92)
+  f.box(cx, 0.52, cz, 0.22, 0.80, 0.34, 0x565b5e);
   // Overhanging rain-drip cap (y = 0.92 .. 0.96 -> total height 0.96 m)
-  f.box(cx, 0.94, cz, 0.26, 0.04, 0.38, 0x454a4d);
+  f.box(cx, 0.94, cz, 0.24, 0.04, 0.36, 0x454a4d);
   // Twin cabinet door center seam + louvered cooling vent slats (0x363b3e)
-  f.box(cx + 0.123, 0.52, cz, 0.01, 0.72, 0.018, 0x363b3e);
+  f.box(cx + 0.113, 0.52, cz, 0.01, 0.72, 0.018, 0x363b3e);
   for (const vy of [0.24, 0.29, 0.34, 0.76, 0.81]) {
-    f.box(cx + 0.123, vy, cz - 0.085, 0.012, 0.022, 0.12, 0x363b3e);
-    f.box(cx + 0.123, vy, cz + 0.085, 0.012, 0.022, 0.12, 0x363b3e);
+    f.box(cx + 0.113, vy, cz - 0.08, 0.012, 0.022, 0.11, 0x363b3e);
+    f.box(cx + 0.113, vy, cz + 0.08, 0.012, 0.022, 0.11, 0x363b3e);
   }
   // Subtle faded high-voltage warning badge (0x9e7b32)
-  f.box(cx + 0.124, 0.58, cz - 0.085, 0.012, 0.065, 0.065, 0x9e7b32);
+  f.box(cx + 0.114, 0.58, cz - 0.08, 0.012, 0.065, 0.065, 0x9e7b32);
 
   return f.build();
 }
@@ -2172,14 +2172,16 @@ function collectStreetPropPlacements(world) {
     return { lamps: [], trees: [], furniture: [] };
   }
 
-  const statics = (world?.statics ?? []).map((s) => ({
-    x: s.x ?? 0,
-    z: s.z ?? 0,
-    width: s.width ?? 2,
-    length: s.length ?? 2,
-    heading: s.heading ?? 0,
-    kind: s.kind ?? "static",
-  }));
+  const statics = (world?.statics ?? [])
+    .filter((s) => s.kind !== "city-lamp" && s.kind !== "city-tree" && s.kind !== "city-furniture")
+    .map((s) => ({
+      x: s.x ?? 0,
+      z: s.z ?? 0,
+      width: s.width ?? 2,
+      length: s.length ?? 2,
+      heading: s.heading ?? 0,
+      kind: s.kind ?? "static",
+    }));
   const staticIndex = new SpatialIndex(statics, 40);
   const maxStaticReach = statics.reduce(
     (m, s) => Math.max(m, Math.hypot(s.width, s.length) * 0.5),
@@ -2255,7 +2257,9 @@ function collectStreetPropPlacements(world) {
     // 2. Strictly clear of EVERY world.statics footprint (buildings, parked-vehicle, market-stall)
     const nearStatics = staticIndex.near(probe, maxStaticReach + radialReach + 2);
     for (let i = 0; i < nearStatics.length; i++) {
-      if (overlaps(probe, nearStatics[i], 0.25)) return false;
+      const s = nearStatics[i];
+      if (s.kind === "city-lamp" || s.kind === "city-tree" || s.kind === "city-furniture") continue;
+      if (overlaps(probe, s, 0.25)) return false;
     }
 
     // 3. Keep crosswalk mouths unobstructed
@@ -3439,12 +3443,9 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
   const tiltQuat = new THREE.Quaternion();
   const billboardBaseQuat = new THREE.Quaternion();
   const rollQuat = new THREE.Quaternion();
-  const propPlacements = collectStreetPropPlacements(world);
+  const propPlacements = world?.cityStreetProps ?? collectStreetPropPlacements(world);
 
-  const streamedPropBatches = [];
-  let lastPropStreamX = NaN;
-  let lastPropStreamZ = NaN;
-  const PROP_STREAM_RADIUS_SQ = 62 * 62;
+  const staticPropMeshes = [];
 
   const populateStaticInstanced = (geo, mat, entries, name, castShadow = true) => {
     if (entries.length === 0) return null;
@@ -3454,8 +3455,8 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     mesh.receiveShadow = true;
     for (let i = 0; i < entries.length; i++) {
       const p = entries[i];
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, p.heading, 0);
+      dummy.position.set(p.x, p.y ?? SIDEWALK_PROP_Y + elevAt(world, p.x, p.z), p.z);
+      dummy.rotation.set(0, p.heading ?? 0, 0);
       dummy.scale.setScalar(p.scale ?? 1);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
@@ -3468,16 +3469,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     mesh.matrixAutoUpdate = false;
     root.add(mesh);
     drawCalls++;
-    if (entries.length > 64) {
-      streamedPropBatches.push({
-        mesh,
-        entries,
-        fullMatrices: Float32Array.from(mesh.instanceMatrix.array),
-        selectedIndices: new Int32Array(entries.length),
-        selectedCount: -1,
-        prevCount: entries.length,
-      });
-    }
+    staticPropMeshes.push(mesh);
     return mesh;
   };
 
@@ -3592,16 +3584,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     lampPoolsMesh.matrixAutoUpdate = false;
     fxGroup.add(lampPoolsMesh);
     drawCalls++;
-    if (propPlacements.lamps.length > 64) {
-      streamedPropBatches.push({
-        mesh: lampPoolsMesh,
-        entries: propPlacements.lamps,
-        fullMatrices: Float32Array.from(lampPoolsMesh.instanceMatrix.array),
-        selectedIndices: new Int32Array(propPlacements.lamps.length),
-        selectedCount: -1,
-        prevCount: propPlacements.lamps.length,
-      });
-    }
+    staticPropMeshes.push(lampPoolsMesh);
 
     const bulbGeo = trackGeo(new THREE.BufferGeometry());
     bulbGeo.setAttribute("position", new THREE.BufferAttribute(bulbPositions, 3));
@@ -3628,7 +3611,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     fxGroup.add(lampBulbHalos);
   }
 
-  if (propPlacements.trees.length > 0) {
+  if (propPlacements.trees.length > 0 && !world?.config?.cityPropProfile) {
     populateStaticInstanced(
       createStreetTreeTrunkGeometry(),
       new THREE.MeshStandardMaterial({
@@ -4802,56 +4785,6 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     syncFxMeshes(cameraObj);
   }
 
-  function updateStreamedProps(cameraObj) {
-    if (!cameraObj?.position || streamedPropBatches.length === 0) return;
-    const cx = cameraObj.position.x;
-    const cz = cameraObj.position.z;
-    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return;
-    if (
-      Number.isFinite(lastPropStreamX) &&
-      (cx - lastPropStreamX) * (cx - lastPropStreamX) +
-        (cz - lastPropStreamZ) * (cz - lastPropStreamZ) <
-        PROP_STREAM_MIN_MOVE_SQ
-    ) {
-      return;
-    }
-    lastPropStreamX = cx;
-    lastPropStreamZ = cz;
-    for (let b = 0; b < streamedPropBatches.length; b++) {
-      const batch = streamedPropBatches[b];
-      const { mesh, entries, fullMatrices, selectedIndices } = batch;
-      let count = 0;
-      let sameSelection = batch.selectedCount >= 0;
-      for (let i = 0; i < entries.length; i++) {
-        const dx = entries[i].x - cx;
-        const dz = entries[i].z - cz;
-        if (dx * dx + dz * dz <= PROP_STREAM_RADIUS_SQ) {
-          if (sameSelection && (count >= batch.selectedCount || selectedIndices[count] !== i)) {
-            sameSelection = false;
-          }
-          selectedIndices[count++] = i;
-        }
-      }
-      if (sameSelection && count === batch.selectedCount) {
-        continue;
-      }
-      const dst = mesh.instanceMatrix.array;
-      for (let c = 0; c < count; c++) {
-        const srcOff = selectedIndices[c] * 16;
-        const dstOff = c * 16;
-        for (let k = 0; k < 16; k++) dst[dstOff + k] = fullMatrices[srcOff + k];
-      }
-      const prevStreamCount = batch.prevCount;
-      batch.selectedCount = count;
-      batch.prevCount = count;
-      mesh.count = count;
-      mesh.frustumCulled = false;
-      if (count > 0 || prevStreamCount > 0) {
-        flagInstancedAttrDirty(mesh.instanceMatrix, Math.max(count, prevStreamCount));
-      }
-    }
-  }
-
   function update(liveWorld = world, dt = 1 / 60, camera = null) {
     if (disposed) return;
     const activeWorld = liveWorld ?? world;
@@ -4860,7 +4793,6 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     }
     hadExplicitCameraThisFrame = Boolean(camera?.quaternion);
     autoOrientedCam = null;
-    updateStreamedProps(camera);
     if (dt === 0) {
       orientBillboardMeshes(camera);
       return;
@@ -4983,8 +4915,8 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
   function setPreviewThumbnailMode(lite) {
     if (disposed) return;
     const vis = !lite;
-    for (let b = 0; b < streamedPropBatches.length; b++) {
-      streamedPropBatches[b].mesh.visible = vis;
+    for (let b = 0; b < staticPropMeshes.length; b++) {
+      staticPropMeshes[b].visible = vis;
     }
     if (lampBulbHalos) lampBulbHalos.visible = vis;
   }

@@ -21,7 +21,7 @@ import {
 } from "./vehicle.js";
 import { planDistrictRoute } from "./district-navigation.js";
 import { SpatialIndex } from "./spatial-index.js";
-import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
+import { LIVE_MANUAL_DRIVE_PROFILE, SAFE_SPACE_PROFILE } from "./vehicle-spec.js";
 
 const HISTORY_LIMIT = 96;
 const WALK_TARGET_GAP = 0.12;
@@ -1841,6 +1841,7 @@ export function districtTrafficCommand(world, car, command) {
     return { ...command };
   }
   const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
+  const safeSpace = world.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
   const result = { ...command };
   const originalSign = command.targetSpeed < 0 ? -1 : 1;
   let speed = Math.abs(command.targetSpeed);
@@ -1903,9 +1904,10 @@ export function districtTrafficCommand(world, car, command) {
       const gap = forward - halfLength;
       if (forward <= 0 || lateral > side || gap > 30) continue;
       const headway = patrol ? (other === world.player ? 0.55 : 0.95) : usualHeadway;
+      const followStandoffM = safeSpace && !patrol && !fleet ? (other === world.player ? 2.8 : 2.4) : 1.5;
       cap(Math.min(
-        Math.max(0, measured.speed + (gap - 1.5 - Math.abs(car.speed) * headway) / headway),
-        Math.sqrt(Math.max(0, measured.speed ** 2 + 2 * 3.5 * (gap - 1.5))),
+        Math.max(0, measured.speed + (gap - followStandoffM - Math.abs(car.speed) * headway) / headway),
+        Math.sqrt(Math.max(0, measured.speed ** 2 + 2 * 3.5 * (gap - followStandoffM))),
       ), "district-following", other.id);
       if (integrity && !target && Math.abs(other.speed) < 0.1 && gap < stationaryLeadGap) {
         stationaryLead = other;
@@ -1986,6 +1988,51 @@ export function districtTrafficCommand(world, car, command) {
     if (!world.pursuit?.crazy?.cars.has(car) && car.district.loadingUntilTick !== null &&
         world.tick < car.district.loadingUntilTick)
       cap(0, "district-loading", `loading:${car.id}`);
+  } else if (
+    safeSpace &&
+    originalSign > 0 &&
+    world.mode === "auto" &&
+    !rush &&
+    command.reason !== "evasive-shift" &&
+    command.reason !== "accident-bypass"
+  ) {
+    const s = Math.sin(car.heading), c = Math.cos(car.heading);
+    const egoHeadwayS = 1.75;
+    const egoVehStandoffM = 2.8;
+    const egoPedStandoffM = 2.85;
+    const nearActors = world.actorIndex ? world.actorIndex.near(car, 38) : world.actors;
+    const canBypassStopped = world.config?.unifiedDriver !== false && (road.width ?? 0) >= 10;
+    for (let i = 0; i < nearActors.length; i++) {
+      const other = nearActors[i];
+      if (!other || other === car) continue;
+      const dx = other.x - car.x;
+      const dz = other.z - car.z;
+      const forward = dx * s + dz * c;
+      if (forward <= 0) continue;
+      const lateral = Math.abs(dx * c - dz * s);
+      if (other.type === "vehicle") {
+        if (Math.abs(angleDelta(car.heading, other.heading)) > 0.55) continue;
+        const sideLimit = (car.width + other.width) * 0.5 + 0.35;
+        if (lateral > sideLimit) continue;
+        const gap = forward - (car.length + other.length) * 0.5;
+        if (gap > 34) continue;
+        if (canBypassStopped && Math.abs(other.speed ?? 0) < 0.25) continue;
+        const leadSpeed = Math.max(0, other.speed ?? 0);
+        const stopCurve = Math.sqrt(Math.max(0, leadSpeed ** 2 + 2 * 2.8 * (gap - egoVehStandoffM)));
+        const targetGap = egoVehStandoffM + leadSpeed * egoHeadwayS;
+        const followSpeed = leadSpeed < 0.12
+          ? (gap <= egoVehStandoffM + 0.06 ? 0 : stopCurve)
+          : Math.min(stopCurve, Math.max(0, leadSpeed + (gap - targetGap) / egoHeadwayS));
+        cap(followSpeed, "district-following", other.id);
+      } else if (other.type === "pedestrian") {
+        const pedR = other.radius ?? 0.38;
+        if (forward > 32 || lateral > car.width * 0.5 + pedR + 1.15) continue;
+        const onOrNearRoad = other.crossing || pointOnRoad(other, world.roads, -0.5);
+        if (!onOrNearRoad) continue;
+        const pedGap = forward - car.length * 0.5 - pedR;
+        cap(Math.sqrt(Math.max(0, 2 * 2.8 * (pedGap - egoPedStandoffM))), "yielding", other.id);
+      }
+    }
   }
   const cautiousUntil = integrity ? cautiousClearanceUntilMap.get(car) : undefined;
   if (cautiousUntil !== undefined) {

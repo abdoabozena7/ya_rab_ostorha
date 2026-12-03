@@ -1,7 +1,7 @@
 import { VEHICLE } from "./config.js";
 import { overlaps } from "./geometry.js";
 import { integrateVehicle, followPath, vehicleProbe } from "./vehicle.js";
-import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
+import { LIVE_MANUAL_DRIVE_PROFILE, SAFE_SPACE_PROFILE } from "./vehicle-spec.js";
 import { junctionLimit } from "./junctions.js";
 import { signalSpeedLimit } from "./signals.js";
 import { isCityHunt, survivalGhostPair } from "./pursuit-survival.js";
@@ -9,6 +9,7 @@ const distantSafeCache = new WeakMap();
 
 export function safeSpeed(world, car, command, usePlannedPath = true) {
   const district = world.environment === "egypt" || world.environment === "metro";
+  const safeSpace = world.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
   const liveManualProfile = world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
   const liveManualPlayer =
     liveManualProfile && car === world.player && world.mode === "manual" && !world.pursuit;
@@ -51,25 +52,28 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
     if (liveManualProfile && world.actorIndex) {
       const probe = vehicleProbe(car, -Math.max(1.2, Math.abs(car.speed ?? 0)));
       const brakingRate = car.spec?.braking ?? VEHICLE.braking;
-      const horizon = Math.max(2.5, 1.1 + probe.speed ** 2 / (2 * brakingRate) + Math.abs(car.speed ?? 0) * 0.35);
+      const reversePad = safeSpace ? 2.4 : 1.1;
+      const horizon = Math.max(safeSpace ? 4.2 : 2.5, reversePad + probe.speed ** 2 / (2 * brakingRate) + Math.abs(car.speed ?? 0) * 0.35);
       const peds = world.actorIndex
         .near(car, horizon + 6)
         .filter((body) => body !== car && body.type === "pedestrian");
       if (peds.length > 0) {
         const backwards = { steer: command.steer, targetSpeed: probe.speed };
+        const pedRevMargin = safeSpace ? 0.85 : 0.3;
+        const pedRevStandoff = safeSpace ? 1.85 : 0.5;
         let travel = 0;
-        for (let i = 0; i < 40 && travel < horizon; i++) {
+        for (let i = 0; i < 48 && travel < horizon; i++) {
           const { x, z } = probe;
           integrateVehicle(probe, backwards, 0.10, probe);
           travel += Math.hypot(probe.x - x, probe.z - z);
           const blocker = peds.find(
             (ped) =>
-              overlaps(probe, ped, 0.3) &&
+              overlaps(probe, ped, pedRevMargin) &&
               (!overlaps(car, ped, 0.05) ||
                 Math.hypot(probe.x - ped.x, probe.z - ped.z) < Math.hypot(car.x - ped.x, car.z - ped.z)),
           );
           if (blocker) {
-            const limit = Math.sqrt(Math.max(0, travel - 0.5) * 2 * 3.5);
+            const limit = Math.sqrt(Math.max(0, travel - pedRevStandoff) * 2 * 3.5);
             if (limit < -speed - 0.05) {
               return {
                 ...command,
@@ -104,9 +108,11 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
     }
   }
   const probe = vehicleProbe(car, Math.max(1.2, Math.abs(car.speed)));
+  const horizonBase = safeSpace ? 8.2 : 5;
+  const horizonExtra = safeSpace ? 4.2 : 2;
   const horizon = Math.max(
-    5,
-    (car.speed * car.speed) / (2 * VEHICLE.braking) + car.speed * 0.55 + 2,
+    horizonBase,
+    (car.speed * car.speed) / (2 * VEHICLE.braking) + car.speed * 0.55 + horizonExtra,
   );
   let travelled = 0;
   const nearby = liveManualPlayer
@@ -116,7 +122,9 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
         .concat(world.staticIndex.near(car, horizon + 10)).filter(danger);
   let probeCursor = car.cursor;
   const probeCommand = { steer: 0, targetSpeed: 0, arcadeDrift: command.arcadeDrift };
-  for (let i = 0; i < 45 && travelled < horizon; i++) {
+  const maxProbeSteps = safeSpace ? 58 : 45;
+  const isPlayerCar = car === world.player;
+  for (let i = 0; i < maxProbeSteps && travelled < horizon; i++) {
     const prediction = usePlannedPath && car.path.length
       ? followPath(probe, car.path, probeCursor, true)
       : command;
@@ -126,11 +134,26 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
     probeCommand.targetSpeed = probe.speed;
     integrateVehicle(probe, probeCommand, 0.16, probe);
     travelled += Math.hypot(x - probe.x, z - probe.z);
-    const blocker = nearby.find((a) => overlaps(probe, a, 0.3));
+    const blocker = nearby.find((a) => {
+      if (!safeSpace) return overlaps(probe, a, 0.3);
+      const margin = a.type === "pedestrian"
+        ? 0.85
+        : a.type === "vehicle"
+          ? (isPlayerCar ? 0.55 : 0.40)
+          : 0.30;
+      return overlaps(probe, a, margin);
+    });
     if (blocker) {
-      const limit = Math.sqrt(Math.max(0, travelled - 0.5) * 2 * 3.5);
+      const standoffM = !safeSpace
+        ? 0.5
+        : blocker.type === "pedestrian"
+          ? (isPlayerCar ? 2.55 : 1.90)
+          : blocker.type === "vehicle"
+            ? (isPlayerCar ? 2.45 : 1.55)
+            : 0.50;
+      const limit = Math.sqrt(Math.max(0, travelled - standoffM) * 2 * 3.5);
       const softStoppingDistance = softStop
-        ? car.speed ** 2 / (2 * command.decelerationMps2) + car.speed * 0.16 + 0.5 : 0;
+        ? car.speed ** 2 / (2 * command.decelerationMps2) + car.speed * 0.16 + standoffM : 0;
       if (!district || limit < speed || (softStop && travelled <= softStoppingDistance)) {
         speed = Math.min(speed, limit);
         reason = liveManualPlayer && blocker.type === "pedestrian" ? "pedestrian-aeb" : "yielding";

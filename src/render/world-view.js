@@ -560,6 +560,52 @@ export function actorProxyGeometry(kind) {
   return geometry;
 }
 
+function createParkedTukTukCargoGeometry() {
+  const parts = [];
+  const pushPart = (geo, hex) => {
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    const { r, g, b } = new THREE.Color(hex);
+    const n = geo.attributes.position.count;
+    const normals = geo.attributes.normal;
+    const colors = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const shade = 0.86 + 0.14 * Math.max(0, normals.getY(i));
+      colors[i * 3] = r * shade;
+      colors[i * 3 + 1] = g * shade;
+      colors[i * 3 + 2] = b * shade;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    parts.push(geo);
+  };
+  const addBox = (w, h, l, x, y, z, hex) => pushPart(new THREE.BoxGeometry(w, h, l).translate(x, y, z), hex);
+
+  // Welded steel tow drawbar & rear cargo handcart frame (-2.02 .. -0.90 m)
+  for (const side of [-1, 1]) {
+    addBox(0.055, 0.055, 0.34, side * 0.28, 0.24, -0.98, 0x343a39);
+    addBox(0.045, 0.30, 1.02, side * 0.79, 0.44, -1.49, 0x3b4240);
+    pushPart(
+      new THREE.CylinderGeometry(0.18, 0.18, 0.085, 8)
+        .rotateZ(Math.PI / 2)
+        .translate(side * 0.80, 0.18, -1.52),
+      0x292d2c,
+    );
+  }
+  addBox(1.64, 0.07, 1.06, 0, 0.28, -1.49, 0x454946);
+  addBox(1.64, 0.26, 0.045, 0, 0.44, -2.00, 0x3b4240);
+  // Weathered Cairo wooden produce crates & strapped canvas parcel bundle
+  addBox(0.72, 0.36, 0.48, -0.38, 0.49, -1.32, 0x8f6f49);
+  addBox(0.68, 0.30, 0.44, -0.36, 0.82, -1.34, 0xa28158);
+  addBox(0.74, 0.42, 0.52, 0.37, 0.52, -1.36, 0x7b5e3f);
+  addBox(1.42, 0.38, 0.42, 0, 0.50, -1.76, 0x4b5c52);
+  addBox(1.44, 0.035, 0.06, 0, 0.70, -1.76, 0x9c7b42);
+
+  const merged = mergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 export class MetroSilhouettes {
   constructor(scene, { markPatrols = false } = {}) {
     this.scene = scene;
@@ -596,7 +642,10 @@ export class MetroSilhouettes {
     const height = kind === "pedestrian" ? actor.body?.heightM ?? 1.78
       : actor.height ?? (METRO_TRAFFIC[kind] ?? METRO_TRAFFIC.sedan)[0];
     let length = kind === "pedestrian" ? actor.body?.depthM ?? .32 : actor.length;
-    if (kind === "tuktuk" && length > 3.3) {
+    if (actor.longParkedTuk) {
+      width = Math.min(actor.slotWidth ?? width, 1.72);
+      length = Math.min(actor.slotLength ?? length, 4.06);
+    } else if (kind === "tuktuk" && length > 3.3) {
       width = Math.min(width, 1.54);
       length = Math.min(length, 2.94);
     }
@@ -1680,12 +1729,14 @@ export class WorldView {
           || (site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment))) return;
       if (this.metro && parked) {
         const clampedTuk = site.vehicleKind === "tuktuk" && site.length > 3.3;
+        const longParkedTuk = site.vehicleKind === "tuktuk" && site.length > 3.5;
         this.metroParked.push({
           origSite: site,
           site: {
             ...site,
             kind: site.vehicleKind,
             ...(clampedTuk ? { width: Math.min(site.width, 1.54), length: Math.min(site.length, 2.94) } : {}),
+            ...(longParkedTuk ? { longParkedTuk: true, slotWidth: site.width, slotLength: site.length } : {}),
             phase: (i * .23) % 1,
           },
         });
@@ -1699,6 +1750,10 @@ export class WorldView {
         group.rotation.y = site.heading ?? 0;
       }
       this.scene.add(group);
+      if (site.kind === "building" && siteElev > 0.04) {
+        const plinthH = siteElev + 0.24;
+        box(group, site.width, plinthH, site.length, 0x7d7261, 0, -plinthH, 0);
+      }
       if (this.pursuitView && site.kind === "wall") {
         const cap = Math.min(.13, site.height / 4);
         box(group, site.width, site.height - cap, site.length, 0x9e8d77);
@@ -1751,11 +1806,12 @@ export class WorldView {
     });
   }
   buildSignals() {
-    if (this.world.environment === "egypt") return;
+    if (this.metro || this.world.environment === "metro" || this.world.environment === "egypt" || this.world.pursuit) return;
     for (const node of this.world.junctions) {
       if (Math.abs(node.x) % 50 !== 0 || Math.abs(node.z) % 20 !== 0) continue;
       for (const vertical of [true, false]) {
         const root = new THREE.Group();
+        root.name = "traffic-signal-pole";
         root.position.set(node.x + 6, 0.15, node.z + (vertical ? -6 : 6));
         this.scene.add(root);
         box(root, 0.12, 3.4, 0.12, 0x555b56);
@@ -2246,6 +2302,11 @@ export class WorldView {
     }
     for (const actor of world.actors) {
       if (actor === player) continue;
+      if (actor.hiddenByTimeline) {
+        const hiddenRec = this.roots.get(actor.id);
+        if (hiddenRec) hiddenRec.root.visible = false;
+        continue;
+      }
       const person = actor.type === "pedestrian";
       const previous = actor.previous && Math.hypot(actor.x - actor.previous.x, actor.z - actor.previous.z) < 12
         ? actor.previous
@@ -2549,11 +2610,13 @@ export class WorldView {
         site.z = origSite.z;
         site.heading = origSite.heading;
       }
-      const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + site.length / 2;
+      const slotWidth = site.slotWidth ?? site.width;
+      const slotLength = site.slotLength ?? site.length;
+      const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + slotLength / 2;
       const h = site.heading ?? 0;
       if (poseMoved || prop.baseY === undefined) {
         const { height, pitch, roll } = metroTrafficGround(this.world.terrainElevationAt,
-          proxyKind(site), site.width, site.length, site.x, site.z, h, this.metroTrafficGround);
+          proxyKind(site), slotWidth, slotLength, site.x, site.z, h, this.metroTrafficGround);
         prop.baseY = height;
         prop.basePitch = pitch;
         prop.baseRoll = roll;
@@ -2563,6 +2626,21 @@ export class WorldView {
         const newlyAcquired = !prop.root;
         if (newlyAcquired) {
           const { visual: root, entry } = this.metroModels.acquire(site);
+          if (site.longParkedTuk) {
+            for (const part of root.children) part.position.z += 0.56;
+            this.tuktukCargoGeometry ??= createParkedTukTukCargoGeometry();
+            this.tuktukCargoMaterial ??= new THREE.MeshStandardMaterial({
+              vertexColors: true,
+              flatShading: true,
+              roughness: 0.92,
+              metalness: 0,
+            });
+            const cargoMesh = new THREE.Mesh(this.tuktukCargoGeometry, this.tuktukCargoMaterial);
+            cargoMesh.name = "parked-tuktuk-cargo-rack";
+            cargoMesh.castShadow = true;
+            cargoMesh.receiveShadow = true;
+            root.add(cargoMesh);
+          }
           prop.root = root;
           prop.entry = entry;
           root.position.set(site.x, baseY, site.z);
@@ -3125,6 +3203,8 @@ export class WorldView {
       this.chaosHazardMaterial?.dispose();
       this.chaosSmokeGeometry?.dispose();
       this.chaosSmokeMaterial?.dispose();
+      this.tuktukCargoGeometry?.dispose();
+      this.tuktukCargoMaterial?.dispose();
       if (this.ownsStreetChaosFxLayer) this.crashEffects?.layer?.removeFromParent().clear();
       this.metroModels.dispose();
       this.metroSilhouettes.dispose();

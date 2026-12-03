@@ -90,6 +90,7 @@ export const CIVILIAN_MOTION_PREVIEW = "visible-motion-v2";
 export const CIVILIAN_TIMED_YIELD = "timed-stop-reserve-v4";
 export const PATROL_TRAFFIC_PREVIEW = "visible-traffic-v1";
 export const DISPATCH_DAMAGE_FEEDBACK = "accepted-contact-v1";
+export const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
 export const GTA_UNIT_TYPES = Object.freeze(["patrol", "interceptor", "swat"]);
 export const GTA_AI_STATES = Object.freeze([
   "APPROACH", "PURSUIT", "FLANK", "PIT_MANEUVER", "RAM", "BLOCK_INTERCEPT",
@@ -120,7 +121,8 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
   for (const key of Object.keys(options))
     if (!Object.hasOwn(GtaChaseConfig, key) &&
         !["ruleset", "surveillanceZones", "civilianCrossingPreview", "patrolTrafficPreview", "damageFeedback", "curbSupport",
-          "patrolChainYield", "chasePresence", "tacticalPursuit", "policeFairness", "cityPackPressure", "routeMemory", "crazyMode"].includes(key))
+          "patrolChainYield", "chasePresence", "tacticalPursuit", "policeFairness", "cityPackPressure", "routeMemory",
+          "crazyMode", "chaseWeavingProfile"].includes(key))
       throw new TypeError(`Unknown GTA chase config field: ${key}`);
   const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options };
   if (Object.hasOwn(config, "ruleset") && config.ruleset !== "legacy" && config.ruleset !== DISPATCH_RULESET)
@@ -169,6 +171,9 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
   if (Object.hasOwn(config, "patrolChainYield") &&
       (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
     throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
+  if (Object.hasOwn(config, "chaseWeavingProfile") &&
+      (config.ruleset !== DISPATCH_RULESET || config.chaseWeavingProfile !== ASPHALT_WEAVE_PROFILE))
+    throw new TypeError(`chaseWeavingProfile requires "${ASPHALT_WEAVE_PROFILE}" and ruleset "${DISPATCH_RULESET}"`);
   for (const key of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
     const min = key === "maxActivePatrols" ? 0 : 1, max = key === "maxActivePatrols" ? 32 : 5;
     if (!Number.isInteger(config[key]) || config[key] < min || config[key] > max)

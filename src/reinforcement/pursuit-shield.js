@@ -1,11 +1,54 @@
-import { STEP, VEHICLE } from "../core/config.js";
-import { bodyOnRoad, sweepSafe } from "../core/geometry.js";
+import { STEP, VEHICLE, clamp } from "../core/config.js";
+import { angleDelta, bodyOnRoad, pointOnRoad, roadFrame, roadProject, sweepSafe } from "../core/geometry.js";
 import { METRO_CITY_CURBS, isPoseSupportedWithCurbs, sweepSafeWithCurbs } from "../core/pako-curb.js";
 import { integrateVehicle, vehicleProbe } from "../core/vehicle.js";
 import { integrateGtaSlip } from "../core/pursuit-gta.js";
 import { pursuitCommand } from "../core/pursuit-controls.js";
 import { PURSUIT_SCAN_RAYS, PURSUIT_SCAN_RANGE_M, PURSUIT_SCAN_TICKS, PURSUIT_TRACK_TTL_S }
   from "../signal_processing/pursuit-scanner.js";
+
+const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
+const isAsphaltWeave = world => world?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE;
+const strippedCurbCache = new WeakMap();
+
+function effectiveShieldCurb(rawCurb, asphaltWeave) {
+  if (!asphaltWeave || !rawCurb || typeof rawCurb !== "object") return rawCurb;
+  if (!Array.isArray(rawCurb.courtyards) || rawCurb.courtyards.length === 0) return rawCurb;
+  let stripped = strippedCurbCache.get(rawCurb);
+  if (!stripped) {
+    stripped = Object.freeze({ ...rawCurb, courtyards: Object.freeze([]) });
+    strippedCurbCache.set(rawCurb, stripped);
+  }
+  return stripped;
+}
+
+function nearestRoadHeadingForShield(pose, roads) {
+  if (!roads?.length) return null;
+  let bestHeading = null;
+  let bestCost = Infinity;
+  for (let i = 0; i < roads.length; i++) {
+    const r = roads[i];
+    if (!r || r.parkingBay || r.supportApron) continue;
+    const frame = roadFrame(r);
+    const revH = Math.atan2(-frame.ux, -frame.uz);
+    const dFwd = Math.abs(angleDelta(frame.heading, pose.heading));
+    const dRev = Math.abs(angleDelta(revH, pose.heading));
+    const angErr = dFwd <= dRev ? dFwd : dRev;
+    if (angErr > 1.15) continue;
+    const proj = roadProject(r, pose);
+    const hw = (r.width ?? 8) * 0.5;
+    const alongEx = proj.along < frame.minAlong ? frame.minAlong - proj.along
+      : proj.along > frame.maxAlong ? proj.along - frame.maxAlong : 0;
+    const latEx = Math.max(0, proj.absLateral - hw);
+    if (latEx > 3.2 || alongEx > hw + 2.0) continue;
+    const cost = angErr * 6.0 + latEx * 1.5 + alongEx * 0.5;
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestHeading = dFwd <= dRev ? frame.heading : revH;
+    }
+  }
+  return bestHeading;
+}
 
 const kinds = new Set(["static", "civilian", "pedestrian", "police"]);
 const verifiedFrames = new WeakSet();
@@ -226,11 +269,15 @@ function getCachedSweepReturns(scan, player, startProbe, reach, includeTraffic, 
   return cached;
 }
 
-function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic) {
+function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic, options = null) {
   const { player } = world;
+  const asphaltWeave = isAsphaltWeave(world);
   const ignorePedCollision = Boolean(world?.pursuit?.frozenDriver?._faultIgnorePedestrianCollisionOnly);
-  const curb = world.pursuit?.gta?.curb;
+  const rawCurb = world.pursuit?.gta?.curb;
+  const curb = effectiveShieldCurb(rawCurb, asphaltWeave);
   const cityCurbs = curb?.mode === METRO_CITY_CURBS;
+  const strictAsphalt = Boolean(asphaltWeave && options?.strictAsphalt);
+  const enforceCurbLip = Boolean(asphaltWeave && options?.enforceCurbLip);
   const startProbe = vehicleProbe(player, player.speed);
   const { returns, alreadyClose } = getCachedSweepReturns(
     scan,
@@ -248,35 +295,108 @@ function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic) 
     180,
     delayTicks + Math.ceil((Math.abs(player.speed ?? 0) + 12) / (brakingDecel * STEP)) + 20,
   );
-  let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps, gtaYawRate: player.gtaYawRate };
-  for (let ticksElapsed = 0; ticksElapsed < maxSweepTicks;) {
-    const strideTicks = cityCurbs && ticksElapsed >= delayTicks + 4 ? 2 : 1;
-    const dt = strideTicks * STEP;
-    const action = ticksElapsed < delayTicks ? requested : brake;
-    const next = integrateVehicle(pose, boostAwarePursuitCommand(pose, action, dt), dt);
-    for (let k = 0; k < strideTicks; k++) integrateGtaSlip(k === 0 ? pose : next, next);
-    ticksElapsed += strideTicks;
-    if (cityCurbs) {
-      if (Math.hypot(next.speed, next.gtaSlipMps ?? 0) > curb.maxPace + 1e-6 &&
-          !bodyOnRoad(next, world.roads))
-        return false;
-      if (!sweepSafeWithCurbs(pose, next, returns, world.roads, curb).safe) return false;
-      const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
-      for (const item of alreadyClose) {
-        const prevD = pointToBoxDistance(item.point.x, item.point.z, pose);
-        const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
-        if (nextD < Math.min(0, item.startBoxDist) - .003) return false;
-        if (!sheddingOpposite && nextD < prevD - .005 && nextD < item.startBoxDist - .006) return false;
+
+  const runSweepVariant = alignToRoadOnBrake => {
+    let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps, gtaYawRate: player.gtaYawRate };
+    for (let ticksElapsed = 0; ticksElapsed < maxSweepTicks;) {
+      const strideTicks = cityCurbs && ticksElapsed >= delayTicks + 4 ? 2 : 1;
+      const dt = strideTicks * STEP;
+      let action = ticksElapsed < delayTicks ? requested : brake;
+      if (alignToRoadOnBrake && ticksElapsed >= delayTicks && world.roads?.length) {
+        const roadH = nearestRoadHeadingForShield(pose, world.roads);
+        if (roadH !== null) {
+          const maxSteer = pose.spec?.maxSteer ?? VEHICLE.maxSteer;
+          const wheelbase = pose.spec?.wheelbase ?? VEHICLE.wheelbase;
+          const err = angleDelta(roadH, pose.heading);
+          const alignSteer = clamp(Math.atan2(2 * wheelbase * Math.sin(err), 6.5) / maxSteer, -1, 1);
+          action = { ...brake, steer: alignSteer };
+        }
       }
-    } else if (!sweepSafe(pose, next, returns, world.roads).safe) return false;
-    if (ticksElapsed >= delayTicks && Math.abs(next.speed) < .02 && Math.abs(next.gtaSlipMps) < .02) return true;
-    pose = next;
+      const next = integrateVehicle(pose, boostAwarePursuitCommand(pose, action, dt), dt);
+      for (let k = 0; k < strideTicks; k++) integrateGtaSlip(k === 0 ? pose : next, next);
+      ticksElapsed += strideTicks;
+      if (strictAsphalt) {
+        if (!sweepSafe(pose, next, returns, world.roads).safe) return false;
+        if (cityCurbs) {
+          const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
+          for (const item of alreadyClose) {
+            const prevD = pointToBoxDistance(item.point.x, item.point.z, pose);
+            const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
+            if (nextD < Math.min(0, item.startBoxDist) - .003) return false;
+            if (!sheddingOpposite && nextD < prevD - .005 && nextD < item.startBoxDist - .006) return false;
+          }
+        }
+      } else if (cityCurbs) {
+        if (Math.hypot(next.speed, next.gtaSlipMps ?? 0) > curb.maxPace + 1e-6 &&
+            !bodyOnRoad(next, world.roads))
+          return false;
+        if (enforceCurbLip && world.roads?.length && !bodyOnRoad(next, world.roads) &&
+            !pointOnRoad(next, world.roads, -1.15))
+          return false;
+        if (!sweepSafeWithCurbs(pose, next, returns, world.roads, curb).safe) return false;
+        const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
+        for (const item of alreadyClose) {
+          const prevD = pointToBoxDistance(item.point.x, item.point.z, pose);
+          const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
+          if (nextD < Math.min(0, item.startBoxDist) - .003) return false;
+          if (!sheddingOpposite && nextD < prevD - .005 && nextD < item.startBoxDist - .006) return false;
+        }
+      } else if (!sweepSafe(pose, next, returns, world.roads).safe) return false;
+      if (ticksElapsed >= delayTicks && Math.abs(next.speed) < .02 && Math.abs(next.gtaSlipMps) < .02) return true;
+      pose = next;
+    }
+    return false;
+  };
+
+  if (runSweepVariant(false)) return true;
+  if (asphaltWeave && requested.gear === 1 && Math.abs(requested.steer) >= 0.04) {
+    return runSweepVariant(true);
   }
   return false;
 }
 
-function evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate) {
+function chooseRoadSafeStopSteer(world, cleanBase) {
   const { player } = world;
+  if (!world.roads?.length || Math.abs(player.speed ?? 0) <= 0.6) return cleanBase.steer;
+  const startProbe = vehicleProbe(player, player.speed);
+  const roadH = nearestRoadHeadingForShield(player, world.roads);
+  const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
+  const wheelbase = player.spec?.wheelbase ?? VEHICLE.wheelbase;
+  const alignSteer = roadH !== null
+    ? clamp(Math.atan2(2 * wheelbase * Math.sin(angleDelta(roadH, player.heading)), 6.0) / maxSteer, -1, 1)
+    : 0;
+  const candidates = [alignSteer, 0, cleanBase.steer, -0.35, 0.35, -0.7, 0.7];
+  let bestSteer = alignSteer;
+  let bestSteps = -1;
+  for (let i = 0; i < candidates.length; i++) {
+    const steer = candidates[i];
+    const act = { ...cleanBase, steer, throttle: 0, brake: 1 };
+    let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps ?? 0, gtaYawRate: player.gtaYawRate ?? 0 };
+    let onRoadSteps = 0;
+    let allOnRoad = true;
+    for (let step = 0; step < 72; step++) {
+      const next = integrateVehicle(pose, pursuitCommand(pose, act), STEP);
+      integrateGtaSlip(pose, next);
+      if (!bodyOnRoad(next, world.roads)) {
+        allOnRoad = false;
+        break;
+      }
+      onRoadSteps++;
+      pose = next;
+      if (Math.abs(pose.speed) < 0.03 && Math.abs(pose.gtaSlipMps ?? 0) < 0.03) break;
+    }
+    if (allOnRoad) return steer;
+    if (onRoadSteps > bestSteps) {
+      bestSteps = onRoadSteps;
+      bestSteer = steer;
+    }
+  }
+  return bestSteer;
+}
+
+function evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate, options = null) {
+  const { player } = world;
+  const asphaltWeave = isAsphaltWeave(world);
   const speed = Math.abs(player.speed), direction = speed > .1 ? Math.sign(player.speed) : candidate.gear;
   const braking = player.spec?.braking ?? VEHICLE.braking;
   const reaction = (ageTicks + PURSUIT_SCAN_TICKS) * STEP + .12;
@@ -295,7 +415,16 @@ function evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate) {
     const along = forward * direction;
     return along >= 0 && along <= reach + pad && Math.abs(right) <= width + .27 + sway + pad;
   };
-  const stop = reason => ({ action: { ...stripNitro(candidate), throttle: 0, brake: 1 }, reason });
+  const startOnAsphalt = Boolean(asphaltWeave && world.roads?.length && bodyOnRoad(player, world.roads));
+  const strictAsphalt = startOnAsphalt && !options?.allowCurbLip;
+  const enforceCurbLip = startOnAsphalt && Boolean(options?.allowCurbLip);
+  const stop = reason => {
+    const clean = stripNitro(candidate);
+    const safeSteer = asphaltWeave && startOnAsphalt && reason === "road-boundary"
+      ? chooseRoadSafeStopSteer(world, clean)
+      : clean.steer;
+    return { action: { ...clean, steer: safeSteer, throttle: 0, brake: 1 }, reason };
+  };
   let sweepReason = null;
   const ignorePedCollision = Boolean(world?.pursuit?.frozenDriver?._faultIgnorePedestrianCollisionOnly);
   const cityCurbs = world.pursuit?.gta?.curb?.mode === METRO_CITY_CURBS;
@@ -358,17 +487,35 @@ function evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate) {
   const sweepReaction = cityCurbs && ageTicks === 0 && candidate.gear === -1 && speed <= 2.2 && !pedestrianNear
     ? PURSUIT_SCAN_TICKS * STEP
     : reaction;
-  if (sweepReason && (!checkTurn || !stoppingSweep(world, scan, candidate, sweepReaction, reach, sweepReason !== "static")))
+  const sweepOpts = asphaltWeave ? { strictAsphalt, enforceCurbLip } : null;
+  if (sweepReason && (!checkTurn || !stoppingSweep(world, scan, candidate, sweepReaction, reach, sweepReason !== "static", sweepOpts)))
     return stop(sweepReason);
+  if (!sweepReason && asphaltWeave && ageTicks === 0 && world.roads?.length && candidate.brake < 1) {
+    const needsCurveCheck = Math.abs(candidate.steer) >= 0.10 || (speed > 1.2 && candidate.throttle > 0);
+    if (strictAsphalt && needsCurveCheck && !stoppingSweep(world, scan, candidate, sweepReaction, reach, false, sweepOpts)) {
+      return stop("road-boundary");
+    }
+    if (enforceCurbLip && Math.abs(candidate.steer) >= 0.10 &&
+        !stoppingSweep(world, scan, candidate, sweepReaction, reach, false, sweepOpts)) {
+      return stop("road-boundary");
+    }
+  }
   return { action: candidate, reason: null };
 }
 
-export function guardDispatchAction(world, requested) {
+export function guardDispatchAction(world, requested, options = null) {
   const scan = requireDispatchScan(world);
   const { player, tick } = world;
   const ageTicks = tick - scan.tick;
   const evidence = measuredLoadingTraffic(world, scan);
-  if (requested.brake === 1) return { action: stripNitro(requested), reason: null };
+  if (requested.brake === 1) {
+    if (isAsphaltWeave(world) && world.roads?.length && Math.abs(requested.steer) >= 0.25 && bodyOnRoad(player, world.roads)) {
+      const clean = stripNitro(requested);
+      const safeSteer = chooseRoadSafeStopSteer(world, clean);
+      return { action: safeSteer === clean.steer ? clean : { ...clean, steer: safeSteer }, reason: null };
+    }
+    return { action: stripNitro(requested), reason: null };
+  }
 
   const speed = Math.abs(player.speed ?? 0);
   const braking = player.spec?.braking ?? VEHICLE.braking;
@@ -388,10 +535,10 @@ export function guardDispatchAction(world, requested) {
     }
   }
 
-  const verdict = evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate);
+  const verdict = evaluateGuardCandidate(world, scan, ageTicks, evidence, candidate, options);
   if (verdict.reason && (candidate.nitro ?? 0) >= 0.5) {
     // Smoothly shut off Nitro before slamming full brake when unboosted driving is still safe.
-    const unboostedVerdict = evaluateGuardCandidate(world, scan, ageTicks, evidence, stripNitro(candidate));
+    const unboostedVerdict = evaluateGuardCandidate(world, scan, ageTicks, evidence, stripNitro(candidate), options);
     if (
       verdict.reason === "pedestrian" &&
       world?.pursuit?.frozenDriver?._faultIgnorePedestrianNitroOnly &&
@@ -408,7 +555,8 @@ export function guardDispatchAction(world, requested) {
 function chooseSafeBrakingAction(world, scan, baseAction) {
   const cleanBase = stripNitro(baseAction);
   const { player } = world;
-  const curb = world.pursuit?.gta?.curb;
+  const asphaltWeave = isAsphaltWeave(world);
+  const curb = effectiveShieldCurb(world.pursuit?.gta?.curb, asphaltWeave);
   if (curb?.mode !== METRO_CITY_CURBS || cleanBase.brake < 1 || Math.abs(player.speed) <= 1.1 || !world.roads)
     return cleanBase;
 
@@ -436,8 +584,15 @@ function chooseSafeBrakingAction(world, scan, baseAction) {
       }
     }
   }
-  if (!pedPoints.length) return cleanBase;
+  if (!pedPoints.length) {
+    if (asphaltWeave && bodyOnRoad(player, world.roads)) {
+      const safeSteer = chooseRoadSafeStopSteer(world, cleanBase);
+      return safeSteer === cleanBase.steer ? cleanBase : { ...cleanBase, steer: safeSteer, throttle: 0, brake: 1 };
+    }
+    return cleanBase;
+  }
 
+  const startOnAsphalt = asphaltWeave && bodyOnRoad(player, world.roads);
   const candidates = [cleanBase.steer, 0, -.45, .45, -.9, .9];
   let bestSteer = cleanBase.steer;
   let bestScore = -Infinity;
@@ -449,6 +604,7 @@ function chooseSafeBrakingAction(world, scan, baseAction) {
     let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps ?? 0, gtaYawRate: player.gtaYawRate ?? 0 };
     let minPedGap = Infinity;
     let supportedAll = true;
+    let stayedOnAsphalt = true;
     for (let step = 0; step < 96; step++) {
       const next = integrateVehicle(pose, pursuitCommand(pose, candidateAction), STEP);
       integrateGtaSlip(pose, next);
@@ -456,6 +612,7 @@ function chooseSafeBrakingAction(world, scan, baseAction) {
         supportedAll = false;
         break;
       }
+      if (startOnAsphalt && !bodyOnRoad(next, world.roads)) stayedOnAsphalt = false;
       for (let p = 0; p < pedPoints.length; p++) {
         const d = pointToBoxDistance(pedPoints[p].x, pedPoints[p].z, next);
         if (d < minPedGap) minPedGap = d;
@@ -464,9 +621,9 @@ function chooseSafeBrakingAction(world, scan, baseAction) {
       if (Math.abs(pose.speed) < .03 && Math.abs(pose.gtaSlipMps ?? 0) < .03) break;
     }
     if (!supportedAll) continue;
-    // If requested steer already clears all pedestrians by >= 1.65 m, keep it
-    if (idx === 0 && minPedGap >= 1.65) return cleanBase;
-    const score = minPedGap - .06 * Math.abs(steer - cleanBase.steer);
+    // If requested steer already clears all pedestrians by >= 1.65 m and stays on asphalt, keep it
+    if (idx === 0 && minPedGap >= 1.65 && (!startOnAsphalt || stayedOnAsphalt)) return cleanBase;
+    const score = minPedGap + (startOnAsphalt && stayedOnAsphalt ? 3.5 : 0) - .06 * Math.abs(steer - cleanBase.steer);
     if (score > bestScore) {
       bestScore = score;
       bestSteer = steer;
@@ -480,16 +637,18 @@ export function selectDispatchMovement(world, requested, alternate = null) {
   if (!alternate || world.pursuit.gta.scan.tick !== world.tick) return guarded;
   const scan = world.pursuit.gta.scan;
   const planner = alternate(world, requested);
+  const asphaltWeave = isAsphaltWeave(world);
+  const guardOpts = asphaltWeave && planner?.allowCurbLip ? { allowCurbLip: true } : null;
   if (planner.controller === "pako-smart-escape-v3") {
-    const checked = guardDispatchAction(world, planner.action);
+    const checked = guardDispatchAction(world, planner.action, guardOpts);
     return { ...checked, planner: checked.reason ? { ...planner, guardReason: checked.reason } : planner };
   }
   if (planner.reason === "PREDICTIVE_QUEUE") {
-    const checked = guardDispatchAction(world, planner.action);
+    const checked = guardDispatchAction(world, planner.action, guardOpts);
     return { ...checked, planner: checked.reason ? { ...planner, guardReason: checked.reason } : planner };
   }
   if (["PREDICTIVE_EVADE_LANE", "PREDICTIVE_CURB_BYPASS", "PREDICTIVE_REVERSE_ESCAPE"].includes(planner.reason)) {
-    const checked = guardDispatchAction(world, planner.action);
+    const checked = guardDispatchAction(world, planner.action, guardOpts);
     if (!checked.reason) return { action: checked.action, reason: null, planner };
     const safeBrake = chooseSafeBrakingAction(world, scan, { ...stripNitro(planner.action), throttle: 0, brake: 1 });
     return {
@@ -499,7 +658,7 @@ export function selectDispatchMovement(world, requested, alternate = null) {
     };
   }
   if (planner.reason === "PREDICTIVE_RECOVERY") {
-    const checked = guardDispatchAction(world, planner.action);
+    const checked = guardDispatchAction(world, planner.action, guardOpts);
     if (!checked.reason) return { action: checked.action, reason: null, planner };
     return { ...guarded, planner: { ...planner, reason: "PREDICTIVE_VETO", guardReason: checked.reason } };
   }
@@ -510,8 +669,12 @@ export function selectDispatchMovement(world, requested, alternate = null) {
     return { action: safeBrake, reason: guarded.reason ?? "safety-intervention", planner };
   }
   if (!planner.reason) {
+    if (asphaltWeave && guarded.reason && planner.action) {
+      const checkedPlanner = guardDispatchAction(world, planner.action, guardOpts);
+      if (!checkedPlanner.reason) return { action: checkedPlanner.action, reason: null, planner };
+    }
     if ((planner.action?.nitro ?? 0) >= 0.5 && !guarded.reason) {
-      const checkedNitro = guardDispatchAction(world, planner.action);
+      const checkedNitro = guardDispatchAction(world, planner.action, guardOpts);
       if (!checkedNitro.reason) return { action: checkedNitro.action, reason: null, planner };
     }
     if (planner.nitroSuppressedByPedestrian) {

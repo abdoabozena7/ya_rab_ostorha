@@ -38,6 +38,7 @@ import {
   KING_LONG_MICROBUS_ID,
   LIVE_MANUAL_DRIVE_PROFILE,
   PLAYER_VEHICLE,
+  SAFE_SPACE_PROFILE,
   playerVehicleDimensions,
 } from "./vehicle-spec.js";
 import { roadLayout } from "./roads.js";
@@ -440,6 +441,11 @@ export class World {
       if (options.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE)
         throw new Error("Unsupported manual drive profile");
       this.config.manualDriveProfile = LIVE_MANUAL_DRIVE_PROFILE;
+    }
+    if (options.safeSpaceProfile !== undefined) {
+      if (options.safeSpaceProfile !== SAFE_SPACE_PROFILE)
+        throw new Error("Unsupported safe space profile");
+      this.config.safeSpaceProfile = SAFE_SPACE_PROFILE;
     }
     if (environment === "vehicle" && options.playerVehicleModel !== undefined) {
       if (!isPlayerVehicleModel(options.playerVehicleModel))

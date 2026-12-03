@@ -19,6 +19,7 @@ export function resetPursuitEpisode(stage, seed) {
       ...(stage.civilianCrossingPreview === undefined ? {} : { civilianCrossingPreview: stage.civilianCrossingPreview }),
       ...(stage.patrolTrafficPreview === undefined ? {} : { patrolTrafficPreview: stage.patrolTrafficPreview }),
       ...(stage.patrolChainYield === undefined ? {} : { patrolChainYield: stage.patrolChainYield }),
+      ...(stage.chaseWeavingProfile === undefined ? {} : { chaseWeavingProfile: stage.chaseWeavingProfile }),
       wantedLevelStart: stage.wantedLevel, wantedLevelMax: stage.wantedLevelMax ?? 5, maxActivePatrols: stage.patrols } });
   return { env, initial };
 }

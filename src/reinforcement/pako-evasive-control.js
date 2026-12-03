@@ -1,5 +1,7 @@
 import { STEP, VEHICLE, clamp } from "../core/config.js";
-import { angleDelta, bodyOnRoad, corners, distance, overlaps, pointOnRoad, roadRect } from "../core/geometry.js";
+import {
+  angleDelta, bodyOnRoad, corners, distance, overlaps, pointOnRoad, roadFrame, roadProject, roadRect,
+} from "../core/geometry.js";
 import {
   buildNitroBoostPose, pursuitCommand, PURSUIT_STOP, stepNitroTank, validatePursuitAction,
 } from "../core/pursuit-controls.js";
@@ -16,6 +18,21 @@ import { CLEARANCE_ROUTE_CONTEXT, dispatchRouteGuide } from "./pursuit-route-con
 import { guardDispatchAction, requireDispatchScan } from "./pursuit-shield.js";
 
 export const PAKO_EVASIVE_CONTROL = "pako-evasive-v2";
+export const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
+export const isAsphaltWeaveActive = (world) =>
+  world?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE;
+
+const strippedCurbMap = new WeakMap();
+export function getAsphaltEffectiveCurb(rawCurb) {
+  if (!rawCurb || typeof rawCurb !== "object") return null;
+  if (!Array.isArray(rawCurb.courtyards) || rawCurb.courtyards.length === 0) return rawCurb;
+  let stripped = strippedCurbMap.get(rawCurb);
+  if (!stripped) {
+    stripped = Object.freeze({ ...rawCurb, courtyards: Object.freeze([]) });
+    strippedCurbMap.set(rawCurb, stripped);
+  }
+  return stripped;
+}
 
 export const LOCAL_NITRO_SPEC = Object.freeze({
   durationS: 4.6,
@@ -523,10 +540,12 @@ function pointToBoxDistance(px, pz, box) {
 const localGeometryCache = new WeakMap();
 
 function filterLocalGeometry(world, player) {
+  const asphaltWeave = isAsphaltWeaveActive(world);
   if (world && typeof world === "object") {
     const cached = localGeometryCache.get(world);
     if (
       cached &&
+      cached.asphaltWeave === asphaltWeave &&
       cached.roadsRef === world.roads &&
       cached.staticsRef === world.statics &&
       cached.staticsLen === (world.statics?.length ?? 0) &&
@@ -581,6 +600,10 @@ function filterLocalGeometry(world, player) {
   const statics = [];
   const closures = world.pursuit?.closures;
   const roadblockBarrier = world.pursuit?.gta?.roadblock?.barrier;
+  const crazyPresentStatics =
+    asphaltWeave && world.pursuit?.crazy && Array.isArray(world.statics)
+      ? new Set(world.statics)
+      : null;
   const rawStatics =
     world.pursuit?.staticOverlay?.permanent ??
     world.district?.statics ??
@@ -590,6 +613,7 @@ function filterLocalGeometry(world, player) {
     const body = rawStatics[i];
     if (
       !body ||
+      (crazyPresentStatics && body.kind === "parked-vehicle" && !crazyPresentStatics.has(body)) ||
       (closures && closures.has(body)) ||
       body === roadblockBarrier ||
       body.gtaRoadblock ||
@@ -627,7 +651,8 @@ function filterLocalGeometry(world, player) {
     }
   }
 
-  const rawCurb = world.pursuit?.gta?.curb ?? null;
+  const rawCurbInput = world.pursuit?.gta?.curb ?? null;
+  const rawCurb = asphaltWeave ? getAsphaltEffectiveCurb(rawCurbInput) : rawCurbInput;
   let curb = null;
   if (rawCurb) {
     const hasSites = Array.isArray(rawCurb.sites);
@@ -659,10 +684,11 @@ function filterLocalGeometry(world, player) {
   const geo = { roads, roadRects, pointRoadRects, diagRoads, statics, curb, rawCurb };
   if (world && typeof world === "object") {
     localGeometryCache.set(world, {
+      asphaltWeave,
       roadsRef: world.roads,
       staticsRef: world.statics,
-      staticsLen: rawStatics.length,
-      curbRef: rawCurb,
+      staticsLen: (world.statics?.length ?? 0),
+      curbRef: rawCurbInput,
       x: player.x,
       z: player.z,
       geo,
@@ -1484,10 +1510,16 @@ export function computeLosBreakBonus({
   alleyGuide = null,
   hasCrossRoadAhead = false,
   losBuildings = null,
+  asphaltWeave = false,
 }) {
   if (!pursuerPressure?.active || !Number.isFinite(pursuerPressure.dominantWorldBearing)) return 0;
   if (!player || !endPose || !localGeometry || !scanModel) return 0;
   if (action && (action.gear !== 1 || action.brake > 0.5)) return 0;
+  if (asphaltWeave) {
+    allowCurb = false;
+    alleyGuide = null;
+    if (!hasCrossRoadAhead) return 0;
+  }
 
   const baseTurnDelta = angleDelta(endPose.heading, player.heading);
   const baseTurnMag = Math.abs(baseTurnDelta);
@@ -2384,14 +2416,19 @@ function buildFarEscapeRouteContext(world, start) {
   if (!Array.isArray(path) || path.length < 2) {
     if (!escapeGoal) return null;
     const distGoal = distance(start, escapeGoal);
+    const rawGoalH = distGoal > 1.5 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null;
+    const tangentH =
+      rawGoalH !== null && isAsphaltWeaveActive(world)
+        ? nearestLocalRoadHeading(start, rawGoalH, world.drivingRoads ?? world.roads)
+        : rawGoalH;
     return {
       guide: null,
       path: null,
       cumArc: null,
       escapeGoal,
       hasExplicitEscapeGoal,
-      nearHeading: distGoal > 1.5 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null,
-      lookahead35Heading: distGoal > 2.0 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null,
+      nearHeading: tangentH,
+      lookahead35Heading: distGoal > 2.0 ? tangentH : null,
       goalDistFromStartM: distGoal,
       routeEndPoint: escapeGoal,
       startArc: 0,
@@ -3268,18 +3305,80 @@ function poseHitsStaticsFast(probe, statics, gap) {
   return false;
 }
 
-function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeometry, scanModel) {
+function projectPoseOntoBestRoad(pose, referenceHeading, roads) {
+  if (!roads?.length) return null;
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < roads.length; i++) {
+    const r = roads[i];
+    if (!r || r.parkingBay || r.supportApron) continue;
+    const frame = roadFrame(r);
+    const revH = Math.atan2(-frame.ux, -frame.uz);
+    const dFwd = Math.abs(angleDelta(frame.heading, referenceHeading));
+    const dRev = Math.abs(angleDelta(revH, referenceHeading));
+    const angErr = dFwd <= dRev ? dFwd : dRev;
+    if (angErr > 1.25) continue;
+    const proj = roadProject(r, pose);
+    const halfRoad = (r.width ?? 12) * 0.5;
+    const alongExcess = proj.along < frame.minAlong ? frame.minAlong - proj.along
+      : proj.along > frame.maxAlong ? proj.along - frame.maxAlong : 0;
+    const latExcess = Math.max(0, proj.absLateral - halfRoad);
+    if (latExcess > 14.0 || alongExcess > halfRoad + 10.0) continue;
+    const containing = latExcess <= 0.8 && alongExcess <= halfRoad + 1.0;
+    const cost = (containing ? 0 : 40.0 + latExcess * 2.5 + alongExcess * 1.2) +
+      angErr * 8.0 + (proj.absLateral / Math.max(1, halfRoad)) * 0.25;
+    if (cost < bestScore) {
+      bestScore = cost;
+      const dirSign = dFwd <= dRev ? 1 : -1;
+      const roadHeading = dirSign > 0 ? frame.heading : revH;
+      const fwdX = Math.sin(roadHeading), fwdZ = Math.cos(roadHeading);
+      const rightX = Math.cos(roadHeading), rightZ = -Math.sin(roadHeading);
+      const cx0 = r.axis === "z" ? r.fixed : r.axis === "x" ? pose.x : r.x1 + proj.along * r.ux;
+      const cz0 = r.axis === "z" ? pose.z : r.axis === "x" ? r.fixed : r.z1 + proj.along * r.uz;
+      const currentLatM = (pose.x - cx0) * rightX + (pose.z - cz0) * rightZ;
+      const remainingM = dirSign > 0 ? frame.maxAlong - proj.along : proj.along - frame.minAlong;
+      best = {
+        road: r,
+        roadHeading,
+        dirSign,
+        fwdX,
+        fwdZ,
+        rightX,
+        rightZ,
+        cx0,
+        cz0,
+        currentLatM,
+        halfRoad,
+        remainingM,
+      };
+    }
+  }
+  return best;
+}
+
+function analyzeAsphaltAhead(
+  originPose,
+  egoOrigin,
+  referenceHeading,
+  localGeometry,
+  scanModel,
+  asphaltWeave = false,
+  hasCrossRoadAhead = false,
+  visualPoints = null,
+) {
   const { roads, roadRects, statics } = localGeometry;
   if (!roads.length) {
     return {
       allBlocked: false,
       ownCorridorBlocked: false,
+      hasOpenAsphaltLaneAhead: true,
       nearestOpenShiftM: Infinity,
       nearestFullLaneShiftM: Infinity,
       oncomingClearCount: 0,
     };
   }
-  const roadHeading = nearestLocalRoadHeading(originPose, referenceHeading, roads);
+  const roadProj = asphaltWeave ? projectPoseOntoBestRoad(originPose, referenceHeading, roads) : null;
+  const roadHeading = roadProj ? roadProj.roadHeading : nearestLocalRoadHeading(originPose, referenceHeading, roads);
   const sin = Math.sin(roadHeading);
   const cos = Math.cos(roadHeading);
   const cos0 = Math.cos(egoOrigin.heading);
@@ -3290,7 +3389,20 @@ function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeome
   const halfW = egoOrigin.width * 0.5;
   const halfL = egoOrigin.length * 0.5;
 
-  const offsets = [-5.2, -3.8, -2.4, -1.2, 0, 1.2, 2.4, 3.8, 5.2];
+  let offsets;
+  if (asphaltWeave && roadProj) {
+    const maxLat = Math.max(0, roadProj.halfRoad - halfW - 0.22);
+    offsets = [];
+    for (let k = -4; k <= 4; k++) {
+      const cand = maxLat > 0.15 ? (k / 4) * maxLat : 0;
+      const worldOff = roadProj.currentLatM !== undefined ? cand - roadProj.currentLatM : cand;
+      if (!offsets.some((prev) => Math.abs(prev - worldOff) < 0.28)) offsets.push(worldOff);
+    }
+    if (!offsets.some((prev) => Math.abs(prev) < 0.28)) offsets.push(0);
+  } else {
+    offsets = [-5.2, -3.8, -2.4, -1.2, 0, 1.2, 2.4, 3.8, 5.2];
+  }
+
   let anyOpen = false;
   let ownHalfOpen = false;
   let leftOpen = false;
@@ -3300,7 +3412,10 @@ function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeome
   let oncomingClearCount = 0;
 
   for (const lat of offsets) {
-    const maxDistM = Math.abs(lat) <= 2.0 ? 18.0 : 20.5;
+    const baseMaxDist = Math.abs(lat) <= 2.0 ? 18.0 : 20.5;
+    const maxDistM = asphaltWeave && roadProj
+      ? Math.min(baseMaxDist, Math.max(6.6, roadProj.remainingM + roadProj.halfRoad - 1.5))
+      : baseMaxDist;
     let laneOpen = true;
     for (let distM = 2.6; distM <= maxDistM; distM += 2.0) {
       const px = originPose.x + sin * distM + cos * lat;
@@ -3337,7 +3452,7 @@ function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeome
       let hitTrack = false;
       for (let i = 0; i < scanModel.freshTracks.length; i++) {
         const tr = scanModel.freshTracks[i];
-        const req = tr.kind === "pedestrian" ? PED_TRACK_ACTION_MARGIN_M : VEH_TRACK_ACTION_MARGIN_M + 0.85;
+        const req = tr.kind === "pedestrian" ? PED_TRACK_ACTION_MARGIN_M : VEH_TRACK_ACTION_MARGIN_M + (asphaltWeave ? 0.38 : 0.85);
         if (pointToBoxDistPrecomputed(tr.rightM, tr.forwardM, lbx, lbz, lpc, lps, halfW, halfL) < req) {
           hitTrack = true;
           break;
@@ -3361,14 +3476,207 @@ function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeome
     }
   }
 
+  let crossAsphaltOpen = false;
+  if (asphaltWeave && !anyOpen && hasCrossRoadAhead && roadProj && roadProj.remainingM <= 24.0) {
+    const strictRoadGeo = { ...localGeometry, curb: null };
+    for (const crossSign of [-1, 1]) {
+      const crossH = roadHeading + crossSign * (Math.PI * 0.5);
+      const p = probeCorridorClearance(originPose, crossH, 16.0, strictRoadGeo, scanModel, visualPoints ?? [], null, true);
+      if (p.clearDistM >= 11.5 && !p.usesOffRoad) {
+        crossAsphaltOpen = true;
+        break;
+      }
+    }
+  }
+
   return {
-    allBlocked: !anyOpen,
+    allBlocked: !(anyOpen || crossAsphaltOpen),
     ownCorridorBlocked: !ownHalfOpen,
+    hasOpenAsphaltLaneAhead: anyOpen || crossAsphaltOpen,
     leftOpen,
     rightOpen,
     nearestOpenShiftM,
     nearestFullLaneShiftM,
     oncomingClearCount,
+    roadProj,
+  };
+}
+
+function planAsphaltSCurveTarget(start, roadProj, localGeometry, scanModel, escapeState, tick) {
+  if (!roadProj) return null;
+  const { road, roadHeading, fwdX, fwdZ, rightX, rightZ, cx0, cz0, currentLatM, halfRoad } = roadProj;
+  const halfW = (start.width ?? PLAYER_VEHICLE.widthM) * 0.5;
+  const halfL = (start.length ?? PLAYER_VEHICLE.lengthM) * 0.5;
+  const maxLat = Math.max(0, halfRoad - halfW - 0.22);
+  const cos0 = Math.cos(start.heading), sin0 = Math.sin(start.heading);
+
+  const blockedIntervals = [];
+  const pushInterval = (lo, hi) => {
+    if (hi <= -halfRoad || lo >= halfRoad) return;
+    blockedIntervals.push([Math.max(-halfRoad, lo), Math.min(halfRoad, hi)]);
+  };
+
+  for (let i = 0; i < scanModel.freshTracks.length; i++) {
+    const tr = scanModel.freshTracks[i];
+    const wx = start.x + tr.rightM * cos0 + tr.forwardM * sin0;
+    const wz = start.z - tr.rightM * sin0 + tr.forwardM * cos0;
+    const obsAlong = (wx - cx0) * fwdX + (wz - cz0) * fwdZ;
+    const obsLat = (wx - cx0) * rightX + (wz - cz0) * rightZ;
+    if (obsAlong < 1.5 || obsAlong > 38.0) continue;
+    const halfSpan = tr.kind === "pedestrian" ? 1.35 : 0.98;
+    pushInterval(obsLat - halfSpan, obsLat + halfSpan);
+  }
+  for (let i = 0; i < scanModel.hitPoints.length; i++) {
+    const pt = scanModel.hitPoints[i];
+    const wx = start.x + pt.x * cos0 + pt.z * sin0;
+    const wz = start.z - pt.x * sin0 + pt.z * cos0;
+    const obsAlong = (wx - cx0) * fwdX + (wz - cz0) * fwdZ;
+    const obsLat = (wx - cx0) * rightX + (wz - cz0) * rightZ;
+    if (obsAlong < 1.5 || obsAlong > 34.0) continue;
+    if (Math.abs(obsLat) > halfRoad - 0.15) continue;
+    const halfSpan = pt.kind === "pedestrian" ? 1.35 : 0.42;
+    pushInterval(obsLat - halfSpan, obsLat + halfSpan);
+  }
+
+  blockedIntervals.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (let i = 0; i < blockedIntervals.length; i++) {
+    const cur = blockedIntervals[i];
+    if (!merged.length || cur[0] > merged[merged.length - 1][1] + 0.05) {
+      merged.push([cur[0], cur[1]]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], cur[1]);
+    }
+  }
+
+  const gaps = [];
+  let cursor = -halfRoad;
+  for (let i = 0; i < merged.length; i++) {
+    if (merged[i][0] - cursor >= start.width + 0.42) {
+      gaps.push({ lo: cursor, hi: merged[i][0], width: merged[i][0] - cursor });
+    }
+    cursor = Math.max(cursor, merged[i][1]);
+  }
+  if (halfRoad - cursor >= start.width + 0.42) {
+    gaps.push({ lo: cursor, hi: halfRoad, width: halfRoad - cursor });
+  }
+
+  const latCandidates = [];
+  const addLat = (lat, gapW = 0) => {
+    const c = clamp(lat, -maxLat, maxLat);
+    const existing = latCandidates.find((item) => Math.abs(item.lat - c) < 0.28);
+    if (existing) {
+      if (gapW > existing.gapW) existing.gapW = gapW;
+      return;
+    }
+    latCandidates.push({ lat: c, gapW });
+  };
+
+  const laneOff = clamp(road.laneOffsetM || Math.min(2.6, maxLat * 0.55), 0, maxLat);
+  for (const base of [-maxLat, -maxLat * 0.66, -laneOff, 0, laneOff, maxLat * 0.66, maxLat]) {
+    addLat(base, 0);
+  }
+  for (let i = 0; i < gaps.length; i++) {
+    addLat(0.5 * (gaps[i].lo + gaps[i].hi), gaps[i].width);
+  }
+  if (escapeState?.committedRoadId === road.id && Number.isFinite(escapeState.committedLatM)) {
+    addLat(escapeState.committedLatM, escapeState.committedGapW ?? 0);
+  }
+
+  const relH = angleDelta(roadHeading, start.heading);
+  const lpc = Math.cos(relH), lps = Math.sin(relH);
+  const measureClearanceOnLane = (lat) => {
+    let minClear = 4.0;
+    let reachM = 0;
+    const maxCheck = Math.min(34.0, Math.max(8.0, roadProj.remainingM + halfRoad - 1.5));
+    for (let d = 3.0; d <= maxCheck; d += 2.6) {
+      const px = cx0 + d * fwdX + lat * rightX;
+      const pz = cz0 + d * fwdZ + lat * rightZ;
+      const probe = { x: px, z: pz, heading: roadHeading, width: start.width, length: start.length, type: start.type };
+      if (!poseOnRoadFast(probe, localGeometry.roads, localGeometry.roadRects)) break;
+      if (poseHitsStaticsFast(probe, localGeometry.statics, STATIC_ASPHALT_GAP_M)) break;
+      const dx = px - start.x, dz = pz - start.z;
+      const lbx = dx * cos0 - dz * sin0, lbz = dx * sin0 + dz * cos0;
+      let stepClear = 4.0;
+      for (let i = 0; i < scanModel.hitPoints.length; i++) {
+        const pt = scanModel.hitPoints[i];
+        if (Math.abs(pt.z - lbz) > 4.2 || Math.abs(pt.x - lbx) > 3.8) continue;
+        const g = pointToBoxDistPrecomputed(pt.x, pt.z, lbx, lbz, lpc, lps, halfW, halfL);
+        const req = pt.kind === "pedestrian" ? 1.25 : 0.26;
+        if (g < req) { stepClear = -1; break; }
+        if (g < stepClear) stepClear = g;
+      }
+      if (stepClear < 0) break;
+      const estT = clamp(d / Math.max(6.0, Math.abs(start.speed)), 0.2, 1.4);
+      for (let i = 0; i < scanModel.freshTracks.length; i++) {
+        const tr = scanModel.freshTracks[i];
+        const tx = tr.rightM + (tr.motionKnown ? tr.vx * estT : 0);
+        const tz = tr.forwardM + (tr.motionKnown ? tr.vz * estT : 0);
+        const trHalfL = tr.kind !== "pedestrian" && Math.hypot(tr.vx, tr.vz) <= 2.0 ? halfL + 1.8 : halfL;
+        const g = pointToBoxDistPrecomputed(tx, tz, lbx, lbz, lpc, lps, halfW + (tr.kind !== "pedestrian" ? 0.35 : 0), trHalfL);
+        const req = tr.kind === "pedestrian" ? 1.35 : 0.38;
+        if (g < req) { stepClear = -1; break; }
+        if (g < stepClear) stepClear = g;
+      }
+      if (stepClear < 0) break;
+      reachM = d;
+      if (stepClear < minClear) minClear = stepClear;
+    }
+    return { reachM, minClear };
+  };
+
+  let best = null;
+  let widestGapW = 0;
+  let committedEntry = null;
+  for (let i = 0; i < latCandidates.length; i++) {
+    const item = latCandidates[i];
+    const stats = measureClearanceOnLane(item.lat);
+    if (stats.reachM < 7.5) continue;
+    if (item.gapW > widestGapW) widestGapW = item.gapW;
+    const isCommitted =
+      escapeState?.committedRoadId === road.id &&
+      Number.isFinite(escapeState.committedLatM) &&
+      tick < (escapeState.committedUntilTick ?? -1) &&
+      Math.abs(item.lat - escapeState.committedLatM) < 0.3;
+    const rightBias = stats.reachM >= 26.0 && item.lat >= 0 ? 0.6 : 0;
+    const shiftCost = Math.abs(item.lat - currentLatM) * 0.32;
+    const score = stats.reachM * 0.85 + stats.minClear * 2.6 + Math.min(item.gapW, 6.0) * 0.9 + rightBias - shiftCost;
+    const entry = { lat: item.lat, gapW: item.gapW, reachM: stats.reachM, minClear: stats.minClear, score };
+    if (isCommitted) committedEntry = entry;
+    if (!best || entry.score > best.score) best = entry;
+  }
+
+  if (!best) return null;
+  if (
+    committedEntry &&
+    committedEntry.minClear >= 0.65 &&
+    !(best.gapW > Math.max(committedEntry.gapW, 1.8) * 1.25 && best.minClear > committedEntry.minClear + 0.4)
+  ) {
+    best = committedEntry;
+  } else if (escapeState) {
+    escapeState.committedRoadId = road.id;
+    escapeState.committedLatM = best.lat;
+    escapeState.committedGapW = best.gapW;
+    escapeState.committedUntilTick = tick + 36;
+  }
+
+  const speed = Math.max(0, start.speed);
+  const L = Math.max(5.5, 4.0 + speed * 0.42);
+  const latErr = best.lat - currentLatM;
+  const maxApproach = clamp(0.60 - speed * 0.013, 0.24, 0.52);
+  const targetH = roadHeading + clamp(Math.atan2(latErr * 1.32, L), -maxApproach, maxApproach);
+  const hErr = angleDelta(targetH, start.heading);
+  const wheelbase = start.spec?.wheelbase ?? VEHICLE.wheelbase;
+  const maxSteer = start.spec?.maxSteer ?? VEHICLE.maxSteer;
+  const steer = clamp(Math.atan2(2 * wheelbase * Math.sin(hErr), Math.max(3.6, L * 0.56)) / maxSteer, -1, 1);
+
+  return {
+    latTarget: best.lat,
+    steer: Number(steer.toFixed(3)),
+    targetHeading: targetH,
+    roadHeading,
+    minClear: best.minClear,
+    reachM: best.reachM,
   };
 }
 
@@ -3880,12 +4188,14 @@ function findClearCurbBypassGuide(
   scanModel,
   visualPoints,
   precomputedAsphalt = null,
+  asphaltWeave = false,
 ) {
   const { curb, roads, roadRects, pointRoadRects, statics } = localGeometry;
   if (!curb) return null;
   if (Array.isArray(curb.sites) && curb.sites.length === 0) return null;
   const onCurbNow = (roads.length > 0 && !poseOnRoadFast(start, roads, roadRects)) || Boolean(playerCurbSupportId);
-  const asphalt = precomputedAsphalt ?? analyzeAsphaltAhead(start, start, referenceHeading, localGeometry, scanModel);
+  const asphalt = precomputedAsphalt ?? analyzeAsphaltAhead(start, start, referenceHeading, localGeometry, scanModel, asphaltWeave);
+  if (asphaltWeave && !onCurbNow && asphalt.hasOpenAsphaltLaneAhead !== false) return null;
   if (!onCurbNow && !asphalt.allBlocked && !asphalt.ownCorridorBlocked) return null;
 
   const sites = Array.isArray(curb.sites) ? curb.sites : Array.isArray(curb.courtyards) ? [] : [curb];
@@ -4289,7 +4599,25 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
 
   for (let tick = 1; tick <= actionTicks + maxStopTicks; tick++) {
     const inActionWindow = tick <= actionTicks;
-    const stepAction = inActionWindow ? action : brakeAction;
+    let stepAction = inActionWindow ? action : brakeAction;
+    if (
+      ctx.asphaltWeave &&
+      !inActionWindow &&
+      action.gear === 1 &&
+      !allowCurb &&
+      Math.abs(action.steer) >= 0.06 &&
+      localGeometry.roads.length > 0
+    ) {
+      const roadH = nearestLocalRoadHeading(pose, pose.heading, localGeometry.roads);
+      const alignErr = angleDelta(roadH, pose.heading);
+      const alignSteer = clamp(
+        Math.atan2(2 * (spec.wheelbase ?? VEHICLE.wheelbase) * Math.sin(alignErr), 6.5) /
+          (spec.maxSteer ?? VEHICLE.maxSteer),
+        -1,
+        1,
+      );
+      stepAction = { steer: alignSteer, throttle: 0, brake: 1, gear: 1 };
+    }
     let curbCap = 0;
     if (
       inActionWindow &&
@@ -4338,6 +4666,14 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
       usesCurb ||= swept.usesCurb;
 
       if (swept.endUsesCurb && inActionWindow) {
+        if (ctx.asphaltWeave && startOnRoad && localGeometry.roads.length > 0) {
+          if (ctx.asphaltAhead?.hasOpenAsphaltLaneAhead !== false) {
+            return { feasible: false, rejectReason: "road-boundary", usesCurb: true };
+          }
+          if (!pointOnRoad(next, localGeometry.roads, -1.15)) {
+            return { feasible: false, rejectReason: "curb-lip-limit", usesCurb: true };
+          }
+        }
         const pace = Math.hypot(next.speed, next.gtaSlipMps ?? 0);
         if (pace > curbMaxPace + 1e-6 || Math.abs(next.gtaYawRate ?? 0) > curbMaxYaw + 1e-6)
           return { feasible: false, rejectReason: "curb-speed", usesCurb: true };

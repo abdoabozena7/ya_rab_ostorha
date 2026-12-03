@@ -21,7 +21,10 @@ function availableBraking(world, player, baseBraking) {
 // could not steer out of (a solid pole, a walker on the roadway, a car, or the legal road edge).
 function stoppingEnvelope(world, player, strategy, plan, speed) {
   if (!strategy.enforceStoppingEnvelope || !(plan.contactT < strategy.imminentContactS)) return Infinity;
-  const room = Math.max(0, speed * plan.contactT - SHIELD_STOP_MARGIN_M);
+  const stopMarginM = plan.threat?.kind === "pedestrian"
+    ? (strategy.shieldPedestrianStopMarginM ?? strategy.shieldStopMarginM ?? SHIELD_STOP_MARGIN_M)
+    : (strategy.shieldStopMarginM ?? SHIELD_STOP_MARGIN_M);
+  const room = Math.max(0, speed * plan.contactT - stopMarginM);
   if (world.config?.cityIntegrity !== "city-integrity-v1") return Math.sqrt(2 * LEGACY_SHIELD_BRAKE_MPS2 * room);
   if (room <= speed * STEP) return 0;
   const baseBraking = player.spec?.braking ?? VEHICLE.braking;

@@ -1,11 +1,13 @@
 import { PURSUIT_STOP, validatePursuitAction } from "../core/pursuit-controls.js";
 import { PURSUIT_SCAN_TICKS } from "../signal_processing/pursuit-scanner.js";
 import { getDispatchObservation } from "./gta-pursuit-env.js";
-import { selectDispatchMovement, requireDispatchScan } from "./pursuit-shield.js";
+import { guardDispatchAction, selectDispatchMovement, requireDispatchScan } from "./pursuit-shield.js";
 import { planDispatchEvasion } from "./pursuit-evasion.js";
 import { PAKO_EVASIVE_CONTROL, planPakoEvasiveAction } from "./pako-evasive-control.js";
 import { SMART_ESCAPE_CONTROL, planSmartEscapeAction } from "./pako-smart-escape.js";
 
+const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
+const isAsphaltWeave = world => world?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE;
 const lastDriverObservations = new WeakMap();
 
 export function getLastDriverObservation(driver) {
@@ -87,14 +89,17 @@ export function applyFrozenDispatchAction(world, driver, cameraStream = null) {
       : world;
     const obs = getDispatchObservation(obsWorld, driver.policy.observation);
     action = driver.policy.action(obs);
+    const asphaltWeave = isAsphaltWeave(world);
     const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? planSmartEscapeAction
       : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction
-      : driver.evasion ? planDispatchEvasion : null;
+      : driver.evasion ? planDispatchEvasion
+      : asphaltWeave ? planSmartEscapeAction : null;
     const previousGoalId = world.pursuit?.gta?.escapeGoal?.id;
     const guarded = selectDispatchMovement(world, action, alternate);
     const cameraBrake = ignorePedCol ? null : visualCrossingBrake(world.visualState, cameraStream, guarded);
+    const rawCameraStop = cameraBrake ? { ...stripNitro(guarded.action), throttle: 0, brake: 1 } : null;
     const submitted = cameraBrake
-      ? { ...stripNitro(guarded.action), throttle: 0, brake: 1 }
+      ? (asphaltWeave ? guardDispatchAction(world, rawCameraStop).action : rawCameraStop)
       : guarded.action;
     const pedestrianNitroHold = Boolean(cameraBrake || guarded.planner?.nitroSuppressedByPedestrian);
     const recordState = world.config?.cityIntegrity === "city-integrity-v1";

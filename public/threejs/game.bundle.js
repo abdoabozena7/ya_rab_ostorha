@@ -29539,6 +29539,7 @@
   var JETOUR_T2_ID = "jetour-t2";
   var KING_LONG_MICROBUS_ID = "king-long-microbus";
   var LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1";
+  var SAFE_SPACE_PROFILE = "safe-space-v1";
   var PLAYER_VEHICLE = Object.freeze({
     lengthM: 4.2,
     widthM: 1.85,
@@ -33371,6 +33372,7 @@
   var distantSafeCache = /* @__PURE__ */ new WeakMap();
   function safeSpeed(world2, car2, command, usePlannedPath = true) {
     const district = world2.environment === "egypt" || world2.environment === "metro";
+    const safeSpace = world2.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
     const liveManualProfile = world2.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE;
     const liveManualPlayer = liveManualProfile && car2 === world2.player && world2.mode === "manual" && !world2.pursuit;
     let speed = command.targetSpeed, reason = district ? command.reason ?? (speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle") : speed > 0 ? "driving" : speed < 0 ? "reversing" : "idle", blockedBy = district ? command.blockedBy ?? null : null;
@@ -33409,20 +33411,23 @@
       if (liveManualProfile && world2.actorIndex) {
         const probe2 = vehicleProbe(car2, -Math.max(1.2, Math.abs(car2.speed ?? 0)));
         const brakingRate = car2.spec?.braking ?? VEHICLE.braking;
-        const horizon2 = Math.max(2.5, 1.1 + probe2.speed ** 2 / (2 * brakingRate) + Math.abs(car2.speed ?? 0) * 0.35);
+        const reversePad = safeSpace ? 2.4 : 1.1;
+        const horizon2 = Math.max(safeSpace ? 4.2 : 2.5, reversePad + probe2.speed ** 2 / (2 * brakingRate) + Math.abs(car2.speed ?? 0) * 0.35);
         const peds = world2.actorIndex.near(car2, horizon2 + 6).filter((body2) => body2 !== car2 && body2.type === "pedestrian");
         if (peds.length > 0) {
           const backwards = { steer: command.steer, targetSpeed: probe2.speed };
+          const pedRevMargin = safeSpace ? 0.85 : 0.3;
+          const pedRevStandoff = safeSpace ? 1.85 : 0.5;
           let travel2 = 0;
-          for (let i = 0; i < 40 && travel2 < horizon2; i++) {
+          for (let i = 0; i < 48 && travel2 < horizon2; i++) {
             const { x, z } = probe2;
             integrateVehicle(probe2, backwards, 0.1, probe2);
             travel2 += Math.hypot(probe2.x - x, probe2.z - z);
             const blocker = peds.find(
-              (ped) => overlaps(probe2, ped, 0.3) && (!overlaps(car2, ped, 0.05) || Math.hypot(probe2.x - ped.x, probe2.z - ped.z) < Math.hypot(car2.x - ped.x, car2.z - ped.z))
+              (ped) => overlaps(probe2, ped, pedRevMargin) && (!overlaps(car2, ped, 0.05) || Math.hypot(probe2.x - ped.x, probe2.z - ped.z) < Math.hypot(car2.x - ped.x, car2.z - ped.z))
             );
             if (blocker) {
-              const limit = Math.sqrt(Math.max(0, travel2 - 0.5) * 2 * 3.5);
+              const limit = Math.sqrt(Math.max(0, travel2 - pedRevStandoff) * 2 * 3.5);
               if (limit < -speed - 0.05) {
                 return {
                   ...command,
@@ -33454,15 +33459,19 @@
       }
     }
     const probe = vehicleProbe(car2, Math.max(1.2, Math.abs(car2.speed)));
+    const horizonBase = safeSpace ? 8.2 : 5;
+    const horizonExtra = safeSpace ? 4.2 : 2;
     const horizon = Math.max(
-      5,
-      car2.speed * car2.speed / (2 * VEHICLE.braking) + car2.speed * 0.55 + 2
+      horizonBase,
+      car2.speed * car2.speed / (2 * VEHICLE.braking) + car2.speed * 0.55 + horizonExtra
     );
     let travelled = 0;
     const nearby = liveManualPlayer ? world2.actorIndex.near(car2, horizon + 8).filter(danger) : world2.actorIndex.near(car2, horizon + 8).concat(world2.staticIndex.near(car2, horizon + 10)).filter(danger);
     let probeCursor = car2.cursor;
     const probeCommand = { steer: 0, targetSpeed: 0, arcadeDrift: command.arcadeDrift };
-    for (let i = 0; i < 45 && travelled < horizon; i++) {
+    const maxProbeSteps = safeSpace ? 58 : 45;
+    const isPlayerCar = car2 === world2.player;
+    for (let i = 0; i < maxProbeSteps && travelled < horizon; i++) {
       const prediction = usePlannedPath && car2.path.length ? followPath(probe, car2.path, probeCursor, true) : command;
       probeCursor = prediction.cursor ?? probeCursor;
       const x = probe.x, z = probe.z;
@@ -33470,10 +33479,15 @@
       probeCommand.targetSpeed = probe.speed;
       integrateVehicle(probe, probeCommand, 0.16, probe);
       travelled += Math.hypot(x - probe.x, z - probe.z);
-      const blocker = nearby.find((a) => overlaps(probe, a, 0.3));
+      const blocker = nearby.find((a) => {
+        if (!safeSpace) return overlaps(probe, a, 0.3);
+        const margin = a.type === "pedestrian" ? 0.85 : a.type === "vehicle" ? isPlayerCar ? 0.55 : 0.4 : 0.3;
+        return overlaps(probe, a, margin);
+      });
       if (blocker) {
-        const limit = Math.sqrt(Math.max(0, travelled - 0.5) * 2 * 3.5);
-        const softStoppingDistance = softStop ? car2.speed ** 2 / (2 * command.decelerationMps2) + car2.speed * 0.16 + 0.5 : 0;
+        const standoffM = !safeSpace ? 0.5 : blocker.type === "pedestrian" ? isPlayerCar ? 2.55 : 1.9 : blocker.type === "vehicle" ? isPlayerCar ? 2.45 : 1.55 : 0.5;
+        const limit = Math.sqrt(Math.max(0, travelled - standoffM) * 2 * 3.5);
+        const softStoppingDistance = softStop ? car2.speed ** 2 / (2 * command.decelerationMps2) + car2.speed * 0.16 + standoffM : 0;
         if (!district || limit < speed || softStop && travelled <= softStoppingDistance) {
           speed = Math.min(speed, limit);
           reason = liveManualPlayer && blocker.type === "pedestrian" ? "pedestrian-aeb" : "yielding";
@@ -40781,6 +40795,7 @@
       return { ...command };
     }
     const integrity = world2.config?.cityIntegrity === CITY_INTEGRITY_V1;
+    const safeSpace = world2.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
     const result = { ...command };
     const originalSign = command.targetSpeed < 0 ? -1 : 1;
     let speed = Math.abs(command.targetSpeed);
@@ -40832,9 +40847,10 @@
         const gap = forward3 - halfLength;
         if (forward3 <= 0 || lateral2 > side || gap > 30) continue;
         const headway = patrol2 ? other === world2.player ? 0.55 : 0.95 : usualHeadway;
+        const followStandoffM = safeSpace && !patrol2 && !fleet ? other === world2.player ? 2.8 : 2.4 : 1.5;
         cap(Math.min(
-          Math.max(0, measured2.speed + (gap - 1.5 - Math.abs(car2.speed) * headway) / headway),
-          Math.sqrt(Math.max(0, measured2.speed ** 2 + 2 * 3.5 * (gap - 1.5)))
+          Math.max(0, measured2.speed + (gap - followStandoffM - Math.abs(car2.speed) * headway) / headway),
+          Math.sqrt(Math.max(0, measured2.speed ** 2 + 2 * 3.5 * (gap - followStandoffM)))
         ), "district-following", other.id);
         if (integrity && !target2 && Math.abs(other.speed) < 0.1 && gap < stationaryLeadGap) {
           stationaryLead = other;
@@ -40904,6 +40920,42 @@
       }
       if (!world2.pursuit?.crazy?.cars.has(car2) && car2.district.loadingUntilTick !== null && world2.tick < car2.district.loadingUntilTick)
         cap(0, "district-loading", `loading:${car2.id}`);
+    } else if (safeSpace && originalSign > 0 && world2.mode === "auto" && !rush && command.reason !== "evasive-shift" && command.reason !== "accident-bypass") {
+      const s = Math.sin(car2.heading), c = Math.cos(car2.heading);
+      const egoHeadwayS = 1.75;
+      const egoVehStandoffM = 2.8;
+      const egoPedStandoffM = 2.85;
+      const nearActors = world2.actorIndex ? world2.actorIndex.near(car2, 38) : world2.actors;
+      const canBypassStopped = world2.config?.unifiedDriver !== false && (road4.width ?? 0) >= 10;
+      for (let i = 0; i < nearActors.length; i++) {
+        const other = nearActors[i];
+        if (!other || other === car2) continue;
+        const dx = other.x - car2.x;
+        const dz = other.z - car2.z;
+        const forward3 = dx * s + dz * c;
+        if (forward3 <= 0) continue;
+        const lateral2 = Math.abs(dx * c - dz * s);
+        if (other.type === "vehicle") {
+          if (Math.abs(angleDelta(car2.heading, other.heading)) > 0.55) continue;
+          const sideLimit = (car2.width + other.width) * 0.5 + 0.35;
+          if (lateral2 > sideLimit) continue;
+          const gap = forward3 - (car2.length + other.length) * 0.5;
+          if (gap > 34) continue;
+          if (canBypassStopped && Math.abs(other.speed ?? 0) < 0.25) continue;
+          const leadSpeed = Math.max(0, other.speed ?? 0);
+          const stopCurve = Math.sqrt(Math.max(0, leadSpeed ** 2 + 2 * 2.8 * (gap - egoVehStandoffM)));
+          const targetGap = egoVehStandoffM + leadSpeed * egoHeadwayS;
+          const followSpeed = leadSpeed < 0.12 ? gap <= egoVehStandoffM + 0.06 ? 0 : stopCurve : Math.min(stopCurve, Math.max(0, leadSpeed + (gap - targetGap) / egoHeadwayS));
+          cap(followSpeed, "district-following", other.id);
+        } else if (other.type === "pedestrian") {
+          const pedR = other.radius ?? 0.38;
+          if (forward3 > 32 || lateral2 > car2.width * 0.5 + pedR + 1.15) continue;
+          const onOrNearRoad = other.crossing || pointOnRoad(other, world2.roads, -0.5);
+          if (!onOrNearRoad) continue;
+          const pedGap = forward3 - car2.length * 0.5 - pedR;
+          cap(Math.sqrt(Math.max(0, 2 * 2.8 * (pedGap - egoPedStandoffM))), "yielding", other.id);
+        }
+      }
     }
     const cautiousUntil = integrity ? cautiousClearanceUntilMap.get(car2) : void 0;
     if (cautiousUntil !== void 0) {
@@ -46921,6 +46973,7 @@
   var CIVILIAN_TIMED_YIELD = "timed-stop-reserve-v4";
   var PATROL_TRAFFIC_PREVIEW = "visible-traffic-v1";
   var DISPATCH_DAMAGE_FEEDBACK = "accepted-contact-v1";
+  var ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
   var GTA_UNIT_TYPES = Object.freeze(["patrol", "interceptor", "swat"]);
   var GTA_AI_STATES = Object.freeze([
     "APPROACH",
@@ -46971,7 +47024,8 @@
         "policeFairness",
         "cityPackPressure",
         "routeMemory",
-        "crazyMode"
+        "crazyMode",
+        "chaseWeavingProfile"
       ].includes(key3))
         throw new TypeError(`Unknown GTA chase config field: ${key3}`);
     const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options2 };
@@ -47003,6 +47057,8 @@
       throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
     if (Object.hasOwn(config, "patrolChainYield") && (config.ruleset !== DISPATCH_RULESET || ![PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD].includes(config.patrolChainYield)))
       throw new TypeError(`patrolChainYield requires "${PATROL_CHAIN_YIELD}" or "${PATROL_LATERAL_YIELD}" and ruleset "${DISPATCH_RULESET}"`);
+    if (Object.hasOwn(config, "chaseWeavingProfile") && (config.ruleset !== DISPATCH_RULESET || config.chaseWeavingProfile !== ASPHALT_WEAVE_PROFILE))
+      throw new TypeError(`chaseWeavingProfile requires "${ASPHALT_WEAVE_PROFILE}" and ruleset "${DISPATCH_RULESET}"`);
     for (const key3 of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
       const min = key3 === "maxActivePatrols" ? 0 : 1, max = key3 === "maxActivePatrols" ? 32 : 5;
       if (!Number.isInteger(config[key3]) || config[key3] < min || config[key3] > max)
@@ -50644,7 +50700,7 @@
   var streetCitySpecs = /* @__PURE__ */ new WeakMap();
   function beginStreetPursuit(world2, level = 1, variant = "legacy", config) {
     if (variant !== "gta" && config) {
-      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode"])
+      for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode", "chaseWeavingProfile"])
         if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
     }
     const rawGtaConfig = variant === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world2.district?.surveillanceZones) ? { ...config, surveillanceZones: world2.district.surveillanceZones } : config : null;
@@ -55843,6 +55899,7 @@
   var COARSE_DT = 0.25;
   var COARSE_STEPS = 12;
   var PEDESTRIAN_HORIZON_S = 2.4;
+  var SAFE_SPACE_PEDESTRIAN_HORIZON_S = 2.8;
   var SIDEWALK_HORIZON_S = 0.7;
   var ZONE_LOOKAHEAD_M = 75;
   var ZONE_ENTRY_HORIZON_S = 2.2;
@@ -55857,6 +55914,14 @@
     passing: Object.freeze({ hard: 0.3, soft1: 0.45, soft2: 0.9 }),
     // A wreck leaves a roadway only a little wider than the car; threading it slowly at half a metre is the plan.
     wreck: Object.freeze({ hard: 0.3, soft1: 0.5, soft2: 1 })
+  });
+  var SAFE_SPACE_GAPS = Object.freeze({
+    vehicle: Object.freeze({ hard: 0.62, soft1: 1.22, soft2: 2 }),
+    pedestrian: Object.freeze({ hard: 1.55, soft1: 2.15, soft2: 2.9 }),
+    sidewalk: Object.freeze({ hard: 0.85, soft1: 1.25, soft2: 1.75 }),
+    static: DEFAULT_GAPS.static,
+    passing: Object.freeze({ hard: 0.48, soft1: 0.85, soft2: 1.35 }),
+    wreck: Object.freeze({ hard: 0.4, soft1: 0.72, soft2: 1.25 })
   });
   var TIMES = (() => {
     const times = [];
@@ -55899,20 +55964,23 @@
     return { speed, omega };
   }
   function walkerHeadsForRoadway(world2, actor, speed) {
+    const safeSpace = world2?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
     if (actor.crossing || pointOnRoad(actor, world2.roads, 0)) return true;
     const hx = Math.sin(actor.heading ?? 0);
     const hz = Math.cos(actor.heading ?? 0);
-    const reach = Math.max(1.8, speed * PEDESTRIAN_HORIZON_S);
+    const horizonS = safeSpace ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
+    const reach = Math.max(safeSpace ? 2.2 : 1.8, speed * horizonS);
     for (let d = 0.6; d <= reach + 1e-6; d += 0.6)
       if (pointOnRoad({ x: actor.x + hx * d, z: actor.z + hz * d }, world2.roads, 0)) return true;
-    return speed < 0.3 && pointOnRoad(actor, world2.roads, -0.4);
+    return speed < (safeSpace ? 0.55 : 0.3) && pointOnRoad(actor, world2.roads, safeSpace ? -0.85 : -0.4);
   }
   function predictPedestrian(world2, actor, obstacle, gaps) {
     const speed = Math.max(actor.speed ?? 0, 0);
     const sx = Math.sin(actor.heading ?? 0) * speed;
     const sz = Math.cos(actor.heading ?? 0) * speed;
     const roadway = walkerHeadsForRoadway(world2, actor, speed);
-    const horizon = roadway ? PEDESTRIAN_HORIZON_S : SIDEWALK_HORIZON_S;
+    const pedHorizon = world2?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
+    const horizon = roadway ? pedHorizon : SIDEWALK_HORIZON_S;
     obstacle.gaps = roadway ? gaps.pedestrian : gaps.sidewalk;
     obstacle.roadway = roadway;
     for (let k = 0; k < TIMES.length; k++) {
@@ -56214,6 +56282,8 @@
     stopRolloutAtRouteEnd: false,
     // Cap the target speed to what can still stop before a contact the chosen trajectory cannot avoid.
     enforceStoppingEnvelope: false,
+    shieldStopMarginM: null,
+    shieldPedestrianStopMarginM: null,
     selectReaction,
     // Environment hooks: a mode that knows about wrecks or route locks injects them; the stack itself does not.
     isWreckActor: () => false,
@@ -56285,6 +56355,56 @@
     pedestrian: DEFAULT_GAPS.pedestrian,
     sidewalk: DEFAULT_GAPS.sidewalk,
     solid: DEFAULT_GAPS.static
+  });
+  var CITY_SAFE_SPACE_STRATEGY = createDriverStrategy({
+    id: "city-safe-space",
+    maintainContinuousCruise: false,
+    offsetsM: CITY_OFFSETS_M,
+    speedFactors: DEFAULT_SPEED_FACTORS,
+    allowSlowLeaderPass: true,
+    passMinRoadWidthM: 11,
+    allowCurbClearance: false,
+    obeyJunctionHolds: true,
+    junctionTaperMps2: 1.9,
+    comfortAccelMps2: 2,
+    comfortDecelMps2: 2.35,
+    imminentContactS: 1.45,
+    costWeights: {
+      shiftMagnitude: 0.46,
+      shiftPositive: 0.32,
+      gentleFactor: 0.36,
+      gentleBandM: [0.6, 2.2],
+      cross: 0.25,
+      soft: 1.45
+    },
+    gaps: {
+      ...SAFE_SPACE_GAPS,
+      static: { hard: 0.3, soft1: 0.45, soft2: 0.7 }
+    },
+    proactiveKinds: ["vehicle", "truck", "cut-in", "accident", "static", "pedestrian"],
+    parkingArrivalRadiusM: 16,
+    pedestrianOffsetCapM: 2,
+    honorBaseSpeed: true,
+    transparentWhenClear: true,
+    laneCrossMinRoadWidthM: 11,
+    followRouteSpeedProfile: true,
+    stopRolloutAtRouteEnd: true,
+    enforceStoppingEnvelope: true,
+    shieldStopMarginM: 1.85,
+    shieldPedestrianStopMarginM: 2.45
+  });
+  var CAIRO_SAFE_SPACE_STRATEGY = createDriverStrategy({
+    id: "cairo-safe-space",
+    maintainContinuousCruise: true,
+    gaps: SAFE_SPACE_GAPS,
+    imminentContactS: 1.45,
+    enforceStoppingEnvelope: true,
+    shieldStopMarginM: 1.75,
+    shieldPedestrianStopMarginM: 2.35,
+    proactiveKinds: ["vehicle", "truck", "cut-in", "accident", "pedestrian"],
+    isWreckActor: isStreetChaosAccidentActor,
+    getRouteLock: accidentRouteLock,
+    allowRerouteAtHold: (world2, player, hold) => !accidentRouteLock(world2, player) || !world2.streetChaos?.accident && (hold.waitS ?? 0) > 12
   });
 
   // src/core/driver/trajectory-planner.js
@@ -56961,7 +57081,8 @@
   }
   function stoppingEnvelope(world2, player, strategy, plan, speed) {
     if (!strategy.enforceStoppingEnvelope || !(plan.contactT < strategy.imminentContactS)) return Infinity;
-    const room = Math.max(0, speed * plan.contactT - SHIELD_STOP_MARGIN_M);
+    const stopMarginM = plan.threat?.kind === "pedestrian" ? strategy.shieldPedestrianStopMarginM ?? strategy.shieldStopMarginM ?? SHIELD_STOP_MARGIN_M : strategy.shieldStopMarginM ?? SHIELD_STOP_MARGIN_M;
+    const room = Math.max(0, speed * plan.contactT - stopMarginM);
     if (world2.config?.cityIntegrity !== "city-integrity-v1") return Math.sqrt(2 * LEGACY_SHIELD_BRAKE_MPS2 * room);
     if (room <= speed * STEP) return 0;
     const baseBraking = player.spec?.braking ?? VEHICLE.braking;
@@ -57178,6 +57299,7 @@
   }
   var getDriverTrajectoryPreview = (player) => player ? driverTrajectoryPreviews.get(player) ?? null : null;
   function stepUnifiedDriver(world2, player, baseCommand, strategy, options2 = {}) {
+    const activeStrategy = world2?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE ? strategy === CITY_CRUISE_STRATEGY ? CITY_SAFE_SPACE_STRATEGY : strategy === CAIRO_DEFENSIVE_STRATEGY ? CAIRO_SAFE_SPACE_STRATEGY : strategy : strategy;
     let state = driverStateOf(player);
     if (world2.tick - state.lastStepTick > STALE_STATE_TICKS) {
       resetDriverState(player);
@@ -57185,10 +57307,10 @@
     }
     state.lastStepTick = world2.tick;
     const disabled = options2.disableLateralAvoidance === true || options2.disableDefensiveAvoidance === true;
-    const routed = strategy.maintainContinuousCruise ? maintainRoute(world2, player, strategy, baseCommand, state) : null;
+    const routed = activeStrategy.maintainContinuousCruise ? maintainRoute(world2, player, activeStrategy, baseCommand, state) : null;
     let base = baseCommand;
     if (routed) base = { ...baseCommand, ...followPath(player, player.path, 0) };
-    const perception = perceiveCorridor(world2, player, strategy, state, { obstacles: false });
+    const perception = perceiveCorridor(world2, player, activeStrategy, state, { obstacles: false });
     state.gateWaitTicks = perception.gateOnly && (player.speed ?? 0) < 0.3 ? state.gateWaitTicks + 1 : 0;
     if (state.gateWaitTicks > 90) {
       state.zoneIgnoreUntil = world2.tick + 360;
@@ -57231,11 +57353,11 @@
         }
       };
     }
-    const hooks = strategy.maintainContinuousCruise ? { onHoldWait: (hold) => rerouteAtHold(world2, player, strategy, state, hold) } : {};
-    const plan = planTrajectory(world2, player, perception, strategy, state, base, hooks);
+    const hooks = activeStrategy.maintainContinuousCruise ? { onHoldWait: (hold) => rerouteAtHold(world2, player, activeStrategy, state, hold) } : {};
+    const plan = planTrajectory(world2, player, perception, activeStrategy, state, base, hooks);
     plan.baseReason = base.reason;
     publishReport(world2, plan.report);
-    return applySafetyShield(world2, player, perception, plan, strategy);
+    return applySafetyShield(world2, player, perception, plan, activeStrategy);
   }
 
   // src/core/defensive-driver.js
@@ -59414,6 +59536,11 @@
         if (options2.manualDriveProfile !== LIVE_MANUAL_DRIVE_PROFILE)
           throw new Error("Unsupported manual drive profile");
         this.config.manualDriveProfile = LIVE_MANUAL_DRIVE_PROFILE;
+      }
+      if (options2.safeSpaceProfile !== void 0) {
+        if (options2.safeSpaceProfile !== SAFE_SPACE_PROFILE)
+          throw new Error("Unsupported safe space profile");
+        this.config.safeSpaceProfile = SAFE_SPACE_PROFILE;
       }
       if (environment2 === "vehicle" && options2.playerVehicleModel !== void 0) {
         if (!isPlayerVehicleModel(options2.playerVehicleModel))
@@ -61687,6 +61814,672 @@
       validatePackPolicy(command.checkpoint);
     }
   }
+
+  // src/core/safe-space.js
+  var SAFE_SPACE_THRESHOLDS = Object.freeze({
+    pedestrianSafeM: 2.4,
+    pedestrianCautionM: 1.5,
+    vehicleSafeM: 2.2,
+    vehicleCautionM: 1.1
+  });
+  function pointToObbDistanceM(px2, pz2, box5) {
+    const heading2 = box5.heading ?? 0;
+    const s = Math.sin(heading2);
+    const c = Math.cos(heading2);
+    const dx = px2 - box5.x;
+    const dz = pz2 - box5.z;
+    const right = dx * c - dz * s;
+    const forward3 = dx * s + dz * c;
+    const hw = (box5.width ?? VEHICLE.width) * 0.5;
+    const hl = (box5.length ?? VEHICLE.length) * 0.5;
+    const ex = Math.max(0, Math.abs(right) - hw);
+    const ez = Math.max(0, Math.abs(forward3) - hl);
+    return Math.hypot(ex, ez);
+  }
+  function pointToSegmentDistanceM(px2, pz2, ax, az, bx, bz) {
+    const vx = bx - ax;
+    const vz = bz - az;
+    const lenSq = vx * vx + vz * vz;
+    if (lenSq <= 1e-12) return Math.hypot(px2 - ax, pz2 - az);
+    const t = Math.max(0, Math.min(1, ((px2 - ax) * vx + (pz2 - az) * vz) / lenSq));
+    return Math.hypot(px2 - (ax + t * vx), pz2 - (az + t * vz));
+  }
+  function polygonEdgeDistanceM(polyA, polyB) {
+    let best = Infinity;
+    for (let i = 0; i < polyA.length; i++) {
+      const p = polyA[i];
+      for (let j = 0; j < polyB.length; j++) {
+        const q1 = polyB[j];
+        const q2 = polyB[(j + 1) % polyB.length];
+        const d = pointToSegmentDistanceM(p.x, p.z, q1.x, q1.z, q2.x, q2.z);
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+  function surfaceGapM(a, b) {
+    if (!a || !b) return Infinity;
+    const aPed = a.type === "pedestrian";
+    const bPed = b.type === "pedestrian";
+    if (aPed && bPed) {
+      return Math.max(0, Math.hypot(b.x - a.x, b.z - a.z) - (a.radius ?? 0.38) - (b.radius ?? 0.38));
+    }
+    if (aPed || bPed) {
+      const ped = aPed ? a : b;
+      const box5 = aPed ? b : a;
+      if (overlaps(box5, ped)) return 0;
+      return Math.max(0, pointToObbDistanceM(ped.x, ped.z, box5) - (ped.radius ?? 0.38));
+    }
+    if (overlaps(a, b)) return 0;
+    const ca = corners(a);
+    const cb = corners(b);
+    return Math.min(polygonEdgeDistanceM(ca, cb), polygonEdgeDistanceM(cb, ca));
+  }
+  function relativeBearingLabel(ego, other) {
+    const heading2 = ego.heading ?? 0;
+    const s = Math.sin(heading2);
+    const c = Math.cos(heading2);
+    const dx = other.x - ego.x;
+    const dz = other.z - ego.z;
+    const forward3 = dx * s + dz * c;
+    const right = dx * c - dz * s;
+    const ang = Math.atan2(right, forward3);
+    const absAng = Math.abs(ang);
+    if (absAng <= Math.PI / 6) return "ahead";
+    if (absAng <= Math.PI / 2) return ang > 0 ? "front-right" : "front-left";
+    if (absAng <= 3 * Math.PI / 4) return ang > 0 ? "right" : "left";
+    return "rear";
+  }
+  function measurePlayerClearance(world2, radiusM = 48) {
+    const player = world2?.player;
+    if (!player) {
+      return {
+        nearestPedestrianM: null,
+        nearestPedestrianId: null,
+        nearestPedestrianBearing: null,
+        nearestVehicleM: null,
+        nearestVehicleId: null,
+        nearestVehicleBearing: null,
+        minClearanceM: null,
+        status: "safe"
+      };
+    }
+    const candidates2 = world2.actorIndex ? world2.actorIndex.near(player, radiusM) : world2.actors ?? [];
+    let nearestPedM = Infinity;
+    let nearestPed = null;
+    let nearestVehM = Infinity;
+    let nearestVeh = null;
+    for (let i = 0; i < candidates2.length; i++) {
+      const actor = candidates2[i];
+      if (!actor || actor === player || actor.id === player.id) continue;
+      if (actor.hiddenByTimeline) continue;
+      if (actor.type === "pedestrian") {
+        const gap = surfaceGapM(player, actor);
+        if (gap < nearestPedM) {
+          nearestPedM = gap;
+          nearestPed = actor;
+        }
+      } else if (actor.type === "vehicle") {
+        const gap = surfaceGapM(player, actor);
+        if (gap < nearestVehM) {
+          nearestVehM = gap;
+          nearestVeh = actor;
+        }
+      }
+    }
+    const pedM = Number.isFinite(nearestPedM) ? nearestPedM : null;
+    const vehM = Number.isFinite(nearestVehM) ? nearestVehM : null;
+    const minM = pedM !== null && vehM !== null ? Math.min(pedM, vehM) : pedM !== null ? pedM : vehM;
+    let status = "safe";
+    if (pedM !== null && pedM < SAFE_SPACE_THRESHOLDS.pedestrianCautionM || vehM !== null && vehM < SAFE_SPACE_THRESHOLDS.vehicleCautionM) {
+      status = "close";
+    } else if (pedM !== null && pedM < SAFE_SPACE_THRESHOLDS.pedestrianSafeM || vehM !== null && vehM < SAFE_SPACE_THRESHOLDS.vehicleSafeM) {
+      status = "caution";
+    }
+    return {
+      nearestPedestrianM: pedM !== null ? Math.round(pedM * 100) / 100 : null,
+      nearestPedestrianId: nearestPed?.id ?? null,
+      nearestPedestrianBearing: nearestPed ? relativeBearingLabel(player, nearestPed) : null,
+      nearestVehicleM: vehM !== null ? Math.round(vehM * 100) / 100 : null,
+      nearestVehicleId: nearestVeh?.id ?? null,
+      nearestVehicleBearing: nearestVeh ? relativeBearingLabel(player, nearestVeh) : null,
+      minClearanceM: minM !== null ? Math.round(minM * 100) / 100 : null,
+      status
+    };
+  }
+
+  // src/core/director-timeline.js
+  var ACTOR_FLOATS = 7;
+  var SPEED_MIN = -2;
+  var SPEED_MAX = 2;
+  function lerp3(a, b, t) {
+    return a + (b - a) * t;
+  }
+  function lerpAngle(a, b, t) {
+    return a + angleDelta(b, a) * t;
+  }
+  function clonePlayerVehicle(vehicle2) {
+    if (!vehicle2) return null;
+    return {
+      wheelSpinRad: vehicle2.wheelSpinRad ?? 0,
+      wheelAngles: vehicle2.wheelAngles ? { ...vehicle2.wheelAngles } : { frontLeft: 0, frontRight: 0 },
+      suspension: vehicle2.suspension ? {
+        pitchRad: vehicle2.suspension.pitchRad ?? 0,
+        rollRad: vehicle2.suspension.rollRad ?? 0,
+        heaveM: vehicle2.suspension.heaveM ?? 0,
+        wheelOffsetsM: vehicle2.suspension.wheelOffsetsM ? { ...vehicle2.suspension.wheelOffsetsM } : null,
+        ...vehicle2.suspension.terrainOffsetsM ? { terrainOffsetsM: { ...vehicle2.suspension.terrainOffsetsM } } : {}
+      } : null,
+      controls: vehicle2.controls ? { ...vehicle2.controls } : null,
+      damage: vehicle2.damage ? {
+        total: vehicle2.damage.total ?? 0,
+        impactCount: vehicle2.damage.impactCount ?? 0,
+        front: vehicle2.damage.front ?? 0,
+        rear: vehicle2.damage.rear ?? 0,
+        left: vehicle2.damage.left ?? 0,
+        right: vehicle2.damage.right ?? 0
+      } : null
+    };
+  }
+  var DirectorTimeline = class {
+    constructor({ maxFrames = 3600 } = {}) {
+      this.maxFrames = Math.max(60, Math.floor(maxFrames));
+      this.mode = "live";
+      this.speed = 1;
+      this.playing = true;
+      this.cursor = 0;
+      this._frames = [];
+      this._events = [];
+      this._trackedWorld = null;
+      this._savedLive = null;
+      this._lastImpactCount = 0;
+      this._lastEventTick = -999;
+      this._lastEventKind = null;
+    }
+    get frameCount() {
+      return this._frames.length;
+    }
+    reset() {
+      this.mode = "live";
+      this.speed = 1;
+      this.playing = true;
+      this.cursor = 0;
+      this._frames.length = 0;
+      this._events.length = 0;
+      this._trackedWorld = null;
+      this._savedLive = null;
+      this._lastImpactCount = 0;
+      this._lastEventTick = -999;
+      this._lastEventKind = null;
+    }
+    record(world2) {
+      if (!world2?.player) return null;
+      if (this._trackedWorld !== world2) {
+        this.reset();
+        this._trackedWorld = world2;
+      } else if (this.mode === "live" && this._frames.length > 0 && world2.tick < this._frames[this._frames.length - 1].tick) {
+        this._frames.length = 0;
+        this._events.length = 0;
+        this._lastImpactCount = 0;
+        this._lastEventTick = -999;
+      }
+      if (this.mode === "review") return this._frames[this._frames.length - 1] ?? null;
+      if (this._frames.length > 0 && this._frames[this._frames.length - 1].tick === world2.tick) {
+        this.cursor = this._frames.length - 1;
+        return this._frames[this._frames.length - 1];
+      }
+      const p = world2.player;
+      const actors = world2.actors ?? [];
+      let nonPlayerCount = 0;
+      for (let i = 0; i < actors.length; i++) {
+        if (actors[i] !== p) nonPlayerCount++;
+      }
+      const actorIds = new Array(nonPlayerCount);
+      const actorMeta = new Array(nonPlayerCount);
+      const actorBuf = new Float32Array(nonPlayerCount * ACTOR_FLOATS);
+      let writeIdx = 0;
+      for (let i = 0; i < actors.length; i++) {
+        const a = actors[i];
+        if (a === p) continue;
+        actorIds[writeIdx] = a.id;
+        actorMeta[writeIdx] = {
+          reason: a.reason ?? "driving",
+          blockedBy: a.blockedBy ?? null,
+          crossing: Boolean(a.crossing),
+          motionMode: a.motionMode ?? void 0
+        };
+        const base = writeIdx * ACTOR_FLOATS;
+        actorBuf[base] = a.x;
+        actorBuf[base + 1] = a.y ?? 0;
+        actorBuf[base + 2] = a.z;
+        actorBuf[base + 3] = a.heading ?? 0;
+        actorBuf[base + 4] = a.speed ?? 0;
+        actorBuf[base + 5] = a.steer ?? 0;
+        actorBuf[base + 6] = a.wheelSpin ?? a.distance ?? 0;
+        writeIdx++;
+      }
+      const clearance = measurePlayerClearance(world2);
+      const impactCount = p.vehicle?.damage?.impactCount ?? 0;
+      let eventKind = null;
+      if (impactCount > this._lastImpactCount) {
+        eventKind = "impact";
+      } else if (p.reason === "pedestrian-aeb" || p.reason === "emergency-brake") {
+        eventKind = "brake";
+      } else if (clearance.status === "close") {
+        eventKind = "close-space";
+      } else if (p.reason === "evasive-shift" || p.reason === "accident-bypass") {
+        eventKind = "dodge";
+      }
+      this._lastImpactCount = impactCount;
+      if (eventKind && (eventKind !== this._lastEventKind || world2.tick - this._lastEventTick >= 45)) {
+        this._events.push({
+          tick: world2.tick,
+          timeS: Number((world2.tick * STEP).toFixed(2)),
+          kind: eventKind,
+          minClearanceM: clearance.minClearanceM
+        });
+        this._lastEventTick = world2.tick;
+        this._lastEventKind = eventKind;
+      } else if (!eventKind) {
+        this._lastEventKind = null;
+      }
+      const frame2 = {
+        tick: world2.tick,
+        timeS: world2.tick * STEP,
+        mode: world2.mode,
+        player: {
+          x: p.x,
+          y: p.y ?? 0,
+          z: p.z,
+          heading: p.heading ?? 0,
+          speed: p.speed ?? 0,
+          signedSpeed: p.signedSpeed ?? p.speed ?? 0,
+          steer: p.steer ?? 0,
+          distance: p.distance ?? 0,
+          reason: p.reason ?? "ready",
+          blockedBy: p.blockedBy ?? null,
+          curbSupportId: p.curbSupportId ?? null,
+          vehicleModel: p.vehicleModel,
+          nitroCharge: p.nitroCharge ?? 1,
+          nitroActive: Boolean(p.nitroActive),
+          nitroIntensity: p.nitroIntensity ?? 0,
+          nitroSuppressedByPedestrian: Boolean(p.nitroSuppressedByPedestrian),
+          chaseSlipRad: p.chaseSlipRad ?? 0,
+          arcadeSlip: p.arcadeSlip ?? 0,
+          ground: p.ground ? { ...p.ground } : null,
+          vehicle: clonePlayerVehicle(p.vehicle)
+        },
+        actorIds,
+        actorMeta,
+        actorBuf,
+        clearance
+      };
+      this._frames.push(frame2);
+      if (this._frames.length > this.maxFrames) {
+        this._frames.shift();
+        const oldestTick = this._frames[0]?.tick ?? 0;
+        while (this._events.length > 0 && this._events[0].tick < oldestTick) {
+          this._events.shift();
+        }
+      }
+      this.cursor = this._frames.length - 1;
+      return frame2;
+    }
+    _captureLiveBaseline(world2) {
+      if (!world2 || this._savedLive) return;
+      const actorStates = /* @__PURE__ */ new Map();
+      for (let i = 0; i < world2.actors.length; i++) {
+        const a = world2.actors[i];
+        actorStates.set(a, {
+          hasY: Object.hasOwn(a, "y"),
+          y: a.y,
+          x: a.x,
+          z: a.z,
+          heading: a.heading,
+          speed: a.speed,
+          hasSignedSpeed: Object.hasOwn(a, "signedSpeed"),
+          signedSpeed: a.signedSpeed,
+          hasSteer: Object.hasOwn(a, "steer"),
+          steer: a.steer,
+          distance: a.distance,
+          reason: a.reason,
+          blockedBy: a.blockedBy,
+          hasPrevious: Object.hasOwn(a, "previous"),
+          previous: a.previous ? structuredClone(a.previous) : a.previous,
+          hasGround: Object.hasOwn(a, "ground"),
+          ground: a.ground ? { ...a.ground } : a.ground,
+          hasVehicle: Object.hasOwn(a, "vehicle"),
+          vehicle: a.vehicle ? structuredClone(a.vehicle) : a.vehicle,
+          hasHidden: Object.hasOwn(a, "hiddenByTimeline"),
+          hiddenByTimeline: a.hiddenByTimeline,
+          hasMotionMode: Object.hasOwn(a, "motionMode"),
+          motionMode: a.motionMode,
+          hasCrossing: Object.hasOwn(a, "crossing"),
+          crossing: a.crossing,
+          hasNitroCharge: Object.hasOwn(a, "nitroCharge"),
+          nitroCharge: a.nitroCharge,
+          hasNitroActive: Object.hasOwn(a, "nitroActive"),
+          nitroActive: a.nitroActive,
+          hasNitroIntensity: Object.hasOwn(a, "nitroIntensity"),
+          nitroIntensity: a.nitroIntensity
+        });
+      }
+      this._savedLive = {
+        world: world2,
+        tick: world2.tick,
+        mode: world2.mode,
+        actorIndex: world2.actorIndex,
+        actorStates
+      };
+    }
+    _enterReview(world2 = this._trackedWorld) {
+      if (!this._frames.length && world2) this.record(world2);
+      if (!this._frames.length) return false;
+      if (this.mode !== "review") {
+        if (world2) this._captureLiveBaseline(world2);
+        this.mode = "review";
+        this.cursor = this._frames.length - 1;
+      }
+      return true;
+    }
+    setSpeed(rate, world2 = this._trackedWorld) {
+      const clamped = clamp2(Number.isFinite(rate) ? rate : 1, SPEED_MIN, SPEED_MAX);
+      this.speed = Math.round(clamped * 100) / 100;
+      if (this.speed === 0) {
+        this._enterReview(world2);
+        this.playing = false;
+        return this.speed;
+      }
+      if (this.speed < 0) {
+        this._enterReview(world2);
+        if (this.cursor <= 0 && this._frames.length > 1) {
+          this.cursor = this._frames.length - 1;
+        }
+        this.playing = true;
+        return this.speed;
+      }
+      this.playing = true;
+      return this.speed;
+    }
+    reverse(rate = -1, world2 = this._trackedWorld) {
+      const negRate = rate < 0 ? rate : -Math.abs(rate || 1);
+      return this.setSpeed(negRate, world2);
+    }
+    pause(world2 = this._trackedWorld) {
+      this._enterReview(world2);
+      this.playing = false;
+    }
+    play() {
+      if (this.speed === 0) this.speed = 1;
+      if (this.mode === "review") {
+        if (this.speed > 0 && this.cursor >= this._frames.length - 1 && this._frames.length > 1) {
+          this.cursor = 0;
+        } else if (this.speed < 0 && this.cursor <= 0 && this._frames.length > 1) {
+          this.cursor = this._frames.length - 1;
+        }
+      }
+      this.playing = true;
+    }
+    togglePlay(world2 = this._trackedWorld) {
+      if (this.mode === "live") {
+        this.pause(world2);
+        return false;
+      }
+      if (this.playing) {
+        this.playing = false;
+        return false;
+      }
+      this.play();
+      return true;
+    }
+    scrubToIndex(index, world2 = this._trackedWorld) {
+      if (!this._enterReview(world2)) return 0;
+      this.cursor = clamp2(Number.isFinite(index) ? index : 0, 0, Math.max(0, this._frames.length - 1));
+      if (world2) this.applyToWorld(world2);
+      return this.cursor;
+    }
+    scrubToFraction(u, world2 = this._trackedWorld) {
+      if (!this._enterReview(world2)) return 0;
+      const maxIdx = Math.max(0, this._frames.length - 1);
+      return this.scrubToIndex(clamp2(u, 0, 1) * maxIdx, world2);
+    }
+    scrubToTick(targetTick, world2 = this._trackedWorld) {
+      if (!this._enterReview(world2)) return 0;
+      const frames = this._frames;
+      if (targetTick <= frames[0].tick) return this.scrubToIndex(0, world2);
+      if (targetTick >= frames[frames.length - 1].tick) return this.scrubToIndex(frames.length - 1, world2);
+      let lo = 0;
+      let hi = frames.length - 1;
+      while (lo + 1 < hi) {
+        const mid = lo + hi >> 1;
+        if (frames[mid].tick <= targetTick) lo = mid;
+        else hi = mid;
+      }
+      const span2 = Math.max(1e-6, frames[hi].tick - frames[lo].tick);
+      const frac = clamp2((targetTick - frames[lo].tick) / span2, 0, 1);
+      return this.scrubToIndex(lo + frac, world2);
+    }
+    stepFrames(deltaFrames, world2 = this._trackedWorld) {
+      if (!this._enterReview(world2)) return 0;
+      this.playing = false;
+      const next = clamp2(Math.round(this.cursor) + deltaFrames, 0, Math.max(0, this._frames.length - 1));
+      this.cursor = next;
+      if (world2) this.applyToWorld(world2);
+      return this.cursor;
+    }
+    goLive(world2 = this._trackedWorld) {
+      const targetWorld = world2 ?? this._savedLive?.world;
+      if (this._savedLive && targetWorld === this._savedLive.world) {
+        const saved = this._savedLive;
+        targetWorld.tick = saved.tick;
+        targetWorld.mode = saved.mode;
+        for (const [actor, st] of saved.actorStates.entries()) {
+          actor.x = st.x;
+          actor.z = st.z;
+          if (st.hasY) actor.y = st.y;
+          else delete actor.y;
+          actor.heading = st.heading;
+          actor.speed = st.speed;
+          if (st.hasSignedSpeed) actor.signedSpeed = st.signedSpeed;
+          else delete actor.signedSpeed;
+          if (st.hasSteer) actor.steer = st.steer;
+          else delete actor.steer;
+          actor.distance = st.distance;
+          actor.reason = st.reason;
+          actor.blockedBy = st.blockedBy;
+          if (st.hasPrevious) actor.previous = st.previous ? structuredClone(st.previous) : st.previous;
+          else delete actor.previous;
+          if (st.hasGround) actor.ground = st.ground ? { ...st.ground } : st.ground;
+          else delete actor.ground;
+          if (st.hasVehicle) actor.vehicle = st.vehicle ? structuredClone(st.vehicle) : st.vehicle;
+          else delete actor.vehicle;
+          if (st.hasHidden) actor.hiddenByTimeline = st.hiddenByTimeline;
+          else delete actor.hiddenByTimeline;
+          if (st.hasMotionMode) actor.motionMode = st.motionMode;
+          else delete actor.motionMode;
+          if (st.hasCrossing) actor.crossing = st.crossing;
+          else delete actor.crossing;
+          if (st.hasNitroCharge) actor.nitroCharge = st.nitroCharge;
+          if (st.hasNitroActive) actor.nitroActive = st.nitroActive;
+          if (st.hasNitroIntensity) actor.nitroIntensity = st.nitroIntensity;
+        }
+        targetWorld.actorIndex = saved.actorIndex;
+      }
+      this._savedLive = null;
+      this.mode = "live";
+      if (this.speed <= 0) this.speed = 1;
+      this.playing = true;
+      this.cursor = Math.max(0, this._frames.length - 1);
+    }
+    applyToWorld(world2 = this._trackedWorld) {
+      if (!world2 || !this._frames.length || this.mode !== "review") return null;
+      this._captureLiveBaseline(world2);
+      const maxIdx = this._frames.length - 1;
+      const clampedCursor = clamp2(this.cursor, 0, maxIdx);
+      const i0 = Math.floor(clampedCursor);
+      const i1 = Math.min(maxIdx, i0 + 1);
+      const t = clampedCursor - i0;
+      const f0 = this._frames[i0];
+      const f1 = this._frames[i1];
+      const interpTick = lerp3(f0.tick, f1.tick, t);
+      world2.tick = Math.round(interpTick);
+      const p = world2.player;
+      const p0 = f0.player;
+      const p1 = f1.player;
+      p.x = lerp3(p0.x, p1.x, t);
+      p.y = lerp3(p0.y, p1.y, t);
+      p.z = lerp3(p0.z, p1.z, t);
+      p.heading = lerpAngle(p0.heading, p1.heading, t);
+      p.speed = lerp3(p0.speed, p1.speed, t);
+      p.signedSpeed = lerp3(p0.signedSpeed, p1.signedSpeed, t);
+      p.steer = lerp3(p0.steer, p1.steer, t);
+      p.distance = lerp3(p0.distance, p1.distance, t);
+      p.reason = t < 0.5 ? p0.reason : p1.reason;
+      p.blockedBy = t < 0.5 ? p0.blockedBy : p1.blockedBy;
+      p.nitroCharge = lerp3(p0.nitroCharge, p1.nitroCharge, t);
+      p.nitroActive = t < 0.5 ? p0.nitroActive : p1.nitroActive;
+      p.nitroIntensity = lerp3(p0.nitroIntensity, p1.nitroIntensity, t);
+      p.previous = null;
+      if (p0.ground && p1.ground) {
+        p.ground = {
+          heightM: lerp3(p0.ground.heightM ?? 0, p1.ground.heightM ?? 0, t),
+          pitchRad: lerp3(p0.ground.pitchRad ?? 0, p1.ground.pitchRad ?? 0, t),
+          rollRad: lerp3(p0.ground.rollRad ?? 0, p1.ground.rollRad ?? 0, t),
+          twistM: lerp3(p0.ground.twistM ?? 0, p1.ground.twistM ?? 0, t)
+        };
+      } else if (p0.ground || p1.ground) {
+        p.ground = { ...p0.ground ?? p1.ground };
+      }
+      if (p.vehicle && p0.vehicle) {
+        const v0 = p0.vehicle;
+        const v1 = p1.vehicle ?? v0;
+        p.vehicle.wheelSpinRad = lerp3(v0.wheelSpinRad ?? 0, v1.wheelSpinRad ?? 0, t);
+        if (p.vehicle.wheelAngles && v0.wheelAngles) {
+          p.vehicle.wheelAngles.frontLeft = lerp3(
+            v0.wheelAngles.frontLeft ?? 0,
+            v1.wheelAngles?.frontLeft ?? v0.wheelAngles.frontLeft ?? 0,
+            t
+          );
+          p.vehicle.wheelAngles.frontRight = lerp3(
+            v0.wheelAngles.frontRight ?? 0,
+            v1.wheelAngles?.frontRight ?? v0.wheelAngles.frontRight ?? 0,
+            t
+          );
+        }
+        if (p.vehicle.suspension && v0.suspension) {
+          p.vehicle.suspension.pitchRad = lerp3(v0.suspension.pitchRad ?? 0, v1.suspension?.pitchRad ?? 0, t);
+          p.vehicle.suspension.rollRad = lerp3(v0.suspension.rollRad ?? 0, v1.suspension?.rollRad ?? 0, t);
+          p.vehicle.suspension.heaveM = lerp3(v0.suspension.heaveM ?? 0, v1.suspension?.heaveM ?? 0, t);
+        }
+      }
+      const idx0ById = /* @__PURE__ */ new Map();
+      for (let k = 0; k < f0.actorIds.length; k++) idx0ById.set(f0.actorIds[k], k);
+      const idx1ById = /* @__PURE__ */ new Map();
+      for (let k = 0; k < f1.actorIds.length; k++) idx1ById.set(f1.actorIds[k], k);
+      for (let i = 0; i < world2.actors.length; i++) {
+        const a = world2.actors[i];
+        if (a === p) continue;
+        const k0 = idx0ById.get(a.id);
+        const k1 = idx1ById.get(a.id);
+        if (k0 === void 0 && k1 === void 0) {
+          a.hiddenByTimeline = true;
+          a.x = 1e6;
+          a.z = 1e6;
+          a.speed = 0;
+          a.previous = null;
+          continue;
+        }
+        a.hiddenByTimeline = false;
+        const b0 = (k0 ?? k1) * ACTOR_FLOATS;
+        const b1 = (k1 ?? k0) * ACTOR_FLOATS;
+        const buf0 = k0 !== void 0 ? f0.actorBuf : f1.actorBuf;
+        const buf1 = k1 !== void 0 ? f1.actorBuf : f0.actorBuf;
+        const jump = Math.hypot(buf1[b1] - buf0[b0], buf1[b1 + 2] - buf0[b0 + 2]) > 14;
+        const blend = jump ? t < 0.5 ? 0 : 1 : t;
+        a.x = lerp3(buf0[b0], buf1[b1], blend);
+        if (a.type !== "pedestrian") a.y = lerp3(buf0[b0 + 1], buf1[b1 + 1], blend);
+        a.z = lerp3(buf0[b0 + 2], buf1[b1 + 2], blend);
+        a.heading = lerpAngle(buf0[b0 + 3], buf1[b1 + 3], blend);
+        a.speed = lerp3(buf0[b0 + 4], buf1[b1 + 4], blend);
+        if (a.type !== "pedestrian") a.steer = lerp3(buf0[b0 + 5], buf1[b1 + 5], blend);
+        a.distance = lerp3(buf0[b0 + 6], buf1[b1 + 6], blend);
+        a.previous = null;
+        const meta = (t < 0.5 && k0 !== void 0 ? f0.actorMeta[k0] : f1.actorMeta[k1 ?? k0]) ?? null;
+        if (meta) {
+          a.reason = meta.reason;
+          a.blockedBy = meta.blockedBy;
+          if (a.type === "pedestrian") {
+            a.crossing = meta.crossing;
+            if (meta.motionMode !== void 0) a.motionMode = meta.motionMode;
+          }
+        }
+      }
+      world2.actorIndex = new SpatialIndex(world2.actors);
+      return f0;
+    }
+    advance(world2, deltaS) {
+      if (this.mode !== "review" || !this._frames.length) return this.diagnostics();
+      const dt = clamp2(Number.isFinite(deltaS) ? deltaS : STEP, 0, 0.25);
+      const maxIdx = Math.max(0, this._frames.length - 1);
+      if (this.playing && this.speed !== 0 && maxIdx > 0) {
+        this.cursor += this.speed * 60 * dt;
+        if (this.cursor <= 0) {
+          this.cursor = 0;
+          this.playing = false;
+        } else if (this.cursor >= maxIdx) {
+          this.cursor = maxIdx;
+          this.playing = false;
+        }
+      }
+      if (world2) this.applyToWorld(world2);
+      return this.diagnostics();
+    }
+    diagnostics() {
+      const len = this._frames.length;
+      if (!len) {
+        return {
+          mode: this.mode,
+          playing: this.playing,
+          speed: this.speed,
+          frameCount: 0,
+          cursor: 0,
+          fraction: 1,
+          tick: 0,
+          minTick: 0,
+          maxTick: 0,
+          offsetSeconds: 0,
+          durationSeconds: 0,
+          clearance: null,
+          events: []
+        };
+      }
+      const maxIdx = len - 1;
+      const clamped = clamp2(this.cursor, 0, maxIdx);
+      const i0 = Math.floor(clamped);
+      const i1 = Math.min(maxIdx, i0 + 1);
+      const t = clamped - i0;
+      const f0 = this._frames[i0];
+      const f1 = this._frames[i1];
+      const tick = lerp3(f0.tick, f1.tick, t);
+      const minTick = this._frames[0].tick;
+      const maxTick = this._frames[maxIdx].tick;
+      return {
+        mode: this.mode,
+        playing: this.playing,
+        speed: this.speed,
+        frameCount: len,
+        cursor: Number(clamped.toFixed(3)),
+        fraction: maxIdx > 0 ? Number((clamped / maxIdx).toFixed(4)) : 1,
+        tick: Number(tick.toFixed(2)),
+        minTick,
+        maxTick,
+        offsetSeconds: Number(((tick - maxTick) * STEP).toFixed(2)),
+        durationSeconds: Number(((maxTick - minTick) * STEP).toFixed(2)),
+        clearance: t < 0.5 ? f0.clearance : f1.clearance,
+        events: this._events.slice(-24)
+      };
+    }
+  };
 
   // src/core/clock.js
   var FixedClock = class {
@@ -70308,10 +71101,14 @@
     const solid = new Writer(solidBatch, site, index, 0, baseY);
     const groundFinish = market ? (grand ? GRAND_GROUND_FINISHES : GROUND_FINISHES)[style] : null;
     const palette2 = grand ? GRAND_COLORS : COLORS;
-    if (grand && elevationAt) {
-      solid.box(0, -0.72, 0, site.width, 1.76, site.length, 0, palette2.mortar, 0, [5]);
+    if (grand) {
+      const worldPlinthBottom = Math.min(-0.12, baseY - (elevationAt ? 1.6 : 0.24));
+      const localPlinthBottom = worldPlinthBottom - baseY;
+      const plinthHeight = 0.16 - localPlinthBottom;
+      const plinthCenterY = (0.16 + localPlinthBottom) * 0.5;
+      solid.box(0, plinthCenterY, 0, site.width, plinthHeight, site.length, 0, palette2.mortar, 0, [5]);
     } else {
-      solid.box(0, 0.08, 0, site.width, 0.16, site.length, 0, grand ? palette2.mortar : trim, 0, [5]);
+      solid.box(0, 0.08, 0, site.width, 0.16, site.length, 0, trim, 0, [5]);
     }
     for (const [f, face] of faces.entries()) {
       const main = f === streets.primary, frontage = streets.shops.has(f);
@@ -70414,10 +71211,16 @@
     } = plan;
     const [tile, tint2, trim] = finish;
     const siteElev = grand && elevationAt ? elevationAt(site.x, site.z) : 0;
-    const w = new Writer(batch, site, plan.info.index, 0, GROUND + siteElev);
+    const baseY = GROUND + siteElev;
+    const w = new Writer(batch, site, plan.info.index, 0, baseY);
     w.box(0, roof2 / 2, 0, width, roof2, length, tile, tint2, 0, [5]);
-    if (grand && elevationAt) w.box(0, -0.72, 0, site.width, 1.76, site.length, 0, GRAND_COLORS.mortar, 0, [4, 5]);
-    else w.box(0, 0.08, 0, site.width, 0.16, site.length, 0, grand ? GRAND_COLORS.mortar : trim, 0, grand ? [4, 5] : [5]);
+    if (grand) {
+      const worldPlinthBottom = Math.min(-0.12, baseY - (elevationAt ? 1.6 : 0.24));
+      const localPlinthBottom = worldPlinthBottom - baseY;
+      w.box(0, (0.16 + localPlinthBottom) * 0.5, 0, site.width, 0.16 - localPlinthBottom, site.length, 0, GRAND_COLORS.mortar, 0, [4, 5]);
+    } else {
+      w.box(0, 0.08, 0, site.width, 0.16, site.length, 0, trim, 0, [5]);
+    }
     w.box(0, ground - 0.095, 0, site.width, 0.19, site.length, 0, trim, 0, grand ? [4, 5] : [5]);
     w.box(0, roof2, 0, site.width, 0.2, site.length, 0, trim, 0, [5]);
     w.box(
@@ -72379,7 +73182,7 @@
     tuktuk: { height: 1.79, tire: 0.135, tread: 0.121 },
     truck: { height: 3.35, tire: 0.145, tread: 0.15, sill: 0.145 }
   };
-  var lerp3 = MathUtils.lerp;
+  var lerp4 = MathUtils.lerp;
   function facets(width = 1, height = 1, length = 1) {
     const positions = [], colors3 = [], palette2 = /* @__PURE__ */ new Map();
     return {
@@ -72439,7 +73242,7 @@
     while (i < stations.length - 2 && stations[i + 1][0] < z) i++;
     const [a, b] = [stations[i], stations[i + 1]];
     const t = (z - a[0]) / (b[0] - a[0]);
-    return [lerp3(a[1], b[1], t), lerp3(a[2], b[2], t), lerp3(a[3], b[3], t)];
+    return [lerp4(a[1], b[1], t), lerp4(a[2], b[2], t), lerp4(a[3], b[3], t)];
   }
   function body(f, stations, arches, paint, cladding = false, bed = null) {
     const z = [.../* @__PURE__ */ new Set([
@@ -72452,11 +73255,11 @@
       let low = sill;
       for (const { centre, half, peak } of arches) {
         const t = (z2 - centre) / half;
-        if (Math.abs(t) < 1) low = Math.max(low, lerp3(sill, peak, Math.sqrt(1 - t * t)));
+        if (Math.abs(t) < 1) low = Math.max(low, lerp4(sill, peak, Math.sqrt(1 - t * t)));
       }
       const shoulder = top - 0.049;
       const welt = Math.min(low + (cladding ? 0.047 : 0.022), shoulder - 0.013);
-      const wx = lerp3(w - 0.033, w, (welt - low) / (shoulder - low));
+      const wx = lerp4(w - 0.033, w, (welt - low) / (shoulder - low));
       return [-1, 1].map((side) => [
         [side * (w - 0.033), low, z2],
         [side * wx, welt, z2],
@@ -72501,7 +73304,7 @@
     }
   }
   function patcher(f, [a, b, c, d], flip) {
-    const point4 = (u, v3) => a.map((n, k) => lerp3(lerp3(n, b[k], u), lerp3(d[k], c[k], u), v3));
+    const point4 = (u, v3) => a.map((n, k) => lerp4(lerp4(n, b[k], u), lerp4(d[k], c[k], u), v3));
     return (left, right, bottom, top, color) => {
       if (right > left && top > bottom)
         f.face([point4(left, bottom), point4(right, bottom), point4(right, top), point4(left, top)], color, flip);
@@ -72557,8 +73360,8 @@
       [-nw * 0.88, lower + 0.016, n + 2e-3]
     ], WIPER);
     const onGlass = (u, v3, lift = 6e-3) => {
-      const w = lerp3(nw, nTw, v3);
-      return [u * w, lerp3(lower, upper, v3) + lift * 0.65, lerp3(n, nTop, v3) + lift];
+      const w = lerp4(nw, nTw, v3);
+      return [u * w, lerp4(lower, upper, v3) + lift * 0.65, lerp4(n, nTop, v3) + lift];
     };
     for (const [u0, u1, v0, v1] of [[-0.68, -0.06, 0.048, 0.125], [0.04, 0.64, 0.048, 0.122]]) {
       f.face([
@@ -72645,7 +73448,7 @@
       [-0.435, 0.5, p.belt - 0.015, p.sill],
       [-0.27, 0.5, p.belt, p.sill],
       [0.26, 0.5, p.belt, p.sill],
-      [0.432, 0.5, lerp3(p.belt, p.nose, 0.38), p.sill],
+      [0.432, 0.5, lerp4(p.belt, p.nose, 0.38), p.sill],
       [0.493, p.ends[1], p.nose, p.sill + 0.015]
     ], arches, paint, p.cladding);
     carCabin(f, p, paint, kind);
@@ -72676,7 +73479,7 @@
       [-0.448, 0.5, p.belt, p.sill],
       [-0.042, 0.5, p.belt, p.sill],
       [0.26, 0.5, p.belt, p.sill],
-      [0.432, 0.5, lerp3(p.belt, p.nose, 0.38), p.sill],
+      [0.432, 0.5, lerp4(p.belt, p.nose, 0.38), p.sill],
       [0.493, p.ends[1], p.nose, p.sill + 0.015]
     ], arches, paint, p.cladding, bed);
     carCabin(f, p, paint, "pickup");
@@ -73156,7 +73959,7 @@
           let shade = 1 - 0.38 * strain;
           if (wrecked) {
             const scorch = clamp01((zn - 0.05) / 0.16) * clamp01((yn - 0.2) / 0.2);
-            shade = Math.min(shade, lerp3(0.68, 0.44, scorch));
+            shade = Math.min(shade, lerp4(0.68, 0.44, scorch));
           }
           const scuff = !wrecked && strain > 0.35 ? (strain - 0.35) * 0.025 : 0;
           dstColArr[i3] = clamp01(srcColArr[i3] * shade + scuff);
@@ -76664,7 +77467,7 @@
     const t = clamp7((x - edge0) / (edge1 - edge0 || 1), 0, 1);
     return t * t * (3 - 2 * t);
   }
-  function lerp4(a, b, t) {
+  function lerp5(a, b, t) {
     return a + (b - a) * t;
   }
   function hash2D2(x, y, seed = 0) {
@@ -76699,7 +77502,7 @@
     const n10 = hash2D2(ix1, iy0, seed);
     const n01 = hash2D2(ix0, iy1, seed);
     const n11 = hash2D2(ix1, iy1, seed);
-    return lerp4(lerp4(n00, n10, sx), lerp4(n01, n11, sx), sy);
+    return lerp5(lerp5(n00, n10, sx), lerp5(n01, n11, sx), sy);
   }
   function periodicFbm(px2, py2, basePeriod, octaves, seed, size = TEX_SIZE) {
     let sum = 0;
@@ -76762,9 +77565,9 @@
         const tarBand = (1 - smoothstep4(4e-3, 0.015, crackDist)) * crackRegion;
         const crackCore = (1 - smoothstep4(15e-4, 6e-3, crackDist)) * crackRegion;
         const agg = clamp7(0.42 * macroFbm + 0.28 * mesoFbm + 0.3 * coarseChip, 0, 1);
-        let r = lerp4(46, 68, agg);
-        let g = lerp4(48, 70, agg);
-        let b = lerp4(50, 71, agg);
+        let r = lerp5(46, 68, agg);
+        let g = lerp5(48, 70, agg);
+        let b = lerp5(50, 71, agg);
         const speckWeight = (1 - 0.45 * rutPolish) * (1 - 0.85 * tarBand);
         if (grain1 > 0.945) {
           r += 15 * speckWeight;
@@ -76786,24 +77589,24 @@
         g += dustMask * 4.8 + dustFleck * 0.8;
         b += dustMask * 1.8 + dustFleck * 0.35;
         const wearShade = (1 - 0.13 * rutPolish) * (1 - 0.16 * oilDrip);
-        r = lerp4(r * wearShade, 20, tarBand * 0.92);
-        g = lerp4(g * wearShade, 23, tarBand * 0.92);
-        b = lerp4(b * wearShade, 26, tarBand * 0.92);
+        r = lerp5(r * wearShade, 20, tarBand * 0.92);
+        g = lerp5(g * wearShade, 23, tarBand * 0.92);
+        b = lerp5(b * wearShade, 26, tarBand * 0.92);
         roadColor[idx] = Math.round(clamp7(r, 16, 82));
         roadColor[idx + 1] = Math.round(clamp7(g, 18, 82));
         roadColor[idx + 2] = Math.round(clamp7(b, 19, 82));
         roadColor[idx + 3] = 255;
         let aggHeight = 0.52 + (grain1 - 0.5) * 0.34 + (coarseChip - 0.5) * 0.22 + (mesoFbm - 0.5) * 0.14;
-        aggHeight = lerp4(aggHeight, 0.5 + (grain1 - 0.5) * 0.16, rutPolish * 0.55);
-        const bumpH = clamp7(lerp4(aggHeight, 0.1, crackCore * 0.92), 0, 1);
+        aggHeight = lerp5(aggHeight, 0.5 + (grain1 - 0.5) * 0.16, rutPolish * 0.55);
+        const bumpH = clamp7(lerp5(aggHeight, 0.1, crackCore * 0.92), 0, 1);
         const bByte = Math.round(bumpH * 255);
         roadBump[idx] = bByte;
         roadBump[idx + 1] = bByte;
         roadBump[idx + 2] = bByte;
         roadBump[idx + 3] = 255;
-        const coarseRough = lerp4(0.91, 0.98, 0.6 * grain1 + 0.4 * mesoFbm);
-        let rough = lerp4(coarseRough, 0.7, clamp7(rutPolish * 0.88, 0, 1));
-        rough = lerp4(rough, 0.66, clamp7(tarBand * 0.92 + oilDrip * 0.65, 0, 1));
+        const coarseRough = lerp5(0.91, 0.98, 0.6 * grain1 + 0.4 * mesoFbm);
+        let rough = lerp5(coarseRough, 0.7, clamp7(rutPolish * 0.88, 0, 1));
+        rough = lerp5(rough, 0.66, clamp7(tarBand * 0.92 + oilDrip * 0.65, 0, 1));
         const rByte = Math.round(clamp7(rough, 0.58, 0.99) * 255);
         roadRough[idx] = rByte;
         roadRough[idx + 1] = rByte;
@@ -76845,17 +77648,17 @@
         if (edgeDist < jointHalfW) {
           const jMix = clamp7(edgeDist / jointHalfW, 0, 1);
           const mBlend = 0.62 * jMix + 0.38 * stoneGrit;
-          paveColor[idx] = Math.round(lerp4(50, 62, mBlend));
-          paveColor[idx + 1] = Math.round(lerp4(48, 59, mBlend));
-          paveColor[idx + 2] = Math.round(lerp4(43, 53, mBlend));
+          paveColor[idx] = Math.round(lerp5(50, 62, mBlend));
+          paveColor[idx + 1] = Math.round(lerp5(48, 59, mBlend));
+          paveColor[idx + 2] = Math.round(lerp5(43, 53, mBlend));
           paveColor[idx + 3] = 255;
-          const jHeight = lerp4(0.12, 0.18, 0.65 * jMix + 0.35 * stoneGrit);
+          const jHeight = lerp5(0.12, 0.18, 0.65 * jMix + 0.35 * stoneGrit);
           const jb = Math.round(jHeight * 255);
           paveBump[idx] = jb;
           paveBump[idx + 1] = jb;
           paveBump[idx + 2] = jb;
           paveBump[idx + 3] = 255;
-          const jr = Math.round(lerp4(0.95, 0.99, stoneGrit) * 255);
+          const jr = Math.round(lerp5(0.95, 0.99, stoneGrit) * 255);
           paveRough[idx] = jr;
           paveRough[idx + 1] = jr;
           paveRough[idx + 2] = jr;
@@ -76868,14 +77671,14 @@
             1
           );
           const warmShift = (tileWarmth - 0.5) * 5;
-          const chamferShade = lerp4(0.84, 1, bevelT);
+          const chamferShade = lerp5(0.84, 1, bevelT);
           const crestCatch = 3.5 * Math.exp(-(((edgeDist - 5.2) / 1.4) ** 2));
-          let pr = (lerp4(102, 127, stoneMix) + warmShift) * chamferShade + crestCatch;
-          let pg = (lerp4(98, 122, stoneMix) + warmShift * 0.7) * chamferShade + crestCatch * 0.95;
-          let pb = (lerp4(90, 111, stoneMix) + warmShift * 0.3) * chamferShade + crestCatch * 0.88;
-          pr = lerp4(pr, 60, cornerCrack * 0.85);
-          pg = lerp4(pg, 57, cornerCrack * 0.85);
-          pb = lerp4(pb, 51, cornerCrack * 0.85);
+          let pr = (lerp5(102, 127, stoneMix) + warmShift) * chamferShade + crestCatch;
+          let pg = (lerp5(98, 122, stoneMix) + warmShift * 0.7) * chamferShade + crestCatch * 0.95;
+          let pb = (lerp5(90, 111, stoneMix) + warmShift * 0.3) * chamferShade + crestCatch * 0.88;
+          pr = lerp5(pr, 60, cornerCrack * 0.85);
+          pg = lerp5(pg, 57, cornerCrack * 0.85);
+          pb = lerp5(pb, 51, cornerCrack * 0.85);
           paveColor[idx] = Math.round(clamp7(pr, 56, 142));
           paveColor[idx + 1] = Math.round(clamp7(pg, 53, 136));
           paveColor[idx + 2] = Math.round(clamp7(pb, 48, 125));
@@ -76885,15 +77688,15 @@
             0.78,
             0.92
           );
-          let pHeight = lerp4(0.55, faceHeight, bevelT);
-          pHeight = lerp4(pHeight, 0.26, cornerCrack * 0.9);
+          let pHeight = lerp5(0.55, faceHeight, bevelT);
+          pHeight = lerp5(pHeight, 0.26, cornerCrack * 0.9);
           const pbByte = Math.round(clamp7(pHeight, 0, 1) * 255);
           paveBump[idx] = pbByte;
           paveBump[idx + 1] = pbByte;
           paveBump[idx + 2] = pbByte;
           paveBump[idx + 3] = 255;
           const pRough = clamp7(
-            lerp4(0.88, 0.98, 0.45 * grime + 0.35 * stoneGrit + 0.2 * (1 - stoneMicro)),
+            lerp5(0.88, 0.98, 0.45 * grime + 0.35 * stoneGrit + 0.2 * (1 - stoneMicro)),
             0.88,
             0.98
           );
@@ -76954,9 +77757,9 @@
           1
         );
         const intensity = rad >= 0.98 ? 0 : clamp7(Math.pow(edgeMask, 1.3) * (0.54 + 0.6 * core), 0, 1);
-        data[idx] = intensity === 0 ? 0 : Math.round(lerp4(248, 255, core));
-        data[idx + 1] = intensity === 0 ? 0 : Math.round(lerp4(198, 232, core));
-        data[idx + 2] = intensity === 0 ? 0 : Math.round(lerp4(126, 170, core));
+        data[idx] = intensity === 0 ? 0 : Math.round(lerp5(248, 255, core));
+        data[idx + 1] = intensity === 0 ? 0 : Math.round(lerp5(198, 232, core));
+        data[idx + 2] = intensity === 0 ? 0 : Math.round(lerp5(126, 170, core));
         data[idx + 3] = Math.round(intensity * 255);
       }
     }
@@ -76984,16 +77787,16 @@
         const warpB = periodicNoise(x, y, 32, 13209);
         const wave = clamp7(0.54 * fineFbm + 0.28 * warpB + 0.18 * depthFbm, 0, 1);
         const mix2 = clamp7(depthFbm * 0.7 + wave * 0.3, 0, 1);
-        colorData[idx] = Math.round(lerp4(16, 31, mix2));
-        colorData[idx + 1] = Math.round(lerp4(25, 46, mix2));
-        colorData[idx + 2] = Math.round(lerp4(34, 59, mix2));
+        colorData[idx] = Math.round(lerp5(16, 31, mix2));
+        colorData[idx + 1] = Math.round(lerp5(25, 46, mix2));
+        colorData[idx + 2] = Math.round(lerp5(34, 59, mix2));
         colorData[idx + 3] = 255;
         const bumpByte = Math.round(wave * 255);
         bumpData[idx] = bumpByte;
         bumpData[idx + 1] = bumpByte;
         bumpData[idx + 2] = bumpByte;
         bumpData[idx + 3] = 255;
-        const roughByte = Math.round(lerp4(192, 255, Math.abs(wave - 0.5) * 1.35 + 0.12 * warpB));
+        const roughByte = Math.round(lerp5(192, 255, Math.abs(wave - 0.5) * 1.35 + 0.12 * warpB));
         roughData[idx] = roughByte;
         roughData[idx + 1] = roughByte;
         roughData[idx + 2] = roughByte;
@@ -77028,9 +77831,9 @@
         const waveEnv = clamp7((outerCrest + outerTrough * 0.75 + innerCrest) * innerCut * outerCut * 0.78, 0, 1);
         const ringVal = isBorder || rad < 0.14 || rad >= 0.9 ? 0 : waveEnv;
         const shade = clamp7(0.5 + (outerCrest + innerCrest * 0.8 - outerTrough * 0.95) * 0.65, 0, 1);
-        data[idx] = Math.round(lerp4(12, 156, shade));
-        data[idx + 1] = Math.round(lerp4(24, 194, shade));
-        data[idx + 2] = Math.round(lerp4(38, 226, shade));
+        data[idx] = Math.round(lerp5(12, 156, shade));
+        data[idx + 1] = Math.round(lerp5(24, 194, shade));
+        data[idx + 2] = Math.round(lerp5(38, 226, shade));
         data[idx + 3] = Math.round(ringVal * 255);
       }
     }
@@ -77061,9 +77864,9 @@
         const splashStructure = clamp7(0.46 * rayStreaks * sheet + 0.58 * droplets - 0.08, 0, 1);
         const alpha = isBorder || rad >= 0.9 ? 0 : clamp7(radialMask * borderGuard * splashStructure * 0.94, 0, 1);
         const tone = clamp7(0.45 * rayStreaks + 0.55 * droplets, 0, 1);
-        data[idx] = Math.round(lerp4(168, 228, tone));
-        data[idx + 1] = Math.round(lerp4(200, 242, tone));
-        data[idx + 2] = Math.round(lerp4(226, 255, tone));
+        data[idx] = Math.round(lerp5(168, 228, tone));
+        data[idx + 1] = Math.round(lerp5(200, 242, tone));
+        data[idx + 2] = Math.round(lerp5(226, 255, tone));
         data[idx + 3] = Math.round(alpha * 255);
       }
     }
@@ -77089,9 +77892,9 @@
         const blockRib = 0.9 + 0.1 * Math.sin(TAU * y * 6 / S + (u > 0.5 ? 0.9 : -0.9));
         const alpha = isEdge ? 0 : clamp7(shoulder * grooveCut * pore * blockRib, 0, 1);
         const grit = hash2D2(x, y, 26522);
-        data[idx] = Math.round(lerp4(12, 20, grit));
-        data[idx + 1] = Math.round(lerp4(16, 25, grit));
-        data[idx + 2] = Math.round(lerp4(20, 30, grit));
+        data[idx] = Math.round(lerp5(12, 20, grit));
+        data[idx + 1] = Math.round(lerp5(16, 25, grit));
+        data[idx + 2] = Math.round(lerp5(20, 30, grit));
         data[idx + 3] = Math.round(alpha * 255);
       }
     }
@@ -77120,9 +77923,9 @@
         const grain = hash2D2(x, y, 29489);
         const fbm = periodicFbm(x, y, 8, 3, 29490, S);
         const rimMix = clamp7(ridgeCrest * 0.96 + (1 - troughMask) * 0.42, 0, 1);
-        const baseR = lerp4(86, 175, rimMix);
-        const baseG = lerp4(64, 142, rimMix);
-        const baseB = lerp4(36, 90, rimMix);
+        const baseR = lerp5(86, 175, rimMix);
+        const baseG = lerp5(64, 142, rimMix);
+        const baseB = lerp5(36, 90, rimMix);
         const lugShade = troughMask * (treadLug - 0.5) * 0.16 + (grain - 0.5) * 0.07;
         const r = clamp7(baseR + lugShade * 28, 62, 192);
         const g = clamp7(baseG + lugShade * 22, 46, 158);
@@ -77180,9 +77983,9 @@
         const alpha = isBorder || rad >= 0.9 ? 0 : clamp7(radialMask * borderGuard * puffDensity * 0.94, 0, 1);
         const verticalShade = clamp7(-ny * 0.58 + 0.48, 0, 1);
         const sunLift = clamp7(0.46 * billow + 0.22 * detail + 0.32 * verticalShade, 0, 1);
-        data[idx] = Math.round(lerp4(123, 246, sunLift));
-        data[idx + 1] = Math.round(lerp4(94, 228, sunLift));
-        data[idx + 2] = Math.round(lerp4(58, 196, sunLift));
+        data[idx] = Math.round(lerp5(123, 246, sunLift));
+        data[idx + 1] = Math.round(lerp5(94, 228, sunLift));
+        data[idx + 2] = Math.round(lerp5(58, 196, sunLift));
         data[idx + 3] = Math.round(alpha * 255);
       }
     }
@@ -77227,9 +78030,9 @@
             }
           }
         }
-        data[idx] = Math.round(lerp4(184, 234, grainTone));
-        data[idx + 1] = Math.round(lerp4(150, 203, grainTone));
-        data[idx + 2] = Math.round(lerp4(100, 150, grainTone));
+        data[idx] = Math.round(lerp5(184, 234, grainTone));
+        data[idx + 1] = Math.round(lerp5(150, 203, grainTone));
+        data[idx + 2] = Math.round(lerp5(100, 150, grainTone));
         data[idx + 3] = Math.round(clamp7(maxGrain, 0, 1) * 255);
       }
     }
@@ -77248,16 +78051,16 @@
         const patch = periodicFbm(x, y, 8, 3, 17682);
         const grit = hash2D2(x, y, 17817);
         const tone = clamp7(0.65 * patch + 0.35 * grit, 0, 1);
-        colorData[idx] = Math.round(lerp4(30, 44, tone));
-        colorData[idx + 1] = Math.round(lerp4(34, 48, tone));
-        colorData[idx + 2] = Math.round(lerp4(37, 51, tone));
+        colorData[idx] = Math.round(lerp5(30, 44, tone));
+        colorData[idx + 1] = Math.round(lerp5(34, 48, tone));
+        colorData[idx + 2] = Math.round(lerp5(37, 51, tone));
         colorData[idx + 3] = 255;
-        const b = Math.round(lerp4(90, 210, grit * 0.65 + patch * 0.35));
+        const b = Math.round(lerp5(90, 210, grit * 0.65 + patch * 0.35));
         bumpData[idx] = b;
         bumpData[idx + 1] = b;
         bumpData[idx + 2] = b;
         bumpData[idx + 3] = 255;
-        const r = Math.round(lerp4(185, 255, patch));
+        const r = Math.round(lerp5(185, 255, patch));
         roughData[idx] = r;
         roughData[idx + 1] = r;
         roughData[idx + 2] = r;
@@ -77305,9 +78108,9 @@
             0,
             1
           );
-          r = Math.round(lerp4(116, 150, sandMix));
-          g = Math.round(lerp4(93, 124, sandMix));
-          b = Math.round(lerp4(60, 83, sandMix));
+          r = Math.round(lerp5(116, 150, sandMix));
+          g = Math.round(lerp5(93, 124, sandMix));
+          b = Math.round(lerp5(60, 83, sandMix));
         }
         colorData[idx] = r;
         colorData[idx + 1] = g;
@@ -77324,7 +78127,7 @@
         bumpData[idx + 2] = bumpByte;
         bumpData[idx + 3] = 255;
         const roughByte = Math.round(
-          clamp7(lerp4(228, 255, 0.65 * grain + 0.35 * fbm) - rutCore * 16, 204, 255)
+          clamp7(lerp5(228, 255, 0.65 * grain + 0.35 * fbm) - rutCore * 16, 204, 255)
         );
         roughData[idx] = roughByte;
         roughData[idx + 1] = roughByte;
@@ -77366,14 +78169,14 @@
         const stoneWarmth = hash2D2(col, row, 26299);
         if (edgeDist < 1.85) {
           const jointShade = clamp7(edgeDist / 1.85, 0, 1);
-          const jr = Math.round(lerp4(56, 78, jointShade * 0.7 + speckle * 0.3));
-          const jg = Math.round(lerp4(53, 74, jointShade * 0.7 + speckle * 0.3));
-          const jb = Math.round(lerp4(49, 68, jointShade * 0.7 + speckle * 0.3));
+          const jr = Math.round(lerp5(56, 78, jointShade * 0.7 + speckle * 0.3));
+          const jg = Math.round(lerp5(53, 74, jointShade * 0.7 + speckle * 0.3));
+          const jb = Math.round(lerp5(49, 68, jointShade * 0.7 + speckle * 0.3));
           colorData[idx] = jr;
           colorData[idx + 1] = jg;
           colorData[idx + 2] = jb;
           colorData[idx + 3] = 255;
-          const bByte = Math.round(lerp4(20, 68, jointShade));
+          const bByte = Math.round(lerp5(20, 68, jointShade));
           bumpData[idx] = bByte;
           bumpData[idx + 1] = bByte;
           bumpData[idx + 2] = bByte;
@@ -77391,9 +78194,9 @@
             1
           );
           const warmBias = (stoneWarmth - 0.5) * 5;
-          colorData[idx] = Math.round(clamp7(lerp4(108, 134, mix2) + warmBias, 92, 146));
-          colorData[idx + 1] = Math.round(clamp7(lerp4(103, 126, mix2) + warmBias * 0.7, 88, 138));
-          colorData[idx + 2] = Math.round(clamp7(lerp4(94, 114, mix2) + warmBias * 0.3, 80, 126));
+          colorData[idx] = Math.round(clamp7(lerp5(108, 134, mix2) + warmBias, 92, 146));
+          colorData[idx + 1] = Math.round(clamp7(lerp5(103, 126, mix2) + warmBias * 0.7, 88, 138));
+          colorData[idx + 2] = Math.round(clamp7(lerp5(94, 114, mix2) + warmBias * 0.3, 80, 126));
           colorData[idx + 3] = 255;
           const heightVal = clamp7(0.36 + 0.56 * crown + (micro - 0.5) * 0.12 + (speckle - 0.5) * 0.06, 0, 1);
           const bByte = Math.round(heightVal * 255);
@@ -77401,7 +78204,7 @@
           bumpData[idx + 1] = bByte;
           bumpData[idx + 2] = bByte;
           bumpData[idx + 3] = 255;
-          const rByte = Math.round(lerp4(238, 194, crown * 0.75 + (1 - speckle) * 0.25));
+          const rByte = Math.round(lerp5(238, 194, crown * 0.75 + (1 - speckle) * 0.25));
           roughData[idx] = rByte;
           roughData[idx + 1] = rByte;
           roughData[idx + 2] = rByte;
@@ -77718,7 +78521,7 @@
           const duneWave = 0.8 + 0.2 * Math.sin(vNorm * Math.PI * 3 + phase + uNorm * 0.8);
           const moundH = edgeFade * (0.018 * centerSheet + 0.025 * shoulderRidge) * duneWave;
           const wy = SAND_BASE_Y + elevAt(world2, wx, wz) + moundH;
-          const shade = lerp4(0.76, 0.95, clamp7(edgeFade * 0.7 + shoulderRidge * 0.3, 0, 1));
+          const shade = lerp5(0.76, 0.95, clamp7(edgeFade * 0.7 + shoulderRidge * 0.3, 0, 1));
           rowVerts.push({
             x: wx,
             y: wy,
@@ -77759,7 +78562,7 @@
           const wx = ext.x + lx * ext.cos + lz * ext.sin;
           const wz = ext.z - lx * ext.sin + lz * ext.cos;
           const wy = COBBLE_BASE_Y + elevAt(world2, wx, wz) + crown;
-          const borderTint = lerp4(0.84, 0.98, edgeFade);
+          const borderTint = lerp5(0.84, 0.98, edgeFade);
           rowVerts.push({
             x: wx,
             y: wy,
@@ -78303,26 +79106,26 @@
   function createStreetFurnitureGeometry() {
     const f = partFacets2();
     const bx = -0.22;
-    const bz = -0.34;
+    const bz = -0.32;
     const stripeY = [0, 0.16, 0.32, 0.48, 0.64, 0.8];
     for (let i = 0; i < stripeY.length - 1; i++) {
-      const r0 = lerp4(0.125, 0.105, i / 5);
-      const r1 = lerp4(0.125, 0.105, (i + 1) / 5);
+      const r0 = lerp5(0.125, 0.105, i / 5);
+      const r1 = lerp5(0.125, 0.105, (i + 1) / 5);
       const hex = i % 2 === 0 ? 2237993 : 11043884;
       f.frustumY(bx, bz, stripeY[i], stripeY[i + 1], r0, r1, 8, hex);
     }
     f.frustumY(bx, bz, 0.8, 0.87, 0.105, 0.03, 8, 2237993);
-    const tx = 0.11;
-    const tz = -0.04;
-    f.frustumY(tx, tz, 0, 0.05, 0.17, 0.14, 6, 2501421);
+    const tx = 0.06;
+    const tz = -0.03;
+    f.frustumY(tx, tz, 0, 0.05, 0.16, 0.13, 6, 2501421);
     f.frustumY(tx, tz, 0.05, 0.72, 0.032, 0.028, 6, 2501421);
-    f.frustumY(tx, tz, 0.72, 0.76, 0.29, 0.3, 8, 12235424);
+    f.frustumY(tx, tz, 0.72, 0.76, 0.26, 0.27, 8, 12235424);
     f.frustumY(tx, tz, 0.76, 2.04, 0.022, 0.02, 6, 6049852);
     const parasolSides = 8;
     for (let i = 0; i < parasolSides; i++) {
       const a0 = i * TAU / parasolSides;
       const a1 = (i + 1) * TAU / parasolSides;
-      const rOuter = 0.42;
+      const rOuter = 0.38;
       const pTop = [tx, 2.24, tz];
       const p0 = [tx + Math.sin(a0) * rOuter, 1.96, tz + Math.cos(a0) * rOuter];
       const p1 = [tx + Math.sin(a1) * rOuter, 1.96, tz + Math.cos(a1) * rOuter];
@@ -78330,23 +79133,23 @@
       f.face([pTop, p0, p1], goreHex);
       f.face([pTop, p1, p0], 5514012);
     }
-    const mx = 0.18;
-    const mz = 0.38;
-    f.frustumY(mx, mz, 0, 0.08, 0.13, 0.14, 7, 2369575);
-    f.frustumY(mx, mz, 0.08, 0.64, 0.142, 0.155, 7, 3030323);
-    f.frustumY(mx, mz, 0.64, 0.69, 0.162, 0.158, 7, 8350787);
-    f.frustumY(mx, mz, 0.69, 0.78, 0.15, 0.07, 7, 2437674);
-    const cx = -0.32;
-    const cz = 0.3;
-    f.box(cx, 0.06, cz, 0.25, 0.12, 0.37, 3554110);
-    f.box(cx, 0.52, cz, 0.24, 0.8, 0.36, 5659486);
-    f.box(cx, 0.94, cz, 0.26, 0.04, 0.38, 4541005);
-    f.box(cx + 0.123, 0.52, cz, 0.01, 0.72, 0.018, 3554110);
+    const mx = 0.22;
+    const mz = 0.29;
+    f.frustumY(mx, mz, 0, 0.08, 0.125, 0.135, 7, 2369575);
+    f.frustumY(mx, mz, 0.08, 0.64, 0.138, 0.15, 7, 3030323);
+    f.frustumY(mx, mz, 0.64, 0.69, 0.155, 0.15, 7, 8350787);
+    f.frustumY(mx, mz, 0.69, 0.78, 0.145, 0.07, 7, 2437674);
+    const cx = -0.28;
+    const cz = 0.25;
+    f.box(cx, 0.06, cz, 0.23, 0.12, 0.35, 3554110);
+    f.box(cx, 0.52, cz, 0.22, 0.8, 0.34, 5659486);
+    f.box(cx, 0.94, cz, 0.24, 0.04, 0.36, 4541005);
+    f.box(cx + 0.113, 0.52, cz, 0.01, 0.72, 0.018, 3554110);
     for (const vy of [0.24, 0.29, 0.34, 0.76, 0.81]) {
-      f.box(cx + 0.123, vy, cz - 0.085, 0.012, 0.022, 0.12, 3554110);
-      f.box(cx + 0.123, vy, cz + 0.085, 0.012, 0.022, 0.12, 3554110);
+      f.box(cx + 0.113, vy, cz - 0.08, 0.012, 0.022, 0.11, 3554110);
+      f.box(cx + 0.113, vy, cz + 0.08, 0.012, 0.022, 0.11, 3554110);
     }
-    f.box(cx + 0.124, 0.58, cz - 0.085, 0.012, 0.065, 0.065, 10386226);
+    f.box(cx + 0.114, 0.58, cz - 0.08, 0.012, 0.065, 0.065, 10386226);
     return f.build();
   }
   function orientedRoadEnvelope(road4, extraMargin = 0) {
@@ -78395,7 +79198,7 @@
     if (allRoads.length === 0) {
       return { lamps: [], trees: [], furniture: [] };
     }
-    const statics = (world2?.statics ?? []).map((s) => ({
+    const statics = (world2?.statics ?? []).filter((s) => s.kind !== "city-lamp" && s.kind !== "city-tree" && s.kind !== "city-furniture").map((s) => ({
       x: s.x ?? 0,
       z: s.z ?? 0,
       width: s.width ?? 2,
@@ -78459,7 +79262,9 @@
       }
       const nearStatics = staticIndex.near(probe, maxStaticReach + radialReach + 2);
       for (let i = 0; i < nearStatics.length; i++) {
-        if (overlaps(probe, nearStatics[i], 0.25)) return false;
+        const s = nearStatics[i];
+        if (s.kind === "city-lamp" || s.kind === "city-tree" || s.kind === "city-furniture") continue;
+        if (overlaps(probe, s, 0.25)) return false;
       }
       for (let i = 0; i < crosswalkPoints.length; i++) {
         const cw = crosswalkPoints[i];
@@ -79482,11 +80287,8 @@
     const tiltQuat = new Quaternion();
     const billboardBaseQuat = new Quaternion();
     const rollQuat = new Quaternion();
-    const propPlacements = collectStreetPropPlacements(world2);
-    const streamedPropBatches = [];
-    let lastPropStreamX = NaN;
-    let lastPropStreamZ = NaN;
-    const PROP_STREAM_RADIUS_SQ = 62 * 62;
+    const propPlacements = world2?.cityStreetProps ?? collectStreetPropPlacements(world2);
+    const staticPropMeshes = [];
     const populateStaticInstanced = (geo, mat, entries, name, castShadow = true) => {
       if (entries.length === 0) return null;
       const mesh = trackInstanced(new InstancedMesh(trackGeo(geo), trackMat(mat), entries.length));
@@ -79495,8 +80297,8 @@
       mesh.receiveShadow = true;
       for (let i = 0; i < entries.length; i++) {
         const p = entries[i];
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(0, p.heading, 0);
+        dummy.position.set(p.x, p.y ?? SIDEWALK_PROP_Y + elevAt(world2, p.x, p.z), p.z);
+        dummy.rotation.set(0, p.heading ?? 0, 0);
         dummy.scale.setScalar(p.scale ?? 1);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
@@ -79509,16 +80311,7 @@
       mesh.matrixAutoUpdate = false;
       root.add(mesh);
       drawCalls++;
-      if (entries.length > 64) {
-        streamedPropBatches.push({
-          mesh,
-          entries,
-          fullMatrices: Float32Array.from(mesh.instanceMatrix.array),
-          selectedIndices: new Int32Array(entries.length),
-          selectedCount: -1,
-          prevCount: entries.length
-        });
-      }
+      staticPropMeshes.push(mesh);
       return mesh;
     };
     let lampPoolsMesh = null;
@@ -79622,16 +80415,7 @@
       lampPoolsMesh.matrixAutoUpdate = false;
       fxGroup.add(lampPoolsMesh);
       drawCalls++;
-      if (propPlacements.lamps.length > 64) {
-        streamedPropBatches.push({
-          mesh: lampPoolsMesh,
-          entries: propPlacements.lamps,
-          fullMatrices: Float32Array.from(lampPoolsMesh.instanceMatrix.array),
-          selectedIndices: new Int32Array(propPlacements.lamps.length),
-          selectedCount: -1,
-          prevCount: propPlacements.lamps.length
-        });
-      }
+      staticPropMeshes.push(lampPoolsMesh);
       const bulbGeo = trackGeo(new BufferGeometry());
       bulbGeo.setAttribute("position", new BufferAttribute(bulbPositions, 3));
       bulbGeo.computeBoundingBox();
@@ -79656,7 +80440,7 @@
       lampBulbHalos.matrixAutoUpdate = false;
       fxGroup.add(lampBulbHalos);
     }
-    if (propPlacements.trees.length > 0) {
+    if (propPlacements.trees.length > 0 && !world2?.config?.cityPropProfile) {
       populateStaticInstanced(
         createStreetTreeTrunkGeometry(),
         new MeshStandardMaterial({
@@ -80495,7 +81279,7 @@
           const s = waterSlots[i];
           if (!s.active) continue;
           const u = clamp7(s.ageS / s.ttlS, 0, 1);
-          const scale = lerp4(s.startScale, s.endScale, 1 - (1 - u) * (1 - u));
+          const scale = lerp5(s.startScale, s.endScale, 1 - (1 - u) * (1 - u));
           const fadeIn = smoothstep4(0, 0.1, u);
           const fadeOut = Math.pow(1 - u, 1.45);
           const alpha = clamp7(s.peakAlpha * fadeIn * fadeOut, 0, 1);
@@ -80539,7 +81323,7 @@
           if (!s.active) continue;
           const u = clamp7(s.ageS / s.ttlS, 0, 1);
           const growT = 1 - Math.pow(1 - u, 2.2);
-          const scale = lerp4(s.startScale, s.endScale, growT);
+          const scale = lerp5(s.startScale, s.endScale, growT);
           const fadeIn = smoothstep4(0, 0.12, u);
           const fadeOut = Math.pow(1 - u, 1.35);
           const alpha = clamp7(s.peakAlpha * fadeIn * fadeOut, 0, 1);
@@ -80623,7 +81407,7 @@
           if (!s.active) continue;
           const u = clamp7(s.ageS / s.ttlS, 0, 1);
           const expandT = 1 - (1 - u) * (1 - u);
-          const scale = lerp4(s.startScale, s.endScale, expandT);
+          const scale = lerp5(s.startScale, s.endScale, expandT);
           const alpha = clamp7(s.peakAlpha * Math.pow(1 - u, 1.3), 0, 0.6);
           terrainNormal.set(s.nx, s.ny, s.nz);
           yawQuat.setFromAxisAngle(upAxis, s.yaw);
@@ -80744,50 +81528,6 @@
       sandRutBuffer.step(dt);
       syncFxMeshes(cameraObj);
     }
-    function updateStreamedProps(cameraObj) {
-      if (!cameraObj?.position || streamedPropBatches.length === 0) return;
-      const cx = cameraObj.position.x;
-      const cz = cameraObj.position.z;
-      if (!Number.isFinite(cx) || !Number.isFinite(cz)) return;
-      if (Number.isFinite(lastPropStreamX) && (cx - lastPropStreamX) * (cx - lastPropStreamX) + (cz - lastPropStreamZ) * (cz - lastPropStreamZ) < PROP_STREAM_MIN_MOVE_SQ) {
-        return;
-      }
-      lastPropStreamX = cx;
-      lastPropStreamZ = cz;
-      for (let b = 0; b < streamedPropBatches.length; b++) {
-        const batch = streamedPropBatches[b];
-        const { mesh, entries, fullMatrices, selectedIndices } = batch;
-        let count2 = 0;
-        let sameSelection = batch.selectedCount >= 0;
-        for (let i = 0; i < entries.length; i++) {
-          const dx = entries[i].x - cx;
-          const dz = entries[i].z - cz;
-          if (dx * dx + dz * dz <= PROP_STREAM_RADIUS_SQ) {
-            if (sameSelection && (count2 >= batch.selectedCount || selectedIndices[count2] !== i)) {
-              sameSelection = false;
-            }
-            selectedIndices[count2++] = i;
-          }
-        }
-        if (sameSelection && count2 === batch.selectedCount) {
-          continue;
-        }
-        const dst = mesh.instanceMatrix.array;
-        for (let c = 0; c < count2; c++) {
-          const srcOff = selectedIndices[c] * 16;
-          const dstOff = c * 16;
-          for (let k = 0; k < 16; k++) dst[dstOff + k] = fullMatrices[srcOff + k];
-        }
-        const prevStreamCount = batch.prevCount;
-        batch.selectedCount = count2;
-        batch.prevCount = count2;
-        mesh.count = count2;
-        mesh.frustumCulled = false;
-        if (count2 > 0 || prevStreamCount > 0) {
-          flagInstancedAttrDirty(mesh.instanceMatrix, Math.max(count2, prevStreamCount));
-        }
-      }
-    }
     function update(liveWorld = world2, dt = 1 / 60, camera2 = null) {
       if (disposed) return;
       const activeWorld = liveWorld ?? world2;
@@ -80796,7 +81536,6 @@
       }
       hadExplicitCameraThisFrame = Boolean(camera2?.quaternion);
       autoOrientedCam = null;
-      updateStreamedProps(camera2);
       if (dt === 0) {
         orientBillboardMeshes(camera2);
         return;
@@ -80909,8 +81648,8 @@
     function setPreviewThumbnailMode(lite) {
       if (disposed) return;
       const vis = !lite;
-      for (let b = 0; b < streamedPropBatches.length; b++) {
-        streamedPropBatches[b].mesh.visible = vis;
+      for (let b = 0; b < staticPropMeshes.length; b++) {
+        staticPropMeshes[b].visible = vis;
       }
       if (lampBulbHalos) lampBulbHalos.visible = vis;
     }
@@ -81947,14 +82686,14 @@
         basis,
         ...grid3,
         topOffset: PAVEMENT_TOP_OFFSET_M,
-        bottomFn: (e) => !flyover && e >= retainingThresholdM + 0.1 ? e - 0.24 : Math.min(minBaseSkirtY, e - 0.16),
+        bottomFn: (e) => !isFlyoverRoad(road4) && e >= retainingThresholdM + 0.1 ? e - 0.24 : Math.min(minBaseSkirtY, e - 0.16),
         elev: roadElev,
         tileMetres: PAVEMENT_TILE_METRES
       });
       pavementParts.push(pavementSlab.geometry);
       pavementSegments += grid3.sValues.length - 1;
       totalTriangles += pavementSlab.triangles;
-      if (!flyover && sGrid.maxElev >= retainingThresholdM) {
+      if (road4 !== flyover?.road && !isFlyoverRoad(road4) && sGrid.maxElev >= retainingThresholdM) {
         const nS = sGrid.sValues.length;
         const nT = grid3.tValues.length;
         let seg = 0;
@@ -81986,34 +82725,36 @@
           });
           retainingParts.push(wall2.geometry);
           totalTriangles += wall2.triangles;
-          const sSpanStart = sGrid.sValues[spanStart];
-          const sSpanEnd = sGrid.sValues[spanEnd];
-          const spanLen = sSpanEnd - sSpanStart;
-          if (spanLen >= 4) {
-            const otherRoads = roads.filter((other) => other !== road4);
-            const pierStep = 16;
-            const firstPier = spanLen < pierStep ? 0.5 * (sSpanStart + sSpanEnd) : sSpanStart + 6;
-            for (let sp = firstPier; sp <= sSpanEnd - 2; sp += pierStep) {
-              const eL = sampleBasisElev(basis, sp, -pavementHalfW, elev);
-              const eR = sampleBasisElev(basis, sp, pavementHalfW, elev);
-              const pierElev = Math.min(eL, eR);
-              if (pierElev < retainingThresholdM + 0.15) continue;
-              const px2 = basis.x1 + basis.ux * sp;
-              const pz2 = basis.z1 + basis.uz * sp;
-              if (otherRoads.length && pointOnAnyRoad({ x: px2, z: pz2 }, otherRoads, -2)) {
-                continue;
+          if (!flyover) {
+            const sSpanStart = sGrid.sValues[spanStart];
+            const sSpanEnd = sGrid.sValues[spanEnd];
+            const spanLen = sSpanEnd - sSpanStart;
+            if (spanLen >= 4) {
+              const otherRoads = roads.filter((other) => other !== road4);
+              const pierStep = 16;
+              const firstPier = spanLen < pierStep ? 0.5 * (sSpanStart + sSpanEnd) : sSpanStart + 6;
+              for (let sp = firstPier; sp <= sSpanEnd - 2; sp += pierStep) {
+                const eL = sampleBasisElev(basis, sp, -pavementHalfW, elev);
+                const eR = sampleBasisElev(basis, sp, pavementHalfW, elev);
+                const pierElev = Math.min(eL, eR);
+                if (pierElev < retainingThresholdM + 0.15) continue;
+                const px2 = basis.x1 + basis.ux * sp;
+                const pz2 = basis.z1 + basis.uz * sp;
+                if (otherRoads.length && pointOnAnyRoad({ x: px2, z: pz2 }, otherRoads, -2)) {
+                  continue;
+                }
+                const pier = buildButtressPierGeometry({
+                  basis,
+                  sCenter: sp,
+                  pierLength: 1.35,
+                  pavementHalfW,
+                  topElev: pierElev,
+                  tileMetres: PAVEMENT_TILE_METRES
+                });
+                retainingParts.push(pier.geometry);
+                totalTriangles += pier.triangles;
+                if (spanLen < pierStep) break;
               }
-              const pier = buildButtressPierGeometry({
-                basis,
-                sCenter: sp,
-                pierLength: 1.35,
-                pavementHalfW,
-                topElev: pierElev,
-                tileMetres: PAVEMENT_TILE_METRES
-              });
-              retainingParts.push(pier.geometry);
-              totalTriangles += pier.triangles;
-              if (spanLen < pierStep) break;
             }
           }
           seg++;
@@ -82816,6 +83557,45 @@
     for (const part of parts) part.dispose();
     return geometry;
   }
+  function createParkedTukTukCargoGeometry() {
+    const parts = [];
+    const pushPart = (geo, hex) => {
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      const { r, g, b } = new Color(hex);
+      const n = geo.attributes.position.count;
+      const normals = geo.attributes.normal;
+      const colors3 = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const shade = 0.86 + 0.14 * Math.max(0, normals.getY(i));
+        colors3[i * 3] = r * shade;
+        colors3[i * 3 + 1] = g * shade;
+        colors3[i * 3 + 2] = b * shade;
+      }
+      geo.setAttribute("color", new BufferAttribute(colors3, 3));
+      parts.push(geo);
+    };
+    const addBox = (w, h, l, x, y, z, hex) => pushPart(new BoxGeometry(w, h, l).translate(x, y, z), hex);
+    for (const side of [-1, 1]) {
+      addBox(0.055, 0.055, 0.34, side * 0.28, 0.24, -0.98, 3422777);
+      addBox(0.045, 0.3, 1.02, side * 0.79, 0.44, -1.49, 3883584);
+      pushPart(
+        new CylinderGeometry(0.18, 0.18, 0.085, 8).rotateZ(Math.PI / 2).translate(side * 0.8, 0.18, -1.52),
+        2698540
+      );
+    }
+    addBox(1.64, 0.07, 1.06, 0, 0.28, -1.49, 4540742);
+    addBox(1.64, 0.26, 0.045, 0, 0.44, -2, 3883584);
+    addBox(0.72, 0.36, 0.48, -0.38, 0.49, -1.32, 9400137);
+    addBox(0.68, 0.3, 0.44, -0.36, 0.82, -1.34, 10649944);
+    addBox(0.74, 0.42, 0.52, 0.37, 0.52, -1.36, 8085055);
+    addBox(1.42, 0.38, 0.42, 0, 0.5, -1.76, 4938834);
+    addBox(1.44, 0.035, 0.06, 0, 0.7, -1.76, 10255170);
+    const merged2 = mergeGeometries(parts);
+    for (const p of parts) p.dispose();
+    merged2.computeBoundingBox();
+    merged2.computeBoundingSphere();
+    return merged2;
+  }
   var MetroSilhouettes = class {
     constructor(scene, { markPatrols = false } = {}) {
       this.scene = scene;
@@ -82851,7 +83631,10 @@
       let width = kind === "pedestrian" ? actor.body?.widthM ?? 0.51 : actor.width;
       const height = kind === "pedestrian" ? actor.body?.heightM ?? 1.78 : actor.height ?? (METRO_TRAFFIC[kind] ?? METRO_TRAFFIC.sedan)[0];
       let length = kind === "pedestrian" ? actor.body?.depthM ?? 0.32 : actor.length;
-      if (kind === "tuktuk" && length > 3.3) {
+      if (actor.longParkedTuk) {
+        width = Math.min(actor.slotWidth ?? width, 1.72);
+        length = Math.min(actor.slotLength ?? length, 4.06);
+      } else if (kind === "tuktuk" && length > 3.3) {
         width = Math.min(width, 1.54);
         length = Math.min(length, 2.94);
       }
@@ -83902,12 +84685,14 @@
         if (site.kind === "place-sign" || site.kind === "barrier" || site.kind === FLYOVER_WALL || !parked && site.kind === "parked-vehicle" || site.kind === "building" && ["city", "vision", "egypt", "metro"].includes(this.world.environment)) return;
         if (this.metro && parked) {
           const clampedTuk = site.vehicleKind === "tuktuk" && site.length > 3.3;
+          const longParkedTuk = site.vehicleKind === "tuktuk" && site.length > 3.5;
           this.metroParked.push({
             origSite: site,
             site: {
               ...site,
               kind: site.vehicleKind,
               ...clampedTuk ? { width: Math.min(site.width, 1.54), length: Math.min(site.length, 2.94) } : {},
+              ...longParkedTuk ? { longParkedTuk: true, slotWidth: site.width, slotLength: site.length } : {},
               phase: i * 0.23 % 1
             }
           });
@@ -83921,6 +84706,10 @@
           group.rotation.y = site.heading ?? 0;
         }
         this.scene.add(group);
+        if (site.kind === "building" && siteElev > 0.04) {
+          const plinthH = siteElev + 0.24;
+          box4(group, site.width, plinthH, site.length, 8221281, 0, -plinthH, 0);
+        }
         if (this.pursuitView && site.kind === "wall") {
           const cap = Math.min(0.13, site.height / 4);
           box4(group, site.width, site.height - cap, site.length, 10390903);
@@ -83963,11 +84752,12 @@
       });
     }
     buildSignals() {
-      if (this.world.environment === "egypt") return;
+      if (this.metro || this.world.environment === "metro" || this.world.environment === "egypt" || this.world.pursuit) return;
       for (const node5 of this.world.junctions) {
         if (Math.abs(node5.x) % 50 !== 0 || Math.abs(node5.z) % 20 !== 0) continue;
         for (const vertical of [true, false]) {
           const root = new Group();
+          root.name = "traffic-signal-pole";
           root.position.set(node5.x + 6, 0.15, node5.z + (vertical ? -6 : 6));
           this.scene.add(root);
           box4(root, 0.12, 3.4, 0.12, 5593942);
@@ -84447,6 +85237,11 @@
       }
       for (const actor of world2.actors) {
         if (actor === player) continue;
+        if (actor.hiddenByTimeline) {
+          const hiddenRec = this.roots.get(actor.id);
+          if (hiddenRec) hiddenRec.root.visible = false;
+          continue;
+        }
         const person = actor.type === "pedestrian";
         const previous = actor.previous && Math.hypot(actor.x - actor.previous.x, actor.z - actor.previous.z) < 12 ? actor.previous : actor;
         const x = MathUtils.lerp(previous.x, actor.x, alpha);
@@ -84744,14 +85539,16 @@
           site.z = origSite.z;
           site.heading = origSite.heading;
         }
-        const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + site.length / 2;
+        const slotWidth = site.slotWidth ?? site.width;
+        const slotLength = site.slotLength ?? site.length;
+        const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + slotLength / 2;
         const h = site.heading ?? 0;
         if (poseMoved || prop.baseY === void 0) {
           const { height, pitch, roll } = metroTrafficGround(
             this.world.terrainElevationAt,
             proxyKind(site),
-            site.width,
-            site.length,
+            slotWidth,
+            slotLength,
             site.x,
             site.z,
             h,
@@ -84766,6 +85563,21 @@
           const newlyAcquired = !prop.root;
           if (newlyAcquired) {
             const { visual: root, entry } = this.metroModels.acquire(site);
+            if (site.longParkedTuk) {
+              for (const part of root.children) part.position.z += 0.56;
+              this.tuktukCargoGeometry ??= createParkedTukTukCargoGeometry();
+              this.tuktukCargoMaterial ??= new MeshStandardMaterial({
+                vertexColors: true,
+                flatShading: true,
+                roughness: 0.92,
+                metalness: 0
+              });
+              const cargoMesh = new Mesh(this.tuktukCargoGeometry, this.tuktukCargoMaterial);
+              cargoMesh.name = "parked-tuktuk-cargo-rack";
+              cargoMesh.castShadow = true;
+              cargoMesh.receiveShadow = true;
+              root.add(cargoMesh);
+            }
             prop.root = root;
             prop.entry = entry;
             root.position.set(site.x, baseY, site.z);
@@ -85278,6 +86090,8 @@
         this.chaosHazardMaterial?.dispose();
         this.chaosSmokeGeometry?.dispose();
         this.chaosSmokeMaterial?.dispose();
+        this.tuktukCargoGeometry?.dispose();
+        this.tuktukCargoMaterial?.dispose();
         if (this.ownsStreetChaosFxLayer) this.crashEffects?.layer?.removeFromParent().clear();
         this.metroModels.dispose();
         this.metroSilhouettes.dispose();
@@ -85314,6 +86128,395 @@
       this.roots.clear();
     }
   };
+
+  // src/render/director-cameras.js
+  var DIRECTOR_CAMERA_SPECS = Object.freeze([
+    Object.freeze({
+      id: "orbit-360",
+      label: "360\xB0 Free Orbit",
+      badge: "DRAG 360\xB0",
+      baseFov: 54,
+      minFov: 15,
+      maxFov: 84,
+      far: 480,
+      interactiveOrbit: true
+    }),
+    Object.freeze({
+      id: "overhead-tactical",
+      label: "Overhead Space Check",
+      badge: "TOP 90\xB0",
+      baseFov: 38,
+      minFov: 14,
+      maxFov: 68,
+      far: 72,
+      interactiveOrbit: false
+    }),
+    Object.freeze({
+      id: "bumper-tele-zoom",
+      label: "3.2\xD7 Clearance Zoom",
+      badge: "3.2\xD7 TELE",
+      baseFov: 20,
+      minFov: 8,
+      maxFov: 42,
+      far: 210,
+      interactiveOrbit: false
+    }),
+    Object.freeze({
+      id: "front-sensor",
+      label: "Front Hood Wide",
+      badge: "1.0\xD7 FRONT",
+      baseFov: 76,
+      minFov: 26,
+      maxFov: 96,
+      far: 240,
+      interactiveOrbit: false
+    }),
+    Object.freeze({
+      id: "side-flank-zoom",
+      label: "Side Passing Zoom",
+      badge: "1.8\xD7 FLANK",
+      baseFov: 34,
+      minFov: 13,
+      maxFov: 62,
+      far: 210,
+      interactiveOrbit: false
+    }),
+    Object.freeze({
+      id: "rear-tail",
+      label: "Rear Tail Wide",
+      badge: "1.0\xD7 REAR",
+      baseFov: 68,
+      minFov: 24,
+      maxFov: 92,
+      far: 240,
+      interactiveOrbit: false
+    })
+  ]);
+  function zoomedFovDeg(baseFovDeg, zoom, minFov, maxFov) {
+    const safeZoom = clamp2(Number.isFinite(zoom) ? zoom : 1, 0.5, 4.5);
+    const halfRad = baseFovDeg * Math.PI / 360;
+    const scaledDeg = 2 * Math.atan(Math.tan(halfRad) / safeZoom) * 180 / Math.PI;
+    return clamp2(scaledDeg, minFov, maxFov);
+  }
+  function normalizeDeg360(rad) {
+    const deg = rad * 180 / Math.PI % 360;
+    return deg < 0 ? deg + 360 : deg;
+  }
+  function createDirectorCameras() {
+    const camerasById = /* @__PURE__ */ new Map();
+    const perCameraZoom = /* @__PURE__ */ new Map();
+    for (const spec of DIRECTOR_CAMERA_SPECS) {
+      camerasById.set(spec.id, new PerspectiveCamera(spec.baseFov, 16 / 9, 0.1, spec.far ?? 480));
+      perCameraZoom.set(spec.id, 1);
+    }
+    const orbit2 = {
+      userActive: false,
+      azimuthRad: 0,
+      totalAzimuthRad: 0,
+      elevationRad: 0.34,
+      distanceM: 9.8,
+      zoom: 1
+    };
+    let open = false;
+    let layout2 = "grid-6";
+    let primaryCameraId = "orbit-360";
+    let masterZoom = 1;
+    let lastPrepared = [];
+    const tmpForward = new Vector3();
+    const tmpRight = new Vector3();
+    const tmpPos = new Vector3();
+    const tmpTarget = new Vector3();
+    const tmpMat = new Matrix4();
+    function groundMinimumY(world2, x, z, clearanceM = 0.55) {
+      const elev = world2?.terrainElevationAt ? world2.terrainElevationAt(x, z) : 0;
+      return 0.12 + elev + clearanceM;
+    }
+    function dragOrbit(deltaAzimuthRad, deltaElevationRad = 0) {
+      if (!Number.isFinite(deltaAzimuthRad) && !Number.isFinite(deltaElevationRad)) return;
+      const dAz = Number.isFinite(deltaAzimuthRad) ? deltaAzimuthRad : 0;
+      const dEl = Number.isFinite(deltaElevationRad) ? deltaElevationRad : 0;
+      orbit2.userActive = true;
+      orbit2.azimuthRad += dAz;
+      orbit2.totalAzimuthRad += Math.abs(dAz);
+      orbit2.elevationRad = clamp2(orbit2.elevationRad + dEl, 0.06, 1.48);
+    }
+    function wheelZoom(deltaY, cameraId = null) {
+      if (!Number.isFinite(deltaY) || deltaY === 0) return;
+      if (cameraId && cameraId !== "orbit-360" && perCameraZoom.has(cameraId)) {
+        const next = clamp2(perCameraZoom.get(cameraId) * Math.exp(-deltaY * 12e-4), 0.5, 4);
+        perCameraZoom.set(cameraId, Math.round(next * 100) / 100);
+        return;
+      }
+      orbit2.userActive = true;
+      orbit2.distanceM = clamp2(orbit2.distanceM * Math.exp(deltaY * 11e-4), 3.2, 48);
+    }
+    function setCameraZoom(cameraId, zoomValue) {
+      if (!perCameraZoom.has(cameraId)) return;
+      perCameraZoom.set(cameraId, Math.round(clamp2(Number(zoomValue) || 1, 0.5, 4) * 100) / 100);
+    }
+    function adjustCameraZoom(cameraId, stepDelta) {
+      if (!perCameraZoom.has(cameraId)) return 1;
+      const next = clamp2((perCameraZoom.get(cameraId) ?? 1) + stepDelta, 0.5, 4);
+      const rounded = Math.round(next * 100) / 100;
+      perCameraZoom.set(cameraId, rounded);
+      return rounded;
+    }
+    function setMasterZoom(value) {
+      masterZoom = Math.round(clamp2(Number(value) || 1, 0.5, 4) * 100) / 100;
+      return masterZoom;
+    }
+    function resetOrbit() {
+      orbit2.userActive = false;
+      orbit2.azimuthRad = 0;
+      orbit2.totalAzimuthRad = 0;
+      orbit2.elevationRad = 0.34;
+      orbit2.distanceM = 9.8;
+      orbit2.zoom = 1;
+    }
+    function resetAllZooms() {
+      masterZoom = 1;
+      for (const spec of DIRECTOR_CAMERA_SPECS) perCameraZoom.set(spec.id, 1);
+      orbit2.distanceM = 9.8;
+    }
+    function updateMainOrbitCamera(targetCam, playerObj, world2) {
+      const px2 = playerObj.position.x;
+      const py2 = playerObj.position.y;
+      const pz2 = playerObj.position.z;
+      const heading2 = playerObj.rotation.y;
+      const worldAz = heading2 + Math.PI + orbit2.azimuthRad;
+      const horiz = Math.cos(orbit2.elevationRad) * orbit2.distanceM;
+      const vert = Math.sin(orbit2.elevationRad) * orbit2.distanceM;
+      const cx = px2 + Math.sin(worldAz) * horiz;
+      const cz = pz2 + Math.cos(worldAz) * horiz;
+      const cy = Math.max(py2 + 0.95 + vert, groundMinimumY(world2, cx, cz, 0.55));
+      targetCam.up.set(0, 1, 0);
+      targetCam.position.set(cx, cy, cz);
+      targetCam.lookAt(px2, py2 + 1.05, pz2);
+      targetCam.updateMatrixWorld(true);
+    }
+    function positionSpecCamera(spec, cam, playerObj, world2, playerRig) {
+      const px2 = playerObj.position.x;
+      const py2 = playerObj.position.y;
+      const pz2 = playerObj.position.z;
+      const heading2 = playerObj.rotation.y;
+      const sinH = Math.sin(heading2);
+      const cosH = Math.cos(heading2);
+      tmpForward.set(sinH, 0, cosH);
+      tmpRight.set(cosH, 0, -sinH);
+      const effZoom = clamp2(masterZoom * (perCameraZoom.get(spec.id) ?? 1), 0.5, 4.5);
+      const fov2 = zoomedFovDeg(spec.baseFov, effZoom, spec.minFov, spec.maxFov);
+      if (Math.abs(cam.fov - fov2) > 1e-4) {
+        cam.fov = fov2;
+        cam.updateProjectionMatrix();
+      }
+      cam.up.set(0, 1, 0);
+      if (spec.id === "orbit-360") {
+        updateMainOrbitCamera(cam, playerObj, world2);
+        return effZoom;
+      }
+      if (spec.id === "overhead-tactical") {
+        const altM = 26.5;
+        const leadM = 1.8;
+        const cx = px2 + sinH * leadM;
+        const cz = pz2 + cosH * leadM;
+        cam.up.set(sinH, 0, cosH);
+        cam.position.set(cx, py2 + altM, cz);
+        cam.lookAt(cx, py2 + 0.5, cz);
+        cam.updateMatrixWorld(true);
+        return effZoom;
+      }
+      if (spec.id === "bumper-tele-zoom") {
+        tmpPos.set(px2, py2 + 1.52, pz2).addScaledVector(tmpForward, -3.35).addScaledVector(tmpRight, 2.35);
+        tmpPos.y = Math.max(tmpPos.y, groundMinimumY(world2, tmpPos.x, tmpPos.z, 0.45));
+        tmpTarget.set(px2, py2 + 0.92, pz2).addScaledVector(tmpForward, 7.6).addScaledVector(tmpRight, -0.3);
+        cam.position.copy(tmpPos);
+        cam.lookAt(tmpTarget);
+        cam.updateMatrixWorld(true);
+        return effZoom;
+      }
+      if (spec.id === "front-sensor") {
+        const mount = playerRig?.getCameraPose?.("sensor");
+        if (mount) {
+          tmpPos.set(mount.position.x, mount.position.y, mount.position.z);
+          tmpTarget.set(mount.target.x, mount.target.y, mount.target.z);
+          playerObj.localToWorld(tmpPos);
+          playerObj.localToWorld(tmpTarget);
+        } else {
+          tmpPos.set(px2, py2 + 1.48, pz2).addScaledVector(tmpForward, 1.55);
+          tmpTarget.copy(tmpPos).addScaledVector(tmpForward, 22);
+        }
+        cam.position.copy(tmpPos);
+        cam.lookAt(tmpTarget);
+        cam.updateMatrixWorld(true);
+        return effZoom;
+      }
+      if (spec.id === "side-flank-zoom") {
+        tmpPos.set(px2, py2 + 1.82, pz2).addScaledVector(tmpRight, 6.85).addScaledVector(tmpForward, 1.35);
+        tmpPos.y = Math.max(tmpPos.y, groundMinimumY(world2, tmpPos.x, tmpPos.z, 0.45));
+        tmpTarget.set(px2, py2 + 0.96, pz2).addScaledVector(tmpForward, 0.85).addScaledVector(tmpRight, -0.6);
+        cam.position.copy(tmpPos);
+        cam.lookAt(tmpTarget);
+        cam.updateMatrixWorld(true);
+        return effZoom;
+      }
+      const rearMount = playerRig?.getCameraPose?.("sensor-rear");
+      if (rearMount) {
+        tmpPos.set(rearMount.position.x, rearMount.position.y, rearMount.position.z);
+        tmpTarget.set(rearMount.target.x, rearMount.target.y, rearMount.target.z);
+        playerObj.localToWorld(tmpPos);
+        playerObj.localToWorld(tmpTarget);
+      } else {
+        tmpPos.set(px2, py2 + 1.52, pz2).addScaledVector(tmpForward, -2.55);
+        tmpTarget.copy(tmpPos).addScaledVector(tmpForward, -22);
+      }
+      cam.position.copy(tmpPos);
+      cam.lookAt(tmpTarget);
+      cam.updateMatrixWorld(true);
+      return effZoom;
+    }
+    function prepareCameras(playerObj, world2, playerRig, tileRects, viewportWidth2, viewportHeight2) {
+      const out = [];
+      for (let i = 0; i < tileRects.length; i++) {
+        const rect = tileRects[i];
+        const spec = DIRECTOR_CAMERA_SPECS.find((s) => s.id === rect.id);
+        const cam = camerasById.get(rect.id);
+        if (!spec || !cam || rect.width < 4 || rect.height < 4) continue;
+        const w = Math.max(1, Math.round(rect.width));
+        const h = Math.max(1, Math.round(rect.height));
+        const x = Math.round(rect.left);
+        const y = Math.round(viewportHeight2 - (rect.top + rect.height));
+        const aspect2 = w / h;
+        if (Math.abs(cam.aspect - aspect2) > 1e-4) {
+          cam.aspect = aspect2;
+          cam.updateProjectionMatrix();
+        }
+        const effectiveZoom = positionSpecCamera(spec, cam, playerObj, world2, playerRig);
+        tmpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+        out.push({
+          id: spec.id,
+          label: spec.label,
+          badge: spec.badge,
+          camera: cam,
+          zoom: Number(effectiveZoom.toFixed(2)),
+          tileZoom: perCameraZoom.get(spec.id) ?? 1,
+          fov: Number(cam.fov.toFixed(2)),
+          viewport: { x, y, width: w, height: h },
+          position: cam.position.toArray().map((v3) => Number(v3.toFixed(3))),
+          viewProjection: tmpMat.toArray()
+        });
+      }
+      lastPrepared = out;
+      return out;
+    }
+    const prevClearColor = new Color();
+    function renderMultiView(renderer2, scene, preparedEntries, { hideRigForFrontRear, playerRigRoot, viewportWidth: viewportWidth2, viewportHeight: viewportHeight2 } = {}) {
+      if (!preparedEntries.length) return;
+      const fullW = Math.max(1, Math.round(viewportWidth2 || renderer2.domElement.clientWidth || 1));
+      const fullH = Math.max(1, Math.round(viewportHeight2 || renderer2.domElement.clientHeight || 1));
+      const prevAutoClear = renderer2.autoClear;
+      renderer2.getClearColor(prevClearColor);
+      const prevClearAlpha = renderer2.getClearAlpha();
+      renderer2.setScissorTest(false);
+      renderer2.setViewport(0, 0, fullW, fullH);
+      renderer2.setClearColor(725777, 1);
+      renderer2.clear(true, true, false);
+      renderer2.setClearColor(prevClearColor, prevClearAlpha);
+      renderer2.autoClear = false;
+      renderer2.setScissorTest(true);
+      try {
+        for (let i = 0; i < preparedEntries.length; i++) {
+          const entry = preparedEntries[i];
+          const { x, y, width, height } = entry.viewport;
+          if (width <= 0 || height <= 0) continue;
+          renderer2.setViewport(x, y, width, height);
+          renderer2.setScissor(x, y, width, height);
+          renderer2.clearDepth();
+          const hideBody = Boolean(
+            hideRigForFrontRear && playerRigRoot && (entry.id === "front-sensor" || entry.id === "rear-tail")
+          );
+          const prevVis = playerRigRoot?.visible;
+          if (hideBody) playerRigRoot.visible = false;
+          try {
+            renderer2.render(scene, entry.camera);
+          } finally {
+            if (hideBody && playerRigRoot) playerRigRoot.visible = prevVis;
+          }
+        }
+      } finally {
+        renderer2.setScissorTest(false);
+        renderer2.setViewport(0, 0, fullW, fullH);
+        renderer2.autoClear = prevAutoClear;
+      }
+    }
+    return {
+      specs: DIRECTOR_CAMERA_SPECS,
+      cameraIds: DIRECTOR_CAMERA_SPECS.map((s) => s.id),
+      orbit: orbit2,
+      get open() {
+        return open;
+      },
+      set open(val) {
+        open = Boolean(val);
+      },
+      get layout() {
+        return layout2;
+      },
+      setLayout(next) {
+        if (["grid-6", "hero-6", "single-360"].includes(next)) layout2 = next;
+        return layout2;
+      },
+      get primaryCameraId() {
+        return primaryCameraId;
+      },
+      setPrimaryCameraId(id2) {
+        if (camerasById.has(id2)) primaryCameraId = id2;
+        return primaryCameraId;
+      },
+      get masterZoom() {
+        return masterZoom;
+      },
+      setMasterZoom,
+      setCameraZoom,
+      adjustCameraZoom,
+      getCameraZoom: (id2) => perCameraZoom.get(id2) ?? 1,
+      dragOrbit,
+      wheelZoom,
+      resetOrbit,
+      resetAllZooms,
+      updateMainOrbitCamera,
+      prepareCameras,
+      renderMultiView,
+      diagnostics(timelineDiag = null) {
+        return {
+          open,
+          layout: layout2,
+          primaryCameraId,
+          masterZoom,
+          activeCameraCount: open ? lastPrepared.length : 1,
+          orbit: {
+            userActive: orbit2.userActive,
+            azimuthRad: Number(orbit2.azimuthRad.toFixed(4)),
+            azimuthDeg: Number(normalizeDeg360(orbit2.azimuthRad).toFixed(2)),
+            totalAzimuthRad: Number(orbit2.totalAzimuthRad.toFixed(4)),
+            totalAzimuthDeg: Number((orbit2.totalAzimuthRad * 180 / Math.PI).toFixed(2)),
+            elevationDeg: Number((orbit2.elevationRad * 180 / Math.PI).toFixed(2)),
+            distanceM: Number(orbit2.distanceM.toFixed(2))
+          },
+          cameras: lastPrepared.map(({ id: id2, label, badge, zoom, tileZoom, fov: fov2, viewport, position: position2 }) => ({
+            id: id2,
+            label,
+            badge,
+            zoom,
+            tileZoom,
+            fov: fov2,
+            viewport,
+            position: position2
+          })),
+          ...timelineDiag ? { timeline: timelineDiag } : {}
+        };
+      }
+    };
+  }
 
   // src/render/pursuit-camera.js
   var WALL_PAD_M = 0.43;
@@ -93027,7 +94230,7 @@ void main() {
   // src/reinforcement/pursuit-actor-recording.js
   var STRIDE2 = 5;
   var SCHEMA2 = "pako-accepted-actors-v1";
-  var lerp5 = (a, b, t) => a + (b - a) * t;
+  var lerp6 = (a, b, t) => a + (b - a) * t;
   function createActorPlayback({ schema, actors, frames }) {
     if (schema !== SCHEMA2 || !frames.length) throw new TypeError("Unsupported City actor recording.");
     const offsets = new Int32Array(actors.length);
@@ -93049,12 +94252,12 @@ void main() {
         const t = end ? (tick - a[0]) / (b[0] - a[0]) : 0;
         const pose6 = t ? [
           tick,
-          lerp5(a[1], b[1], t),
-          lerp5(a[2], b[2], t),
-          lerp5(a[3], b[3], t),
+          lerp6(a[1], b[1], t),
+          lerp6(a[2], b[2], t),
+          lerp6(a[3], b[3], t),
           a[4] + angleDelta(b[4], a[4]) * t
         ] : a;
-        const rise = t ? lerp5(start.rise, end.rise, t) : start.rise;
+        const rise = t ? lerp6(start.rise, end.rise, t) : start.rise;
         const { poses } = start;
         if (t) {
           offsets.fill(-1);
@@ -93065,10 +94268,10 @@ void main() {
           const index = poses[i], next = t ? offsets[index] : -1;
           let x = poses[i + 1], z = poses[i + 2], heading2 = poses[i + 3], y = poses[i + 4];
           if (next >= 0) {
-            x = lerp5(x, end.poses[next + 1], t);
-            z = lerp5(z, end.poses[next + 2], t);
+            x = lerp6(x, end.poses[next + 1], t);
+            z = lerp6(z, end.poses[next + 2], t);
             heading2 += angleDelta(end.poses[next + 3], heading2) * t;
-            y = lerp5(y, end.poses[next + 4], t);
+            y = lerp6(y, end.poses[next + 4], t);
           }
           visible2.push({ ...actors[index], x, z, heading: heading2, y });
         }
@@ -94295,7 +95498,417 @@ void main() {
     };
   }
 
+  // src/ui/director-panel.js
+  var CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+  var PLAY_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M5 3.5l7.5 4.5L5 12.5V3.5z"/></svg>`;
+  var PAUSE_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>`;
+  var SPEED_PRESETS = [
+    { value: -2, label: "-2\xD7" },
+    { value: -1, label: "-1\xD7" },
+    { value: -0.5, label: "-0.5\xD7" },
+    { value: -0.25, label: "-0.25\xD7" },
+    { value: 0.1, label: "0.1\xD7" },
+    { value: 0.25, label: "0.25\xD7" },
+    { value: 0.5, label: "0.5\xD7" },
+    { value: 1, label: "1\xD7" },
+    { value: 2, label: "2\xD7" }
+  ];
+  function formatClearance(meters, bearing) {
+    if (meters === null || meters === void 0 || !Number.isFinite(meters)) return "Clear (>48 m)";
+    return `${meters.toFixed(2)} m${bearing ? ` \xB7 ${bearing}` : ""}`;
+  }
+  function mountDirectorPanel({
+    button,
+    panel,
+    directorCameras: directorCameras2,
+    timeline,
+    getWorld,
+    onOpenChange,
+    onStateChange
+  }) {
+    if (!button || !panel) return null;
+    panel.classList.add("director-panel");
+    panel.innerHTML = `
+    <header class="director-header">
+      <div class="director-title-group">
+        <h2>Director View</h2>
+        <span id="directorModePill" class="director-mode-pill" data-mode="live">6 Cams Live \xB7 360\xB0 Drag</span>
+      </div>
+      <div class="director-telemetry" role="status" aria-label="Live safe-space clearance telemetry">
+        <span id="directorPedMetric" class="director-metric" data-space-state="safe">
+          Person space <strong id="directorPedGap">-- m</strong>
+        </span>
+        <span id="directorVehMetric" class="director-metric" data-space-state="safe">
+          Vehicle space <strong id="directorVehGap">-- m</strong>
+        </span>
+        <span class="director-metric">
+          Ego <strong id="directorEgoPace">0 km/h \xB7 Ready</strong>
+        </span>
+      </div>
+      <div class="director-controls-right">
+        <div class="director-layout-group" role="group" aria-label="Director camera layout">
+          <button type="button" data-director-layout="grid-6" aria-pressed="true">All 6 Cams</button>
+          <button type="button" data-director-layout="hero-6" aria-pressed="false">Focus + 5</button>
+          <button type="button" data-director-layout="single-360" aria-pressed="false">Full 360\xB0</button>
+        </div>
+        <label class="director-zoom-master" for="directorMasterZoom">
+          All Zoom
+          <input id="directorMasterZoom" type="range" min="0.5" max="3.5" step="0.05" value="1" />
+          <output id="directorMasterZoomVal" for="directorMasterZoom">1.0\xD7</output>
+        </label>
+        <button id="directorResetCamBtn" class="director-btn-compact" type="button" title="Reset 360\xB0 angle and all camera zooms">Reset 360\xB0</button>
+        <button id="directorCloseBtn" class="director-icon-btn" type="button" aria-label="Close Director View">${CLOSE_SVG}</button>
+      </div>
+    </header>
+    <div id="directorGrid" class="director-grid" data-layout="grid-6" role="region" aria-label="Simultaneous multi-camera viewports"></div>
+    <div class="director-deck" role="region" aria-label="Timeline reverse and speed controls">
+      <div class="director-scrub-row">
+        <span id="directorTimelineClock" class="director-timecode">LIVE \xB7 0.0s (Tick 0)</span>
+        <div class="director-scrub-track">
+          <div id="directorEventMarkers" class="director-event-markers" aria-hidden="true"></div>
+          <input id="directorTimelineScrub" type="range" min="0" max="1000" step="1" value="1000" aria-label="Simulation timeline scrubber" />
+        </div>
+        <span id="directorBufferSpan" class="director-buffer-span">Buffer 0.0s</span>
+      </div>
+      <div class="director-transport-row">
+        <div class="director-transport-left">
+          <button id="directorBack5sBtn" type="button" title="Rewind 5 seconds">-5s</button>
+          <button id="directorStepBackBtn" type="button" title="Step 1 tick backward">-1f</button>
+          <button id="directorPlayPauseBtn" type="button" aria-label="Pause or resume timeline">${PAUSE_SVG}<span>Pause</span></button>
+          <button id="directorStepFwdBtn" type="button" title="Step 1 tick forward">+1f</button>
+        </div>
+        <div class="director-speed-group" role="group" aria-label="Timeline direction and playback speed">
+          <span class="director-speed-label">Timeline speed</span>
+          ${SPEED_PRESETS.map(
+      (p) => `<button type="button" data-director-speed="${p.value}" aria-pressed="${p.value === 1 ? "true" : "false"}">${p.label}</button>`
+    ).join("")}
+        </div>
+        <button id="directorLiveBtn" class="director-live-btn" type="button" data-live="true">LIVE</button>
+      </div>
+    </div>
+  `;
+    const gridEl = panel.querySelector("#directorGrid");
+    const modePillEl = panel.querySelector("#directorModePill");
+    const pedMetricEl = panel.querySelector("#directorPedMetric");
+    const pedGapEl = panel.querySelector("#directorPedGap");
+    const vehMetricEl = panel.querySelector("#directorVehMetric");
+    const vehGapEl = panel.querySelector("#directorVehGap");
+    const egoPaceEl = panel.querySelector("#directorEgoPace");
+    const masterZoomInput = panel.querySelector("#directorMasterZoom");
+    const masterZoomVal = panel.querySelector("#directorMasterZoomVal");
+    const scrubInput = panel.querySelector("#directorTimelineScrub");
+    const clockEl = panel.querySelector("#directorTimelineClock");
+    const bufferSpanEl = panel.querySelector("#directorBufferSpan");
+    const markersEl = panel.querySelector("#directorEventMarkers");
+    const playPauseBtn = panel.querySelector("#directorPlayPauseBtn");
+    const liveBtn = panel.querySelector("#directorLiveBtn");
+    const layoutBtns = [...panel.querySelectorAll("[data-director-layout]")];
+    const speedBtns = [...panel.querySelectorAll("[data-director-speed]")];
+    const tileElements = /* @__PURE__ */ new Map();
+    const tileSpecLabels = /* @__PURE__ */ new Map();
+    for (const spec of DIRECTOR_CAMERA_SPECS) {
+      const tile = document.createElement("div");
+      tile.className = "director-tile";
+      tile.dataset.directorCam = spec.id;
+      tile.dataset.primary = String(spec.id === directorCameras2.primaryCameraId);
+      tile.innerHTML = `
+      <div class="director-tile__top">
+        <span class="director-tile__label">
+          <span>${spec.label}</span>
+          <span class="director-tile__spec" data-spec-readout="${spec.id}">${spec.baseFov}\xB0 \xB7 1.0\xD7</span>
+        </span>
+        <div class="director-tile__tools">
+          <button type="button" data-tile-zoom="-0.25" title="Zoom out ${spec.label}" aria-label="Zoom out ${spec.label}">\u2212</button>
+          <button type="button" data-tile-zoom="0.25" title="Zoom in ${spec.label}" aria-label="Zoom in ${spec.label}">+</button>
+          <button type="button" data-tile-focus="${spec.id}" title="Promote ${spec.label} to primary focus">Focus</button>
+        </div>
+      </div>
+      <span class="director-tile__hint">${spec.interactiveOrbit ? "Drag mouse for 360\xB0 view \xB7 Wheel to zoom" : "Drag to spin 360\xB0 rig \xB7 Wheel to zoom lens"}</span>
+    `;
+      gridEl.append(tile);
+      tileElements.set(spec.id, tile);
+      tileSpecLabels.set(spec.id, tile.querySelector(`[data-spec-readout="${spec.id}"]`));
+      for (const zBtn of tile.querySelectorAll("[data-tile-zoom]")) {
+        zBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+        zBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const delta = Number(zBtn.dataset.tileZoom) || 0;
+          if (spec.id === "orbit-360") {
+            directorCameras2.wheelZoom(-delta * 520, null);
+          } else {
+            directorCameras2.adjustCameraZoom(spec.id, delta);
+          }
+          onStateChange?.();
+        });
+      }
+      const focusBtn = tile.querySelector("[data-tile-focus]");
+      focusBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      focusBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        directorCameras2.setPrimaryCameraId(spec.id);
+        if (directorCameras2.layout === "grid-6") {
+          setLayout("hero-6");
+        } else {
+          syncPrimaryTiles();
+        }
+        onStateChange?.();
+      });
+      tile.addEventListener("dblclick", () => {
+        directorCameras2.setPrimaryCameraId(spec.id);
+        setLayout(directorCameras2.layout === "hero-6" ? "grid-6" : "hero-6");
+        onStateChange?.();
+      });
+      let draggingPointerId = null;
+      let lastX = 0;
+      let lastY = 0;
+      tile.addEventListener("pointerdown", (event2) => {
+        if (event2.button !== 0 && event2.button !== 2) return;
+        if (event2.target.closest("button, input")) return;
+        event2.preventDefault();
+        draggingPointerId = event2.pointerId;
+        lastX = event2.clientX;
+        lastY = event2.clientY;
+        tile.setPointerCapture?.(event2.pointerId);
+      });
+      tile.addEventListener("pointermove", (event2) => {
+        if (event2.pointerId !== draggingPointerId) return;
+        const dx = event2.clientX - lastX;
+        const dy = event2.clientY - lastY;
+        lastX = event2.clientX;
+        lastY = event2.clientY;
+        directorCameras2.dragOrbit(-dx * 75e-4, dy * 55e-4);
+        onStateChange?.();
+      });
+      for (const evType of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        tile.addEventListener(evType, (event2) => {
+          if (event2.pointerId === draggingPointerId) draggingPointerId = null;
+        });
+      }
+      tile.addEventListener(
+        "wheel",
+        (event2) => {
+          event2.preventDefault();
+          directorCameras2.wheelZoom(event2.deltaY, spec.id);
+          onStateChange?.();
+        },
+        { passive: false }
+      );
+    }
+    function syncPrimaryTiles() {
+      const primary = directorCameras2.primaryCameraId;
+      for (const [id2, el] of tileElements.entries()) {
+        el.dataset.primary = String(id2 === primary);
+      }
+    }
+    function setLayout(nextLayout) {
+      const applied = directorCameras2.setLayout(nextLayout);
+      gridEl.dataset.layout = applied;
+      for (const btn of layoutBtns) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.directorLayout === applied));
+      }
+      syncPrimaryTiles();
+    }
+    for (const btn of layoutBtns) {
+      btn.addEventListener("click", () => {
+        setLayout(btn.dataset.directorLayout);
+        onStateChange?.();
+      });
+    }
+    masterZoomInput.addEventListener("input", () => {
+      const z = directorCameras2.setMasterZoom(Number(masterZoomInput.value));
+      masterZoomVal.textContent = `${z.toFixed(1)}\xD7`;
+      onStateChange?.();
+    });
+    panel.querySelector("#directorResetCamBtn").addEventListener("click", () => {
+      directorCameras2.resetOrbit();
+      directorCameras2.resetAllZooms();
+      masterZoomInput.value = "1";
+      masterZoomVal.textContent = "1.0\xD7";
+      onStateChange?.();
+    });
+    let isOpen = false;
+    function show(nextVisible) {
+      const target2 = Boolean(nextVisible);
+      if (isOpen === target2) return isOpen;
+      isOpen = target2;
+      panel.hidden = !isOpen;
+      directorCameras2.open = isOpen;
+      button.setAttribute("aria-expanded", String(isOpen));
+      document.body.toggleAttribute("data-director-open", isOpen);
+      onOpenChange?.(isOpen);
+      return isOpen;
+    }
+    button.addEventListener("click", (event2) => {
+      event2.currentTarget?.blur?.();
+      show(!isOpen);
+    });
+    panel.querySelector("#directorCloseBtn").addEventListener("click", () => show(false));
+    let scrubbing = false;
+    scrubInput.addEventListener("pointerdown", () => {
+      scrubbing = true;
+    });
+    addEventListener("pointerup", () => {
+      scrubbing = false;
+    });
+    scrubInput.addEventListener("input", () => {
+      const u = Number(scrubInput.value) / 1e3;
+      timeline.pause(getWorld());
+      timeline.scrubToFraction(u, getWorld());
+      onStateChange?.();
+    });
+    panel.querySelector("#directorBack5sBtn").addEventListener("click", () => {
+      timeline.stepFrames(-300, getWorld());
+      onStateChange?.();
+    });
+    panel.querySelector("#directorStepBackBtn").addEventListener("click", () => {
+      timeline.stepFrames(-1, getWorld());
+      onStateChange?.();
+    });
+    panel.querySelector("#directorStepFwdBtn").addEventListener("click", () => {
+      timeline.stepFrames(1, getWorld());
+      onStateChange?.();
+    });
+    playPauseBtn.addEventListener("click", () => {
+      timeline.togglePlay(getWorld());
+      onStateChange?.();
+    });
+    for (const sBtn of speedBtns) {
+      sBtn.addEventListener("click", () => {
+        const rate = Number(sBtn.dataset.directorSpeed);
+        timeline.setSpeed(rate, getWorld());
+        onStateChange?.();
+      });
+    }
+    liveBtn.addEventListener("click", () => {
+      timeline.goLive(getWorld());
+      onStateChange?.();
+    });
+    function collectTileRects() {
+      if (!isOpen) return [];
+      const layout2 = directorCameras2.layout;
+      const primary = directorCameras2.primaryCameraId;
+      const orderedSpecs = layout2 === "single-360" ? DIRECTOR_CAMERA_SPECS.filter((s) => s.id === primary) : DIRECTOR_CAMERA_SPECS;
+      const rects = [];
+      for (const spec of orderedSpecs) {
+        const el = tileElements.get(spec.id);
+        if (!el) continue;
+        const box5 = el.getBoundingClientRect();
+        if (box5.width >= 4 && box5.height >= 4) {
+          rects.push({
+            id: spec.id,
+            left: box5.left,
+            top: box5.top,
+            width: box5.width,
+            height: box5.height
+          });
+        }
+      }
+      return rects;
+    }
+    let lastMarkersKey = "";
+    function update({ clearance, speedMps = 0, safetyLabel = "Ready", cameraEntries = null } = {}) {
+      if (!isOpen) return;
+      const tl = timeline.diagnostics();
+      const isLive = tl.mode === "live";
+      modePillEl.dataset.mode = tl.mode;
+      modePillEl.textContent = isLive ? `${directorCameras2.layout === "single-360" ? "360\xB0 Stage" : "6 Cams"} \xB7 Live ${tl.speed.toFixed(2).replace(/\.00$/, ".0")}\xD7` : `${tl.playing ? tl.speed < 0 ? `Reversing ${tl.speed}\xD7` : `Replay ${tl.speed}\xD7` : "Paused Frame"} \xB7 ${tl.offsetSeconds.toFixed(1)}s`;
+      const c = clearance ?? tl.clearance;
+      if (c) {
+        const pedWarn = c.nearestPedestrianM !== null && c.nearestPedestrianM < 1.5 ? "close" : c.nearestPedestrianM !== null && c.nearestPedestrianM < 2.4 ? "caution" : "safe";
+        const vehWarn = c.nearestVehicleM !== null && c.nearestVehicleM < 1.1 ? "close" : c.nearestVehicleM !== null && c.nearestVehicleM < 2.2 ? "caution" : "safe";
+        pedMetricEl.dataset.spaceState = pedWarn;
+        vehMetricEl.dataset.spaceState = vehWarn;
+        pedGapEl.textContent = formatClearance(c.nearestPedestrianM, c.nearestPedestrianBearing);
+        vehGapEl.textContent = formatClearance(c.nearestVehicleM, c.nearestVehicleBearing);
+      }
+      egoPaceEl.textContent = `${Math.round(Math.abs(speedMps) * 3.6)} km/h \xB7 ${safetyLabel}`;
+      if (cameraEntries) {
+        for (const entry of cameraEntries) {
+          const readout = tileSpecLabels.get(entry.id);
+          if (!readout) continue;
+          if (entry.id === "orbit-360") {
+            const az = Math.round(directorCameras2.diagnostics().orbit.azimuthDeg);
+            readout.textContent = `AZ ${az}\xB0 \xB7 ${Math.round(entry.fov)}\xB0 \xB7 ${entry.zoom.toFixed(1)}\xD7`;
+          } else {
+            readout.textContent = `${Math.round(entry.fov)}\xB0 \xB7 ${entry.zoom.toFixed(1)}\xD7`;
+          }
+        }
+      }
+      if (!scrubbing) {
+        scrubInput.value = String(Math.round((isLive ? 1 : tl.fraction) * 1e3));
+      }
+      const timeSec = (tl.tick / 60).toFixed(1);
+      clockEl.textContent = isLive ? `LIVE \xB7 ${timeSec}s (Tick ${Math.round(tl.tick)})` : `${tl.offsetSeconds >= 0 ? "+" : ""}${tl.offsetSeconds.toFixed(2)}s \xB7 ${timeSec}s (Tick ${tl.tick.toFixed(1)})`;
+      bufferSpanEl.textContent = `Window ${tl.durationSeconds.toFixed(1)}s (${tl.frameCount}f)`;
+      const showResume = !isLive && !tl.playing;
+      playPauseBtn.innerHTML = `${showResume ? PLAY_SVG : PAUSE_SVG}<span>${showResume ? "Play" : "Pause"}</span>`;
+      for (const sBtn of speedBtns) {
+        const val = Number(sBtn.dataset.directorSpeed);
+        const active2 = Math.abs(tl.speed - val) < 0.01 && (isLive ? val > 0 : tl.playing || val === tl.speed);
+        sBtn.setAttribute("aria-pressed", String(active2));
+      }
+      liveBtn.dataset.live = String(isLive);
+      const spanTicks = Math.max(1, tl.maxTick - tl.minTick);
+      const mKey = `${tl.minTick}:${tl.maxTick}:${tl.events.length}`;
+      if (mKey !== lastMarkersKey) {
+        lastMarkersKey = mKey;
+        markersEl.innerHTML = tl.events.filter((ev) => ev.tick >= tl.minTick && ev.tick <= tl.maxTick).map((ev) => {
+          const pct2 = Math.max(0, Math.min(100, (ev.tick - tl.minTick) / spanTicks * 100));
+          return `<span class="director-event-tick" data-kind="${ev.kind}" style="left:${pct2.toFixed(2)}%"></span>`;
+        }).join("");
+      }
+    }
+    return {
+      get open() {
+        return isOpen;
+      },
+      show,
+      setLayout,
+      collectTileRects,
+      update
+    };
+  }
+
   // src/reinforcement/pursuit-shield.js
+  var ASPHALT_WEAVE_PROFILE2 = "asphalt-weave-v1";
+  var isAsphaltWeave = (world2) => world2?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE2;
+  var strippedCurbCache = /* @__PURE__ */ new WeakMap();
+  function effectiveShieldCurb(rawCurb, asphaltWeave) {
+    if (!asphaltWeave || !rawCurb || typeof rawCurb !== "object") return rawCurb;
+    if (!Array.isArray(rawCurb.courtyards) || rawCurb.courtyards.length === 0) return rawCurb;
+    let stripped = strippedCurbCache.get(rawCurb);
+    if (!stripped) {
+      stripped = Object.freeze({ ...rawCurb, courtyards: Object.freeze([]) });
+      strippedCurbCache.set(rawCurb, stripped);
+    }
+    return stripped;
+  }
+  function nearestRoadHeadingForShield(pose6, roads) {
+    if (!roads?.length) return null;
+    let bestHeading = null;
+    let bestCost = Infinity;
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if (!r || r.parkingBay || r.supportApron) continue;
+      const frame2 = roadFrame(r);
+      const revH = Math.atan2(-frame2.ux, -frame2.uz);
+      const dFwd = Math.abs(angleDelta(frame2.heading, pose6.heading));
+      const dRev = Math.abs(angleDelta(revH, pose6.heading));
+      const angErr = dFwd <= dRev ? dFwd : dRev;
+      if (angErr > 1.15) continue;
+      const proj = roadProject(r, pose6);
+      const hw = (r.width ?? 8) * 0.5;
+      const alongEx = proj.along < frame2.minAlong ? frame2.minAlong - proj.along : proj.along > frame2.maxAlong ? proj.along - frame2.maxAlong : 0;
+      const latEx = Math.max(0, proj.absLateral - hw);
+      if (latEx > 3.2 || alongEx > hw + 2) continue;
+      const cost = angErr * 6 + latEx * 1.5 + alongEx * 0.5;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestHeading = dFwd <= dRev ? frame2.heading : revH;
+      }
+    }
+    return bestHeading;
+  }
   var kinds = /* @__PURE__ */ new Set(["static", "civilian", "pedestrian", "police"]);
   var verifiedFrames = /* @__PURE__ */ new WeakSet();
   var trafficHistory = /* @__PURE__ */ new WeakMap();
@@ -94484,11 +96097,15 @@ void main() {
     byKey.set(key3, cached);
     return cached;
   }
-  function stoppingSweep(world2, scan, requested, reaction, reach, includeTraffic) {
+  function stoppingSweep(world2, scan, requested, reaction, reach, includeTraffic, options2 = null) {
     const { player } = world2;
+    const asphaltWeave = isAsphaltWeave(world2);
     const ignorePedCollision = Boolean(world2?.pursuit?.frozenDriver?._faultIgnorePedestrianCollisionOnly);
-    const curb = world2.pursuit?.gta?.curb;
+    const rawCurb = world2.pursuit?.gta?.curb;
+    const curb = effectiveShieldCurb(rawCurb, asphaltWeave);
     const cityCurbs = curb?.mode === METRO_CITY_CURBS;
+    const strictAsphalt = Boolean(asphaltWeave && options2?.strictAsphalt);
+    const enforceCurbLip = Boolean(asphaltWeave && options2?.enforceCurbLip);
     const startProbe = vehicleProbe(player, player.speed);
     const { returns, alreadyClose } = getCachedSweepReturns(
       scan,
@@ -94506,33 +96123,100 @@ void main() {
       180,
       delayTicks + Math.ceil((Math.abs(player.speed ?? 0) + 12) / (brakingDecel * STEP)) + 20
     );
-    let pose6 = { ...startProbe, gtaSlipMps: player.gtaSlipMps, gtaYawRate: player.gtaYawRate };
-    for (let ticksElapsed = 0; ticksElapsed < maxSweepTicks; ) {
-      const strideTicks = cityCurbs && ticksElapsed >= delayTicks + 4 ? 2 : 1;
-      const dt = strideTicks * STEP;
-      const action = ticksElapsed < delayTicks ? requested : brake2;
-      const next = integrateVehicle(pose6, boostAwarePursuitCommand(pose6, action, dt), dt);
-      for (let k = 0; k < strideTicks; k++) integrateGtaSlip(k === 0 ? pose6 : next, next);
-      ticksElapsed += strideTicks;
-      if (cityCurbs) {
-        if (Math.hypot(next.speed, next.gtaSlipMps ?? 0) > curb.maxPace + 1e-6 && !bodyOnRoad(next, world2.roads))
-          return false;
-        if (!sweepSafeWithCurbs(pose6, next, returns, world2.roads, curb).safe) return false;
-        const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
-        for (const item of alreadyClose) {
-          const prevD = pointToBoxDistance(item.point.x, item.point.z, pose6);
-          const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
-          if (nextD < Math.min(0, item.startBoxDist) - 3e-3) return false;
-          if (!sheddingOpposite && nextD < prevD - 5e-3 && nextD < item.startBoxDist - 6e-3) return false;
+    const runSweepVariant = (alignToRoadOnBrake) => {
+      let pose6 = { ...startProbe, gtaSlipMps: player.gtaSlipMps, gtaYawRate: player.gtaYawRate };
+      for (let ticksElapsed = 0; ticksElapsed < maxSweepTicks; ) {
+        const strideTicks = cityCurbs && ticksElapsed >= delayTicks + 4 ? 2 : 1;
+        const dt = strideTicks * STEP;
+        let action = ticksElapsed < delayTicks ? requested : brake2;
+        if (alignToRoadOnBrake && ticksElapsed >= delayTicks && world2.roads?.length) {
+          const roadH = nearestRoadHeadingForShield(pose6, world2.roads);
+          if (roadH !== null) {
+            const maxSteer = pose6.spec?.maxSteer ?? VEHICLE.maxSteer;
+            const wheelbase = pose6.spec?.wheelbase ?? VEHICLE.wheelbase;
+            const err = angleDelta(roadH, pose6.heading);
+            const alignSteer = clamp2(Math.atan2(2 * wheelbase * Math.sin(err), 6.5) / maxSteer, -1, 1);
+            action = { ...brake2, steer: alignSteer };
+          }
         }
-      } else if (!sweepSafe(pose6, next, returns, world2.roads).safe) return false;
-      if (ticksElapsed >= delayTicks && Math.abs(next.speed) < 0.02 && Math.abs(next.gtaSlipMps) < 0.02) return true;
-      pose6 = next;
+        const next = integrateVehicle(pose6, boostAwarePursuitCommand(pose6, action, dt), dt);
+        for (let k = 0; k < strideTicks; k++) integrateGtaSlip(k === 0 ? pose6 : next, next);
+        ticksElapsed += strideTicks;
+        if (strictAsphalt) {
+          if (!sweepSafe(pose6, next, returns, world2.roads).safe) return false;
+          if (cityCurbs) {
+            const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
+            for (const item of alreadyClose) {
+              const prevD = pointToBoxDistance(item.point.x, item.point.z, pose6);
+              const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
+              if (nextD < Math.min(0, item.startBoxDist) - 3e-3) return false;
+              if (!sheddingOpposite && nextD < prevD - 5e-3 && nextD < item.startBoxDist - 6e-3) return false;
+            }
+          }
+        } else if (cityCurbs) {
+          if (Math.hypot(next.speed, next.gtaSlipMps ?? 0) > curb.maxPace + 1e-6 && !bodyOnRoad(next, world2.roads))
+            return false;
+          if (enforceCurbLip && world2.roads?.length && !bodyOnRoad(next, world2.roads) && !pointOnRoad(next, world2.roads, -1.15))
+            return false;
+          if (!sweepSafeWithCurbs(pose6, next, returns, world2.roads, curb).safe) return false;
+          const sheddingOpposite = (player.speed ?? 0) * requested.gear < 0 && next.speed * (player.speed ?? 0) > 0;
+          for (const item of alreadyClose) {
+            const prevD = pointToBoxDistance(item.point.x, item.point.z, pose6);
+            const nextD = pointToBoxDistance(item.point.x, item.point.z, next);
+            if (nextD < Math.min(0, item.startBoxDist) - 3e-3) return false;
+            if (!sheddingOpposite && nextD < prevD - 5e-3 && nextD < item.startBoxDist - 6e-3) return false;
+          }
+        } else if (!sweepSafe(pose6, next, returns, world2.roads).safe) return false;
+        if (ticksElapsed >= delayTicks && Math.abs(next.speed) < 0.02 && Math.abs(next.gtaSlipMps) < 0.02) return true;
+        pose6 = next;
+      }
+      return false;
+    };
+    if (runSweepVariant(false)) return true;
+    if (asphaltWeave && requested.gear === 1 && Math.abs(requested.steer) >= 0.04) {
+      return runSweepVariant(true);
     }
     return false;
   }
-  function evaluateGuardCandidate(world2, scan, ageTicks, evidence, candidate) {
+  function chooseRoadSafeStopSteer(world2, cleanBase) {
     const { player } = world2;
+    if (!world2.roads?.length || Math.abs(player.speed ?? 0) <= 0.6) return cleanBase.steer;
+    const startProbe = vehicleProbe(player, player.speed);
+    const roadH = nearestRoadHeadingForShield(player, world2.roads);
+    const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
+    const wheelbase = player.spec?.wheelbase ?? VEHICLE.wheelbase;
+    const alignSteer = roadH !== null ? clamp2(Math.atan2(2 * wheelbase * Math.sin(angleDelta(roadH, player.heading)), 6) / maxSteer, -1, 1) : 0;
+    const candidates2 = [alignSteer, 0, cleanBase.steer, -0.35, 0.35, -0.7, 0.7];
+    let bestSteer = alignSteer;
+    let bestSteps = -1;
+    for (let i = 0; i < candidates2.length; i++) {
+      const steer = candidates2[i];
+      const act2 = { ...cleanBase, steer, throttle: 0, brake: 1 };
+      let pose6 = { ...startProbe, gtaSlipMps: player.gtaSlipMps ?? 0, gtaYawRate: player.gtaYawRate ?? 0 };
+      let onRoadSteps = 0;
+      let allOnRoad = true;
+      for (let step = 0; step < 72; step++) {
+        const next = integrateVehicle(pose6, pursuitCommand(pose6, act2), STEP);
+        integrateGtaSlip(pose6, next);
+        if (!bodyOnRoad(next, world2.roads)) {
+          allOnRoad = false;
+          break;
+        }
+        onRoadSteps++;
+        pose6 = next;
+        if (Math.abs(pose6.speed) < 0.03 && Math.abs(pose6.gtaSlipMps ?? 0) < 0.03) break;
+      }
+      if (allOnRoad) return steer;
+      if (onRoadSteps > bestSteps) {
+        bestSteps = onRoadSteps;
+        bestSteer = steer;
+      }
+    }
+    return bestSteer;
+  }
+  function evaluateGuardCandidate(world2, scan, ageTicks, evidence, candidate, options2 = null) {
+    const { player } = world2;
+    const asphaltWeave = isAsphaltWeave(world2);
     const speed = Math.abs(player.speed), direction3 = speed > 0.1 ? Math.sign(player.speed) : candidate.gear;
     const braking = player.spec?.braking ?? VEHICLE.braking;
     const reaction = (ageTicks + PURSUIT_SCAN_TICKS) * STEP + 0.12;
@@ -94547,7 +96231,14 @@ void main() {
       const along2 = forward3 * direction3;
       return along2 >= 0 && along2 <= reach + pad && Math.abs(right) <= width + 0.27 + sway + pad;
     };
-    const stop = (reason) => ({ action: { ...stripNitro(candidate), throttle: 0, brake: 1 }, reason });
+    const startOnAsphalt = Boolean(asphaltWeave && world2.roads?.length && bodyOnRoad(player, world2.roads));
+    const strictAsphalt = startOnAsphalt && !options2?.allowCurbLip;
+    const enforceCurbLip = startOnAsphalt && Boolean(options2?.allowCurbLip);
+    const stop = (reason) => {
+      const clean = stripNitro(candidate);
+      const safeSteer = asphaltWeave && startOnAsphalt && reason === "road-boundary" ? chooseRoadSafeStopSteer(world2, clean) : clean.steer;
+      return { action: { ...clean, steer: safeSteer, throttle: 0, brake: 1 }, reason };
+    };
     let sweepReason = null;
     const ignorePedCollision = Boolean(world2?.pursuit?.frozenDriver?._faultIgnorePedestrianCollisionOnly);
     const cityCurbs = world2.pursuit?.gta?.curb?.mode === METRO_CITY_CURBS;
@@ -94595,16 +96286,33 @@ void main() {
       } else sweepReason ??= "static";
     }
     const sweepReaction = cityCurbs && ageTicks === 0 && candidate.gear === -1 && speed <= 2.2 && !pedestrianNear ? PURSUIT_SCAN_TICKS * STEP : reaction;
-    if (sweepReason && (!checkTurn || !stoppingSweep(world2, scan, candidate, sweepReaction, reach, sweepReason !== "static")))
+    const sweepOpts = asphaltWeave ? { strictAsphalt, enforceCurbLip } : null;
+    if (sweepReason && (!checkTurn || !stoppingSweep(world2, scan, candidate, sweepReaction, reach, sweepReason !== "static", sweepOpts)))
       return stop(sweepReason);
+    if (!sweepReason && asphaltWeave && ageTicks === 0 && world2.roads?.length && candidate.brake < 1) {
+      const needsCurveCheck = Math.abs(candidate.steer) >= 0.1 || speed > 1.2 && candidate.throttle > 0;
+      if (strictAsphalt && needsCurveCheck && !stoppingSweep(world2, scan, candidate, sweepReaction, reach, false, sweepOpts)) {
+        return stop("road-boundary");
+      }
+      if (enforceCurbLip && Math.abs(candidate.steer) >= 0.1 && !stoppingSweep(world2, scan, candidate, sweepReaction, reach, false, sweepOpts)) {
+        return stop("road-boundary");
+      }
+    }
     return { action: candidate, reason: null };
   }
-  function guardDispatchAction(world2, requested) {
+  function guardDispatchAction(world2, requested, options2 = null) {
     const scan = requireDispatchScan(world2);
     const { player, tick } = world2;
     const ageTicks = tick - scan.tick;
     const evidence = measuredLoadingTraffic(world2, scan);
-    if (requested.brake === 1) return { action: stripNitro(requested), reason: null };
+    if (requested.brake === 1) {
+      if (isAsphaltWeave(world2) && world2.roads?.length && Math.abs(requested.steer) >= 0.25 && bodyOnRoad(player, world2.roads)) {
+        const clean = stripNitro(requested);
+        const safeSteer = chooseRoadSafeStopSteer(world2, clean);
+        return { action: safeSteer === clean.steer ? clean : { ...clean, steer: safeSteer }, reason: null };
+      }
+      return { action: stripNitro(requested), reason: null };
+    }
     const speed = Math.abs(player.speed ?? 0);
     const braking = player.spec?.braking ?? VEHICLE.braking;
     const reaction = (ageTicks + PURSUIT_SCAN_TICKS) * STEP + 0.12;
@@ -94617,9 +96325,9 @@ void main() {
         candidate = stripNitro(candidate);
       }
     }
-    const verdict = evaluateGuardCandidate(world2, scan, ageTicks, evidence, candidate);
+    const verdict = evaluateGuardCandidate(world2, scan, ageTicks, evidence, candidate, options2);
     if (verdict.reason && (candidate.nitro ?? 0) >= 0.5) {
-      const unboostedVerdict = evaluateGuardCandidate(world2, scan, ageTicks, evidence, stripNitro(candidate));
+      const unboostedVerdict = evaluateGuardCandidate(world2, scan, ageTicks, evidence, stripNitro(candidate), options2);
       if (verdict.reason === "pedestrian" && world2?.pursuit?.frozenDriver?._faultIgnorePedestrianNitroOnly && !unboostedVerdict.reason) {
         return { action: candidate, reason: null };
       }
@@ -94631,7 +96339,8 @@ void main() {
   function chooseSafeBrakingAction(world2, scan, baseAction) {
     const cleanBase = stripNitro(baseAction);
     const { player } = world2;
-    const curb = world2.pursuit?.gta?.curb;
+    const asphaltWeave = isAsphaltWeave(world2);
+    const curb = effectiveShieldCurb(world2.pursuit?.gta?.curb, asphaltWeave);
     if (curb?.mode !== METRO_CITY_CURBS || cleanBase.brake < 1 || Math.abs(player.speed) <= 1.1 || !world2.roads)
       return cleanBase;
     const pedPoints = [];
@@ -94658,7 +96367,14 @@ void main() {
         }
       }
     }
-    if (!pedPoints.length) return cleanBase;
+    if (!pedPoints.length) {
+      if (asphaltWeave && bodyOnRoad(player, world2.roads)) {
+        const safeSteer = chooseRoadSafeStopSteer(world2, cleanBase);
+        return safeSteer === cleanBase.steer ? cleanBase : { ...cleanBase, steer: safeSteer, throttle: 0, brake: 1 };
+      }
+      return cleanBase;
+    }
+    const startOnAsphalt = asphaltWeave && bodyOnRoad(player, world2.roads);
     const candidates2 = [cleanBase.steer, 0, -0.45, 0.45, -0.9, 0.9];
     let bestSteer = cleanBase.steer;
     let bestScore = -Infinity;
@@ -94669,6 +96385,7 @@ void main() {
       let pose6 = { ...startProbe, gtaSlipMps: player.gtaSlipMps ?? 0, gtaYawRate: player.gtaYawRate ?? 0 };
       let minPedGap = Infinity;
       let supportedAll = true;
+      let stayedOnAsphalt = true;
       for (let step = 0; step < 96; step++) {
         const next = integrateVehicle(pose6, pursuitCommand(pose6, candidateAction), STEP);
         integrateGtaSlip(pose6, next);
@@ -94676,6 +96393,7 @@ void main() {
           supportedAll = false;
           break;
         }
+        if (startOnAsphalt && !bodyOnRoad(next, world2.roads)) stayedOnAsphalt = false;
         for (let p = 0; p < pedPoints.length; p++) {
           const d = pointToBoxDistance(pedPoints[p].x, pedPoints[p].z, next);
           if (d < minPedGap) minPedGap = d;
@@ -94684,8 +96402,8 @@ void main() {
         if (Math.abs(pose6.speed) < 0.03 && Math.abs(pose6.gtaSlipMps ?? 0) < 0.03) break;
       }
       if (!supportedAll) continue;
-      if (idx === 0 && minPedGap >= 1.65) return cleanBase;
-      const score2 = minPedGap - 0.06 * Math.abs(steer - cleanBase.steer);
+      if (idx === 0 && minPedGap >= 1.65 && (!startOnAsphalt || stayedOnAsphalt)) return cleanBase;
+      const score2 = minPedGap + (startOnAsphalt && stayedOnAsphalt ? 3.5 : 0) - 0.06 * Math.abs(steer - cleanBase.steer);
       if (score2 > bestScore) {
         bestScore = score2;
         bestSteer = steer;
@@ -94698,16 +96416,18 @@ void main() {
     if (!alternate || world2.pursuit.gta.scan.tick !== world2.tick) return guarded;
     const scan = world2.pursuit.gta.scan;
     const planner = alternate(world2, requested);
+    const asphaltWeave = isAsphaltWeave(world2);
+    const guardOpts = asphaltWeave && planner?.allowCurbLip ? { allowCurbLip: true } : null;
     if (planner.controller === "pako-smart-escape-v3") {
-      const checked = guardDispatchAction(world2, planner.action);
+      const checked = guardDispatchAction(world2, planner.action, guardOpts);
       return { ...checked, planner: checked.reason ? { ...planner, guardReason: checked.reason } : planner };
     }
     if (planner.reason === "PREDICTIVE_QUEUE") {
-      const checked = guardDispatchAction(world2, planner.action);
+      const checked = guardDispatchAction(world2, planner.action, guardOpts);
       return { ...checked, planner: checked.reason ? { ...planner, guardReason: checked.reason } : planner };
     }
     if (["PREDICTIVE_EVADE_LANE", "PREDICTIVE_CURB_BYPASS", "PREDICTIVE_REVERSE_ESCAPE"].includes(planner.reason)) {
-      const checked = guardDispatchAction(world2, planner.action);
+      const checked = guardDispatchAction(world2, planner.action, guardOpts);
       if (!checked.reason) return { action: checked.action, reason: null, planner };
       const safeBrake = chooseSafeBrakingAction(world2, scan, { ...stripNitro(planner.action), throttle: 0, brake: 1 });
       return {
@@ -94717,7 +96437,7 @@ void main() {
       };
     }
     if (planner.reason === "PREDICTIVE_RECOVERY") {
-      const checked = guardDispatchAction(world2, planner.action);
+      const checked = guardDispatchAction(world2, planner.action, guardOpts);
       if (!checked.reason) return { action: checked.action, reason: null, planner };
       return { ...guarded, planner: { ...planner, reason: "PREDICTIVE_VETO", guardReason: checked.reason } };
     }
@@ -94728,8 +96448,12 @@ void main() {
       return { action: safeBrake, reason: guarded.reason ?? "safety-intervention", planner };
     }
     if (!planner.reason) {
+      if (asphaltWeave && guarded.reason && planner.action) {
+        const checkedPlanner = guardDispatchAction(world2, planner.action, guardOpts);
+        if (!checkedPlanner.reason) return { action: checkedPlanner.action, reason: null, planner };
+      }
       if ((planner.action?.nitro ?? 0) >= 0.5 && !guarded.reason) {
-        const checkedNitro = guardDispatchAction(world2, planner.action);
+        const checkedNitro = guardDispatchAction(world2, planner.action, guardOpts);
         if (!checkedNitro.reason) return { action: checkedNitro.action, reason: null, planner };
       }
       if (planner.nitroSuppressedByPedestrian) {
@@ -95469,6 +97193,19 @@ void main() {
 
   // src/reinforcement/pako-evasive-control.js
   var PAKO_EVASIVE_CONTROL = "pako-evasive-v2";
+  var ASPHALT_WEAVE_PROFILE3 = "asphalt-weave-v1";
+  var isAsphaltWeaveActive = (world2) => world2?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE3;
+  var strippedCurbMap = /* @__PURE__ */ new WeakMap();
+  function getAsphaltEffectiveCurb(rawCurb) {
+    if (!rawCurb || typeof rawCurb !== "object") return null;
+    if (!Array.isArray(rawCurb.courtyards) || rawCurb.courtyards.length === 0) return rawCurb;
+    let stripped = strippedCurbMap.get(rawCurb);
+    if (!stripped) {
+      stripped = Object.freeze({ ...rawCurb, courtyards: Object.freeze([]) });
+      strippedCurbMap.set(rawCurb, stripped);
+    }
+    return stripped;
+  }
   var LOCAL_NITRO_SPEC2 = Object.freeze({
     durationS: 4.6,
     rechargePerS: 0.16,
@@ -95904,9 +97641,10 @@ void main() {
   }
   var localGeometryCache = /* @__PURE__ */ new WeakMap();
   function filterLocalGeometry(world2, player) {
+    const asphaltWeave = isAsphaltWeaveActive(world2);
     if (world2 && typeof world2 === "object") {
       const cached = localGeometryCache.get(world2);
-      if (cached && cached.roadsRef === world2.roads && cached.staticsRef === world2.statics && cached.staticsLen === (world2.statics?.length ?? 0) && cached.curbRef === (world2.pursuit?.gta?.curb ?? null) && Math.hypot(player.x - cached.x, player.z - cached.z) < 12) {
+      if (cached && cached.asphaltWeave === asphaltWeave && cached.roadsRef === world2.roads && cached.staticsRef === world2.statics && cached.staticsLen === (world2.statics?.length ?? 0) && cached.curbRef === (world2.pursuit?.gta?.curb ?? null) && Math.hypot(player.x - cached.x, player.z - cached.z) < 12) {
         return cached.geo;
       }
     }
@@ -95953,10 +97691,11 @@ void main() {
     const statics = [];
     const closures = world2.pursuit?.closures;
     const roadblockBarrier = world2.pursuit?.gta?.roadblock?.barrier;
+    const crazyPresentStatics = asphaltWeave && world2.pursuit?.crazy && Array.isArray(world2.statics) ? new Set(world2.statics) : null;
     const rawStatics = world2.pursuit?.staticOverlay?.permanent ?? world2.district?.statics ?? world2.statics ?? [];
     for (let i = 0; i < rawStatics.length; i++) {
       const body2 = rawStatics[i];
-      if (!body2 || closures && closures.has(body2) || body2 === roadblockBarrier || body2.gtaRoadblock || body2.kind === "roadblock" || typeof body2.id === "string" && (body2.id.startsWith("street-pursuit-") || body2.id.includes("roadblock"))) {
+      if (!body2 || crazyPresentStatics && body2.kind === "parked-vehicle" && !crazyPresentStatics.has(body2) || closures && closures.has(body2) || body2 === roadblockBarrier || body2.gtaRoadblock || body2.kind === "roadblock" || typeof body2.id === "string" && (body2.id.startsWith("street-pursuit-") || body2.id.includes("roadblock"))) {
         continue;
       }
       const isPed = body2.type === "pedestrian";
@@ -95979,7 +97718,8 @@ void main() {
         });
       }
     }
-    const rawCurb = world2.pursuit?.gta?.curb ?? null;
+    const rawCurbInput = world2.pursuit?.gta?.curb ?? null;
+    const rawCurb = asphaltWeave ? getAsphaltEffectiveCurb(rawCurbInput) : rawCurbInput;
     let curb = null;
     if (rawCurb) {
       const hasSites = Array.isArray(rawCurb.sites);
@@ -96001,10 +97741,11 @@ void main() {
     const geo = { roads, roadRects, pointRoadRects, diagRoads, statics, curb, rawCurb };
     if (world2 && typeof world2 === "object") {
       localGeometryCache.set(world2, {
+        asphaltWeave,
         roadsRef: world2.roads,
         staticsRef: world2.statics,
-        staticsLen: rawStatics.length,
-        curbRef: rawCurb,
+        staticsLen: world2.statics?.length ?? 0,
+        curbRef: rawCurbInput,
         x: player.x,
         z: player.z,
         geo
@@ -96726,11 +98467,17 @@ void main() {
     allowCurb = true,
     alleyGuide = null,
     hasCrossRoadAhead = false,
-    losBuildings = null
+    losBuildings = null,
+    asphaltWeave = false
   }) {
     if (!pursuerPressure?.active || !Number.isFinite(pursuerPressure.dominantWorldBearing)) return 0;
     if (!player || !endPose || !localGeometry || !scanModel) return 0;
     if (action && (action.gear !== 1 || action.brake > 0.5)) return 0;
+    if (asphaltWeave) {
+      allowCurb = false;
+      alleyGuide = null;
+      if (!hasCrossRoadAhead) return 0;
+    }
     const baseTurnDelta = angleDelta(endPose.heading, player.heading);
     const baseTurnMag = Math.abs(baseTurnDelta);
     if (action && Math.abs(action.steer) < 0.35 && baseTurnMag < 0.42) return 0;
@@ -97507,14 +99254,16 @@ void main() {
     if (!Array.isArray(path) || path.length < 2) {
       if (!escapeGoal) return null;
       const distGoal = distance(start, escapeGoal);
+      const rawGoalH = distGoal > 1.5 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null;
+      const tangentH = rawGoalH !== null && isAsphaltWeaveActive(world2) ? nearestLocalRoadHeading(start, rawGoalH, world2.drivingRoads ?? world2.roads) : rawGoalH;
       return {
         guide: null,
         path: null,
         cumArc: null,
         escapeGoal,
         hasExplicitEscapeGoal,
-        nearHeading: distGoal > 1.5 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null,
-        lookahead35Heading: distGoal > 2 ? Math.atan2(escapeGoal.x - start.x, escapeGoal.z - start.z) : null,
+        nearHeading: tangentH,
+        lookahead35Heading: distGoal > 2 ? tangentH : null,
         goalDistFromStartM: distGoal,
         routeEndPoint: escapeGoal,
         startArc: 0,
@@ -98253,18 +100002,68 @@ void main() {
     }
     return false;
   }
-  function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeometry, scanModel) {
+  function projectPoseOntoBestRoad(pose6, referenceHeading, roads) {
+    if (!roads?.length) return null;
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if (!r || r.parkingBay || r.supportApron) continue;
+      const frame2 = roadFrame(r);
+      const revH = Math.atan2(-frame2.ux, -frame2.uz);
+      const dFwd = Math.abs(angleDelta(frame2.heading, referenceHeading));
+      const dRev = Math.abs(angleDelta(revH, referenceHeading));
+      const angErr = dFwd <= dRev ? dFwd : dRev;
+      if (angErr > 1.25) continue;
+      const proj = roadProject(r, pose6);
+      const halfRoad = (r.width ?? 12) * 0.5;
+      const alongExcess = proj.along < frame2.minAlong ? frame2.minAlong - proj.along : proj.along > frame2.maxAlong ? proj.along - frame2.maxAlong : 0;
+      const latExcess = Math.max(0, proj.absLateral - halfRoad);
+      if (latExcess > 14 || alongExcess > halfRoad + 10) continue;
+      const containing = latExcess <= 0.8 && alongExcess <= halfRoad + 1;
+      const cost = (containing ? 0 : 40 + latExcess * 2.5 + alongExcess * 1.2) + angErr * 8 + proj.absLateral / Math.max(1, halfRoad) * 0.25;
+      if (cost < bestScore) {
+        bestScore = cost;
+        const dirSign = dFwd <= dRev ? 1 : -1;
+        const roadHeading = dirSign > 0 ? frame2.heading : revH;
+        const fwdX = Math.sin(roadHeading), fwdZ = Math.cos(roadHeading);
+        const rightX = Math.cos(roadHeading), rightZ = -Math.sin(roadHeading);
+        const cx0 = r.axis === "z" ? r.fixed : r.axis === "x" ? pose6.x : r.x1 + proj.along * r.ux;
+        const cz0 = r.axis === "z" ? pose6.z : r.axis === "x" ? r.fixed : r.z1 + proj.along * r.uz;
+        const currentLatM = (pose6.x - cx0) * rightX + (pose6.z - cz0) * rightZ;
+        const remainingM = dirSign > 0 ? frame2.maxAlong - proj.along : proj.along - frame2.minAlong;
+        best = {
+          road: r,
+          roadHeading,
+          dirSign,
+          fwdX,
+          fwdZ,
+          rightX,
+          rightZ,
+          cx0,
+          cz0,
+          currentLatM,
+          halfRoad,
+          remainingM
+        };
+      }
+    }
+    return best;
+  }
+  function analyzeAsphaltAhead(originPose, egoOrigin, referenceHeading, localGeometry, scanModel, asphaltWeave = false, hasCrossRoadAhead = false, visualPoints = null) {
     const { roads, roadRects, statics } = localGeometry;
     if (!roads.length) {
       return {
         allBlocked: false,
         ownCorridorBlocked: false,
+        hasOpenAsphaltLaneAhead: true,
         nearestOpenShiftM: Infinity,
         nearestFullLaneShiftM: Infinity,
         oncomingClearCount: 0
       };
     }
-    const roadHeading = nearestLocalRoadHeading(originPose, referenceHeading, roads);
+    const roadProj = asphaltWeave ? projectPoseOntoBestRoad(originPose, referenceHeading, roads) : null;
+    const roadHeading = roadProj ? roadProj.roadHeading : nearestLocalRoadHeading(originPose, referenceHeading, roads);
     const sin = Math.sin(roadHeading);
     const cos = Math.cos(roadHeading);
     const cos0 = Math.cos(egoOrigin.heading);
@@ -98274,7 +100073,19 @@ void main() {
     const lps = Math.sin(localHeading);
     const halfW = egoOrigin.width * 0.5;
     const halfL = egoOrigin.length * 0.5;
-    const offsets = [-5.2, -3.8, -2.4, -1.2, 0, 1.2, 2.4, 3.8, 5.2];
+    let offsets;
+    if (asphaltWeave && roadProj) {
+      const maxLat = Math.max(0, roadProj.halfRoad - halfW - 0.22);
+      offsets = [];
+      for (let k = -4; k <= 4; k++) {
+        const cand = maxLat > 0.15 ? k / 4 * maxLat : 0;
+        const worldOff = roadProj.currentLatM !== void 0 ? cand - roadProj.currentLatM : cand;
+        if (!offsets.some((prev) => Math.abs(prev - worldOff) < 0.28)) offsets.push(worldOff);
+      }
+      if (!offsets.some((prev) => Math.abs(prev) < 0.28)) offsets.push(0);
+    } else {
+      offsets = [-5.2, -3.8, -2.4, -1.2, 0, 1.2, 2.4, 3.8, 5.2];
+    }
     let anyOpen = false;
     let ownHalfOpen = false;
     let leftOpen = false;
@@ -98283,7 +100094,8 @@ void main() {
     let nearestFullLaneShiftM = Infinity;
     let oncomingClearCount = 0;
     for (const lat of offsets) {
-      const maxDistM = Math.abs(lat) <= 2 ? 18 : 20.5;
+      const baseMaxDist = Math.abs(lat) <= 2 ? 18 : 20.5;
+      const maxDistM = asphaltWeave && roadProj ? Math.min(baseMaxDist, Math.max(6.6, roadProj.remainingM + roadProj.halfRoad - 1.5)) : baseMaxDist;
       let laneOpen = true;
       for (let distM = 2.6; distM <= maxDistM; distM += 2) {
         const px2 = originPose.x + sin * distM + cos * lat;
@@ -98320,7 +100132,7 @@ void main() {
         let hitTrack = false;
         for (let i = 0; i < scanModel.freshTracks.length; i++) {
           const tr = scanModel.freshTracks[i];
-          const req = tr.kind === "pedestrian" ? PED_TRACK_ACTION_MARGIN_M : VEH_TRACK_ACTION_MARGIN_M + 0.85;
+          const req = tr.kind === "pedestrian" ? PED_TRACK_ACTION_MARGIN_M : VEH_TRACK_ACTION_MARGIN_M + (asphaltWeave ? 0.38 : 0.85);
           if (pointToBoxDistPrecomputed(tr.rightM, tr.forwardM, lbx, lbz, lpc, lps, halfW, halfL) < req) {
             hitTrack = true;
             break;
@@ -98343,14 +100155,28 @@ void main() {
         }
       }
     }
+    let crossAsphaltOpen = false;
+    if (asphaltWeave && !anyOpen && hasCrossRoadAhead && roadProj && roadProj.remainingM <= 24) {
+      const strictRoadGeo = { ...localGeometry, curb: null };
+      for (const crossSign of [-1, 1]) {
+        const crossH = roadHeading + crossSign * (Math.PI * 0.5);
+        const p = probeCorridorClearance(originPose, crossH, 16, strictRoadGeo, scanModel, visualPoints ?? [], null, true);
+        if (p.clearDistM >= 11.5 && !p.usesOffRoad) {
+          crossAsphaltOpen = true;
+          break;
+        }
+      }
+    }
     return {
-      allBlocked: !anyOpen,
+      allBlocked: !(anyOpen || crossAsphaltOpen),
       ownCorridorBlocked: !ownHalfOpen,
+      hasOpenAsphaltLaneAhead: anyOpen || crossAsphaltOpen,
       leftOpen,
       rightOpen,
       nearestOpenShiftM,
       nearestFullLaneShiftM,
-      oncomingClearCount
+      oncomingClearCount,
+      roadProj
     };
   }
   function isHeadingBlockedInMemory(pose6, heading2, blockedZones, tick) {
@@ -98743,12 +100569,13 @@ void main() {
       allForwardLanesBlocked: asphaltFromPivot.allBlocked
     };
   }
-  function findClearCurbBypassGuide(start, playerCurbSupportId, referenceHeading, localGeometry, scanModel, visualPoints, precomputedAsphalt = null) {
+  function findClearCurbBypassGuide(start, playerCurbSupportId, referenceHeading, localGeometry, scanModel, visualPoints, precomputedAsphalt = null, asphaltWeave = false) {
     const { curb, roads, roadRects, pointRoadRects, statics } = localGeometry;
     if (!curb) return null;
     if (Array.isArray(curb.sites) && curb.sites.length === 0) return null;
     const onCurbNow = roads.length > 0 && !poseOnRoadFast2(start, roads, roadRects) || Boolean(playerCurbSupportId);
-    const asphalt = precomputedAsphalt ?? analyzeAsphaltAhead(start, start, referenceHeading, localGeometry, scanModel);
+    const asphalt = precomputedAsphalt ?? analyzeAsphaltAhead(start, start, referenceHeading, localGeometry, scanModel, asphaltWeave);
+    if (asphaltWeave && !onCurbNow && asphalt.hasOpenAsphaltLaneAhead !== false) return null;
     if (!onCurbNow && !asphalt.allBlocked && !asphalt.ownCorridorBlocked) return null;
     const sites2 = Array.isArray(curb.sites) ? curb.sites : Array.isArray(curb.courtyards) ? [] : [curb];
     const startPts = corners(start);
@@ -99066,7 +100893,17 @@ void main() {
     }
     for (let tick = 1; tick <= actionTicks + maxStopTicks; tick++) {
       const inActionWindow = tick <= actionTicks;
-      const stepAction = inActionWindow ? action : brakeAction;
+      let stepAction = inActionWindow ? action : brakeAction;
+      if (ctx.asphaltWeave && !inActionWindow && action.gear === 1 && !allowCurb && Math.abs(action.steer) >= 0.06 && localGeometry.roads.length > 0) {
+        const roadH = nearestLocalRoadHeading(pose6, pose6.heading, localGeometry.roads);
+        const alignErr = angleDelta(roadH, pose6.heading);
+        const alignSteer = clamp2(
+          Math.atan2(2 * (spec.wheelbase ?? VEHICLE.wheelbase) * Math.sin(alignErr), 6.5) / (spec.maxSteer ?? VEHICLE.maxSteer),
+          -1,
+          1
+        );
+        stepAction = { steer: alignSteer, throttle: 0, brake: 1, gear: 1 };
+      }
       let curbCap = 0;
       if (inActionWindow && stepAction.brake === 0 && curb && (Boolean(ctx.playerCurbSupportId) || !poseOnRoadFast2(pose6, localGeometry.roads, localGeometry.roadRects)) && Math.hypot(pose6.speed, pose6.gtaSlipMps) <= curbMaxPace + 1e-6) {
         curbCap = startPedInFront65 && Math.hypot(pose6.speed, pose6.gtaSlipMps) <= 3.8 ? Math.min(curbMaxPace, 3.4) : curbMaxPace;
@@ -99107,6 +100944,14 @@ void main() {
         if (!swept.ok) return { feasible: false, rejectReason: swept.reason, usesCurb: usesCurb || swept.usesCurb };
         usesCurb ||= swept.usesCurb;
         if (swept.endUsesCurb && inActionWindow) {
+          if (ctx.asphaltWeave && startOnRoad && localGeometry.roads.length > 0) {
+            if (ctx.asphaltAhead?.hasOpenAsphaltLaneAhead !== false) {
+              return { feasible: false, rejectReason: "road-boundary", usesCurb: true };
+            }
+            if (!pointOnRoad(next, localGeometry.roads, -1.15)) {
+              return { feasible: false, rejectReason: "curb-lip-limit", usesCurb: true };
+            }
+          }
           const pace = Math.hypot(next.speed, next.gtaSlipMps ?? 0);
           if (pace > curbMaxPace + 1e-6 || Math.abs(next.gtaYawRate ?? 0) > curbMaxYaw + 1e-6)
             return { feasible: false, rejectReason: "curb-speed", usesCurb: true };
@@ -103282,6 +105127,8 @@ void main() {
   };
 
   // src/reinforcement/pursuit-controller.js
+  var ASPHALT_WEAVE_PROFILE4 = "asphalt-weave-v1";
+  var isAsphaltWeave2 = (world2) => world2?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE4;
   var lastDriverObservations = /* @__PURE__ */ new WeakMap();
   function getLastDriverObservation(driver) {
     return driver && typeof driver === "object" && lastDriverObservations.get(driver) || null;
@@ -103347,11 +105194,13 @@ void main() {
       } : world2;
       const obs = getDispatchObservation(obsWorld, driver.policy.observation);
       action = driver.policy.action(obs);
-      const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? planSmartEscapeAction : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction : driver.evasion ? planDispatchEvasion : null;
+      const asphaltWeave = isAsphaltWeave2(world2);
+      const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? planSmartEscapeAction : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction : driver.evasion ? planDispatchEvasion : asphaltWeave ? planSmartEscapeAction : null;
       const previousGoalId = world2.pursuit?.gta?.escapeGoal?.id;
       const guarded = selectDispatchMovement(world2, action, alternate);
       const cameraBrake = ignorePedCol ? null : visualCrossingBrake(world2.visualState, cameraStream, guarded);
-      const submitted = cameraBrake ? { ...stripNitro3(guarded.action), throttle: 0, brake: 1 } : guarded.action;
+      const rawCameraStop = cameraBrake ? { ...stripNitro3(guarded.action), throttle: 0, brake: 1 } : null;
+      const submitted = cameraBrake ? asphaltWeave ? guardDispatchAction(world2, rawCameraStop).action : rawCameraStop : guarded.action;
       const pedestrianNitroHold = Boolean(cameraBrake || guarded.planner?.nitroSuppressedByPedestrian);
       const recordState = world2.config?.cityIntegrity === "city-integrity-v1";
       if (!recordState) setPedestrianNitroHold(world2.player, pedestrianNitroHold);
@@ -104892,9 +106741,13 @@ void main() {
     densityProfile: METRO_DENSE_CITY,
     terrainProfile: CITY_FLYOVER_PROFILE,
     cityIntegrity: CITY_INTEGRITY3,
-    manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2
+    manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2,
+    safeSpaceProfile: SAFE_SPACE_PROFILE
   }, "metro") };
   worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
+  var directorTimeline = new DirectorTimeline({ maxFrames: 3600 });
+  var directorCameras = createDirectorCameras();
+  directorTimeline.record(worlds.metro);
   var views2 = /* @__PURE__ */ new Map();
   var scenePauses = /* @__PURE__ */ new WeakMap();
   var environment = "metro";
@@ -104933,6 +106786,7 @@ void main() {
   var cityPerception;
   var cairoChaosHud;
   var neuralNetPanel;
+  var directorPanel;
   var senseScanner = new PursuitScanner({ flexibleCadence: true });
   var nnShadowScanner = new PursuitScanner();
   var nnShadowPursuits = /* @__PURE__ */ new WeakMap();
@@ -105006,6 +106860,7 @@ void main() {
   var activeCinematic = () => world.pursuit?.response && (world.pursuit.phase === "running" || isPackPursuit(world.pursuit.variant) && (world.pursuit.packLab || world.pursuit.reviewUntilTick)) ? world.pursuit : null;
   function previewVisible(pursuit = activeCinematic()) {
     if (graphicsSuspended) return false;
+    if (directorPanel?.open) return false;
     if (pursuit) return pursuitPreview?.run === pursuit && pursuitPreview.show;
     if (cityPerception?.open || neuralNetPanel?.open) return false;
     return showCamera;
@@ -105244,6 +107099,16 @@ void main() {
   }
   function requestCityDriver(target2) {
     if (!hasCityCameraDriver(target2)) return;
+    if (cityDriver === "vision-first" && visualClient?.status?.status === "error") {
+      cityDriver = "sensors-only";
+    }
+    if (target2.streetChaos?.active) {
+      savedCairoVisualMode = cityDriver;
+      if (target2.visualMode !== "sensors-only") {
+        target2.command({ type: "visual-mode", mode: "sensors-only" });
+      }
+      return;
+    }
     if (target2.visualMode !== cityDriver) {
       target2.command({ type: "visual-mode", mode: cityDriver });
     }
@@ -105259,7 +107124,11 @@ void main() {
       if (!result.ok) return result;
       if (active2 === world && active2.environment === "metro") {
         cityDriver = "vision-first";
-        active2.command({ type: "visual-mode", mode: cityDriver });
+        if (!active2.streetChaos?.active) {
+          active2.command({ type: "visual-mode", mode: cityDriver });
+        } else {
+          savedCairoVisualMode = "vision-first";
+        }
       }
     } else if (action === "stop") {
       pendingVisionRun = false;
@@ -105267,7 +107136,10 @@ void main() {
       world.command({ type: "visual-reset", streamId: visualClient.streamId });
       if (environment === "metro") {
         cityDriver = "sensors-only";
-        world.command({ type: "visual-mode", mode: cityDriver });
+        if (world.streetChaos?.active) savedCairoVisualMode = "sensors-only";
+        if (world.visualMode !== "sensors-only") {
+          world.command({ type: "visual-mode", mode: cityDriver });
+        }
       }
       perceptionOverlay.setExternal(null);
       if (!result.ok) return result;
@@ -105315,6 +107187,7 @@ void main() {
   }
   function activate(next) {
     cancelReplayLoad();
+    if (directorTimeline.mode === "review") directorTimeline.goLive(world);
     inspectionSteerRad = 0;
     inspectionPreviewActor = null;
     if (next !== "lab" && labPpoWorker) stopLabPpo("Update stopped. Completed checkpoints are retained.");
@@ -105328,7 +107201,7 @@ void main() {
         delete worlds.vehicle;
       }
     }
-    const nextConfig = next === "vehicle" && worlds.metro ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID } : next === "metro" ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2 } : world.config;
+    const nextConfig = next === "vehicle" && worlds.metro ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID } : next === "metro" ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2, safeSpaceProfile: SAFE_SPACE_PROFILE } : world.config;
     const nextWorld = worlds[next] ?? new World(nextConfig, next);
     if (next === "vehicle" && !worlds.vehicle) {
       nextWorld.command({ type: "vehicle-test", operation: "reset" }, false);
@@ -105343,6 +107216,7 @@ void main() {
     phone?.reset();
     environment = next;
     world = worlds[next] = nextWorld;
+    directorTimeline.record(world);
     graphics.show(hasMetroGraphics(world));
     if (graphicsChanged) {
       metroReflections.clear();
@@ -105442,6 +107316,7 @@ void main() {
     lastTime = null;
   }
   function reset(options2) {
+    if (directorTimeline.mode === "review") directorTimeline.goLive(world);
     rememberPackPractice(world);
     const preservedVehicle = environment === "metro" ? world.player.vehicleModel ?? JETOUR_T2_ID : null;
     const replacement = new World(environment === "metro" ? {
@@ -105450,6 +107325,7 @@ void main() {
       terrainProfile: world.config.terrainProfile,
       cityIntegrity: world.config.cityIntegrity,
       manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2,
+      safeSpaceProfile: SAFE_SPACE_PROFILE,
       ...options2
     } : options2, environment);
     if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
@@ -105737,8 +107613,11 @@ void main() {
     const intensity = ["normal", "rush", "max"].includes(options2.intensity) ? options2.intensity : $2("chaosIntensitySelect").value;
     const driverMode = options2.driverMode === "manual" ? "manual" : "auto";
     $2("chaosIntensitySelect").value = intensity;
-    if (world.streetChaos?.active) world.command({ type: "street-chaos-stop" });
-    savedCairoVisualMode = world.visualMode;
+    const wasAlreadyActive = Boolean(world.streetChaos?.active);
+    if (wasAlreadyActive) world.command({ type: "street-chaos-stop" });
+    if (!wasAlreadyActive) {
+      savedCairoVisualMode = world.visualMode;
+    }
     if (world.visualMode !== "sensors-only") {
       world.command({ type: "visual-mode", mode: "sensors-only" });
     }
@@ -105841,6 +107720,7 @@ void main() {
       cameraScreenVisible = visible2;
       visualClient?.setPreviewEnabled(visible2 || cityPerception?.open || Boolean(neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"));
       if (visible2) {
+        directorPanel?.show(false);
         cityPerception?.show(false);
         neuralNetPanel?.show(false);
         peoplePanel?.close();
@@ -105862,6 +107742,7 @@ void main() {
   cityPerception = mountCityPerception($2, {
     onVisibility: (visible2) => {
       if (visible2) {
+        directorPanel?.show(false);
         neuralNetPanel?.show(false);
         cameraScreen?.close();
         peoplePanel?.close();
@@ -105890,6 +107771,7 @@ void main() {
     panel: $2("neuralNetPanel"),
     onOpenChange: (visible2) => {
       if (visible2) {
+        directorPanel?.show(false);
         cityPerception?.show(false);
         settingsOpen(false);
         cameraScreen?.close();
@@ -105909,6 +107791,85 @@ void main() {
     },
     onStartDetector: () => cameraAction("start")
   });
+  directorPanel = mountDirectorPanel({
+    button: $2("directorViewBtn"),
+    panel: $2("directorPanel"),
+    directorCameras,
+    timeline: directorTimeline,
+    getWorld: () => world,
+    onOpenChange: (visible2) => {
+      if (visible2) {
+        cityPerception?.show(false);
+        neuralNetPanel?.show(false);
+        settingsOpen(false);
+        cameraScreen?.close();
+        peoplePanel?.close();
+        vehiclePanel?.close();
+        visionPanel?.close();
+        closeRightSidePanels("director");
+      }
+      updatePreview();
+      updateUI();
+    },
+    onStateChange: () => {
+      updateUI();
+    }
+  });
+  {
+    let mainOrbitPointerId = null;
+    let mainOrbitMoved = false;
+    let mainOrbitStartX = 0;
+    let mainOrbitStartY = 0;
+    let mainOrbitLastX = 0;
+    let mainOrbitLastY = 0;
+    renderer.domElement.addEventListener("pointerdown", (event2) => {
+      if (event2.button !== 0 && event2.button !== 2) return;
+      if (directorPanel?.open || isInspection() || focusedPersonId || cameraMode !== "chase") return;
+      mainOrbitPointerId = event2.pointerId;
+      mainOrbitMoved = false;
+      mainOrbitStartX = mainOrbitLastX = event2.clientX;
+      mainOrbitStartY = mainOrbitLastY = event2.clientY;
+      renderer.domElement.setPointerCapture?.(event2.pointerId);
+    });
+    renderer.domElement.addEventListener("pointermove", (event2) => {
+      if (event2.pointerId !== mainOrbitPointerId) return;
+      const totalMove = Math.hypot(event2.clientX - mainOrbitStartX, event2.clientY - mainOrbitStartY);
+      if (!mainOrbitMoved && totalMove < 3) return;
+      mainOrbitMoved = true;
+      const dx = event2.clientX - mainOrbitLastX;
+      const dy = event2.clientY - mainOrbitLastY;
+      mainOrbitLastX = event2.clientX;
+      mainOrbitLastY = event2.clientY;
+      directorCameras.dragOrbit(-dx * 72e-4, dy * 52e-4);
+      updateUI();
+    });
+    for (const evType of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      renderer.domElement.addEventListener(evType, (event2) => {
+        if (event2.pointerId === mainOrbitPointerId) {
+          mainOrbitPointerId = null;
+          mainOrbitMoved = false;
+        }
+      });
+    }
+    renderer.domElement.addEventListener(
+      "wheel",
+      (event2) => {
+        if (directorPanel?.open || isInspection() || focusedPersonId || cameraMode !== "chase") return;
+        event2.preventDefault();
+        directorCameras.wheelZoom(event2.deltaY, null);
+        updateUI();
+      },
+      { passive: false }
+    );
+  }
+  if ($2("reset360CamBtn")) {
+    $2("reset360CamBtn").onclick = (event2) => {
+      event2.currentTarget?.blur?.();
+      directorCameras.resetOrbit();
+      cameraSnap = true;
+      updateUI();
+    };
+  }
   function closeRightSidePanels(keep) {
     if (keep !== "car") vehiclePanel?.close();
     if (keep !== "people") peoplePanel?.close();
@@ -106063,13 +108024,16 @@ void main() {
     if (event2.repeat) return;
     if (event2.code === "KeyP" && !isPursuing()) $2("phoneToggleBtn").click();
     if (event2.code === "KeyU") $2("neuralNetBtn")?.click();
+    if (event2.code === "KeyM") $2("directorViewBtn")?.click();
     if (event2.code === "KeyC") {
+      directorCameras.resetOrbit();
       if (cameraMode === "cockpit") setChaseCameraStyle("chasing");
       else if (cameraMode === "chase" && chaseCameraStyle === "chasing")
         setChaseCameraStyle("follow");
       else setCarView("cockpit");
     }
     if (event2.code === "KeyV") {
+      directorCameras.resetOrbit();
       setChaseCameraStyle(chaseCameraStyle === "chasing" ? "follow" : "chasing");
     }
     const chaosManualKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight", "Space"];
@@ -106434,6 +108398,7 @@ void main() {
       if (faulted) updateUI();
     }
     world.step();
+    directorTimeline.record(world);
     const pursuitScan = world.pursuit?.phase === "running" && world.pursuit.gta?.scan;
     if (!pursuitScan && environment === "metro" && (senseWorld !== world || !senseScan || world.tick < senseScan.tick || world.tick - senseScan.tick >= PURSUIT_SCAN_TICKS)) {
       senseWorld = world;
@@ -106790,6 +108755,7 @@ void main() {
               chasePresence: AGGRESSIVE_CHASE_PRESENCE,
               tacticalPursuit: TACTICAL_PURSUIT_MODE,
               policeFairness: "city-fair-v1",
+              chaseWeavingProfile: "asphalt-weave-v1",
               ...grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
                 ...crazy ? { crazyMode: METRO_CRAZY_FLEET } : {},
@@ -107418,6 +109384,9 @@ void main() {
       $2("chaseCamBtn").textContent = chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car";
       $2("chaseCamBtn").setAttribute("aria-pressed", String(chaseCameraStyle === "chasing"));
     }
+    if ($2("reset360CamBtn")) {
+      $2("reset360CamBtn").hidden = !directorCameras.orbit.userActive;
+    }
     const coldBootVisionStarting = Boolean(
       environment === "metro" && !isPursuing() && !world.streetChaos?.active && world.mode === "auto" && cityDriver === "vision-first" && (cameraStartup || visualClient?.enabled && visualClient.status?.status !== "ready") && ["camera-evidence-unavailable", "driving", "ready", "district-road-limit"].includes(world.player.reason)
     );
@@ -107762,6 +109731,15 @@ void main() {
         perceptionOverlay.setExternal(null);
         $2("cvStatus").textContent = status.error ?? "Camera observations are stale";
       }
+      if (status.status === "error" && environment === "metro") {
+        cityCameraError = status.error ?? "Local camera detector failed.";
+        cityDriver = "sensors-only";
+        if (savedCairoVisualMode === "vision-first") savedCairoVisualMode = "sensors-only";
+        if (world.visualMode !== "sensors-only") {
+          world.command({ type: "visual-mode", mode: "sensors-only" });
+        }
+        updateUI();
+      }
       if (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") {
         updateNeuralNetworkPanel();
       }
@@ -107955,7 +109933,8 @@ void main() {
     lastTime = time;
     const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
     const replayCity = perspective && views2.get(worlds.metro);
-    if (!replayCity) {
+    const inTimelineReview = directorTimeline.mode === "review";
+    if (!replayCity && !inTimelineReview) {
       stepInspectionSteering(delta);
       input();
     }
@@ -107964,13 +109943,18 @@ void main() {
     const crazyBudget = world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
     const backlogLimit = crazyBudget ? CRAZY_BACKLOG_SECONDS : Infinity;
     if (clock.maxBacklogSeconds !== backlogLimit) clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
-    if (!paused && !document.hidden) {
+    if (inTimelineReview) {
+      directorTimeline.advance(world, delta);
+    } else if (!paused && !document.hidden) {
       const frameSteps = crazyBudget ? 2 : environment === "metro" ? 5 : Infinity;
-      clock.advance(
-        delta * (survivalReview && !reducedMotion.matches ? 0.33 : 1),
-        stepWorld,
-        frameSteps
-      );
+      const liveSpeedScale = directorTimeline.playing ? Math.max(0.05, directorTimeline.speed) : 0;
+      if (liveSpeedScale > 0) {
+        clock.advance(
+          delta * (survivalReview && !reducedMotion.matches ? 0.33 : 1) * liveSpeedScale,
+          stepWorld,
+          frameSteps
+        );
+      }
     }
     const stepsRanThisFrame = Math.max(0, world.tick - tickBeforeAdvance);
     if (replayCity) {
@@ -107998,7 +109982,7 @@ void main() {
     view.setPursuitRoutePreview?.(
       activePursuitPreSync?.frozenDriver?.status === "active" ? activePursuitPreSync.frozenDriver.lastDecision?.planner?.routePreview ?? null : null
     );
-    const player = view.sync(isInspection() ? 1 : clock.alpha);
+    const player = view.sync(isInspection() || inTimelineReview ? 1 : clock.alpha);
     if (isInspection() && inspectionPreviewActor) {
       view.playerRig?.update(inspectionPreviewActor, 1);
     }
@@ -108092,6 +110076,8 @@ void main() {
         camera.position.copy(offset2);
         camera.lookAt(target);
       }
+    } else if (directorCameras.orbit.userActive && cameraMode === "chase") {
+      directorCameras.updateMainOrbitCamera(camera, player, world);
     } else if (pursuitShot || grandCityMetro && cameraMode === "chase") {
       const packActive = Boolean(pursuitShot && isPackPursuit(pursuitShot.variant));
       const prevSpeed = world.player.previous?.speed ?? world.player.speed ?? 0;
@@ -108166,10 +110152,22 @@ void main() {
       visionCamera.lookAt(target);
     }
     view.selectedPersonId = $2("peopleToggleBtn").getAttribute("aria-expanded") === "true" ? selectedPersonId : null;
-    const extraPreviewCam = preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
+    const directorActive = Boolean(directorPanel?.open);
+    const preparedDirectorCams = directorActive ? directorCameras.prepareCameras(
+      player,
+      world,
+      view.playerRig,
+      directorPanel.collectTileRects(),
+      viewportWidth,
+      viewportHeight
+    ) : null;
+    const extraPreviewCam = !directorActive && preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
     const extraVisionCam = captureVision && wantVisionSample && cameraMode !== "chase" ? visionCamera : null;
     const compactCrowd = Boolean(world.pursuit?.crazy && isIntegratedApu && ["auto", "performance"].includes(graphics.value.preset));
-    view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam], compactCrowd });
+    view.prepareFrame({
+      cameras: directorActive && preparedDirectorCams?.length ? [...preparedDirectorCams.map((entry) => entry.camera), extraVisionCam] : [camera, extraPreviewCam, extraVisionCam],
+      compactCrowd
+    });
     const sceneOverlayNodes = getSceneOverlayNodes(view);
     const rigOverlayNodes = getRigOverlayNodes(view.playerRig);
     const withCleanSensorOverlays = (fn) => {
@@ -108315,7 +110313,32 @@ void main() {
       }
     }
     const withChaseSuvCull = cameraMode === "chase" && !cutaway && !sensorView && view.playerRig?.withExteriorChaseCulling ? view.playerRig.withExteriorChaseCulling : (fn) => fn();
-    if (grandCityMetro) {
+    if (directorActive && preparedDirectorCams?.length) {
+      const beforeCalls = renderer.info.render.calls;
+      const beforeTris = renderer.info.render.triangles;
+      const baseExposure = renderer.toneMappingExposure;
+      renderer.toneMappingExposure = baseExposure * (graphics.value?.exposure ?? 100) / 100;
+      try {
+        withChaseSuvCull(() => {
+          directorCameras.renderMultiView(renderer, view.scene, preparedDirectorCams, {
+            hideRigForFrontRear: !cutaway,
+            playerRigRoot: view.playerRig?.root ?? null,
+            viewportWidth,
+            viewportHeight
+          });
+        });
+      } finally {
+        renderer.toneMappingExposure = baseExposure;
+      }
+      mainCalls = renderer.info.render.calls - beforeCalls;
+      mainTriangles = renderer.info.render.triangles - beforeTris;
+      directorPanel.update({
+        clearance: measurePlayerClearance(world),
+        speedMps: world.player.speed,
+        safetyLabel: $2("safetyStatus")?.textContent ?? "Ready",
+        cameraEntries: preparedDirectorCams
+      });
+    } else if (grandCityMetro) {
       const camDiag = pursuitCamera.diagnostics();
       const settings2 = graphics.value;
       const streetSurfaces = view.streetSurfaces;
@@ -108513,6 +110536,11 @@ void main() {
       return cityPerception.report;
     },
     neuralNetworkDiagnostics: () => neuralNetPanel?.diagnostics() ?? null,
+    directorDiagnostics: () => directorCameras.diagnostics(directorTimeline.diagnostics()),
+    safeSpaceDiagnostics: () => ({
+      profile: world?.config?.safeSpaceProfile ?? null,
+      ...measurePlayerClearance(world)
+    }),
     get pursuitTraining() {
       return labSession && { ...labSession };
     },

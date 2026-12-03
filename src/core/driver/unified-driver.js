@@ -1,9 +1,15 @@
 import { angleDelta } from "../geometry.js";
 import { followPath } from "../vehicle.js";
-import { playerVehicleDimensions } from "../vehicle-spec.js";
+import { SAFE_SPACE_PROFILE, playerVehicleDimensions } from "../vehicle-spec.js";
 import { planDistrictRoute } from "../district-navigation.js";
 import { coordsOn, laneFrame, straightLanePath } from "../lane-geometry.js";
 import { perceiveCorridor } from "./perception.js";
+import {
+  CAIRO_DEFENSIVE_STRATEGY,
+  CAIRO_SAFE_SPACE_STRATEGY,
+  CITY_CRUISE_STRATEGY,
+  CITY_SAFE_SPACE_STRATEGY,
+} from "./strategies.js";
 import {
   driverResultsOf, driverStateOf, driverTrajectoryPreviews, planTrajectory, resetDriverState, signed,
 } from "./trajectory-planner.js";
@@ -186,6 +192,13 @@ export const getDriverTrajectoryPreview = (player) => (player ? driverTrajectory
 
 // route -> perception -> trajectory planner -> safety shield, with the mode supplied as a strategy.
 export function stepUnifiedDriver(world, player, baseCommand, strategy, options = {}) {
+  const activeStrategy = world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE
+    ? (strategy === CITY_CRUISE_STRATEGY
+      ? CITY_SAFE_SPACE_STRATEGY
+      : strategy === CAIRO_DEFENSIVE_STRATEGY
+        ? CAIRO_SAFE_SPACE_STRATEGY
+        : strategy)
+    : strategy;
   let state = driverStateOf(player);
   if (world.tick - state.lastStepTick > STALE_STATE_TICKS) {
     resetDriverState(player);
@@ -193,10 +206,10 @@ export function stepUnifiedDriver(world, player, baseCommand, strategy, options 
   }
   state.lastStepTick = world.tick;
   const disabled = options.disableLateralAvoidance === true || options.disableDefensiveAvoidance === true;
-  const routed = strategy.maintainContinuousCruise ? maintainRoute(world, player, strategy, baseCommand, state) : null;
+  const routed = activeStrategy.maintainContinuousCruise ? maintainRoute(world, player, activeStrategy, baseCommand, state) : null;
   let base = baseCommand;
   if (routed) base = { ...baseCommand, ...followPath(player, player.path, 0) };
-  const perception = perceiveCorridor(world, player, strategy, state, { obstacles: false });
+  const perception = perceiveCorridor(world, player, activeStrategy, state, { obstacles: false });
   // Foresight may only slow the car, never pin it: when the district itself sets no hold, waiting is cut short.
   state.gateWaitTicks = perception.gateOnly && (player.speed ?? 0) < 0.3 ? state.gateWaitTicks + 1 : 0;
   if (state.gateWaitTicks > 90) {
@@ -223,9 +236,9 @@ export function stepUnifiedDriver(world, player, baseCommand, strategy, options 
         dims: playerVehicleDimensions(player) },
     };
   }
-  const hooks = strategy.maintainContinuousCruise ? { onHoldWait: (hold) => rerouteAtHold(world, player, strategy, state, hold) } : {};
-  const plan = planTrajectory(world, player, perception, strategy, state, base, hooks);
+  const hooks = activeStrategy.maintainContinuousCruise ? { onHoldWait: (hold) => rerouteAtHold(world, player, activeStrategy, state, hold) } : {};
+  const plan = planTrajectory(world, player, perception, activeStrategy, state, base, hooks);
   plan.baseReason = base.reason;
   publishReport(world, plan.report);
-  return applySafetyShield(world, player, perception, plan, strategy);
+  return applySafetyShield(world, player, perception, plan, activeStrategy);
 }

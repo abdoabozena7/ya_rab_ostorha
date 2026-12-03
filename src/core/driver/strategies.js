@@ -1,6 +1,7 @@
 import { clamp } from "../config.js";
 import { accidentRouteLock, isStreetChaosAccidentActor } from "../street-chaos.js";
-import { DEFAULT_GAPS, HORIZON_S, SOLID_PROP_KINDS } from "./perception.js";
+import { SAFE_SPACE_PROFILE } from "../vehicle-spec.js";
+import { DEFAULT_GAPS, HORIZON_S, SAFE_SPACE_GAPS, SOLID_PROP_KINDS } from "./perception.js";
 
 export const CAIRO_OFFSETS_M = Object.freeze([-3.2, -2.2, -1.4, -0.7, 0, 0.7, 1.4, 2.2, 3.2]);
 export const CITY_OFFSETS_M = Object.freeze([-2.8, -2.0, -1.2, -0.6, 0, 0.6, 1.2, 2.0, 2.8]);
@@ -96,6 +97,8 @@ const DEFAULTS = Object.freeze({
   stopRolloutAtRouteEnd: false,
   // Cap the target speed to what can still stop before a contact the chosen trajectory cannot avoid.
   enforceStoppingEnvelope: false,
+  shieldStopMarginM: null,
+  shieldPedestrianStopMarginM: null,
   selectReaction,
   // Environment hooks: a mode that knows about wrecks or route locks injects them; the stack itself does not.
   isWreckActor: () => false,
@@ -175,3 +178,63 @@ export const PURSUIT_ESCAPE_CLEARANCES = Object.freeze({
   sidewalk: DEFAULT_GAPS.sidewalk,
   solid: DEFAULT_GAPS.static,
 });
+
+/* Live Metro v5 safe-space strategies: generous buffers around pedestrians and other vehicles. */
+export const CITY_SAFE_SPACE_STRATEGY = createDriverStrategy({
+  id: "city-safe-space",
+  maintainContinuousCruise: false,
+  offsetsM: CITY_OFFSETS_M,
+  speedFactors: DEFAULT_SPEED_FACTORS,
+  allowSlowLeaderPass: true,
+  passMinRoadWidthM: 11,
+  allowCurbClearance: false,
+  obeyJunctionHolds: true,
+  junctionTaperMps2: 1.9,
+  comfortAccelMps2: 2.0,
+  comfortDecelMps2: 2.35,
+  imminentContactS: 1.45,
+  costWeights: {
+    shiftMagnitude: 0.46,
+    shiftPositive: 0.32,
+    gentleFactor: 0.36,
+    gentleBandM: [0.6, 2.2],
+    cross: 0.25,
+    soft: 1.45,
+  },
+  gaps: {
+    ...SAFE_SPACE_GAPS,
+    static: { hard: 0.30, soft1: 0.45, soft2: 0.70 },
+  },
+  proactiveKinds: ["vehicle", "truck", "cut-in", "accident", "static", "pedestrian"],
+  parkingArrivalRadiusM: 16,
+  pedestrianOffsetCapM: 2.0,
+  honorBaseSpeed: true,
+  transparentWhenClear: true,
+  laneCrossMinRoadWidthM: 11,
+  followRouteSpeedProfile: true,
+  stopRolloutAtRouteEnd: true,
+  enforceStoppingEnvelope: true,
+  shieldStopMarginM: 1.85,
+  shieldPedestrianStopMarginM: 2.45,
+});
+
+export const CAIRO_SAFE_SPACE_STRATEGY = createDriverStrategy({
+  id: "cairo-safe-space",
+  maintainContinuousCruise: true,
+  gaps: SAFE_SPACE_GAPS,
+  imminentContactS: 1.45,
+  enforceStoppingEnvelope: true,
+  shieldStopMarginM: 1.75,
+  shieldPedestrianStopMarginM: 2.35,
+  proactiveKinds: ["vehicle", "truck", "cut-in", "accident", "pedestrian"],
+  isWreckActor: isStreetChaosAccidentActor,
+  getRouteLock: accidentRouteLock,
+  allowRerouteAtHold: (world, player, hold) => !accidentRouteLock(world, player) ||
+    (!world.streetChaos?.accident && (hold.waitS ?? 0) > 12),
+});
+
+export const strategyForCityCruise = (world) =>
+  world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE ? CITY_SAFE_SPACE_STRATEGY : CITY_CRUISE_STRATEGY;
+
+export const strategyForCairoDefensive = (world) =>
+  world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE ? CAIRO_SAFE_SPACE_STRATEGY : CAIRO_DEFENSIVE_STRATEGY;

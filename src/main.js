@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { VEHICLE } from "./core/config.js";
 import { World, setPinnedActorId } from "./core/world.js";
-import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID, playerVehicleDimensions } from "./core/vehicle-spec.js";
+import { JETOUR_T2_ID, KING_LONG_MICROBUS_ID, SAFE_SPACE_PROFILE, playerVehicleDimensions } from "./core/vehicle-spec.js";
+import { DirectorTimeline } from "./core/director-timeline.js";
+import { measurePlayerClearance } from "./core/safe-space.js";
 import { advanceVehicleState, createVehicleState } from "./core/vehicle-state.js";
 import { CITY_FLYOVER_PROFILE } from "./core/city-flyover.js";
 import {
@@ -11,6 +13,7 @@ import {
 } from "./core/unified-city.js";
 import { FixedClock } from "./core/clock.js";
 import { WorldView } from "./render/world-view.js";
+import { createDirectorCameras } from "./render/director-cameras.js";
 import { createPursuitCamera } from "./render/pursuit-camera.js";
 import { CITY_CLEAR_CINEMATIC_GRADE, createCinematicPost } from "./render/cinematic-post.js";
 import { createMetroPlanarReflections } from "./render/metro-planar-reflections.js";
@@ -52,6 +55,7 @@ import { mountStreetChaosHud } from "./ui/street-chaos-hud.js";
 import { mountForecastComparison, mountRolloutPlayback } from "./ui/pako-rollouts.js";
 import { PursuitAudio } from "./ui/pursuit-audio.js";
 import { mountNeuralNetworkPanel } from "./ui/neural-network-panel.js";
+import { mountDirectorPanel } from "./ui/director-panel.js";
 import { isPackPursuit, onRoadLimit, rushRoadLimit, usesRushPace } from "./core/district-behavior.js";
 import { validatePackPolicy } from "./reinforcement/pack-driving.js";
 import { freezePursuitPolicy, PursuitPpo } from "./reinforcement/pursuit-ppo.js";
@@ -158,8 +162,11 @@ let lastImpactWorld = null, lastImpactCount = 0, cameraImpactPulse = 0;
 let reverseStopLatchUntilMs = 0, curbGuardNoticeUntilMs = 0, wasInspectionSteering = false;
 const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY,
   terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: CITY_INTEGRITY,
-  manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE }, "metro") };
+  manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE }, "metro") };
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
+const directorTimeline = new DirectorTimeline({ maxFrames: 3600 });
+const directorCameras = createDirectorCameras();
+directorTimeline.record(worlds.metro);
 const views = new Map();
 const scenePauses = new WeakMap();
 let environment = "metro", cityResumeEnvironment = "metro",
@@ -188,7 +195,7 @@ orbit.minDistance = 1.2;
 orbit.maxDistance = 12;
 let cameraSnap = true;
 let lastPursuitShot = null;
-let phone, vehiclePanel, visionPanel, visualClient, cameraScreen, peoplePanel, cityPerception, cairoChaosHud, neuralNetPanel;
+let phone, vehiclePanel, visionPanel, visualClient, cameraScreen, peoplePanel, cityPerception, cairoChaosHud, neuralNetPanel, directorPanel;
 const senseScanner = new PursuitScanner({ flexibleCadence: true });
 const nnShadowScanner = new PursuitScanner();
 const nnShadowPursuits = new WeakMap();
@@ -244,6 +251,7 @@ const activeCinematic = () => world.pursuit?.response &&
     (world.pursuit.packLab || world.pursuit.reviewUntilTick))) ? world.pursuit : null;
 function previewVisible(pursuit = activeCinematic()) {
   if (graphicsSuspended) return false;
+  if (directorPanel?.open) return false;
   if (pursuit) return pursuitPreview?.run === pursuit && pursuitPreview.show;
   if (cityPerception?.open || neuralNetPanel?.open) return false;
   return showCamera;
@@ -476,6 +484,16 @@ function startLocalCamera({ fallbackOnUnavailable = false } = {}) {
 
 function requestCityDriver(target) {
   if (!hasCityCameraDriver(target)) return;
+  if (cityDriver === "vision-first" && visualClient?.status?.status === "error") {
+    cityDriver = "sensors-only";
+  }
+  if (target.streetChaos?.active) {
+    savedCairoVisualMode = cityDriver;
+    if (target.visualMode !== "sensors-only") {
+      target.command({ type: "visual-mode", mode: "sensors-only" });
+    }
+    return;
+  }
   if (target.visualMode !== cityDriver) {
     target.command({ type: "visual-mode", mode: cityDriver });
   }
@@ -492,7 +510,11 @@ async function cameraAction(action) {
     if (!result.ok) return result;
     if (active === world && active.environment === "metro") {
       cityDriver = "vision-first";
-      active.command({ type: "visual-mode", mode: cityDriver });
+      if (!active.streetChaos?.active) {
+        active.command({ type: "visual-mode", mode: cityDriver });
+      } else {
+        savedCairoVisualMode = "vision-first";
+      }
     }
   } else if (action === "stop") {
     pendingVisionRun = false;
@@ -500,7 +522,10 @@ async function cameraAction(action) {
     world.command({ type: "visual-reset", streamId: visualClient.streamId });
     if (environment === "metro") {
       cityDriver = "sensors-only";
-      world.command({ type: "visual-mode", mode: cityDriver });
+      if (world.streetChaos?.active) savedCairoVisualMode = "sensors-only";
+      if (world.visualMode !== "sensors-only") {
+        world.command({ type: "visual-mode", mode: cityDriver });
+      }
     }
     perceptionOverlay.setExternal(null);
     if (!result.ok) return result;
@@ -548,6 +573,7 @@ function peopleAction(action, value) {
 }
 function activate(next) {
   cancelReplayLoad();
+  if (directorTimeline.mode === "review") directorTimeline.goLive(world);
   inspectionSteerRad = 0;
   inspectionPreviewActor = null;
   if (next !== "lab" && labPpoWorker) stopLabPpo("Update stopped. Completed checkpoints are retained.");
@@ -564,7 +590,7 @@ function activate(next) {
   const nextConfig = next === "vehicle" && worlds.metro
     ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID }
     : next === "metro"
-      ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE }
+      ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE }
       : world.config;
   const nextWorld = worlds[next] ?? new World(nextConfig, next);
   if (next === "vehicle" && !worlds.vehicle) {
@@ -580,6 +606,7 @@ function activate(next) {
   phone?.reset();
   environment = next;
   world = worlds[next] = nextWorld;
+  directorTimeline.record(world);
   graphics.show(hasMetroGraphics(world));
   if (graphicsChanged) {
     metroReflections.clear();
@@ -696,6 +723,7 @@ function activate(next) {
   lastTime = null;
 }
 function reset(options) {
+  if (directorTimeline.mode === "review") directorTimeline.goLive(world);
   rememberPackPractice(world);
   const preservedVehicle = environment === "metro"
     ? (world.player.vehicleModel ?? JETOUR_T2_ID)
@@ -703,7 +731,7 @@ function reset(options) {
   const replacement = new World(environment === "metro"
     ? { cityVersion: world.config.cityVersion, densityProfile: world.config.densityProfile,
       terrainProfile: world.config.terrainProfile, cityIntegrity: world.config.cityIntegrity,
-      manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+      manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE,
       ...options } : options, environment);
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
@@ -991,8 +1019,11 @@ function startCairoChaos(options = {}) {
     ? options.intensity : $("chaosIntensitySelect").value;
   const driverMode = options.driverMode === "manual" ? "manual" : "auto";
   $("chaosIntensitySelect").value = intensity;
-  if (world.streetChaos?.active) world.command({ type: "street-chaos-stop" });
-  savedCairoVisualMode = world.visualMode;
+  const wasAlreadyActive = Boolean(world.streetChaos?.active);
+  if (wasAlreadyActive) world.command({ type: "street-chaos-stop" });
+  if (!wasAlreadyActive) {
+    savedCairoVisualMode = world.visualMode;
+  }
   if (world.visualMode !== "sensors-only") {
     world.command({ type: "visual-mode", mode: "sensors-only" });
   }
@@ -1100,6 +1131,7 @@ cameraScreen = mountCameraScreen({
     cameraScreenVisible = visible;
     visualClient?.setPreviewEnabled(visible || cityPerception?.open || Boolean(neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"));
     if (visible) {
+      directorPanel?.show(false);
       cityPerception?.show(false);
       neuralNetPanel?.show(false);
       peoplePanel?.close();
@@ -1121,6 +1153,7 @@ peoplePanel = mountPeoplePanel({
 cityPerception = mountCityPerception($, {
   onVisibility: visible => {
     if (visible) {
+      directorPanel?.show(false);
       neuralNetPanel?.show(false);
       cameraScreen?.close();
       peoplePanel?.close();
@@ -1149,6 +1182,7 @@ neuralNetPanel = mountNeuralNetworkPanel({
   panel: $("neuralNetPanel"),
   onOpenChange: visible => {
     if (visible) {
+      directorPanel?.show(false);
       cityPerception?.show(false);
       settingsOpen(false);
       cameraScreen?.close();
@@ -1168,6 +1202,85 @@ neuralNetPanel = mountNeuralNetworkPanel({
   },
   onStartDetector: () => cameraAction("start"),
 });
+directorPanel = mountDirectorPanel({
+  button: $("directorViewBtn"),
+  panel: $("directorPanel"),
+  directorCameras,
+  timeline: directorTimeline,
+  getWorld: () => world,
+  onOpenChange: (visible) => {
+    if (visible) {
+      cityPerception?.show(false);
+      neuralNetPanel?.show(false);
+      settingsOpen(false);
+      cameraScreen?.close();
+      peoplePanel?.close();
+      vehiclePanel?.close();
+      visionPanel?.close();
+      closeRightSidePanels("director");
+    }
+    updatePreview();
+    updateUI();
+  },
+  onStateChange: () => {
+    updateUI();
+  },
+});
+{
+  let mainOrbitPointerId = null;
+  let mainOrbitMoved = false;
+  let mainOrbitStartX = 0;
+  let mainOrbitStartY = 0;
+  let mainOrbitLastX = 0;
+  let mainOrbitLastY = 0;
+  renderer.domElement.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.button !== 2) return;
+    if (directorPanel?.open || isInspection() || focusedPersonId || cameraMode !== "chase") return;
+    mainOrbitPointerId = event.pointerId;
+    mainOrbitMoved = false;
+    mainOrbitStartX = mainOrbitLastX = event.clientX;
+    mainOrbitStartY = mainOrbitLastY = event.clientY;
+    renderer.domElement.setPointerCapture?.(event.pointerId);
+  });
+  renderer.domElement.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== mainOrbitPointerId) return;
+    const totalMove = Math.hypot(event.clientX - mainOrbitStartX, event.clientY - mainOrbitStartY);
+    if (!mainOrbitMoved && totalMove < 3) return;
+    mainOrbitMoved = true;
+    const dx = event.clientX - mainOrbitLastX;
+    const dy = event.clientY - mainOrbitLastY;
+    mainOrbitLastX = event.clientX;
+    mainOrbitLastY = event.clientY;
+    directorCameras.dragOrbit(-dx * 0.0072, dy * 0.0052);
+    updateUI();
+  });
+  for (const evType of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    renderer.domElement.addEventListener(evType, (event) => {
+      if (event.pointerId === mainOrbitPointerId) {
+        mainOrbitPointerId = null;
+        mainOrbitMoved = false;
+      }
+    });
+  }
+  renderer.domElement.addEventListener(
+    "wheel",
+    (event) => {
+      if (directorPanel?.open || isInspection() || focusedPersonId || cameraMode !== "chase") return;
+      event.preventDefault();
+      directorCameras.wheelZoom(event.deltaY, null);
+      updateUI();
+    },
+    { passive: false },
+  );
+}
+if ($("reset360CamBtn")) {
+  $("reset360CamBtn").onclick = (event) => {
+    event.currentTarget?.blur?.();
+    directorCameras.resetOrbit();
+    cameraSnap = true;
+    updateUI();
+  };
+}
 function closeRightSidePanels(keep) {
   if (keep !== "car") vehiclePanel?.close();
   if (keep !== "people") peoplePanel?.close();
@@ -1306,13 +1419,16 @@ addEventListener("keydown", (event) => {
   if (event.repeat) return;
   if (event.code === "KeyP" && !isPursuing()) $("phoneToggleBtn").click();
   if (event.code === "KeyU") $("neuralNetBtn")?.click();
+  if (event.code === "KeyM") $("directorViewBtn")?.click();
   if (event.code === "KeyC") {
+    directorCameras.resetOrbit();
     if (cameraMode === "cockpit") setChaseCameraStyle("chasing");
     else if (cameraMode === "chase" && chaseCameraStyle === "chasing")
       setChaseCameraStyle("follow");
     else setCarView("cockpit");
   }
   if (event.code === "KeyV") {
+    directorCameras.resetOrbit();
     setChaseCameraStyle(chaseCameraStyle === "chasing" ? "follow" : "chasing");
   }
   const chaosManualKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight", "Space"];
@@ -1675,6 +1791,7 @@ function stepWorld() {
     if (faulted) updateUI();
   }
   world.step();
+  directorTimeline.record(world);
   const pursuitScan = world.pursuit?.phase === "running" && world.pursuit.gta?.scan;
   if (!pursuitScan && environment === "metro" &&
       (senseWorld !== world || !senseScan || world.tick < senseScan.tick || world.tick - senseScan.tick >= PURSUIT_SCAN_TICKS)) {
@@ -2038,6 +2155,7 @@ const pursuitPanel = mountPursuitPanel({
               chasePresence: AGGRESSIVE_CHASE_PRESENCE,
               tacticalPursuit: TACTICAL_PURSUIT_MODE,
               policeFairness: "city-fair-v1",
+              chaseWeavingProfile: "asphalt-weave-v1",
               ...(grandChase && level >= 3 ? {
                 cityPackPressure: CITY_SUSTAINED_PACK,
                 ...(crazy ? { crazyMode: METRO_CRAZY_FLEET } : {}),
@@ -2697,6 +2815,9 @@ function updateUI() {
     $("chaseCamBtn").textContent = chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car";
     $("chaseCamBtn").setAttribute("aria-pressed", String(chaseCameraStyle === "chasing"));
   }
+  if ($("reset360CamBtn")) {
+    $("reset360CamBtn").hidden = !directorCameras.orbit.userActive;
+  }
   const coldBootVisionStarting = Boolean(
     environment === "metro" &&
     !isPursuing() &&
@@ -3101,6 +3222,15 @@ visualClient = createVisualClient({
       perceptionOverlay.setExternal(null);
       $("cvStatus").textContent = status.error ?? "Camera observations are stale";
     }
+    if (status.status === "error" && environment === "metro") {
+      cityCameraError = status.error ?? "Local camera detector failed.";
+      cityDriver = "sensors-only";
+      if (savedCairoVisualMode === "vision-first") savedCairoVisualMode = "sensors-only";
+      if (world.visualMode !== "sensors-only") {
+        world.command({ type: "visual-mode", mode: "sensors-only" });
+      }
+      updateUI();
+    }
     if (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") {
       updateNeuralNetworkPanel();
     }
@@ -3320,7 +3450,8 @@ function frame(time) {
   lastTime = time;
   const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
   const replayCity = perspective && views.get(worlds.metro);
-  if (!replayCity) {
+  const inTimelineReview = directorTimeline.mode === "review";
+  if (!replayCity && !inTimelineReview) {
     stepInspectionSteering(delta);
     input();
   }
@@ -3329,10 +3460,15 @@ function frame(time) {
   const crazyBudget = world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
   const backlogLimit = crazyBudget ? CRAZY_BACKLOG_SECONDS : Infinity;
   if (clock.maxBacklogSeconds !== backlogLimit) clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
-  if (!paused && !document.hidden) {
+  if (inTimelineReview) {
+    directorTimeline.advance(world, delta);
+  } else if (!paused && !document.hidden) {
     const frameSteps = crazyBudget ? 2 : environment === "metro" ? 5 : Infinity;
-    clock.advance(delta * (survivalReview && !reducedMotion.matches ? .33 : 1),
-      stepWorld, frameSteps);
+    const liveSpeedScale = directorTimeline.playing ? Math.max(0.05, directorTimeline.speed) : 0;
+    if (liveSpeedScale > 0) {
+      clock.advance(delta * (survivalReview && !reducedMotion.matches ? .33 : 1) * liveSpeedScale,
+        stepWorld, frameSteps);
+    }
   }
   const stepsRanThisFrame = Math.max(0, world.tick - tickBeforeAdvance);
   if (replayCity) {
@@ -3362,7 +3498,7 @@ function frame(time) {
       ? (activePursuitPreSync.frozenDriver.lastDecision?.planner?.routePreview ?? null)
       : null,
   );
-  const player = view.sync(isInspection() ? 1 : clock.alpha);
+  const player = view.sync(isInspection() || inTimelineReview ? 1 : clock.alpha);
   if (isInspection() && inspectionPreviewActor) {
     view.playerRig?.update(inspectionPreviewActor, 1);
   }
@@ -3470,6 +3606,8 @@ function frame(time) {
       camera.position.copy(offset);
       camera.lookAt(target);
     }
+  } else if (directorCameras.orbit.userActive && cameraMode === "chase") {
+    directorCameras.updateMainOrbitCamera(camera, player, world);
   } else if (pursuitShot || (grandCityMetro && cameraMode === "chase")) {
     const packActive = Boolean(pursuitShot && isPackPursuit(pursuitShot.variant));
     const prevSpeed = world.player.previous?.speed ?? world.player.speed ?? 0;
@@ -3554,11 +3692,27 @@ function frame(time) {
     visionCamera.lookAt(target);
   }
   view.selectedPersonId = $("peopleToggleBtn").getAttribute("aria-expanded") === "true" ? selectedPersonId : null;
-  const extraPreviewCam = preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
+  const directorActive = Boolean(directorPanel?.open);
+  const preparedDirectorCams = directorActive
+    ? directorCameras.prepareCameras(
+        player,
+        world,
+        view.playerRig,
+        directorPanel.collectTileRects(),
+        viewportWidth,
+        viewportHeight,
+      )
+    : null;
+  const extraPreviewCam = !directorActive && preview && (cameraMode !== "chase" || sensorCamera === "rear") ? frontCamera : null;
   const extraVisionCam = captureVision && wantVisionSample && cameraMode !== "chase" ? visionCamera : null;
   const compactCrowd = Boolean(world.pursuit?.crazy && isIntegratedApu &&
     ["auto", "performance"].includes(graphics.value.preset));
-  view.prepareFrame({ cameras: [camera, extraPreviewCam, extraVisionCam], compactCrowd });
+  view.prepareFrame({
+    cameras: directorActive && preparedDirectorCams?.length
+      ? [...preparedDirectorCams.map((entry) => entry.camera), extraVisionCam]
+      : [camera, extraPreviewCam, extraVisionCam],
+    compactCrowd,
+  });
   const sceneOverlayNodes = getSceneOverlayNodes(view);
   const rigOverlayNodes = getRigOverlayNodes(view.playerRig);
   const withCleanSensorOverlays = (fn) => {
@@ -3709,7 +3863,32 @@ function frame(time) {
     cameraMode === "chase" && !cutaway && !sensorView && view.playerRig?.withExteriorChaseCulling
       ? view.playerRig.withExteriorChaseCulling
       : (fn) => fn();
-  if (grandCityMetro) {
+  if (directorActive && preparedDirectorCams?.length) {
+    const beforeCalls = renderer.info.render.calls;
+    const beforeTris = renderer.info.render.triangles;
+    const baseExposure = renderer.toneMappingExposure;
+    renderer.toneMappingExposure = baseExposure * (graphics.value?.exposure ?? 100) / 100;
+    try {
+      withChaseSuvCull(() => {
+        directorCameras.renderMultiView(renderer, view.scene, preparedDirectorCams, {
+          hideRigForFrontRear: !cutaway,
+          playerRigRoot: view.playerRig?.root ?? null,
+          viewportWidth,
+          viewportHeight,
+        });
+      });
+    } finally {
+      renderer.toneMappingExposure = baseExposure;
+    }
+    mainCalls = renderer.info.render.calls - beforeCalls;
+    mainTriangles = renderer.info.render.triangles - beforeTris;
+    directorPanel.update({
+      clearance: measurePlayerClearance(world),
+      speedMps: world.player.speed,
+      safetyLabel: $("safetyStatus")?.textContent ?? "Ready",
+      cameraEntries: preparedDirectorCams,
+    });
+  } else if (grandCityMetro) {
     const camDiag = pursuitCamera.diagnostics();
     const settings = graphics.value;
     const streetSurfaces = view.streetSurfaces;
@@ -3900,6 +4079,11 @@ window.sim = {
   get ghostReplay() { return lastPerspectiveReplay; },
   get cityPerception() { return cityPerception.report; },
   neuralNetworkDiagnostics: () => neuralNetPanel?.diagnostics() ?? null,
+  directorDiagnostics: () => directorCameras.diagnostics(directorTimeline.diagnostics()),
+  safeSpaceDiagnostics: () => ({
+    profile: world?.config?.safeSpaceProfile ?? null,
+    ...measurePlayerClearance(world),
+  }),
   get pursuitTraining() { return labSession && { ...labSession }; },
   pursuitAudio: () => ({ ...pursuitAudio.cues, muted: pursuitAudio.muted, audible: Boolean(pursuitAudio.audible) }),
   crashDiagnostics: () => view?.crashDiagnostics?.() ?? null,

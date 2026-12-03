@@ -25,7 +25,8 @@
         ><button id="pakoBtn" type="button" aria-expanded="false" aria-controls="pursuitPanelHost">Chase</button
         ><button id="cairoChaosBtn" type="button" aria-expanded="false" aria-controls="chaosBar">Cairo Traffic</button
         ><button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button
-        ><button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" title="Live Neural Network (U)">Neural Net</button>
+        ><button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" title="Live Neural Network (U)">Neural Net</button
+        ><button id="directorViewBtn" type="button" aria-expanded="false" aria-controls="directorPanel" title="Director View — All Cameras, Zooms, 360° &amp; Timeline (M)">Director View</button>
         <details id="cityTools">
           <summary>Tools</summary>
           <div id="cityToolItems">
@@ -89,6 +90,7 @@
     <div id="loadingStatus" role="status">Loading scene…</div>
     <aside id="pursuitPanelHost" hidden></aside>
     <aside id="neuralNetPanel" hidden aria-label="Live neural network visualizer"></aside>
+    <section id="directorPanel" hidden aria-label="Director multi-camera and timeline view"></section>
     <aside id="driveSense" aria-labelledby="driveSenseTitle" hidden>
       <header>
         <h2 id="driveSenseTitle">What the car sees</h2>
@@ -478,7 +480,8 @@
       </div>
     </section>
     <footer>
-      <span id="drivingHelp">W A S D drive · Space brake · V chasing cam · C cockpit · P phone · I auto</span
+      <span id="drivingHelp">W A S D drive · Drag 360° cam · Space brake · V chasing cam · C cockpit · M director · I auto</span
+      ><button id="reset360CamBtn" type="button" hidden title="Return from 360° mouse orbit to follow camera">Reset 360° cam</button
       ><button id="chaseCamBtn" type="button" title="Switch Behind car / Chasing camera (V)">Behind car</button
       ><button id="cameraBtn">Hide camera</button
       ><button id="pauseBtn">Pause</button>

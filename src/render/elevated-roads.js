@@ -1022,7 +1022,7 @@ export function buildTerrainRoadParts(
       ...grid,
       topOffset: PAVEMENT_TOP_OFFSET_M,
       bottomFn: (e) =>
-        !flyover && e >= retainingThresholdM + 0.1
+        !isFlyoverRoad(road) && e >= retainingThresholdM + 0.1
           ? e - 0.24
           : Math.min(minBaseSkirtY, e - 0.16),
       elev: roadElev,
@@ -1032,8 +1032,8 @@ export function buildTerrainRoadParts(
     pavementSegments += grid.sValues.length - 1;
     totalTriangles += pavementSlab.triangles;
 
-    // Emit retaining embankment side aprons + flyover piers when rising >= 1.15 m
-    if (!flyover && sGrid.maxElev >= retainingThresholdM) {
+    // Emit retaining embankment side aprons (+ flyover piers when !flyover) when rising >= 1.15 m
+    if (road !== flyover?.road && !isFlyoverRoad(road) && sGrid.maxElev >= retainingThresholdM) {
       const nS = sGrid.sValues.length;
       const nT = grid.tValues.length;
       let seg = 0;
@@ -1067,36 +1067,38 @@ export function buildTerrainRoadParts(
         retainingParts.push(wall.geometry);
         totalTriangles += wall.triangles;
 
-        // Concrete flyover piers spaced every ~16 m along elevated stretches
-        const sSpanStart = sGrid.sValues[spanStart];
-        const sSpanEnd = sGrid.sValues[spanEnd];
-        const spanLen = sSpanEnd - sSpanStart;
-        if (spanLen >= 4.0) {
-          const otherRoads = roads.filter((other) => other !== road);
-          const pierStep = 16;
-          const firstPier =
-            spanLen < pierStep ? 0.5 * (sSpanStart + sSpanEnd) : sSpanStart + 6;
-          for (let sp = firstPier; sp <= sSpanEnd - 2.0; sp += pierStep) {
-            const eL = sampleBasisElev(basis, sp, -pavementHalfW, elev);
-            const eR = sampleBasisElev(basis, sp, pavementHalfW, elev);
-            const pierElev = Math.min(eL, eR);
-            if (pierElev < retainingThresholdM + 0.15) continue;
-            const px = basis.x1 + basis.ux * sp;
-            const pz = basis.z1 + basis.uz * sp;
-            if (otherRoads.length && pointOnAnyRoad({ x: px, z: pz }, otherRoads, -2.0)) {
-              continue;
+        // Concrete flyover piers spaced every ~16 m along elevated bridge stretches (skip on natural terrain hills)
+        if (!flyover) {
+          const sSpanStart = sGrid.sValues[spanStart];
+          const sSpanEnd = sGrid.sValues[spanEnd];
+          const spanLen = sSpanEnd - sSpanStart;
+          if (spanLen >= 4.0) {
+            const otherRoads = roads.filter((other) => other !== road);
+            const pierStep = 16;
+            const firstPier =
+              spanLen < pierStep ? 0.5 * (sSpanStart + sSpanEnd) : sSpanStart + 6;
+            for (let sp = firstPier; sp <= sSpanEnd - 2.0; sp += pierStep) {
+              const eL = sampleBasisElev(basis, sp, -pavementHalfW, elev);
+              const eR = sampleBasisElev(basis, sp, pavementHalfW, elev);
+              const pierElev = Math.min(eL, eR);
+              if (pierElev < retainingThresholdM + 0.15) continue;
+              const px = basis.x1 + basis.ux * sp;
+              const pz = basis.z1 + basis.uz * sp;
+              if (otherRoads.length && pointOnAnyRoad({ x: px, z: pz }, otherRoads, -2.0)) {
+                continue;
+              }
+              const pier = buildButtressPierGeometry({
+                basis,
+                sCenter: sp,
+                pierLength: 1.35,
+                pavementHalfW,
+                topElev: pierElev,
+                tileMetres: PAVEMENT_TILE_METRES,
+              });
+              retainingParts.push(pier.geometry);
+              totalTriangles += pier.triangles;
+              if (spanLen < pierStep) break;
             }
-            const pier = buildButtressPierGeometry({
-              basis,
-              sCenter: sp,
-              pierLength: 1.35,
-              pavementHalfW,
-              topElev: pierElev,
-              tileMetres: PAVEMENT_TILE_METRES,
-            });
-            retainingParts.push(pier.geometry);
-            totalTriangles += pier.triangles;
-            if (spanLen < pierStep) break;
           }
         }
         seg++;
