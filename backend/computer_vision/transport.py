@@ -14,6 +14,7 @@ from typing import Protocol, runtime_checkable
 
 from .contracts import (
     CLOSE_TIMEOUT_S,
+    DEFAULT_WORKER_THREADS,
     MAX_REPLY_CHARS,
     MODEL_PATH,
     ROOT,
@@ -168,11 +169,12 @@ class SubprocessVisionRuntime:
         if not model_path.is_file():
             raise RuntimeError(f"Pinned YOLOX-Tiny weights are missing: {model_path}")
 
+        thread_count = str(DEFAULT_WORKER_THREADS)
         environment = os.environ.copy()
         environment.update({
             "PYTHONDONTWRITEBYTECODE": "1",
-            "OMP_NUM_THREADS": "2",
-            "MKL_NUM_THREADS": "2",
+            "OMP_NUM_THREADS": thread_count,
+            "MKL_NUM_THREADS": thread_count,
             "HF_HUB_OFFLINE": "1",
             "TRANSFORMERS_OFFLINE": "1",
             "HF_HUB_DISABLE_TELEMETRY": "1",
@@ -201,10 +203,16 @@ class SubprocessVisionRuntime:
             if reply.get("type") != "ready":
                 raise RuntimeError(str(reply.get("error", "Vision worker was not ready"))[:2000])
             validate_model_identity(reply.get("model"))
+            reply_threads = reply.get("threads")
+            valid_threads = (
+                isinstance(reply_threads, int)
+                and not isinstance(reply_threads, bool)
+                and 1 <= reply_threads <= 16
+            )
             if (
                 reply.get("inputShape") != [1, 3, 416, 416]
                 or reply.get("outputShape") != [1, 3549, 85]
-                or reply.get("threads") != 2
+                or not valid_threads
             ):
                 raise RuntimeError("Vision worker did not validate the selected tensors/threads")
             return reply["model"]

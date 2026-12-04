@@ -50,6 +50,30 @@ def image_tensor(image):
     return tensor, ratio, width, height
 
 
+def image_tensor_into(image, canvas_u8, tensor_f32):
+    """Letterbox `image` directly into preallocated `canvas_u8` and `tensor_f32` buffers."""
+    if canvas_u8.shape != (INPUT_SIZE, INPUT_SIZE, 3) or tensor_f32.shape != (
+        1, 3, INPUT_SIZE, INPUT_SIZE
+    ):
+        raise ValueError("Preallocated YOLOX canvas/tensor buffers have unexpected shapes")
+    height, width = image.shape[:2]
+    ratio = min(INPUT_SIZE / height, INPUT_SIZE / width)
+    sw = round(width * ratio)
+    sh = round(height * ratio)
+    dst = canvas_u8[:sh, :sw]
+    if dst.flags.c_contiguous:
+        cv2.resize(image, (sw, sh), dst=dst)
+    else:
+        dst[:] = cv2.resize(image, (sw, sh))
+    if sh < INPUT_SIZE:
+        canvas_u8[sh:, :] = 114
+    if sw < INPUT_SIZE:
+        canvas_u8[:sh, sw:] = 114
+    for channel in range(3):
+        tensor_f32[0, channel, :, :] = canvas_u8[:, :, channel]
+    return tensor_f32, ratio, width, height
+
+
 def preprocess(jpeg):
     """Decode JPEG bytes and prepare the `[1, 3, 416, 416]` float32 input tensor."""
     return image_tensor(decode_image(jpeg))
@@ -73,36 +97,37 @@ def decode(output, ratio, width, height):
     """Decode the raw `[1, 3549, 85]` YOLOX heads and apply classwise NMS."""
     if output.shape != (1, 3549, 85):
         raise ValueError(f"Unexpected YOLOX output shape: {output.shape}")
-    prediction = output[0].copy()
-    prediction[:, :2] = (prediction[:, :2] + _GRID) * _STRIDE
-    prediction[:, 2:4] = np.exp(np.clip(prediction[:, 2:4], -20, 20)) * _STRIDE
+    raw = output[0]
+    mask = raw[:, 4] >= SCORE_THRESHOLD
+    if not np.any(mask):
+        return []
+    pred = raw[mask].copy()
+    pred[:, :2] = (pred[:, :2] + _GRID[mask]) * _STRIDE[mask]
+    pred[:, 2:4] = np.exp(np.clip(pred[:, 2:4], -20, 20)) * _STRIDE[mask]
+
+    boxes = pred[:, :4]
+    x1 = np.clip((boxes[:, 0] - boxes[:, 2] / 2) / ratio, 0, width)
+    y1 = np.clip((boxes[:, 1] - boxes[:, 3] / 2) / ratio, 0, height)
+    x2 = np.clip((boxes[:, 0] + boxes[:, 2] / 2) / ratio, 0, width)
+    y2 = np.clip((boxes[:, 1] + boxes[:, 3] / 2) / ratio, 0, height)
+    valid_geom = (x2 - x1 >= 2) & (y2 - y1 >= 2)
+    if not np.any(valid_geom):
+        return []
+
+    all_xywh = np.stack((x1, y1, x2 - x1, y2 - y1), axis=1)
+    obj = pred[:, 4]
 
     results = []
     for class_id, (label, label_ar) in LABELS.items():
-        scores = prediction[:, 4] * prediction[:, 5 + class_id]
-        candidates = np.flatnonzero(scores >= SCORE_THRESHOLD)
+        scores = obj * pred[:, 5 + class_id]
+        candidates = np.flatnonzero((scores >= SCORE_THRESHOLD) & valid_geom)
         if not len(candidates):
             continue
-        boxes = prediction[candidates, :4]
-        x1 = (boxes[:, 0] - boxes[:, 2] / 2) / ratio
-        y1 = (boxes[:, 1] - boxes[:, 3] / 2) / ratio
-        x2 = (boxes[:, 0] + boxes[:, 2] / 2) / ratio
-        y2 = (boxes[:, 1] + boxes[:, 3] / 2) / ratio
-        x1 = np.clip(x1, 0, width)
-        y1 = np.clip(y1, 0, height)
-        x2 = np.clip(x2, 0, width)
-        y2 = np.clip(y2, 0, height)
-        valid = (x2 - x1 >= 2) & (y2 - y1 >= 2)
-        candidates = candidates[valid]
-        if not len(candidates):
-            continue
-        xywh = np.stack(
-            (x1[valid], y1[valid], x2[valid] - x1[valid], y2[valid] - y1[valid]),
-            axis=1,
-        )
+        xywh = all_xywh[candidates]
+        cand_scores = scores[candidates]
         keep = cv2.dnn.NMSBoxes(
             xywh.tolist(),
-            scores[candidates].tolist(),
+            cand_scores.tolist(),
             SCORE_THRESHOLD,
             NMS_THRESHOLD,
         )
@@ -112,7 +137,7 @@ def decode(output, ratio, width, height):
                 "classId": class_id,
                 "label": label,
                 "labelAr": label_ar,
-                "confidence": round(float(scores[candidates[index]]), 3),
+                "confidence": round(float(cand_scores[index]), 3),
                 "box": [
                     round(float(value), 1)
                     for value in (box[0], box[1], box[0] + box[2], box[1] + box[3])

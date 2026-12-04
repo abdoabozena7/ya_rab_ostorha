@@ -1,15 +1,32 @@
 import { STEP, VEHICLE, clamp } from "../core/config.js";
-import { angleDelta, bodyOnRoad, pointOnRoad, roadFrame, roadProject, sweepSafe } from "../core/geometry.js";
+import { angleDelta, bodyOnRoad, pointOnRoad, roadFrame, sweepSafe } from "../core/geometry.js";
 import { METRO_CITY_CURBS, isPoseSupportedWithCurbs, sweepSafeWithCurbs } from "../core/pako-curb.js";
-import { integrateVehicle, vehicleProbe } from "../core/vehicle.js";
+import { clearVehicleMotion, integrateVehicle, vehicleProbe, vehicleProbeInto } from "../core/vehicle.js";
 import { integrateGtaSlip } from "../core/pursuit-gta.js";
-import { pursuitCommand } from "../core/pursuit-controls.js";
+import { createPursuitCommandScratch, getCachedNitroBoostSpec, pursuitCommandInto } from "../core/pursuit-controls.js";
+import { KING_LONG_MICROBUS_ID } from "../core/vehicle-spec.js";
 import { PURSUIT_SCAN_RAYS, PURSUIT_SCAN_RANGE_M, PURSUIT_SCAN_TICKS, PURSUIT_TRACK_TTL_S }
   from "../signal_processing/pursuit-scanner.js";
 
 const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
 const isAsphaltWeave = world => world?.pursuit?.gta?.config?.chaseWeavingProfile === ASPHALT_WEAVE_PROFILE;
 const strippedCurbCache = new WeakMap();
+const _shieldPoseA = {};
+const _shieldPoseB = {};
+const _shieldCmdScratch = createPursuitCommandScratch();
+const _shieldBrakeActScratch = { steer: 0, throttle: 0, brake: 1, gear: 1 };
+
+function resetShieldPose(target, otherBuf, startProbe, player) {
+  vehicleProbeInto(startProbe, startProbe.speed, target);
+  vehicleProbeInto(startProbe, startProbe.speed, otherBuf);
+  target.gtaSlipMps = player.gtaSlipMps;
+  target.gtaYawRate = player.gtaYawRate;
+  otherBuf.gtaSlipMps = player.gtaSlipMps;
+  otherBuf.gtaYawRate = player.gtaYawRate;
+  clearVehicleMotion(target);
+  clearVehicleMotion(otherBuf);
+  return target;
+}
 
 function effectiveShieldCurb(rawCurb, asphaltWeave) {
   if (!asphaltWeave || !rawCurb || typeof rawCurb !== "object") return rawCurb;
@@ -26,21 +43,37 @@ function nearestRoadHeadingForShield(pose, roads) {
   if (!roads?.length) return null;
   let bestHeading = null;
   let bestCost = Infinity;
+  const px = pose.x;
+  const pz = pose.z;
+  const pHeading = pose.heading;
   for (let i = 0; i < roads.length; i++) {
     const r = roads[i];
     if (!r || r.parkingBay || r.supportApron) continue;
     const frame = roadFrame(r);
     const revH = Math.atan2(-frame.ux, -frame.uz);
-    const dFwd = Math.abs(angleDelta(frame.heading, pose.heading));
-    const dRev = Math.abs(angleDelta(revH, pose.heading));
+    const dFwd = Math.abs(angleDelta(frame.heading, pHeading));
+    const dRev = Math.abs(angleDelta(revH, pHeading));
     const angErr = dFwd <= dRev ? dFwd : dRev;
     if (angErr > 1.15) continue;
-    const proj = roadProject(r, pose);
+    let along, absLateral;
+    if (r.axis === "z") {
+      along = pz;
+      absLateral = Math.abs(r.fixed - px);
+    } else if (r.axis === "x") {
+      along = px;
+      absLateral = Math.abs(pz - r.fixed);
+    } else {
+      const dx = px - r.x1;
+      const dz = pz - r.z1;
+      along = dx * r.ux + dz * r.uz;
+      absLateral = Math.abs(dx * -r.uz + dz * r.ux);
+    }
     const hw = (r.width ?? 8) * 0.5;
-    const alongEx = proj.along < frame.minAlong ? frame.minAlong - proj.along
-      : proj.along > frame.maxAlong ? proj.along - frame.maxAlong : 0;
-    const latEx = Math.max(0, proj.absLateral - hw);
-    if (latEx > 3.2 || alongEx > hw + 2.0) continue;
+    const alongEx = along < frame.minAlong ? frame.minAlong - along
+      : along > frame.maxAlong ? along - frame.maxAlong : 0;
+    if (alongEx > hw + 2.0) continue;
+    const latEx = absLateral > hw ? absLateral - hw : 0;
+    if (latEx > 3.2) continue;
     const cost = angErr * 6.0 + latEx * 1.5 + alongEx * 0.5;
     if (cost < bestCost) {
       bestCost = cost;
@@ -67,23 +100,29 @@ function stripNitro(action) {
   return { steer, throttle, brake, gear };
 }
 
-function boostAwarePursuitCommand(pose, action, dt = STEP) {
-  const base4 = stripNitro(action);
-  if ((action?.nitro ?? 0) >= 0.5 && base4.brake === 0 && base4.gear === 1 && base4.throttle > 0) {
+const _base4Scratch = { steer: 0, throttle: 0, brake: 0, gear: 1 };
+
+function boostAwarePursuitCommandInto(pose, action, dt = STEP, out = _shieldCmdScratch) {
+  _base4Scratch.steer = action.steer;
+  _base4Scratch.throttle = action.throttle;
+  _base4Scratch.brake = action.brake;
+  _base4Scratch.gear = action.gear;
+  if ((action?.nitro ?? 0) >= 0.5 && _base4Scratch.brake === 0 && _base4Scratch.gear === 1 && _base4Scratch.throttle > 0) {
     const baseMaxSpeed = pose.maxSpeed ?? 9.72;
     const boostedMaxSpeed = Math.min(
       LOCAL_NITRO_SPEC.maxBoostSpeedMps,
       baseMaxSpeed * LOCAL_NITRO_SPEC.speedMultiplier,
     );
-    const baseAccel = pose.spec?.acceleration ?? VEHICLE.acceleration;
-    const boostedPose = {
-      ...pose,
-      maxSpeed: boostedMaxSpeed,
-      spec: { ...(pose.spec ?? VEHICLE), acceleration: baseAccel * LOCAL_NITRO_SPEC.accelMultiplier },
-    };
-    return pursuitCommand(boostedPose, base4, dt);
+    const origSpec = pose.spec;
+    const origMaxSpeed = pose.maxSpeed;
+    pose.spec = getCachedNitroBoostSpec(origSpec ?? VEHICLE, LOCAL_NITRO_SPEC.accelMultiplier, true);
+    pose.maxSpeed = boostedMaxSpeed;
+    pursuitCommandInto(pose, _base4Scratch, dt, null, out);
+    pose.spec = origSpec;
+    pose.maxSpeed = origMaxSpeed;
+    return out;
   }
-  return pursuitCommand(pose, base4, dt);
+  return pursuitCommandInto(pose, _base4Scratch, dt, null, out);
 }
 
 function hasPedestrianNitroHazard(world, scan, reach) {
@@ -297,7 +336,8 @@ function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic, 
   );
 
   const runSweepVariant = alignToRoadOnBrake => {
-    let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps, gtaYawRate: player.gtaYawRate };
+    let pose = resetShieldPose(_shieldPoseA, _shieldPoseB, startProbe, player);
+    let nextBuf = _shieldPoseB;
     for (let ticksElapsed = 0; ticksElapsed < maxSweepTicks;) {
       const strideTicks = cityCurbs && ticksElapsed >= delayTicks + 4 ? 2 : 1;
       const dt = strideTicks * STEP;
@@ -309,10 +349,12 @@ function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic, 
           const wheelbase = pose.spec?.wheelbase ?? VEHICLE.wheelbase;
           const err = angleDelta(roadH, pose.heading);
           const alignSteer = clamp(Math.atan2(2 * wheelbase * Math.sin(err), 6.5) / maxSteer, -1, 1);
-          action = { ...brake, steer: alignSteer };
+          _shieldBrakeActScratch.steer = alignSteer;
+          _shieldBrakeActScratch.gear = brake.gear;
+          action = _shieldBrakeActScratch;
         }
       }
-      const next = integrateVehicle(pose, boostAwarePursuitCommand(pose, action, dt), dt);
+      const next = integrateVehicle(pose, boostAwarePursuitCommandInto(pose, action, dt), dt, nextBuf);
       for (let k = 0; k < strideTicks; k++) integrateGtaSlip(k === 0 ? pose : next, next);
       ticksElapsed += strideTicks;
       if (strictAsphalt) {
@@ -343,6 +385,7 @@ function stoppingSweep(world, scan, requested, reaction, reach, includeTraffic, 
         }
       } else if (!sweepSafe(pose, next, returns, world.roads).safe) return false;
       if (ticksElapsed >= delayTicks && Math.abs(next.speed) < .02 && Math.abs(next.gtaSlipMps) < .02) return true;
+      nextBuf = pose;
       pose = next;
     }
     return false;
@@ -370,18 +413,28 @@ function chooseRoadSafeStopSteer(world, cleanBase) {
   let bestSteps = -1;
   for (let i = 0; i < candidates.length; i++) {
     const steer = candidates[i];
-    const act = { ...cleanBase, steer, throttle: 0, brake: 1 };
-    let pose = { ...startProbe, gtaSlipMps: player.gtaSlipMps ?? 0, gtaYawRate: player.gtaYawRate ?? 0 };
+    _shieldBrakeActScratch.steer = steer;
+    _shieldBrakeActScratch.gear = cleanBase.gear;
+    let pose = resetShieldPose(_shieldPoseA, _shieldPoseB, startProbe, player);
+    pose.gtaSlipMps = player.gtaSlipMps ?? 0;
+    pose.gtaYawRate = player.gtaYawRate ?? 0;
+    let nextBuf = _shieldPoseB;
     let onRoadSteps = 0;
     let allOnRoad = true;
     for (let step = 0; step < 72; step++) {
-      const next = integrateVehicle(pose, pursuitCommand(pose, act), STEP);
+      const next = integrateVehicle(
+        pose,
+        pursuitCommandInto(pose, _shieldBrakeActScratch, STEP, null, _shieldCmdScratch),
+        STEP,
+        nextBuf,
+      );
       integrateGtaSlip(pose, next);
       if (!bodyOnRoad(next, world.roads)) {
         allOnRoad = false;
         break;
       }
       onRoadSteps++;
+      nextBuf = pose;
       pose = next;
       if (Math.abs(pose.speed) < 0.03 && Math.abs(pose.gtaSlipMps ?? 0) < 0.03) break;
     }

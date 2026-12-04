@@ -227,6 +227,7 @@ async function runLiveAcceptance() {
     const browser = await chromium.launch({
       headless: false,
       args: [
+        "--force_high_performance_gpu",
         "--force-device-scale-factor=1",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",

@@ -1,7 +1,7 @@
-const FENCE_POLL_MS = 8;
+const FENCE_POLL_MS = 2;
 const FENCE_TIMEOUT_MS = 250;
 
-export function createCameraReadback(renderer, pixels) {
+export function createCameraReadback(renderer, pixels, { pollMs = FENCE_POLL_MS } = {}) {
   const gl = renderer.getContext?.();
   const asynchronous = renderer.capabilities?.isWebGL2 === true &&
     typeof gl?.PIXEL_PACK_BUFFER === "number" &&
@@ -54,7 +54,7 @@ export function createCameraReadback(renderer, pixels) {
 
       const state = gl.clientWaitSync(job.fence, 0, 0);
       if (state === gl.TIMEOUT_EXPIRED) {
-        job.timer = setTimeout(() => poll(job), FENCE_POLL_MS);
+        job.timer = setTimeout(() => poll(job), pollMs);
         return;
       }
       if (state !== gl.ALREADY_SIGNALED && state !== gl.CONDITION_SATISFIED)
@@ -94,7 +94,7 @@ export function createCameraReadback(renderer, pixels) {
       checkError("Could not queue WebGL camera readback");
       gl.flush();
       const job = { fence, onReady, onError, deadline: performance.now() + FENCE_TIMEOUT_MS };
-      job.timer = setTimeout(() => poll(job), FENCE_POLL_MS);
+      job.timer = setTimeout(() => poll(job), pollMs);
       pending = job;
       return true;
     } catch (error) {

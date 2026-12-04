@@ -20,7 +20,7 @@ import {
   followPath, hasImmutablePathPoints, integrateVehicle, markImmutablePath, nearestPathPoint, vehicleProbe,
 } from "./vehicle.js";
 import { planDistrictRoute } from "./district-navigation.js";
-import { SpatialIndex } from "./spatial-index.js";
+import { SpatialIndex, acquireWorldActorIndex } from "./spatial-index.js";
 import { LIVE_MANUAL_DRIVE_PROFILE, SAFE_SPACE_PROFILE } from "./vehicle-spec.js";
 
 const HISTORY_LIMIT = 96;
@@ -1346,6 +1346,24 @@ function nearbyZoneRowsForCar(indexed, car) {
   return out;
 }
 
+const _dtCars = [];
+const _dtById = new Map();
+const _dtPaths = new Map();
+const _dtRoutes = new Map();
+const _dtOccupantsByZone = new Map();
+const _dtApproachesByZone = new Map();
+const _dtZonesById = new WeakMap();
+
+function getZoneMap(zones) {
+  let map = _dtZonesById.get(zones);
+  if (!map) {
+    map = new Map();
+    for (let i = 0; i < zones.length; i++) map.set(zones[i].id, zones[i]);
+    _dtZonesById.set(zones, map);
+  }
+  return map;
+}
+
 /** First-arrival tickets are per-world and never timed out while occupied. */
 export function updateDistrictTraffic(world) {
   if (!isDistrict(world)) return;
@@ -1365,23 +1383,36 @@ export function updateDistrictTraffic(world) {
     world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual"
       ? world.player
       : null;
-  const actorIndex = world.config?.densityProfile
-    ? world.actorIndex?.matchesItems(world.actors) ? world.actorIndex : new SpatialIndex(world.actors)
-    : null;
+  const actorIndex = world.config?.densityProfile ? acquireWorldActorIndex(world, world.actors) : null;
   state.approaches = {};
   state.holds = {};
-  const cars = world.actors.filter((actor) => actor.type === "vehicle");
+  _dtCars.length = 0;
+  _dtById.clear();
+  for (let i = 0; i < world.actors.length; i++) {
+    const actor = world.actors[i];
+    if (actor.type === "vehicle") {
+      _dtCars.push(actor);
+      _dtById.set(actor.id, actor);
+    }
+  }
+  const cars = _dtCars;
   state.metrics.blockingCycles = blockingCycles(cars);
   state.metrics.peakBlockingCycles = Math.max(
     state.metrics.peakBlockingCycles, state.metrics.blockingCycles);
-  const byId = new Map(cars.map((car) => [car.id, car]));
-  const paths = new Map();
-  const routes = new Map();
+  const byId = _dtById;
+  _dtPaths.clear();
+  _dtRoutes.clear();
+  _dtOccupantsByZone.clear();
+  _dtApproachesByZone.clear();
+  const paths = _dtPaths;
+  const routes = _dtRoutes;
   const zones = trafficResources(world);
+  const zoneMap = getZoneMap(zones);
   const indexedZones = getIndexedZoneRows(zones);
   const zoneRows = indexedZones.rows;
-  const occupantsByZone = new Map();
-  for (const car of cars) {
+  const occupantsByZone = _dtOccupantsByZone;
+  for (let c = 0; c < cars.length; c++) {
+    const car = cars[c];
     initializeDistrictActor(world, car);
     const localZoneRows = nearbyZoneRowsForCar(indexedZones, car);
     for (let i = 0; i < localZoneRows.length; i++) {
@@ -1395,14 +1426,15 @@ export function updateDistrictTraffic(world) {
     const closest = trafficApproach(world, car, localZoneRows, paths, routes);
     if (closest) state.approaches[car.id] = closest;
   }
-  const approachesByZone = new Map();
-  for (const car of cars) {
+  const approachesByZone = _dtApproachesByZone;
+  for (let c = 0; c < cars.length; c++) {
+    const car = cars[c];
     const closest = state.approaches[car.id];
     const canDivert = !world.pursuit?.crazy && !((world.config?.cityVersion ?? 0) >= 5 &&
       world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1" &&
       world._routePlanTick === world.tick && world._routePlanCount >= 2);
     if (canDivert && closest && paths.has(car.id) && divertCongestedCirculation(world, car,
-      zones.find((zone) => zone.id === closest.zoneId), paths.get(car.id))) {
+      zoneMap.get(closest.zoneId), paths.get(car.id))) {
       if ((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1") {
         if (world._routePlanTick !== world.tick) {
           world._routePlanTick = world.tick;
@@ -1514,8 +1546,13 @@ export function updateDistrictTraffic(world) {
       for (let index = 0; index < queue.length; index++) {
         const entry = queue[index], candidate = byId.get(entry.actorId);
         const route = routes.get(`${zone.id}:${candidate.id}`);
-        const heldResource = Object.entries(state.reservations)
-          .find(([, lease]) => lease.ownerId === candidate.id)?.[0];
+        let heldResource = null;
+        for (const zid in state.reservations) {
+          if (state.reservations[zid].ownerId === candidate.id) {
+            heldResource = zid;
+            break;
+          }
+        }
         // A follower cannot bypass the held front ticket by reserving its lane.
         const entryBlocker = heldResource ? null : approachBlocker(world, candidate, route, actorIndex);
         const blocker = heldResource ?? entryBlocker ?? storageBlocker(world, candidate, route, zone, actorIndex);

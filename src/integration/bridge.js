@@ -139,6 +139,73 @@ export async function probeVisionCapabilities() {
   }
 }
 
+const JPEG_ENCODER_WORKER_SOURCE = `
+let offscreen = null;
+let ctx = null;
+let imageData = null;
+let queue = Promise.resolve();
+
+function bytesToBase64(bytes) {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function encodeFrame(data) {
+  const { id, buffer, width, height } = data;
+  try {
+    if (!offscreen || offscreen.width !== width || offscreen.height !== height) {
+      offscreen = new OffscreenCanvas(width, height);
+      ctx = offscreen.getContext("2d");
+      imageData = ctx.createImageData(width, height);
+    }
+    const src = new Uint8Array(buffer);
+    const dst = imageData.data;
+    const stride = width * 4;
+    for (let row = 0; row < height; row++) {
+      const from = (height - row - 1) * stride;
+      dst.set(src.subarray(from, from + stride), row * stride);
+    }
+    ctx.putImageData(imageData, 0, 0);
+    const blob = await offscreen.convertToBlob({ type: "image/jpeg", quality: 0.86 });
+    const jpegBytes = new Uint8Array(await blob.arrayBuffer());
+    const dataUrl = "data:image/jpeg;base64," + bytesToBase64(jpegBytes);
+    self.postMessage({ id, ok: true, dataUrl, buffer }, [buffer]);
+  } catch (err) {
+    const transfer = buffer instanceof ArrayBuffer ? [buffer] : [];
+    self.postMessage({ id, ok: false, error: err?.message ?? String(err), buffer }, transfer);
+  }
+}
+
+self.onmessage = (event) => {
+  queue = queue.then(() => encodeFrame(event.data));
+};
+`;
+
+function createJpegEncoderWorker() {
+  if (
+    typeof OffscreenCanvas !== "function" ||
+    typeof Worker !== "function" ||
+    typeof Blob !== "function" ||
+    typeof URL?.createObjectURL !== "function" ||
+    typeof OffscreenCanvas.prototype?.convertToBlob !== "function"
+  ) {
+    return null;
+  }
+  let url = null;
+  try {
+    url = URL.createObjectURL(new Blob([JPEG_ENCODER_WORKER_SOURCE], { type: "text/javascript" }));
+    const worker = new Worker(url);
+    return { worker, url };
+  } catch {
+    if (url && typeof URL?.revokeObjectURL === "function") URL.revokeObjectURL(url);
+    return null;
+  }
+}
+
 export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
   const width = 640, height = 360;
   const maxResultAgeMs = 750, idlePollMs = 80, activePollMs = 32;
@@ -149,12 +216,19 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
   });
   target.texture.colorSpace = THREE.SRGBColorSpace;
   const pixels = new Uint8Array(width * height * 4);
-  const readback = createCameraReadback(renderer, pixels);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  const image = context.createImageData(width, height);
+  const encoderHandle = createJpegEncoderWorker();
+  let encoderWorker = encoderHandle?.worker ?? null;
+  let encoderWorkerUrl = encoderHandle?.url ?? null;
+  let transferBytes = encoderWorker ? new Uint8Array(pixels.byteLength) : null;
+  let encodeRequestId = 0;
+  const readback = createCameraReadback(renderer, pixels, { pollMs: encoderWorker ? 2 : 8 });
+  const canvas = encoderWorker ? null : document.createElement("canvas");
+  if (canvas) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const context = canvas ? canvas.getContext("2d", { willReadFrequently: true }) : null;
+  const image = context ? context.createImageData(width, height) : null;
   const position = new THREE.Vector3(), direction = new THREE.Vector3(), orientation = new THREE.Quaternion();
   const levelRight = new THREE.Vector3(), sensorRight = new THREE.Vector3(), sensorUp = new THREE.Vector3();
   const newStream = () => ({
@@ -422,9 +496,62 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     void upload(requested);
   }
 
+  function revokeWorkerUrl() {
+    if (encoderWorkerUrl && typeof URL?.revokeObjectURL === "function") {
+      URL.revokeObjectURL(encoderWorkerUrl);
+      encoderWorkerUrl = null;
+    }
+  }
+
+  if (encoderWorker) {
+    encoderWorker.onmessage = ({ data }) => {
+      revokeWorkerUrl();
+      if (disposed) return;
+      if (data?.buffer instanceof ArrayBuffer && data.buffer.byteLength === pixels.byteLength && !transferBytes) {
+        transferBytes = new Uint8Array(data.buffer);
+      }
+      const job = captureJob;
+      if (!job || job.encodeId !== data?.id || !isCurrentCapture(job)) return;
+      if (!data.ok) {
+        failCapture(job, "encoding", new Error(data.error || "Worker JPEG encoding failed."));
+        return;
+      }
+      try {
+        job.timing.encodeMs = performance.now() - job.encodeStartedMs;
+        publishJpeg(job, data.dataUrl);
+      } catch (error) {
+        failCapture(job, "encoding", error);
+      }
+    };
+    encoderWorker.onerror = (event) => {
+      revokeWorkerUrl();
+      if (disposed) return;
+      const job = captureJob;
+      if (job && job.encodeId !== undefined && isCurrentCapture(job)) {
+        failCapture(job, "encoding", new Error(event?.message || "Camera JPEG worker failed."));
+      }
+    };
+  }
+
   function convertPixels(job) {
     if (!isCurrentCapture(job)) return;
     try {
+      if (encoderWorker) {
+        const encodeStartedMs = performance.now();
+        job.timing.renderReadbackMs = encodeStartedMs - job.timing.startedMs;
+        job.encodeStartedMs = encodeStartedMs;
+        const id = job.encodeId = ++encodeRequestId;
+        const outbound = transferBytes?.byteLength === pixels.byteLength
+          ? transferBytes
+          : new Uint8Array(pixels.byteLength);
+        transferBytes = null;
+        outbound.set(pixels);
+        encoderWorker.postMessage(
+          { id, buffer: outbound.buffer, width, height },
+          [outbound.buffer],
+        );
+        return;
+      }
       const stride = width * 4;
       for (let row = 0; row < height; row++)
         image.data.set(pixels.subarray((height - row - 1) * stride, (height - row) * stride), row * stride);
@@ -511,6 +638,14 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     clearTimeout(resultExpiry);
     stream.requests.abort();
     stream.queued = captureJob = null;
+    if (encoderWorker) {
+      encoderWorker.onmessage = null;
+      encoderWorker.onerror = null;
+      encoderWorker.terminate();
+      encoderWorker = null;
+    }
+    revokeWorkerUrl();
+    transferBytes = null;
     readback.dispose();
     frames.clear();
     results.clear();

@@ -3,11 +3,11 @@ import {
   angleDelta, bodyOnRoad, corners, distance, overlaps, pointOnRoad, roadFrame, roadProject, roadRect,
 } from "../core/geometry.js";
 import {
-  buildNitroBoostPose, pursuitCommand, PURSUIT_STOP, stepNitroTank, validatePursuitAction,
+  createPursuitCommandScratch, getCachedNitroBoostSpec, pursuitCommandInto, PURSUIT_STOP, stepNitroTank, validatePursuitAction,
 } from "../core/pursuit-controls.js";
 import { integrateGtaSlip } from "../core/pursuit-gta.js";
-import { copyVehicleMotion, integrateVehicle, nearestPathPoint, vehicleProbe } from "../core/vehicle.js";
-import { PLAYER_VEHICLE } from "../core/vehicle-spec.js";
+import { integrateVehicle, nearestPathPoint, vehicleProbe } from "../core/vehicle.js";
+import { KING_LONG_MICROBUS_ID, PLAYER_VEHICLE } from "../core/vehicle-spec.js";
 import {
   PURSUIT_SCAN_RAYS,
   PURSUIT_SCAN_RANGE_M,
@@ -118,18 +118,32 @@ export function cityPursuitRolloutPose(body, speed = body.speed ?? 0) {
   });
 }
 
+const _cityRolloutCmdScratch = createPursuitCommandScratch();
+
 // Project free motion through the same fixed-tick actuator as City Chase.
 export function stepCityPursuitPose(pose, action, ticks, out = null, speedCap = 0) {
   for (let i = 0; i < ticks; i++) {
-    const command = pursuitCommand(pose, action, STEP);
+    const command = pursuitCommandInto(pose, action, STEP, null, _cityRolloutCmdScratch);
     if (speedCap > 0) command.targetSpeed = clamp(command.targetSpeed, -speedCap, speedCap);
-    const boosted = buildNitroBoostPose(pose, command, copyVehicleMotion);
-    const next = integrateVehicle(boosted ?? pose, command, STEP, out);
-    integrateGtaSlip(pose, next);
-    if (boosted) {
-      next.spec = pose.spec;
-      next.maxSpeed = pose.maxSpeed;
+    const origSpec = pose.spec;
+    const origMaxSpeed = pose.maxSpeed;
+    const isBoosted = command.accelMultiplier > 1 && Number.isFinite(command.maxSpeed);
+    if (isBoosted) {
+      pose.spec = getCachedNitroBoostSpec(
+        origSpec ?? null,
+        command.accelMultiplier,
+        pose.vehicleModel === KING_LONG_MICROBUS_ID,
+      );
+      pose.maxSpeed = command.maxSpeed;
     }
+    const next = integrateVehicle(pose, command, STEP, out);
+    if (isBoosted) {
+      pose.spec = origSpec;
+      pose.maxSpeed = origMaxSpeed;
+      next.spec = origSpec;
+      next.maxSpeed = origMaxSpeed;
+    }
+    integrateGtaSlip(pose, next);
     if (next !== pose) {
       next.nitroCharge = pose.nitroCharge;
       next.nitroActive = pose.nitroActive;

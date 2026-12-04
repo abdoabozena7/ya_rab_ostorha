@@ -76,7 +76,8 @@ import { PursuitScanner, PURSUIT_SCAN_TICKS } from "./signal_processing/pursuit-
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: false,
+  stencil: false,
   powerPreference: "high-performance",
 });
 const gl = renderer.getContext();
@@ -93,6 +94,7 @@ const MAX_METRO_DISPLAY_PIXELS = 3840 * 2160;
 const CITY_INTEGRITY = "city-integrity-v1";
 const LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1";
 const CRAZY_BACKLOG_SECONDS = 0.1;
+const METRO_BACKLOG_SECONDS = 0.05;
 renderer.domElement.className = "scene";
 document.body.prepend(renderer.domElement);
 renderer.shadowMap.enabled = true;
@@ -154,7 +156,7 @@ let inspectionSteerRad = 0;
 let inspectionPreviewActor = null;
 const pursuitCamera = createPursuitCamera();
 const cinematicPost = createCinematicPost(renderer, {
-  samples: isIntegratedApu ? 0 : 4,
+  samples: 0,
   grade: CITY_CLEAR_CINEMATIC_GRADE,
 });
 const metroReflections = createMetroPlanarReflections(renderer);
@@ -3476,12 +3478,16 @@ function frame(time) {
   const survivalReview = world.pursuit?.survival && world.pursuit.reviewUntilTick;
   const tickBeforeAdvance = world.tick;
   const crazyBudget = world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
-  const backlogLimit = crazyBudget ? CRAZY_BACKLOG_SECONDS : Infinity;
+  const backlogLimit = crazyBudget
+    ? CRAZY_BACKLOG_SECONDS
+    : environment === "metro"
+      ? METRO_BACKLOG_SECONDS
+      : Infinity;
   if (clock.maxBacklogSeconds !== backlogLimit) clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
   if (inTimelineReview) {
     directorTimeline.advance(world, delta);
   } else if (!paused && !document.hidden) {
-    const frameSteps = crazyBudget ? 2 : environment === "metro" ? 5 : Infinity;
+    const frameSteps = environment === "metro" ? 2 : Infinity;
     const liveSpeedScale = directorTimeline.playing ? Math.max(0.05, directorTimeline.speed) : 0;
     if (liveSpeedScale > 0) {
       clock.advance(delta * (survivalReview && !reducedMotion.matches ? .33 : 1) * liveSpeedScale,
@@ -4004,8 +4010,8 @@ function frame(time) {
         !grandCityMetro ||
         lastPreviewTargetWorld !== world ||
         lastPreviewSensorCam !== sensorCamera ||
-        renderedFrames - lastPreviewRenderFrame >= 2;
-      if (forceFreshPreview && (!shadowJustUpdated || lastPreviewTargetWorld !== world || lastPreviewSensorCam !== sensorCamera || renderedFrames - lastPreviewRenderFrame >= 3)) {
+        renderedFrames - lastPreviewRenderFrame >= 4;
+      if (forceFreshPreview && (!shadowJustUpdated || lastPreviewTargetWorld !== world || lastPreviewSensorCam !== sensorCamera || renderedFrames - lastPreviewRenderFrame >= 5)) {
         const prevTarget = renderer.getRenderTarget();
         withCleanSensorOverlays(() => {
           const fineMeshes = getPreviewFineDetailMeshes(view);
@@ -4196,6 +4202,7 @@ window.sim = {
     atmosphere: view?.atmosphereDiagnostics?.() ?? null,
   }),
   graphicsDiagnostics: () => ({
+    gpuAdapter: graphicsAdapter,
     settings: { ...graphics.value },
     supportsLiveReflections,
     reflection: metroReflections.diagnostics(),

@@ -8,7 +8,18 @@ import base64
 import binascii
 import copy
 import math
+import os
 from pathlib import Path
+
+
+def _resolve_default_worker_threads() -> int:
+    raw = os.environ.get("OSTORHA_CV_THREADS", "").strip()
+    if raw:
+        try:
+            return max(1, min(16, int(raw)))
+        except ValueError:
+            pass
+    return min(6, max(2, (os.cpu_count() or 4) // 2))
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +29,7 @@ MODEL_SHA256 = "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7
 MODEL_ID = "YOLOX-Tiny / COCO"
 MODEL_METHOD = "onnxruntime-yolox-tiny-416-full+center-half"
 MODEL_PROVIDER = "CPUExecutionProvider"
+DEFAULT_WORKER_THREADS = _resolve_default_worker_threads()
 MAX_JPEG_BYTES = 640_000
 MAX_BASE64_CHARS = 4 * ((MAX_JPEG_BYTES + 2) // 3)
 MAX_REPLY_CHARS = 65_536
@@ -274,6 +286,7 @@ def describe_cv_architecture() -> dict:
             "pythonPath": ".venv-perception/Scripts/python.exe",
             "installed": WORKER_PYTHON.is_file(),
         },
+        "workerThreads": DEFAULT_WORKER_THREADS,
         "inputBoundary": [
             "640x360 front-camera RGB JPEG bytes",
             "camera calibration (fovYDeg, position, headingRad, pitchRad, rollRad, groundY)",

@@ -13,7 +13,7 @@ import {
   roadProject,
 } from "./geometry.js";
 import { isPoseSupportedWithCurbs } from "./pako-curb.js";
-import { integrateVehicle, vehicleProbe } from "./vehicle.js";
+import { integrateVehicle, vehicleProbe, vehicleProbeInto } from "./vehicle.js";
 
 export const TACTICAL_PURSUIT_MODE = "gta-tactical-v1";
 export const CITY_FAIR_POLICE = "city-fair-v1";
@@ -36,6 +36,59 @@ const LOOKAHEAD_DISTANCES = Object.freeze([8, 18, 30]);
 
 const staticReachCache = new WeakMap();
 const tacticalRoadListCache = new WeakMap();
+const staticRectCache = new WeakMap();
+const rectHalfDiagCache = new WeakMap();
+const tacticalRoadFrameCache = new WeakMap();
+const singleRoadArrCache = new WeakMap();
+
+const _cornersA = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
+const _cornersB = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
+const _directRawStatics = [];
+const _directNearbyStatics = [];
+const _directNearbyActors = [];
+const _directProbe = { x: 0, z: 0, heading: 0, width: 0, length: 0 };
+const _aimStaticsScratch = [];
+const _aimProbe = { x: 0, z: 0, heading: 0, width: 0, length: 0 };
+const _candScratch = { x: 0, z: 0, centerX: 0, centerZ: 0, heading: 0, along: 0 };
+const _shiftedScratch = { x: 0, z: 0, centerX: 0, centerZ: 0, heading: 0, along: 0 };
+const _candBoxScratch = { x: 0, z: 0, heading: 0, width: 0, length: 0 };
+const _sampleX = new Float64Array(4);
+const _sampleZ = new Float64Array(4);
+let _roadDistAim = new Float64Array(128);
+let _roadDistCar = new Float64Array(128);
+let _ovCandX = new Float64Array(256);
+let _ovCandZ = new Float64Array(256);
+let _ovCandReach = new Float64Array(256);
+const _ovActors = [];
+const _ovPeds = [];
+const _ovVehs = [];
+const _ovFwdBlockers = [];
+const _ovParked = [];
+const _ovNearStatics = [];
+const _ovCandStatics = [];
+const _ovCornerStatics = [];
+const _ovSteers = [];
+const _ovSpeeds = [];
+const _ovStartBox = { x: 0, z: 0, heading: 0, width: 0, length: 0 };
+const _ovCmd = { steer: 0, targetSpeed: 0 };
+const _ovProbe = {
+  x: 0,
+  z: 0,
+  heading: 0,
+  speed: 0,
+  steer: 0,
+  maxSpeed: 0,
+  spec: undefined,
+  type: "vehicle",
+  length: 0,
+  width: 0,
+  radius: undefined,
+  vehicleModel: undefined,
+  arcadeSlip: undefined,
+  realisticDynamics: undefined,
+  wheelInteractionPhysics: undefined,
+  chaseSlipRad: undefined,
+};
 
 function getCachedTacticalRoadLists(rawRoads) {
   if (!Array.isArray(rawRoads) || rawRoads.length === 0) {
@@ -83,15 +136,22 @@ function getStaticMeta(statics) {
   return entry;
 }
 
-function queryNearbyStatics(world, origin, radius) {
+function queryNearbyStaticsInto(world, origin, radius, out) {
   if (world?.staticIndex) {
-    return world.staticIndex.near(origin, radius + getStaticMeta(world.statics).reach);
+    const r = radius + getStaticMeta(world.statics).reach;
+    if (typeof world.staticIndex.nearInto === "function") {
+      return world.staticIndex.nearInto(origin, r, out);
+    }
+    return world.staticIndex.near(origin, r);
   }
   return world?.statics ?? [];
 }
 
-function queryNearbyActors(world, origin, radius) {
+function queryNearbyActorsInto(world, origin, radius, out) {
   if (world?.actorIndex) {
+    if (typeof world.actorIndex.nearInto === "function") {
+      return world.actorIndex.nearInto(origin, radius, out);
+    }
     return world.actorIndex.near(origin, radius);
   }
   return world?.actors ?? [];
@@ -99,38 +159,87 @@ function queryNearbyActors(world, origin, radius) {
 
 function normalizeRect(body, fallbackWidth = VEHICLE.width, fallbackLength = VEHICLE.length) {
   if (body.width != null && body.length != null && body.type !== "pedestrian") return body;
+  const h = body.heading ?? 0;
   const diameter = Number.isFinite(body.radius) ? body.radius * 2 : null;
-  return {
-    x: body.x,
-    z: body.z,
-    heading: body.heading ?? 0,
-    width: body.width ?? diameter ?? fallbackWidth,
-    length: body.length ?? diameter ?? fallbackLength,
-  };
+  const w = body.width ?? diameter ?? fallbackWidth;
+  const l = body.length ?? diameter ?? fallbackLength;
+  if (fallbackWidth === VEHICLE.width && fallbackLength === VEHICLE.length && body !== null && typeof body === "object") {
+    let cached = staticRectCache.get(body);
+    if (cached !== undefined) {
+      cached.x = body.x;
+      cached.z = body.z;
+      cached.heading = h;
+      cached.width = w;
+      cached.length = l;
+      return cached;
+    }
+    cached = { x: body.x, z: body.z, heading: h, width: w, length: l };
+    staticRectCache.set(body, cached);
+    return cached;
+  }
+  return { x: body.x, z: body.z, heading: h, width: w, length: l };
 }
 
-function pointSegmentDistance(p, a, b) {
+function rectHalfDiag(rect) {
+  const w = rect.width, l = rect.length;
+  const entry = rectHalfDiagCache.get(rect);
+  if (entry !== undefined && entry.w === w && entry.l === l) return entry.r;
+  const r = Math.hypot(w, l) * 0.5;
+  if (entry !== undefined) {
+    entry.w = w;
+    entry.l = l;
+    entry.r = r;
+  } else {
+    rectHalfDiagCache.set(rect, { w, l, r });
+  }
+  return r;
+}
+
+function fillCorners(body, out) {
+  const h = body.heading ?? 0;
+  const s = h === 0 ? 0 : Math.sin(h), c = h === 0 ? 1 : Math.cos(h);
+  const l = (body.length ?? 0) * 0.5, w = (body.width ?? 0) * 0.5;
+  const cw = c * w, sw = s * w, sl = s * l, cl = c * l;
+  const x = body.x, z = body.z;
+  out[0].x = x - cw - sl; out[0].z = z + sw - cl;
+  out[1].x = x + cw - sl; out[1].z = z - sw - cl;
+  out[2].x = x + cw + sl; out[2].z = z - sw + cl;
+  out[3].x = x - cw + sl; out[3].z = z + sw + cl;
+  return out;
+}
+
+function pointSegmentDistance(p, a, b, best, bestSq) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const len2 = dx * dx + dz * dz;
   const t = len2 > 0 ? clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / len2, 0, 1) : 0;
-  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
+  const ex = p.x - (a.x + dx * t);
+  const ez = p.z - (a.z + dz * t);
+  const d2 = ex * ex + ez * ez;
+  if (d2 > bestSq * 1.00000002 + 1e-12) return best;
+  return Math.hypot(ex, ez);
 }
 
 function boxToCircleGap(rect, circle) {
   const h = rect.heading ?? 0;
   const dx = circle.x - rect.x;
   const dz = circle.z - rect.z;
-  const c = Math.cos(h);
-  const s = Math.sin(h);
+  const c = h === 0 ? 1 : Math.cos(h);
+  const s = h === 0 ? 0 : Math.sin(h);
   const halfW = (rect.width ?? VEHICLE.width) * 0.5;
   const halfL = (rect.length ?? VEHICLE.length) * 0.5;
   const localRight = Math.abs(dx * c - dz * s) - halfW;
   const localForward = Math.abs(dx * s + dz * c) - halfL;
-  const boxDist =
-    localRight <= 0 && localForward <= 0
-      ? Math.max(localRight, localForward)
-      : Math.hypot(Math.max(0, localRight), Math.max(0, localForward));
+  let boxDist;
+  if (localRight <= 0 && localForward <= 0) {
+    boxDist = Math.max(localRight, localForward);
+  } else if (localRight <= 0) {
+    boxDist = localForward;
+  } else if (localForward <= 0) {
+    boxDist = localRight;
+  } else {
+    boxDist = Math.hypot(localRight, localForward);
+  }
   const radius = Number.isFinite(circle.radius)
     ? circle.radius
     : Math.max(circle.width ?? 0.6, circle.length ?? 0.6) * 0.5;
@@ -143,24 +252,35 @@ function gapBetween(probe, other) {
   }
   const rectA = normalizeRect(probe, 1.9, 4.5);
   const rectB = normalizeRect(other);
-  const rA = Math.hypot(rectA.width, rectA.length) * 0.5;
-  const rB = Math.hypot(rectB.width, rectB.length) * 0.5;
-  const minPossibleGap = Math.hypot(rectA.x - rectB.x, rectA.z - rectB.z) - rA - rB;
+  const rA = rectHalfDiag(rectA);
+  const rB = rectHalfDiag(rectB);
+  const dx = rectA.x - rectB.x, dz = rectA.z - rectB.z;
+  const cut = rA + rB + 1.6;
+  const d2 = dx * dx + dz * dz;
+  if (d2 > cut * cut * 1.00000002 + 1e-10) return 2.0;
+  const minPossibleGap = Math.hypot(dx, dz) - rA - rB;
   if (minPossibleGap > 1.6) return minPossibleGap;
   if (overlaps(rectA, rectB, 0)) return 0;
-  const pa = corners(rectA);
-  const pb = corners(rectB);
+  const pa = fillCorners(rectA, _cornersA);
+  const pb = fillCorners(rectB, _cornersB);
   let best = Infinity;
+  let bestSq = Infinity;
   for (let i = 0; i < 4; i++) {
     const a1 = pa[i];
     const a2 = pa[(i + 1) & 3];
     const b1 = pb[i];
     const b2 = pb[(i + 1) & 3];
     for (let j = 0; j < 4; j++) {
-      const d1 = pointSegmentDistance(pa[j], b1, b2);
-      const d2 = pointSegmentDistance(pb[j], a1, a2);
-      if (d1 < best) best = d1;
-      if (d2 < best) best = d2;
+      const d1 = pointSegmentDistance(pa[j], b1, b2, best, bestSq);
+      if (d1 < best) {
+        best = d1;
+        bestSq = d1 * d1;
+      }
+      const d2g = pointSegmentDistance(pb[j], a1, a2, best, bestSq);
+      if (d2g < best) {
+        best = d2g;
+        bestSq = d2g * d2g;
+      }
     }
   }
   return best;
@@ -202,73 +322,101 @@ function advanceActorPose(actor, dt) {
 }
 
 function roadAxisVectors(road) {
+  let cached = tacticalRoadFrameCache.get(road);
+  if (cached && cached.min === road.min && cached.max === road.max && cached.fixed === road.fixed) {
+    return cached.frame;
+  }
+  let frame;
   if (road?.start && road?.end && road.axis == null) {
     const dx = road.end.x - road.start.x;
     const dz = road.end.z - road.start.z;
     const len = Math.hypot(dx, dz) || 1;
     const ux = dx / len;
     const uz = dz / len;
-    return {
+    frame = {
       x1: road.start.x,
       z1: road.start.z,
       ux,
       uz,
       heading: Math.atan2(ux, uz),
+      revHeading: Math.atan2(-ux, -uz),
       minAlong: 0,
       maxAlong: len,
     };
+  } else {
+    const rf = roadFrame(road);
+    frame = {
+      ...rf,
+      revHeading: Math.atan2(-rf.ux, -rf.uz),
+    };
   }
-  return roadFrame(road);
+  if (road && typeof road === "object") {
+    tacticalRoadFrameCache.set(road, { min: road.min, max: road.max, fixed: road.fixed, frame });
+  }
+  return frame;
 }
 
-function snapPoseOnRoad(road, point, side = 1, carWidth = 1.9, carLength = 4.5) {
+function snapPoseOnRoadInto(road, px, pz, side, carWidth, carLength, out) {
   const frame = roadAxisVectors(road);
   const pad = Math.min(carLength * 0.5 + 0.35, Math.max(0, (frame.maxAlong - frame.minAlong) * 0.45));
   const lo = frame.minAlong + pad;
   const hi = frame.maxAlong - pad;
+  const s = road.flow || side;
+  const useOffset = (road.width ?? 8) >= carWidth + 0.3 + 2 * Math.abs(road.laneOffsetM ?? 0);
+  const offset = useOffset ? s * (road.laneOffsetM ?? 0) : 0;
 
   if (road?.start && road?.end && road.axis == null) {
-    const dx = point.x - frame.x1;
-    const dz = point.z - frame.z1;
+    const dx = px - frame.x1;
+    const dz = pz - frame.z1;
     const along = clamp(dx * frame.ux + dz * frame.uz, lo, hi);
-    const s = road.flow || side;
-    const useOffset = (road.width ?? 8) >= carWidth + 0.3 + 2 * Math.abs(road.laneOffsetM ?? 0);
-    const offset = useOffset ? s * (road.laneOffsetM ?? 0) : 0;
     const centerX = frame.x1 + along * frame.ux;
     const centerZ = frame.z1 + along * frame.uz;
-    return {
-      x: centerX - offset * frame.uz,
-      z: centerZ + offset * frame.ux,
-      centerX,
-      centerZ,
-      heading: s >= 0 ? frame.heading : Math.atan2(-frame.ux, -frame.uz),
-      along,
-    };
+    out.x = centerX - offset * frame.uz;
+    out.z = centerZ + offset * frame.ux;
+    out.centerX = centerX;
+    out.centerZ = centerZ;
+    out.heading = s >= 0 ? frame.heading : frame.revHeading;
+    out.along = along;
+    return out;
   }
 
-  const proj = roadProject(road, point);
-  const along = clamp(proj.along, lo, hi);
-  const useOffset = (road.width ?? 8) >= carWidth + 0.3 + 2 * Math.abs(road.laneOffsetM ?? 0);
-  const snapped = roadPoseAt(road, along, side, useOffset ? null : 0);
-  const center = roadPoseAt(road, along, 1, 0);
-  return {
-    x: snapped.x,
-    z: snapped.z,
-    centerX: center.x,
-    centerZ: center.z,
-    heading: snapped.heading,
-    along,
-  };
+  let rawAlong;
+  if (road.axis === "z") rawAlong = pz;
+  else if (road.axis === "x") rawAlong = px;
+  else rawAlong = (px - road.x1) * road.ux + (pz - road.z1) * road.uz;
+  const along = clamp(rawAlong, lo, hi);
+
+  if (road.axis === "z") {
+    out.x = offset ? road.fixed - offset : road.fixed;
+    out.z = along;
+    out.centerX = road.fixed;
+    out.centerZ = along;
+  } else if (road.axis === "x") {
+    out.x = along;
+    out.z = offset ? road.fixed + offset : road.fixed;
+    out.centerX = along;
+    out.centerZ = road.fixed;
+  } else {
+    const cx = road.x1 + along * road.ux;
+    const cz = road.z1 + along * road.uz;
+    out.x = cx - offset * road.uz;
+    out.z = cz + offset * road.ux;
+    out.centerX = cx;
+    out.centerZ = cz;
+  }
+  out.heading = s >= 0 ? frame.heading : frame.revHeading;
+  out.along = along;
+  return out;
 }
 
-function makeSimProbe(car, speed, capSpeed) {
-  const probe = vehicleProbe(car, speed);
-  probe.heading = car.heading ?? 0;
-  probe.steer = car.steer ?? 0;
-  probe.width = car.width ?? 1.9;
-  probe.length = car.length ?? 4.5;
-  probe.maxSpeed = car.maxSpeed ?? Math.max(capSpeed, speed, 38);
-  return probe;
+function makeSimProbeInto(car, speed, capSpeed, out) {
+  vehicleProbeInto(car, speed, out);
+  out.heading = car.heading ?? 0;
+  out.steer = car.steer ?? 0;
+  out.width = car.width ?? 1.9;
+  out.length = car.length ?? 4.5;
+  out.maxSpeed = car.maxSpeed ?? Math.max(capSpeed, speed, 38);
+  return out;
 }
 
 export function isTacticalPursuit(pursuitOrConfig) {
@@ -701,19 +849,33 @@ export function canDrivePrivilegedDirect(world, car, aim, options = {}) {
   const dx = Math.sin(heading) * horizon;
   const dz = Math.cos(heading) * horizon;
 
-  const rawNearbyStatics = queryNearbyStatics(world, car, horizon + 8);
-  const nearbyStatics = rawNearbyStatics.filter(
-    (st) =>
-      st &&
-      Math.hypot(st.x - car.x, st.z - car.z) - Math.hypot(st.width ?? 0, st.length ?? 0) * 0.5 <=
-        horizon + 6,
-  );
-  const nearbyActors = queryNearbyActors(world, car, horizon + 8);
+  const rawNearbyStatics = queryNearbyStaticsInto(world, car, horizon + 8, _directRawStatics);
+  const nearbyStatics = _directNearbyStatics;
+  nearbyStatics.length = 0;
+  const maxStDist = horizon + 6;
+  for (let i = 0; i < rawNearbyStatics.length; i++) {
+    const st = rawNearbyStatics[i];
+    if (!st) continue;
+    const sw = st.width ?? 0, sl = st.length ?? 0;
+    const stRad = Math.sqrt((sw * sw + sl * sl) * 0.25);
+    const sdx = st.x - car.x, sdz = st.z - car.z;
+    const cut = maxStDist + stRad;
+    const d2 = sdx * sdx + sdz * sdz;
+    if (d2 <= cut * cut * 1.00000004 + 1e-10) {
+      if (!(d2 > cut * cut * 0.99999996 - 1e-10) || Math.hypot(sdx, sdz) - Math.hypot(sw, sl) * 0.5 <= maxStDist) {
+        nearbyStatics.push(st);
+      }
+    }
+  }
+  const nearbyActors = queryNearbyActorsInto(world, car, horizon + 8, _directNearbyActors);
   const avoidTraffic = opts.avoidTraffic !== false;
   const width = car.width ?? 1.9;
   const length = car.length ?? 4.5;
 
-  const probe = { x: 0, z: 0, heading, width, length };
+  const probe = _directProbe;
+  probe.heading = heading;
+  probe.width = width;
+  probe.length = length;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     probe.x = car.x + dx * t;
@@ -750,20 +912,24 @@ export function resolveTacticalRoadAim(world, car, aim, velocity = null) {
   const carLength = car?.length ?? 4.5;
   const statics = world?.statics ?? [];
 
-  const probe = {
-    x: aim.x,
-    z: aim.z,
-    heading: aim.heading ?? 0,
-    width: carWidth,
-    length: carLength,
-  };
-  const nearAimStatics = queryNearbyStatics(world, aim, 12);
-  if (
-    standardRoads.length > 0 &&
-    pointOnRoad(probe, standardRoads, 0.25) &&
-    !nearAimStatics.some((st) => overlaps(probe, normalizeRect(st), 0.18))
-  ) {
-    return { x: aim.x, z: aim.z, snapped: false, roadId: null };
+  const probe = _aimProbe;
+  probe.x = aim.x;
+  probe.z = aim.z;
+  probe.heading = aim.heading ?? 0;
+  probe.width = carWidth;
+  probe.length = carLength;
+  if (standardRoads.length > 0 && pointOnRoad(probe, standardRoads, 0.25)) {
+    const nearAimStatics = queryNearbyStaticsInto(world, aim, 12, _aimStaticsScratch);
+    let hitStatic = false;
+    for (let i = 0; i < nearAimStatics.length; i++) {
+      if (overlaps(probe, normalizeRect(nearAimStatics[i]), 0.18)) {
+        hitStatic = true;
+        break;
+      }
+    }
+    if (!hitStatic) {
+      return { x: aim.x, z: aim.z, snapped: false, roadId: null };
+    }
   }
 
   let vx = velocity?.vx ?? aim.vx;
@@ -781,72 +947,207 @@ export function resolveTacticalRoadAim(world, car, aim, velocity = null) {
   const ux = speed > 1.0 ? vx / speed : 0;
   const uz = speed > 1.0 ? vz / speed : 0;
 
-  const samplePoints = [{ x: aim.x, z: aim.z }];
+  let sampleCount = 1;
+  _sampleX[0] = aim.x;
+  _sampleZ[0] = aim.z;
   if (speed > 1.0) {
     for (let i = 0; i < LOOKAHEAD_DISTANCES.length; i++) {
       const d = LOOKAHEAD_DISTANCES[i];
-      samplePoints.push({ x: aim.x + ux * d, z: aim.z + uz * d });
+      _sampleX[sampleCount] = aim.x + ux * d;
+      _sampleZ[sampleCount] = aim.z + uz * d;
+      sampleCount++;
     }
   }
 
   const hasCarPose = Boolean(car && Number.isFinite(car.x) && Number.isFinite(car.z));
-  let best = null;
+  let hasBest = false;
+  let bestX = 0, bestZ = 0, bestHeading = 0, bestRoadId = null;
   let bestScore = Infinity;
 
   const isStaticClear = (candBox) => {
-    const localStatics = world?.staticIndex ? queryNearbyStatics(world, candBox, 10) : statics;
+    const localStatics = world?.staticIndex
+      ? queryNearbyStaticsInto(world, candBox, 10, _aimStaticsScratch)
+      : statics;
     for (let i = 0; i < localStatics.length; i++) {
       if (overlaps(candBox, normalizeRect(localStatics[i]), 0.22)) return false;
     }
     return true;
   };
 
-  for (let rIdx = 0; rIdx < roads.length; rIdx++) {
-    const road = roads[rIdx];
-    const sides = road.flow ? [road.flow] : [1, -1];
+  const candBox = _candBoxScratch;
+  candBox.width = carWidth;
+  candBox.length = carLength;
 
-    for (let sIdx = 0; sIdx < samplePoints.length; sIdx++) {
-      const sample = samplePoints[sIdx];
-      for (let sideIdx = 0; sideIdx < sides.length; sideIdx++) {
-        const side = sides[sideIdx];
-        let cand = snapPoseOnRoad(road, sample, side, carWidth, carLength);
-        if (bestScore < Infinity) {
-          const rawDistAim = Math.hypot(aim.x - cand.centerX, aim.z - cand.centerZ);
-          const rawDistCar = hasCarPose ? Math.hypot(car.x - cand.centerX, car.z - cand.centerZ) : 0;
-          const minPossibleScore =
-            Math.max(0, rawDistAim - 8.0) -
-            (speed > 1.0 ? 14.35 : 0.35) +
-            0.18 * Math.max(0, rawDistCar - 8.0);
-          if (minPossibleScore >= bestScore) continue;
-        }
-        let candBox = {
-          x: cand.x,
-          z: cand.z,
-          heading: cand.heading,
-          width: carWidth,
-          length: carLength,
-        };
+  const rLen = roads.length;
+  if (_roadDistAim.length < rLen) {
+    _roadDistAim = new Float64Array(rLen * 2);
+    _roadDistCar = new Float64Array(rLen * 2);
+  }
+  const scorePenalty = speed > 1.0 ? 14.35 : 0.35;
+  let seedIdx0 = -1, seedIdx1 = -1;
+  let seedDist0 = Infinity, seedDist1 = Infinity;
+  for (let rIdx = 0; rIdx < rLen; rIdx++) {
+    const r = roads[rIdx];
+    let dxA = 0, dzA = 0, dxC = 0, dzC = 0;
+    if (r.axis === "z") {
+      dxA = aim.x - r.fixed;
+      dzA = aim.z < r.min ? r.min - aim.z : aim.z > r.max ? aim.z - r.max : 0;
+      if (hasCarPose) {
+        dxC = car.x - r.fixed;
+        dzC = car.z < r.min ? r.min - car.z : car.z > r.max ? car.z - r.max : 0;
+      }
+    } else if (r.axis === "x") {
+      dxA = aim.x < r.min ? r.min - aim.x : aim.x > r.max ? aim.x - r.max : 0;
+      dzA = aim.z - r.fixed;
+      if (hasCarPose) {
+        dxC = car.x < r.min ? r.min - car.x : car.x > r.max ? car.x - r.max : 0;
+        dzC = car.z - r.fixed;
+      }
+    } else {
+      const f = roadAxisVectors(r);
+      const rxA = aim.x - f.x1, rzA = aim.z - f.z1;
+      const alA = clamp(rxA * f.ux + rzA * f.uz, f.minAlong, f.maxAlong);
+      dxA = aim.x - (f.x1 + alA * f.ux);
+      dzA = aim.z - (f.z1 + alA * f.uz);
+      if (hasCarPose) {
+        const rxC = car.x - f.x1, rzC = car.z - f.z1;
+        const alC = clamp(rxC * f.ux + rzC * f.uz, f.minAlong, f.maxAlong);
+        dxC = car.x - (f.x1 + alC * f.ux);
+        dzC = car.z - (f.z1 + alC * f.uz);
+      }
+    }
+    const d2A = dxA * dxA + dzA * dzA;
+    _roadDistAim[rIdx] = Math.sqrt(d2A);
+    _roadDistCar[rIdx] = hasCarPose ? Math.sqrt(dxC * dxC + dzC * dzC) : 0;
+    if (d2A < seedDist0) {
+      seedDist1 = seedDist0;
+      seedIdx1 = seedIdx0;
+      seedDist0 = d2A;
+      seedIdx0 = rIdx;
+    } else if (d2A < seedDist1) {
+      seedDist1 = d2A;
+      seedIdx1 = rIdx;
+    }
+  }
+
+  const evalSeedRoad = (rIdx) => {
+    if (rIdx < 0) return;
+    const sRoad = roads[rIdx];
+    const sideCount = sRoad.flow ? 1 : 2;
+    for (let sIdx = 0; sIdx < sampleCount; sIdx++) {
+      const sx = _sampleX[sIdx], sz = _sampleZ[sIdx];
+      for (let sideIdx = 0; sideIdx < sideCount; sideIdx++) {
+        const side = sRoad.flow ? sRoad.flow : (sideIdx === 0 ? 1 : -1);
+        let sc = snapPoseOnRoadInto(sRoad, sx, sz, side, carWidth, carLength, _candScratch);
+        candBox.x = sc.x;
+        candBox.z = sc.z;
+        candBox.heading = sc.heading;
         if (!isStaticClear(candBox)) {
-          const frame = roadAxisVectors(road);
-          let cleared = null;
-          for (const shiftAlong of [-8, 8]) {
-            const shifted = snapPoseOnRoad(
-              road,
-              { x: sample.x + frame.ux * shiftAlong, z: sample.z + frame.uz * shiftAlong },
+          const frame = roadAxisVectors(sRoad);
+          let ok = null;
+          for (let shIdx = 0; shIdx < 2; shIdx++) {
+            const shiftAlong = shIdx === 0 ? -8 : 8;
+            const shifted = snapPoseOnRoadInto(
+              sRoad,
+              sx + frame.ux * shiftAlong,
+              sz + frame.uz * shiftAlong,
               side,
               carWidth,
               carLength,
+              _shiftedScratch,
             );
-            const shiftedBox = {
-              x: shifted.x,
-              z: shifted.z,
-              heading: shifted.heading,
-              width: carWidth,
-              length: carLength,
-            };
-            if (isStaticClear(shiftedBox)) {
+            candBox.x = shifted.x;
+            candBox.z = shifted.z;
+            candBox.heading = shifted.heading;
+            if (isStaticClear(candBox)) {
+              ok = shifted;
+              break;
+            }
+          }
+          if (!ok) continue;
+          sc = ok;
+        }
+        const cx = sc.centerX, cz = sc.centerZ;
+        const distAim = Math.hypot(aim.x - cx, aim.z - cz);
+        const alignment =
+          speed > 1.0 && distAim > 1e-6
+            ? ((cx - aim.x) * ux + (cz - aim.z) * uz) / distAim
+            : 0;
+        const distCar = hasCarPose ? Math.hypot(car.x - cx, car.z - cz) : 0;
+        const laneHx = Math.sin(sc.heading);
+        const laneHz = Math.cos(sc.heading);
+        const alongVel = speed > 1.0 ? laneHx * ux + laneHz * uz : 0;
+        let headingAlign = alongVel;
+        if (Math.abs(alongVel) <= 0.35 && hasCarPose) {
+          const apX = cx - car.x;
+          const apZ = cz - car.z;
+          const apLen = Math.hypot(apX, apZ);
+          headingAlign = apLen > 1e-6 ? (laneHx * apX + laneHz * apZ) / apLen : 0;
+        }
+        const seedScore = distAim - 14 * alignment + 0.18 * distCar - 0.35 * headingAlign;
+        if (Number.isFinite(seedScore) && seedScore + 1e-9 < bestScore) {
+          bestScore = seedScore + 1e-9;
+        }
+        return;
+      }
+    }
+  };
+  if (rLen > 6) {
+    evalSeedRoad(seedIdx0);
+    if (bestScore === Infinity) evalSeedRoad(seedIdx1);
+  }
+
+  for (let rIdx = 0; rIdx < rLen; rIdx++) {
+    if (bestScore < Infinity) {
+      const roadLowerBound =
+        _roadDistAim[rIdx] -
+        scorePenalty +
+        0.18 * _roadDistCar[rIdx];
+      if (roadLowerBound >= bestScore - 1e-6) continue;
+    }
+    const road = roads[rIdx];
+    const sideCount = road.flow ? 1 : 2;
+
+    for (let sIdx = 0; sIdx < sampleCount; sIdx++) {
+      const sx = _sampleX[sIdx];
+      const sz = _sampleZ[sIdx];
+      for (let sideIdx = 0; sideIdx < sideCount; sideIdx++) {
+        const side = road.flow ? road.flow : (sideIdx === 0 ? 1 : -1);
+        let cand = snapPoseOnRoadInto(road, sx, sz, side, carWidth, carLength, _candScratch);
+        if (bestScore < Infinity) {
+          const dAx = aim.x - cand.centerX, dAz = aim.z - cand.centerZ;
+          const rawDistAim = Math.sqrt(dAx * dAx + dAz * dAz);
+          const rawDistCar = hasCarPose
+            ? Math.sqrt((car.x - cand.centerX) ** 2 + (car.z - cand.centerZ) ** 2)
+            : 0;
+          const minPossibleScore =
+            Math.max(0, rawDistAim - 8.0001) -
+            scorePenalty +
+            0.18 * Math.max(0, rawDistCar - 8.0001);
+          if (minPossibleScore >= bestScore) continue;
+        }
+        candBox.x = cand.x;
+        candBox.z = cand.z;
+        candBox.heading = cand.heading;
+        if (!isStaticClear(candBox)) {
+          const frame = roadAxisVectors(road);
+          let cleared = null;
+          for (let shIdx = 0; shIdx < 2; shIdx++) {
+            const shiftAlong = shIdx === 0 ? -8 : 8;
+            const shifted = snapPoseOnRoadInto(
+              road,
+              sx + frame.ux * shiftAlong,
+              sz + frame.uz * shiftAlong,
+              side,
+              carWidth,
+              carLength,
+              _shiftedScratch,
+            );
+            candBox.x = shifted.x;
+            candBox.z = shifted.z;
+            candBox.heading = shifted.heading;
+            if (isStaticClear(candBox)) {
               cleared = shifted;
-              candBox = shiftedBox;
               break;
             }
           }
@@ -854,21 +1155,21 @@ export function resolveTacticalRoadAim(world, car, aim, velocity = null) {
           cand = cleared;
         }
 
-        const centerRef = { x: cand.centerX, z: cand.centerZ };
-        const distAim = distance(aim, centerRef);
+        const cx = cand.centerX, cz = cand.centerZ;
+        const distAim = Math.hypot(aim.x - cx, aim.z - cz);
         const alignment =
           speed > 1.0 && distAim > 1e-6
-            ? ((centerRef.x - aim.x) * ux + (centerRef.z - aim.z) * uz) / distAim
+            ? ((cx - aim.x) * ux + (cz - aim.z) * uz) / distAim
             : 0;
-        const distCar = hasCarPose ? distance(car, centerRef) : 0;
+        const distCar = hasCarPose ? Math.hypot(car.x - cx, car.z - cz) : 0;
 
         const laneHx = Math.sin(cand.heading);
         const laneHz = Math.cos(cand.heading);
         const alongVel = speed > 1.0 ? laneHx * ux + laneHz * uz : 0;
         let headingAlign = alongVel;
         if (Math.abs(alongVel) <= 0.35 && hasCarPose) {
-          const apX = centerRef.x - car.x;
-          const apZ = centerRef.z - car.z;
+          const apX = cx - car.x;
+          const apZ = cz - car.z;
           const apLen = Math.hypot(apX, apZ);
           headingAlign = apLen > 1e-6 ? (laneHx * apX + laneHz * apZ) / apLen : 0;
         }
@@ -876,19 +1177,19 @@ export function resolveTacticalRoadAim(world, car, aim, velocity = null) {
         const score = distAim - 14 * alignment + 0.18 * distCar - 0.35 * headingAlign;
         if (score < bestScore) {
           bestScore = score;
-          best = {
-            x: cand.x,
-            z: cand.z,
-            heading: cand.heading,
-            roadId: road.id ?? null,
-            snapped: true,
-          };
+          hasBest = true;
+          bestX = cand.x;
+          bestZ = cand.z;
+          bestHeading = cand.heading;
+          bestRoadId = road.id ?? null;
         }
       }
     }
   }
 
-  return best ?? { x: aim.x, z: aim.z, snapped: false, roadId: null };
+  return hasBest
+    ? { x: bestX, z: bestZ, heading: bestHeading, roadId: bestRoadId, snapped: true }
+    : { x: aim.x, z: aim.z, snapped: false, roadId: null };
 }
 
 const overtakeDecisionCache = new WeakMap();
@@ -914,12 +1215,20 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
   const saveOvertake = (result) => {
     if (Number.isSafeInteger(world.tick)) {
-      overtakeDecisionCache.set(car, {
-        tick: world.tick,
-        actorsLen: world.actors?.length ?? 0,
-        base,
-        result,
-      });
+      const existing = overtakeDecisionCache.get(car);
+      if (existing) {
+        existing.tick = world.tick;
+        existing.actorsLen = world.actors?.length ?? 0;
+        existing.base = base;
+        existing.result = result;
+      } else {
+        overtakeDecisionCache.set(car, {
+          tick: world.tick,
+          actorsLen: world.actors?.length ?? 0,
+          base,
+          result,
+        });
+      }
     }
     return result;
   };
@@ -936,11 +1245,14 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   const cos0 = Math.cos(heading0);
 
   const searchRadius = forwardRange + 12;
-  const nearbyActors = queryNearbyActors(world, car, searchRadius);
+  const nearbyActors = queryNearbyActorsInto(world, car, searchRadius, _ovActors);
 
-  const pedestrians = [];
-  const vehicles = [];
-  const forwardBlockers = [];
+  const pedestrians = _ovPeds;
+  const vehicles = _ovVehs;
+  const forwardBlockers = _ovFwdBlockers;
+  pedestrians.length = 0;
+  vehicles.length = 0;
+  forwardBlockers.length = 0;
 
   for (let i = 0; i < nearbyActors.length; i++) {
     const actor = nearbyActors[i];
@@ -963,7 +1275,9 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   const staticMeta = getStaticMeta(world.statics);
   if (staticMeta.hasParkedVehicles || !Array.isArray(world.statics)) {
     const parkedCandidates = world.staticIndex
-      ? world.staticIndex.near(car, forwardRange + 8)
+      ? (typeof world.staticIndex.nearInto === "function"
+          ? world.staticIndex.nearInto(car, forwardRange + 8, _ovParked)
+          : world.staticIndex.near(car, forwardRange + 8))
       : (world.statics ?? []);
     for (let i = 0; i < parkedCandidates.length; i++) {
       const st = parkedCandidates[i];
@@ -978,18 +1292,46 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
     }
   }
 
-  const nearbyStatics = queryNearbyStatics(world, car, searchRadius);
-  const candidateStatics = [];
-  const cornerHazardStatics = [];
+  const nearbyStatics = queryNearbyStaticsInto(world, car, searchRadius, _ovNearStatics);
+  const candidateStatics = _ovCandStatics;
+  const cornerHazardStatics = _ovCornerStatics;
+  candidateStatics.length = 0;
+  cornerHazardStatics.length = 0;
+  const maxCandDist = forwardRange + 8;
+  const probeHalfSpan = (width + length) * 0.5 + 0.5;
+  if (_ovCandX.length < nearbyStatics.length) {
+    const nCap = nearbyStatics.length * 2;
+    _ovCandX = new Float64Array(nCap);
+    _ovCandZ = new Float64Array(nCap);
+    _ovCandReach = new Float64Array(nCap);
+  }
   for (let i = 0; i < nearbyStatics.length; i++) {
     const st = nearbyStatics[i];
     if (!st) continue;
-    const stRadius = Math.hypot(st.width ?? 0, st.length ?? 0) * 0.5;
-    const centerGap = Math.hypot(st.x - car.x, st.z - car.z) - stRadius;
-    if (centerGap <= forwardRange + 8) {
-      candidateStatics.push(st);
-      if (st.kind !== "parked-vehicle" && centerGap <= 28) {
-        const fwd = (st.x - car.x) * sin0 + (st.z - car.z) * cos0;
+    const sw = st.width ?? 0, sl = st.length ?? 0;
+    const stRadiusFast = Math.sqrt((sw * sw + sl * sl) * 0.25);
+    const dx = st.x - car.x, dz = st.z - car.z;
+    const d2 = dx * dx + dz * dz;
+    const cut = maxCandDist + stRadiusFast;
+    if (d2 > cut * cut * 1.00000004 + 1e-10) continue;
+    let centerGap;
+    if (d2 < (28 + stRadiusFast) ** 2 * 0.99999996 - 1e-10) {
+      centerGap = Math.sqrt(d2) - stRadiusFast;
+    } else {
+      const stRadius = Math.hypot(sw, sl) * 0.5;
+      centerGap = Math.hypot(dx, dz) - stRadius;
+      if (centerGap > maxCandDist) continue;
+    }
+    const cIdx = candidateStatics.length;
+    candidateStatics.push(st);
+    _ovCandX[cIdx] = st.x;
+    _ovCandZ[cIdx] = st.z;
+    const stNorm = normalizeRect(st);
+    _ovCandReach[cIdx] = probeHalfSpan + (Math.abs(stNorm.width) + Math.abs(stNorm.length)) * 0.5;
+    if (st.kind !== "parked-vehicle" && centerGap <= 28) {
+      const fwd = dx * sin0 + dz * cos0;
+      if (fwd + stRadiusFast + 1e-7 > -1.0) {
+        const stRadius = Math.hypot(sw, sl) * 0.5;
         if (fwd + stRadius > -1.0) cornerHazardStatics.push(st);
       }
     }
@@ -997,7 +1339,12 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
   if (forwardBlockers.length === 0 && cornerHazardStatics.length === 0) return saveOvertake(null);
 
-  const startBox = { x: car.x, z: car.z, heading: heading0, width, length };
+  const startBox = _ovStartBox;
+  startBox.x = car.x;
+  startBox.z = car.z;
+  startBox.heading = heading0;
+  startBox.width = width;
+  startBox.length = length;
   for (let p = 0; p < pedestrians.length; p++) {
     const ped = pedestrians[p];
     const fwd = (ped.x - car.x) * sin0 + (ped.z - car.z) * cos0;
@@ -1009,12 +1356,13 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
     substeps,
     Math.min(11, Math.ceil(forwardRange / (Math.max(curSpeed, 11) * dt))),
   );
-  const baseProbe = makeSimProbe(car, Math.max(curSpeed, 10), checkSpeed);
-  const baseCmd = { steer: base, targetSpeed: checkSpeed };
+  const baseProbe = makeSimProbeInto(car, Math.max(curSpeed, 10), checkSpeed, _ovProbe);
+  _ovCmd.steer = base;
+  _ovCmd.targetSpeed = checkSpeed;
   let blockerFound = false;
 
   for (let step = 1; step <= baseCheckSteps; step++) {
-    integrateVehicle(baseProbe, baseCmd, dt, baseProbe);
+    integrateVehicle(baseProbe, _ovCmd, dt, baseProbe);
     const elapsed = step * dt;
 
     for (let p = 0; p < pedestrians.length; p++) {
@@ -1049,13 +1397,15 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
   if (!blockerFound) return saveOvertake(null);
 
-  const candidateSteers = [];
+  const candidateSteers = _ovSteers;
+  candidateSteers.length = 0;
   const pushSteer = (val) => {
     const clamped = clamp(val, -maxSteer, maxSteer);
     if (Math.abs(clamped - base) < 0.03) return;
-    if (!candidateSteers.some((existing) => Math.abs(existing - clamped) < 1e-4)) {
-      candidateSteers.push(clamped);
+    for (let k = 0; k < candidateSteers.length; k++) {
+      if (Math.abs(candidateSteers[k] - clamped) < 1e-4) return;
     }
+    candidateSteers.push(clamped);
   };
   for (let i = 0; i < OVERTAKE_STEER_OFFSETS.length; i++) {
     pushSteer(base + OVERTAKE_STEER_OFFSETS[i]);
@@ -1063,18 +1413,14 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   pushSteer(0);
   candidateSteers.sort((a, b) => Math.abs(a - base) - Math.abs(b - base));
 
-  const rawSpeeds = [
-    desiredSpeed,
-    Math.max(14, desiredSpeed * 0.78),
-    Math.max(10, desiredSpeed * 0.58),
-  ];
-  const candidateSpeeds = [];
-  for (let i = 0; i < rawSpeeds.length; i++) {
-    const sp = rawSpeeds[i];
-    if (!candidateSpeeds.some((existing) => Math.abs(existing - sp) < 1e-3)) {
-      candidateSpeeds.push(sp);
-    }
-  }
+  const candidateSpeeds = _ovSpeeds;
+  candidateSpeeds.length = 0;
+  const s0 = desiredSpeed;
+  const s1 = Math.max(14, desiredSpeed * 0.78);
+  const s2 = Math.max(10, desiredSpeed * 0.58);
+  candidateSpeeds.push(s0);
+  if (Math.abs(s1 - s0) >= 1e-3) candidateSpeeds.push(s1);
+  if (Math.abs(s2 - s0) >= 1e-3 && Math.abs(s2 - s1) >= 1e-3) candidateSpeeds.push(s2);
 
   const localDrivingRoads = filterNearbyRoads(world.drivingRoads ?? world.roads ?? [], car, forwardRange + 16);
   const localAllRoads =
@@ -1096,31 +1442,33 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
           ),
         }
       : rawCurb;
-  let best = null;
+  let hasBest = false;
+  let bestSteer = 0, bestTargetSpeed = 0, bestDelta = 0, bestAllOnRoad = false;
 
   for (let vIdx = 0; vIdx < candidateSpeeds.length; vIdx++) {
     const candSpeed = candidateSpeeds[vIdx];
-    if (best && best.allOnRoad && best.targetSpeed > candSpeed + 1e-6) break;
+    if (hasBest && bestAllOnRoad && bestTargetSpeed > candSpeed + 1e-6) break;
 
     for (let sIdx = 0; sIdx < candidateSteers.length; sIdx++) {
       const candSteer = candidateSteers[sIdx];
       const delta = Math.abs(candSteer - base);
-      if (best && best.allOnRoad && Math.abs(best.targetSpeed - candSpeed) <= 1e-6 && delta >= best.delta - 1e-6) {
+      if (hasBest && bestAllOnRoad && Math.abs(bestTargetSpeed - candSpeed) <= 1e-6 && delta >= bestDelta - 1e-6) {
         break;
       }
 
-      const probe = makeSimProbe(car, curSpeed, Math.max(desiredSpeed, candSpeed));
-      const cmd = { steer: candSteer, targetSpeed: candSpeed };
+      const probe = makeSimProbeInto(car, curSpeed, Math.max(desiredSpeed, candSpeed), _ovProbe);
+      _ovCmd.steer = candSteer;
+      _ovCmd.targetSpeed = candSpeed;
 
       let clear = true;
       let allOnRoad = localDrivingRoads.length > 0;
 
       for (let step = 1; step <= substeps; step++) {
-        cmd.steer =
+        _ovCmd.steer =
           step <= 4
             ? candSteer
             : clamp(base - angleDelta(probe.heading, heading0) * 0.85, -maxSteer, maxSteer);
-        integrateVehicle(probe, cmd, dt, probe);
+        integrateVehicle(probe, _ovCmd, dt, probe);
         const elapsed = step * dt;
 
         const stepOnRoad =
@@ -1134,7 +1482,10 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
           }
         }
 
+        const prX = probe.x, prZ = probe.z;
         for (let i = 0; i < candidateStatics.length; i++) {
+          const reach = _ovCandReach[i];
+          if (Math.abs(prX - _ovCandX[i]) > reach || Math.abs(prZ - _ovCandZ[i]) > reach) continue;
           const st = candidateStatics[i];
           if (st.kind === "parked-vehicle") {
             if (gapBetween(probe, st) < 0.42 || overlaps(probe, normalizeRect(st), 0.24)) {
@@ -1176,22 +1527,26 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
       if (!clear) continue;
 
       const isBetter =
-        !best ||
-        (allOnRoad && !best.allOnRoad) ||
-        (allOnRoad === best.allOnRoad &&
-          (candSpeed > best.targetSpeed + 1e-6 ||
-            (Math.abs(candSpeed - best.targetSpeed) <= 1e-6 && delta < best.delta - 1e-6)));
+        !hasBest ||
+        (allOnRoad && !bestAllOnRoad) ||
+        (allOnRoad === bestAllOnRoad &&
+          (candSpeed > bestTargetSpeed + 1e-6 ||
+            (Math.abs(candSpeed - bestTargetSpeed) <= 1e-6 && delta < bestDelta - 1e-6)));
 
       if (isBetter) {
-        best = { steer: candSteer, targetSpeed: candSpeed, delta, allOnRoad };
+        hasBest = true;
+        bestSteer = candSteer;
+        bestTargetSpeed = candSpeed;
+        bestDelta = delta;
+        bestAllOnRoad = allOnRoad;
         if (allOnRoad && vIdx === 0) break;
       }
     }
   }
 
   return saveOvertake(
-    best
-      ? { steer: best.steer, targetSpeed: best.targetSpeed, reason: "tactical-overtake" }
+    hasBest
+      ? { steer: bestSteer, targetSpeed: bestTargetSpeed, reason: "tactical-overtake" }
       : null,
   );
 }
@@ -1228,11 +1583,19 @@ export function selectTacticalSearchTarget(world, car, lastSeen, unitIndex = 0) 
 
   let roadId = resolved.roadId ?? null;
   if (roadId === null) {
-    const roads = (world?.drivingRoads ?? world?.roads ?? []).filter(
-      (r) => r && !r.parkingBay && !r.supportApron && (r.axis != null || isDiagonalRoad(r)),
-    );
-    const hit = roads.find((r) => pointOnRoad(resolved, [r], 0.25));
-    if (hit) roadId = hit.id ?? null;
+    const { standardRoads } = getCachedTacticalRoadLists(world?.drivingRoads ?? world?.roads ?? []);
+    for (let i = 0; i < standardRoads.length; i++) {
+      const r = standardRoads[i];
+      let arr = singleRoadArrCache.get(r);
+      if (!arr) {
+        arr = [r];
+        singleRoadArrCache.set(r, arr);
+      }
+      if (pointOnRoad(resolved, arr, 0.25)) {
+        roadId = r.id ?? null;
+        break;
+      }
+    }
   }
 
   return {

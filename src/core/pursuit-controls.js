@@ -87,20 +87,41 @@ export function stepNitroTank(player, action, dt = STEP) {
   return player.nitroActive;
 }
 
+const _boostedSpecCache = new WeakMap();
+
+export function getCachedNitroBoostSpec(baseSpec, accelMultiplier, isMicrobus) {
+  const key = baseSpec ?? VEHICLE;
+  let byMult = _boostedSpecCache.get(key);
+  if (!byMult) {
+    byMult = new Map();
+    _boostedSpecCache.set(key, byMult);
+  }
+  const cacheKey = isMicrobus ? -accelMultiplier : accelMultiplier;
+  let boostedSpec = byMult.get(cacheKey);
+  if (!boostedSpec) {
+    const baseAccel = baseSpec?.acceleration ?? VEHICLE.acceleration;
+    const boostedAccel = baseAccel * accelMultiplier;
+    const rawGrip = baseSpec?.tireGripMps2;
+    boostedSpec = Object.freeze({
+      ...(baseSpec ?? {}),
+      acceleration: boostedAccel,
+      ...(!isMicrobus && Number.isFinite(rawGrip)
+        ? { tireGripMps2: Math.max(rawGrip, boostedAccel) } : {}),
+    });
+    byMult.set(cacheKey, boostedSpec);
+  }
+  return boostedSpec;
+}
+
 export function buildNitroBoostPose(actor, command, copyMotion = null) {
   if (!command || !(command.accelMultiplier > 1) || !Number.isFinite(command.maxSpeed)) {
     return null;
   }
-  const baseSpec = actor.spec ?? null;
-  const baseAccel = baseSpec?.acceleration ?? VEHICLE.acceleration;
-  const boostedAccel = baseAccel * command.accelMultiplier;
-  const rawGrip = baseSpec?.tireGripMps2;
-  const boostedSpec = {
-    ...(baseSpec ?? {}),
-    acceleration: boostedAccel,
-    ...(actor.vehicleModel !== KING_LONG_MICROBUS_ID && Number.isFinite(rawGrip)
-      ? { tireGripMps2: Math.max(rawGrip, boostedAccel) } : {}),
-  };
+  const boostedSpec = getCachedNitroBoostSpec(
+    actor.spec ?? null,
+    command.accelMultiplier,
+    actor.vehicleModel === KING_LONG_MICROBUS_ID,
+  );
   const boosted = {
     ...actor,
     maxSpeed: command.maxSpeed,
@@ -110,17 +131,82 @@ export function buildNitroBoostPose(actor, command, copyMotion = null) {
   return boosted;
 }
 
-export function pursuitCommand(body, action, dt = STEP, options = null) {
-  const manualFlags = options?.manualDrive ? { manualDrive: true } : {};
+const _defaultCmdPair = {
+  drive: { steer: 0, targetSpeed: 0, coasting: false, manualDrive: false, accelMultiplier: undefined, maxSpeed: undefined },
+  brake: { steer: 0, targetSpeed: 0, decelerationMps2: 1, manualDrive: false },
+};
+
+export function createPursuitCommandScratch() {
+  return {
+    drive: { steer: 0, targetSpeed: 0, coasting: false, manualDrive: false, accelMultiplier: undefined, maxSpeed: undefined },
+    brake: { steer: 0, targetSpeed: 0, decelerationMps2: 1, manualDrive: false },
+  };
+}
+
+export function pursuitCommandInto(body, action, dt = STEP, options = null, scratch = _defaultCmdPair) {
+  const manualDrive = Boolean(options?.manualDrive);
   const maxSteer = body.spec?.maxSteer ?? VEHICLE.maxSteer;
   const steer = action.steer * maxSteer;
-  if (action.brake > 0) return {
-    steer, targetSpeed: 0,
-    decelerationMps2: (body.spec?.braking ?? VEHICLE.braking) * action.brake,
-    ...manualFlags,
-  };
+  if (action.brake > 0) {
+    const target = scratch.brake;
+    target.steer = steer;
+    target.targetSpeed = 0;
+    target.decelerationMps2 = (body.spec?.braking ?? VEHICLE.braking) * action.brake;
+    target.manualDrive = manualDrive;
+    return target;
+  }
+  const target = scratch.drive;
+  target.steer = steer;
+  target.targetSpeed = 0;
+  target.coasting = false;
+  target.manualDrive = manualDrive;
+  target.accelMultiplier = undefined;
+  target.maxSpeed = undefined;
+
   if (action.throttle === 0 && Boolean(options?.coastingDrag)) {
-    return { steer, targetSpeed: 0, coasting: true, ...manualFlags };
+    target.coasting = true;
+    return target;
+  }
+  const speed = body.speed ?? 0;
+  if ((action?.nitro ?? 0) >= 0.5 && isNitroEngaged(body, action)) {
+    const boost = nitroBoostLimits(body);
+    const baseAccel = body.spec?.acceleration ?? VEHICLE.acceleration;
+    const acceleration = baseAccel * boost.accelMultiplier * action.throttle;
+    target.targetSpeed = action.gear * clamp(
+      speed * action.gear + acceleration * dt,
+      acceleration * dt,
+      boost.maxSpeed,
+    );
+    target.accelMultiplier = boost.accelMultiplier;
+    target.maxSpeed = boost.maxSpeed;
+    return target;
+  }
+  const reverseLimit =
+    manualDrive && body.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+      ? (body.spec?.liveManualReverseSpeed ?? body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed)
+      : (body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed);
+  const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : reverseLimit;
+  const acceleration = (body.spec?.acceleration ?? VEHICLE.acceleration) * action.throttle;
+  target.targetSpeed = action.throttle === 0
+    ? Math.sign(speed) * Math.max(0, Math.abs(speed) - 0.18 * dt)
+    : action.gear * clamp(speed * action.gear + acceleration * dt, acceleration * dt, limit);
+  return target;
+}
+
+export function pursuitCommand(body, action, dt = STEP, options = null) {
+  const manualDrive = Boolean(options?.manualDrive);
+  const maxSteer = body.spec?.maxSteer ?? VEHICLE.maxSteer;
+  const steer = action.steer * maxSteer;
+  if (action.brake > 0) {
+    const decel = (body.spec?.braking ?? VEHICLE.braking) * action.brake;
+    return manualDrive
+      ? { steer, targetSpeed: 0, decelerationMps2: decel, manualDrive: true }
+      : { steer, targetSpeed: 0, decelerationMps2: decel };
+  }
+  if (action.throttle === 0 && Boolean(options?.coastingDrag)) {
+    return manualDrive
+      ? { steer, targetSpeed: 0, coasting: true, manualDrive: true }
+      : { steer, targetSpeed: 0, coasting: true };
   }
   const speed = body.speed ?? 0;
   if ((action?.nitro ?? 0) >= 0.5 && isNitroEngaged(body, action)) {
@@ -132,15 +218,12 @@ export function pursuitCommand(body, action, dt = STEP, options = null) {
       acceleration * dt,
       boost.maxSpeed,
     );
-    return {
-      steer,
-      targetSpeed,
-      ...boost,
-      ...manualFlags,
-    };
+    return manualDrive
+      ? { steer, targetSpeed, accelMultiplier: boost.accelMultiplier, maxSpeed: boost.maxSpeed, manualDrive: true }
+      : { steer, targetSpeed, accelMultiplier: boost.accelMultiplier, maxSpeed: boost.maxSpeed };
   }
   const reverseLimit =
-    options?.manualDrive && body.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
+    manualDrive && body.spec?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE
       ? (body.spec?.liveManualReverseSpeed ?? body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed)
       : (body.spec?.reverseSpeed ?? VEHICLE.reverseSpeed);
   const limit = action.gear > 0 ? body.maxSpeed ?? 9.72 : reverseLimit;
@@ -148,5 +231,5 @@ export function pursuitCommand(body, action, dt = STEP, options = null) {
   const targetSpeed = action.throttle === 0
     ? Math.sign(speed) * Math.max(0, Math.abs(speed) - 0.18 * dt)
     : action.gear * clamp(speed * action.gear + acceleration * dt, acceleration * dt, limit);
-  return { steer, targetSpeed, ...manualFlags };
+  return manualDrive ? { steer, targetSpeed, manualDrive: true } : { steer, targetSpeed };
 }

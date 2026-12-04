@@ -7,6 +7,7 @@ Heavy CV dependencies (`cv2`, `numpy`, `onnxruntime`) remain isolated inside
 """
 
 from .contracts import (
+    DEFAULT_WORKER_THREADS,
     MODEL_ID,
     MODEL_METHOD,
     MODEL_PATH,
@@ -31,6 +32,7 @@ from .transport import (
 )
 
 __all__ = [
+    "DEFAULT_WORKER_THREADS",
     "FrameInferenceError",
     "MODEL_ID",
     "MODEL_METHOD",

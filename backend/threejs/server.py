@@ -6,8 +6,11 @@ import argparse
 import base64
 from collections.abc import Callable
 import json
+import os
+import shutil
 import signal
 import socket
+import subprocess
 import threading
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -466,6 +469,50 @@ def _close_global_vision() -> None:
             vision.close()
 
 
+def open_high_performance_browser(url: str) -> None:
+    """Prefer dedicated GPU adapter on Windows hybrid laptops when opening a Chromium browser."""
+    if os.name == "nt":
+        program_roots = [
+            os.environ.get("ProgramFiles", r"C:\Program Files"),
+            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            os.environ.get("LOCALAPPDATA", ""),
+        ]
+        candidates = [
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        ]
+        for base in program_roots:
+            if not base:
+                continue
+            for rel in candidates:
+                exe = Path(base) / rel
+                if exe.is_file():
+                    try:
+                        subprocess.Popen(
+                            [str(exe), "--force_high_performance_gpu", url],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                        )
+                        return
+                    except OSError:
+                        pass
+        for cmd in ("chrome", "msedge", "brave"):
+            found = shutil.which(cmd)
+            if found:
+                try:
+                    subprocess.Popen(
+                        [found, "--force_high_performance_gpu", url],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return
+                except OSError:
+                    pass
+    webbrowser.open(url)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ya Rab Ostorha standalone Three.js game")
     parser.add_argument("--host", default="127.0.0.1")
@@ -507,7 +554,7 @@ def main() -> None:
     print(f"Three.js: {url}", flush=True)
     try:
         if args.open_browser:
-            webbrowser.open(url)
+            open_high_performance_browser(url)
         server.serve_forever()
     except KeyboardInterrupt:
         print("Three.js server stopped.", flush=True)

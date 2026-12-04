@@ -538,7 +538,9 @@ change their frequency. The default opens with 36 civilian vehicles and
 pedestrians, before any pursuit patrols are added.
 Nearby blocks get full detail while the rest keep lightweight silhouettes.
 **Settings → Graphics adapter** reports the GPU selected by the browser;
-the game requests high performance but does not change Windows settings.
+on Windows hybrid Optimus laptops, `python -m backend.threejs.server --open`
+launches Chromium/Edge with `--force_high_performance_gpu` so WebGL2 binds to
+the discrete NVIDIA RTX GPU without changing global Windows settings.
 
 ## Continue development
 
@@ -617,7 +619,7 @@ keep their original rule selection.
 
 | Pillar | Active Model(s) | Input Boundary | Closed-Loop Driving Role | Key Modules |
 | --- | --- | --- | --- | --- |
-| **Computer Vision (CV)** | `YOLOX-Tiny / COCO` (`416×416` ONNX, `.cache/models/cv/yolox_tiny.onnx`, CPU 2 threads) + 2D Ground-Plane Kalman Filter | Front-camera `640×360` RGB JPEG bytes + camera calibration + ego odometry **only** (never `world.actors` or hidden truth) | Detects pedestrians & vehicles across full + central focus views, projects footpoints to road metres, forecasts crossing conflicts up to `6 s`, applies graded speed caps (`caution` / `slow` / `stop`) in **Self Driving**, and triggers emergency pedestrian braking + `PED SAFE` Nitro hold in **Chase** | `backend/computer_vision/*`, `src/computer_vision/*` |
+| **Computer Vision (CV)** | `YOLOX-Tiny / COCO` (`416×416` ONNX, `.cache/models/cv/yolox_tiny.onnx`, multi-core CPU default `6` physical threads via `OSTORHA_CV_THREADS`) + 2D Ground-Plane Kalman Filter | Front-camera `640×360` RGB JPEG bytes (async WebGL2 PBO + `OffscreenCanvas` Web Worker encoding) + camera calibration + ego odometry **only** (never `world.actors` or hidden truth) | Detects pedestrians & vehicles across full + central focus views, projects footpoints to road metres, forecasts crossing conflicts up to `6 s`, applies graded speed caps (`caution` / `slow` / `stop`) in **Self Driving**, and triggers emergency pedestrian braking + `PED SAFE` Nitro hold in **Chase** | `backend/computer_vision/*`, `src/computer_vision/*` |
 | **Reinforcement Learning (RL)** | Primary: `metro-dispatch-ppo-v2` (`583 → 24 tanh → 4` Actor-Critic MLP, `14,116` params, `public/threejs/pako-chase-ppo.json`) · Secondary: Tabular Q-Policies (`pack-driving.js`, `policy.js`) | 10 Hz first-return `PursuitScanner` range rays + ego kinematics + static road-graph route clearance + observed corridor memory (never hidden LOS-broken police poses) | Drives high-speed tactical pursuit evasion (`steer`, `throttle/gear`, `brake`) across `Level 1..5` **Chase** and **Crazy Mode**, guarded by the deterministic `pursuit-shield.js` physical safety barrier | `backend/reinforcement/*`, `src/reinforcement/*` |
 
 ## Validation

@@ -10,6 +10,7 @@ import sys
 import time
 
 from .contracts import (
+    DEFAULT_WORKER_THREADS,
     MAX_BASE64_CHARS,
     MAX_SAFE_INTEGER,
     MAX_STREAMS,
@@ -27,6 +28,8 @@ from .focus_fusion import focus_region, merge_view_detections
 class PixelDetector:
     """Load the pinned YOLOX-Tiny ONNX model, verify SHA-256/tensors, and fuse views."""
 
+    threads = DEFAULT_WORKER_THREADS
+
     def __init__(self):
         if not MODEL_PATH.is_file():
             raise RuntimeError(f"Pinned YOLOX-Tiny weights are missing: {MODEL_PATH}")
@@ -36,11 +39,16 @@ class PixelDetector:
         from . import detector
 
         self.detector = detector
+        self.threads = DEFAULT_WORKER_THREADS
         detector.cv2.setNumThreads(1)
         options = detector.ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        options.intra_op_num_threads = self.threads
         options.inter_op_num_threads = 1
         options.execution_mode = detector.ort.ExecutionMode.ORT_SEQUENTIAL
+        options.graph_optimization_level = detector.ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.enable_cpu_mem_arena = True
+        options.enable_mem_pattern = True
+        options.add_session_config_entry("session.set_denormal_as_zero", "1")
         options.log_severity_level = 3
         self.session = detector.ort.InferenceSession(
             str(MODEL_PATH),
@@ -60,6 +68,12 @@ class PixelDetector:
         if self.session.get_providers() != [MODEL_PROVIDER]:
             raise RuntimeError("Selected CPU execution provider was not activated")
         self.input_name = inputs[0].name
+        self.output_name = outputs[0].name
+        self._canvas_u8 = detector.np.full((416, 416, 3), 114, dtype=detector.np.uint8)
+        self._tensor_f32 = detector.np.empty((1, 3, 416, 416), dtype=detector.np.float32)
+        self._ort_feed = {
+            self.input_name: detector.ort.OrtValue.ortvalue_from_numpy(self._tensor_f32)
+        }
         warmup = detector.np.full((1, 3, 416, 416), 114, dtype=detector.np.float32)
         output = self.session.run(None, {self.input_name: warmup})[0]
         if output.shape != (1, 3549, 85) or not detector.np.isfinite(output).all():
@@ -75,13 +89,18 @@ class PixelDetector:
         return {
             "type": "ready",
             "model": self.model,
-            "threads": 2,
+            "threads": self.threads,
             "inputShape": [1, 3, 416, 416],
             "outputShape": [1, 3549, 85],
         }
 
     def _infer_view(self, tensor, ratio, width, height):
-        output = self.session.run(None, {self.input_name: tensor})[0]
+        if tensor is getattr(self, "_tensor_f32", None):
+            output = self.session.run_with_ort_values(
+                [self.output_name], self._ort_feed
+            )[0].numpy()
+        else:
+            output = self.session.run(None, {self.input_name: tensor})[0]
         if not self.detector.np.isfinite(output).all():
             raise RuntimeError("YOLOX produced nonfinite detector output")
         return self.detector.decode(output, ratio, width, height)
@@ -108,15 +127,19 @@ class PixelDetector:
         started = time.perf_counter()
         admitted, jpeg = self._admit_stream_frame(frame)
         image = self.detector.decode_image(jpeg)
-        tensor, ratio, width, height = self.detector.image_tensor(image)
+        tensor, ratio, width, height = self.detector.image_tensor_into(
+            image, self._canvas_u8, self._tensor_f32
+        )
         if (width, height) != (admitted["camera"]["width"], admitted["camera"]["height"]):
             raise ValueError("Decoded JPEG dimensions disagree with camera metadata")
         views = [(self._infer_view(tensor, ratio, width, height), (0, 0))]
         region = focus_region(width, height)
         if region is not None:
             x, y, crop_width, crop_height = region
-            crop_tensor, crop_ratio, _, _ = self.detector.image_tensor(
-                image[y:y + crop_height, x:x + crop_width]
+            crop_tensor, crop_ratio, _, _ = self.detector.image_tensor_into(
+                image[y:y + crop_height, x:x + crop_width],
+                self._canvas_u8,
+                self._tensor_f32,
             )
             views.append((self._infer_view(crop_tensor, crop_ratio, crop_width, crop_height), (x, y)))
         detections = merge_view_detections(views, width, height)

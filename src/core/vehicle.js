@@ -23,18 +23,68 @@ const fixedPathGeometry = new WeakMap();
 const immutablePaths = new WeakSet();
 const CITY_INTEGRITY = "city-integrity-v1";
 const translationMotion = new WeakMap();
+const EXP_CHASE_STEP = 1 - Math.exp(-8.5 * STEP);
+let _mruMotionBody = null;
+let _mruMotionEntry = null;
+let _midTrigH = 0, _midTrigS = 0, _midTrigC = 1;
+let _fpTrigH = 0, _fpTrigS = 0, _fpTrigC = 1;
+
+function lookupMotionEntry(body) {
+  if (body === _mruMotionBody) return _mruMotionEntry;
+  const entry = translationMotion.get(body);
+  if (entry !== undefined) {
+    _mruMotionBody = body;
+    _mruMotionEntry = entry;
+  }
+  return entry;
+}
 
 function getTranslationMotion(body) {
-  const motion = translationMotion.get(body);
+  const motion = lookupMotionEntry(body);
   // A teleport or a probe with overridden speed must seed a new velocity.
-  return motion && motion.endX === body.x && motion.endZ === body.z &&
+  return motion && motion.valid && motion.endX === body.x && motion.endZ === body.z &&
     motion.heading === body.heading && motion.speed === body.speed ? motion : null;
 }
 
+function setTranslationMotion(target, vx, vz, endX, endZ, heading, speed) {
+  let entry = lookupMotionEntry(target);
+  if (entry !== undefined) {
+    entry.x = vx;
+    entry.z = vz;
+    entry.endX = endX;
+    entry.endZ = endZ;
+    entry.heading = heading;
+    entry.speed = speed;
+    entry.valid = true;
+  } else {
+    entry = {
+      x: vx,
+      z: vz,
+      endX,
+      endZ,
+      heading,
+      speed,
+      valid: true,
+    };
+    translationMotion.set(target, entry);
+    _mruMotionBody = target;
+    _mruMotionEntry = entry;
+  }
+}
+
+function invalidateTranslationMotion(body) {
+  const entry = lookupMotionEntry(body);
+  if (entry !== undefined) entry.valid = false;
+}
+
 function copyTranslationMotion(source, target) {
+  if (source === target) return;
   const motion = getTranslationMotion(source);
-  if (motion) translationMotion.set(target, motion);
-  else translationMotion.delete(target);
+  if (motion) {
+    setTranslationMotion(target, motion.x, motion.z, motion.endX, motion.endZ, motion.heading, motion.speed);
+  } else {
+    invalidateTranslationMotion(target);
+  }
 }
 
 export function copyVehicleMotion(source, target) {
@@ -43,7 +93,7 @@ export function copyVehicleMotion(source, target) {
 }
 
 export function clearVehicleMotion(body) {
-  translationMotion.delete(body);
+  invalidateTranslationMotion(body);
   deleteContactSlide(body);
 }
 
@@ -58,10 +108,13 @@ export function vehicleVelocity(body) {
     z: c * (body.speed ?? 0) - s * lateral };
 }
 
-function limitTranslation(result, x, z, previous, dt, maxChange) {
+function limitTranslation(result, x, z, prevVx, prevVz, dt, maxChange, knownEntry) {
   const vx = (result.x - x) / dt, vz = (result.z - z) / dt;
-  if (Math.hypot(vx - previous.x, vz - previous.z) > maxChange) {
-    const priorSpeed = Math.hypot(previous.x, previous.z);
+  const dvx = vx - prevVx, dvz = vz - prevVz;
+  const dv2 = dvx * dvx + dvz * dvz;
+  const mc2 = maxChange * maxChange;
+  if (!(dv2 < mc2 * 0.99999998 - 1e-12) && Math.hypot(dvx, dvz) > maxChange) {
+    const priorSpeed = Math.hypot(prevVx, prevVz);
     const speed = approach(priorSpeed, Math.hypot(vx, vz), maxChange);
     let direction = Math.atan2(vx, vz);
     if (priorSpeed > 0 && speed > 0) {
@@ -69,16 +122,24 @@ function limitTranslation(result, x, z, previous, dt, maxChange) {
       // turning the velocity vector (including any change in beta or slip).
       const chord = Math.max(0, maxChange ** 2 - (speed - priorSpeed) ** 2);
       const turn = 2 * Math.asin(Math.min(1, Math.sqrt(chord / (4 * priorSpeed * speed))));
-      const priorDirection = Math.atan2(previous.x, previous.z);
+      const priorDirection = Math.atan2(prevVx, prevVz);
       direction = priorDirection + clamp(angleDelta(direction, priorDirection), -turn, turn);
     }
     result.x = x + Math.sin(direction) * speed * dt;
     result.z = z + Math.cos(direction) * speed * dt;
   }
-  translationMotion.set(result, {
-    x: (result.x - x) / dt, z: (result.z - z) / dt, endX: result.x, endZ: result.z,
-    heading: result.heading, speed: result.speed,
-  });
+  const nx = (result.x - x) / dt, nz = (result.z - z) / dt;
+  if (knownEntry !== undefined) {
+    knownEntry.x = nx;
+    knownEntry.z = nz;
+    knownEntry.endX = result.x;
+    knownEntry.endZ = result.z;
+    knownEntry.heading = result.heading;
+    knownEntry.speed = result.speed;
+    knownEntry.valid = true;
+  } else {
+    setTranslationMotion(result, nx, nz, result.x, result.z, result.heading, result.speed);
+  }
 }
 
 export function markImmutablePath(path) {
@@ -125,6 +186,26 @@ function immutablePathGeometry(path) {
 }
 // A probe needs the plant inputs and footprint, not its actor's whole route
 // and history. A caller can advance this private pose in place.
+export function vehicleProbeInto(body, speed, out) {
+  out.x = body.x;
+  out.z = body.z;
+  out.heading = body.heading;
+  out.speed = speed;
+  out.steer = body.steer;
+  out.maxSpeed = body.maxSpeed;
+  out.spec = body.spec;
+  out.type = body.type;
+  out.length = body.length;
+  out.width = body.width;
+  out.radius = body.radius;
+  out.vehicleModel = body.vehicleModel === KING_LONG_MICROBUS_ID ? body.vehicleModel : undefined;
+  out.arcadeSlip = body.arcadeSlip ? body.arcadeSlip : undefined;
+  out.realisticDynamics = body.realisticDynamics;
+  out.wheelInteractionPhysics = body.wheelInteractionPhysics;
+  out.chaseSlipRad = body.chaseSlipRad;
+  return copyVehicleMotion(body, out);
+}
+
 export function vehicleProbe(body, speed) {
   const spec = body.spec && typeof body.spec === "object" && body.spec.wheelInteractionPhysics !== undefined
     ? body.spec
@@ -167,7 +248,9 @@ export function integrateVehicle(body, command, dt, out = null) {
   const specWheelbase = rawSpec?.wheelbase !== undefined ? rawSpec.wheelbase : VEHICLE.wheelbase;
   const specTireGrip = rawSpec?.tireGripMps2 !== undefined ? rawSpec.tireGripMps2 : VEHICLE.tireGripMps2;
   const specContactResponse = rawSpec?.contactResponse !== undefined ? rawSpec.contactResponse : VEHICLE.contactResponse;
-  const explicitDeceleration = Object.prototype.hasOwnProperty.call(command, "decelerationMps2");
+  const explicitDeceleration =
+    command.decelerationMps2 !== undefined ||
+    ("decelerationMps2" in command && Object.hasOwn(command, "decelerationMps2"));
   if (explicitDeceleration && (!Number.isFinite(specBraking) || specBraking <= 0 ||
       !Number.isFinite(command.decelerationMps2) ||
       command.decelerationMps2 <= 0 || command.decelerationMps2 > specBraking))
@@ -329,14 +412,24 @@ export function integrateVehicle(body, command, dt, out = null) {
   }
 
   const average = (speed + v0) / 2;
-  const tangent = Math.tan(steer);
-  const rearAxleFraction = microbus ? 0.5 - KING_LONG_MICROBUS.axleCenterZM / specWheelbase : 0.5;
-  let beta = Math.atan(rearAxleFraction * tangent);
-  let yawRate = (average / specWheelbase) * Math.cos(beta) * tangent;
+  let beta, yawRate;
+  if (steer === 0 && average >= 0 && Number.isFinite(average) && Number.isFinite(specWheelbase) && specWheelbase > 0) {
+    beta = 0;
+    yawRate = 0;
+  } else {
+    const tangent = Math.tan(steer);
+    const rearAxleFraction = microbus ? 0.5 - KING_LONG_MICROBUS.axleCenterZM / specWheelbase : 0.5;
+    beta = Math.atan(rearAxleFraction * tangent);
+    yawRate = (average / specWheelbase) * Math.cos(beta) * tangent;
+  }
   const rawDemandedLat = Math.abs(average * yawRate);
   let lateralBudget = Infinity;
   if (realistic && Number.isFinite(grip) && grip > 0) {
-    lateralBudget = Math.sqrt(Math.max(0, grip ** 2 - tireLongitudinal ** 2));
+    if (tireLongitudinal === 0) {
+      lateralBudget = grip;
+    } else {
+      lateralBudget = Math.sqrt(Math.max(0, grip * grip - tireLongitudinal * tireLongitudinal));
+    }
     if (rawDemandedLat > lateralBudget) {
       const scale = lateralBudget / rawDemandedLat;
       yawRate *= scale;
@@ -368,19 +461,63 @@ export function integrateVehicle(body, command, dt, out = null) {
         : 0;
     }
     const prevChaseSlip = body.chaseSlipRad ?? 0;
-    const rawChaseSlip = prevChaseSlip + (targetChaseSlip - prevChaseSlip) * (1 - Math.exp(-8.5 * dt));
-    nextChaseSlip = Math.abs(rawChaseSlip) < 1e-12 ? 0 : rawChaseSlip;
+    if (prevChaseSlip !== 0 || targetChaseSlip !== 0) {
+      const alphaSlip = dt === STEP ? EXP_CHASE_STEP : 1 - Math.exp(-8.5 * dt);
+      const rawChaseSlip = prevChaseSlip + (targetChaseSlip - prevChaseSlip) * alphaSlip;
+      nextChaseSlip = Math.abs(rawChaseSlip) < 1e-12 ? 0 : rawChaseSlip;
+    }
   }
   const middle = realistic
     ? body.heading + (yawRate * dt) / 2 + beta + slip + nextChaseSlip
     : body.heading + (yawRate * dt) / 2 + beta + slip;
   const midHeading = body.heading + yawRate * dt / 2;
   const boundedTranslation = rawSpec?.cityIntegrity === CITY_INTEGRITY && Number.isFinite(grip) && grip > 0;
-  const previous = boundedTranslation && dt > 0 ? vehicleVelocity(body) : null;
+  let hasPrevious = false, prevVx = 0, prevVz = 0;
+  let bodyMotionEntry;
+  if (boundedTranslation && dt > 0) {
+    hasPrevious = true;
+    bodyMotionEntry = lookupMotionEntry(body);
+    const motion =
+      bodyMotionEntry &&
+      bodyMotionEntry.valid &&
+      bodyMotionEntry.endX === body.x &&
+      bodyMotionEntry.endZ === body.z &&
+      bodyMotionEntry.heading === body.heading &&
+      bodyMotionEntry.speed === body.speed
+        ? bodyMotionEntry
+        : null;
+    if (motion) {
+      prevVx = motion.x;
+      prevVz = motion.z;
+    } else {
+      const bh = body.heading ?? 0;
+      let s0, c0;
+      if (bh === 0) {
+        s0 = 0; c0 = 1;
+      } else if (bh === _midTrigH) {
+        s0 = _midTrigS; c0 = _midTrigC;
+      } else {
+        s0 = Math.sin(bh); c0 = Math.cos(bh);
+        _midTrigH = bh; _midTrigS = s0; _midTrigC = c0;
+      }
+      const lateral = getContactSlide(body);
+      prevVx = s0 * (body.speed ?? 0) + c0 * lateral;
+      prevVz = c0 * (body.speed ?? 0) - s0 * lateral;
+    }
+  }
   const x = body.x, z = body.z;
   const result = out ?? { ...body };
-  result.x = x + Math.sin(middle) * average * dt;
-  result.z = z + Math.cos(middle) * average * dt;
+  let sinMid, cosMid;
+  if (middle === 0) {
+    sinMid = 0; cosMid = 1;
+  } else if (middle === _midTrigH) {
+    sinMid = _midTrigS; cosMid = _midTrigC;
+  } else {
+    sinMid = Math.sin(middle); cosMid = Math.cos(middle);
+    _midTrigH = middle; _midTrigS = sinMid; _midTrigC = cosMid;
+  }
+  result.x = x + sinMid * average * dt;
+  result.z = z + cosMid * average * dt;
   result.heading = body.heading + yawRate * dt;
   result.steer = steer;
   result.speed = speed;
@@ -394,9 +531,19 @@ export function integrateVehicle(body, command, dt, out = null) {
     if (slide) setContactSlide(result, slide);
     else deleteContactSlide(result);
   }
-  if (previous) limitTranslation(result, x, z, previous, dt, grip * dt);
-  else if (boundedTranslation) copyTranslationMotion(body, result);
-  else if (out) translationMotion.delete(result);
+  if (hasPrevious) {
+    limitTranslation(
+      result,
+      x,
+      z,
+      prevVx,
+      prevVz,
+      dt,
+      grip * dt,
+      result === body ? bodyMotionEntry : undefined,
+    );
+  } else if (boundedTranslation) copyTranslationMotion(body, result);
+  else if (out) invalidateTranslationMotion(result);
   return result;
 }
 
@@ -552,19 +699,107 @@ export function resolveVehicleContact(before, proposed, obstacle, dt = STEP) {
 // Axis differences only reject points that cannot beat the current minimum.
 // The winner and ties still use the original hypot and first-sample order.
 export function nearestPathPoint(path, x, z, cursor, fallback = cursor) {
-  const end = Math.min(path.length, cursor + 18);
+  const len = path.length;
+  const start = cursor > 2 ? cursor - 2 : 0;
+  const end = cursor + 18 < len ? cursor + 18 : len;
   let nearest = fallback,
-    best = Infinity;
-  for (let i = Math.max(0, cursor - 2); i < end; i++) {
-    const dx = path[i].x - x, dz = path[i].z - z;
-    if (Math.abs(dx) > best || Math.abs(dz) > best) continue;
-    const d = Math.hypot(dx, dz);
-    if (d < best) {
-      nearest = i;
-      best = d;
+    best2 = Infinity,
+    bestHypot = Infinity;
+  for (let i = start; i < end; i++) {
+    const p = path[i];
+    const dx = p.x - x, dz = p.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < best2) {
+      if (best2 < Infinity && best2 - d2 <= best2 * 1e-13 + 1e-24) {
+        if (bestHypot === Infinity) {
+          const bp = path[nearest];
+          bestHypot = Math.hypot(bp.x - x, bp.z - z);
+        }
+        const d = Math.hypot(dx, dz);
+        if (d < bestHypot) {
+          nearest = i;
+          best2 = d2;
+          bestHypot = d;
+        }
+      } else {
+        nearest = i;
+        best2 = d2;
+        bestHypot = Infinity;
+      }
+    } else if (d2 <= best2 + best2 * 1e-13 + 1e-24) {
+      if (bestHypot === Infinity) {
+        const bp = path[nearest];
+        bestHypot = Math.hypot(bp.x - x, bp.z - z);
+      }
+      const d = Math.hypot(dx, dz);
+      if (d < bestHypot) {
+        nearest = i;
+        best2 = d2;
+        bestHypot = d;
+      }
     }
   }
   return nearest;
+}
+
+export function preparePathGeometry(path) {
+  return immutablePathGeometry(path);
+}
+
+export function followPathSteerInto(body, path, cursor = 0, out = { steer: 0, cursor: 0 }, preFixed = undefined) {
+  if (path.length < 2) {
+    out.steer = 0;
+    out.cursor = cursor;
+    return out;
+  }
+  const wheelbase = body.spec?.wheelbase ?? VEHICLE.wheelbase;
+  const fixed = preFixed !== undefined ? preFixed : immutablePathGeometry(path);
+  const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
+  const rearAxleDistance = wheelbase / 2 - axleCenterZ;
+  const bh = body.heading;
+  let sh, ch;
+  if (bh === 0) {
+    sh = 0; ch = 1;
+  } else if (bh === _fpTrigH) {
+    sh = _fpTrigS; ch = _fpTrigC;
+  } else {
+    sh = Math.sin(bh); ch = Math.cos(bh);
+    _fpTrigH = bh; _fpTrigS = sh; _fpTrigC = ch;
+  }
+  const x = body.x - sh * rearAxleDistance;
+  const z = body.z - ch * rearAxleDistance;
+  const nearest = nearestPathPoint(path, x, z, cursor);
+  let target = nearest,
+    length = 0;
+  const lookahead = 2 + Math.abs(body.speed ?? 0) * 0.18;
+  const lastIdx = path.length - 1;
+  if (fixed) {
+    const lengths = fixed.lengths;
+    while (target < lastIdx && length < lookahead) {
+      length += lengths[target];
+      target++;
+    }
+  } else {
+    while (target < lastIdx && length < lookahead) {
+      length += Math.hypot(
+        path[target + 1].x - path[target].x,
+        path[target + 1].z - path[target].z,
+      );
+      target++;
+    }
+  }
+  const point = path[target];
+  const alpha = angleDelta(
+    Math.atan2(point.x - x, point.z - z),
+    body.heading,
+  );
+  const actualDistance = Math.max(
+    1,
+    Math.hypot(point.x - x, point.z - z),
+  );
+  out.steer = Math.atan2(2 * wheelbase * Math.sin(alpha), actualDistance);
+  out.cursor = nearest;
+  return out;
 }
 
 export function followPath(body, path, cursor = 0, steeringOnly = false, maxRemaining = Infinity) {
@@ -576,8 +811,18 @@ export function followPath(body, path, cursor = 0, steeringOnly = false, maxRema
   // body centre. Using the centre here steers early and cuts the inner curb.
   const axleCenterZ = body.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS.axleCenterZM : 0;
   const rearAxleDistance = wheelbase / 2 - axleCenterZ;
-  const x = body.x - Math.sin(body.heading) * rearAxleDistance;
-  const z = body.z - Math.cos(body.heading) * rearAxleDistance;
+  const bh = body.heading;
+  let sh, ch;
+  if (bh === 0) {
+    sh = 0; ch = 1;
+  } else if (bh === _fpTrigH) {
+    sh = _fpTrigS; ch = _fpTrigC;
+  } else {
+    sh = Math.sin(bh); ch = Math.cos(bh);
+    _fpTrigH = bh; _fpTrigS = sh; _fpTrigC = ch;
+  }
+  const x = body.x - sh * rearAxleDistance;
+  const z = body.z - ch * rearAxleDistance;
   const nearest = nearestPathPoint(path, x, z, cursor);
   let target = nearest,
     length = 0;

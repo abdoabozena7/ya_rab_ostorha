@@ -649,14 +649,30 @@ export class MetroSilhouettes {
       width = Math.min(width, 1.54);
       length = Math.min(length, 2.94);
     }
-    const { pose } = this;
-    pose.position.set(x, y, z);
-    pose.rotation.set(pitch, heading, roll);
-    pose.scale.set(width, height, length);
-    pose.updateMatrix();
-    const candidate = group.candidates[slot] ??= { matrix: new THREE.Matrix4(), bounds: new THREE.Box3(), tint: 0 };
-    candidate.matrix.copy(pose.matrix);
-    candidate.bounds.copy(group.geometry.boundingBox).applyMatrix4(pose.matrix);
+    const candidate = group.candidates[slot] ??= {
+      matrix: new THREE.Matrix4(),
+      bounds: new THREE.Box3(),
+      tint: 0,
+      px: NaN, py: NaN, pz: NaN,
+      pp: NaN, ph: NaN, pr: NaN,
+      pw: NaN, pht: NaN, pl: NaN,
+    };
+    if (
+      candidate.px !== x || candidate.py !== y || candidate.pz !== z ||
+      candidate.pp !== pitch || candidate.ph !== heading || candidate.pr !== roll ||
+      candidate.pw !== width || candidate.pht !== height || candidate.pl !== length
+    ) {
+      const { pose } = this;
+      pose.position.set(x, y, z);
+      pose.rotation.set(pitch, heading, roll);
+      pose.scale.set(width, height, length);
+      pose.updateMatrix();
+      candidate.matrix.copy(pose.matrix);
+      candidate.bounds.copy(group.geometry.boundingBox).applyMatrix4(pose.matrix);
+      candidate.px = x; candidate.py = y; candidate.pz = z;
+      candidate.pp = pitch; candidate.ph = heading; candidate.pr = roll;
+      candidate.pw = width; candidate.pht = height; candidate.pl = length;
+    }
     const colors = metroPalettes[kind];
     const pedColors = [0xeaddc7, 0xc6d4de, 0xdac6b4, 0xc2cebf, 0xd6cad8, 0xc9c9b8];
     candidate.tint = actor.pursuitRole === "police" ? 0xc3d0dc : colors ? colors[paintIndex(actor, colors)]
@@ -691,8 +707,8 @@ export class MetroSilhouettes {
       let { mesh } = group;
       if (group.count && (!mesh || group.count > mesh.instanceMatrix.count)) {
         const old = mesh;
-        mesh = group.mesh = new THREE.InstancedMesh(group.geometry, this.material,
-          Math.max(8, group.count, (old?.instanceMatrix.count ?? 0) * 2));
+        const cap = Math.max(8, group.count, (old?.instanceMatrix.count ?? 0) * 2);
+        mesh = group.mesh = new THREE.InstancedMesh(group.geometry, this.material, cap);
         mesh.name = `metro-silhouettes-${kind}`;
         mesh.visible = old?.visible ?? true;
         mesh.castShadow = kind !== "pedestrian";
@@ -702,6 +718,7 @@ export class MetroSilhouettes {
         mesh.boundingSphere = new THREE.Sphere();
         mesh.setColorAt(0, this.color);
         mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        group.packedTints = new Uint32Array(cap).fill(0xffffffff);
         old?.removeFromParent();
         old?.dispose();
         this.scene.add(mesh);
@@ -710,15 +727,23 @@ export class MetroSilhouettes {
       mesh.count = count;
       bounds.getBoundingSphere(mesh.boundingSphere);
       if (!count) continue;
+      const packedTints = group.packedTints;
+      let colorsChanged = false;
       for (let i = 0; i < count; i++) {
         const { matrix, tint } = visible[i];
         mesh.setMatrixAt(i, matrix);
-        mesh.setColorAt(i, this.color.setHex(tint));
+        if (!packedTints || packedTints[i] !== tint) {
+          if (packedTints) packedTints[i] = tint;
+          mesh.setColorAt(i, this.color.setHex(tint));
+          colorsChanged = true;
+        }
       }
       mesh.instanceMatrix.updateRange.count = count * 16;
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.updateRange.count = count * 3;
-      mesh.instanceColor.needsUpdate = true;
+      if (colorsChanged) {
+        mesh.instanceColor.updateRange.count = count * 3;
+        mesh.instanceColor.needsUpdate = true;
+      }
     }
   }
   dispose() {
@@ -2104,19 +2129,91 @@ export class WorldView {
     record.wheels.length = 0;
     this.roots.delete(id);
   }
+  _rebuildMetroRoadHeightGrid(roads) {
+    this.metroGroundRoads = roads;
+    const orthoRoads = (roads ?? []).filter(road => road.axis !== "diag");
+    this.metroDiagRoads = (roads ?? []).filter(road => road.axis === "diag");
+    this.metroAsphalt = orthoRoads.map(road => roadRect(road));
+    this.metroPavement = orthoRoads.map(road => roadRect(road, -2.5));
+    this._groundPtScratch ??= { x: 0, z: 0 };
+    const inv = 1 / 16;
+    const grid = new Map();
+    const cellFor = (cx, cz) => {
+      const key = (cx << 16) ^ (cz & 0xffff);
+      let cell = grid.get(key);
+      if (!cell) {
+        cell = { asphalt: null, diag: null, pavement: null };
+        grid.set(key, cell);
+      }
+      return cell;
+    };
+    for (let i = 0; i < this.metroAsphalt.length; i++) {
+      const r = this.metroAsphalt[i];
+      const x0 = Math.floor(r.minX * inv), x1 = Math.floor(r.maxX * inv);
+      const z0 = Math.floor(r.minZ * inv), z1 = Math.floor(r.maxZ * inv);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const c = cellFor(cx, cz);
+          (c.asphalt ??= []).push(r);
+        }
+      }
+    }
+    for (let i = 0; i < this.metroPavement.length; i++) {
+      const r = this.metroPavement[i];
+      const x0 = Math.floor(r.minX * inv), x1 = Math.floor(r.maxX * inv);
+      const z0 = Math.floor(r.minZ * inv), z1 = Math.floor(r.maxZ * inv);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const c = cellFor(cx, cz);
+          (c.pavement ??= []).push(r);
+        }
+      }
+    }
+    for (let i = 0; i < this.metroDiagRoads.length; i++) {
+      const road = this.metroDiagRoads[i];
+      const { length, ux, uz, mx, mz } = diagRoadInfo(road);
+      const h = road.width / 2 + 2.6;
+      const halfLen = length / 2 + h;
+      const extX = Math.abs(ux) * halfLen + Math.abs(uz) * h;
+      const extZ = Math.abs(uz) * halfLen + Math.abs(ux) * h;
+      const x0 = Math.floor((mx - extX) * inv), x1 = Math.floor((mx + extX) * inv);
+      const z0 = Math.floor((mz - extZ) * inv), z1 = Math.floor((mz + extZ) * inv);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const c = cellFor(cx, cz);
+          (c.diag ??= []).push(road);
+        }
+      }
+    }
+    this._metroRoadGrid = grid;
+  }
   metroGroundHeight(x, z) {
-    if (this.metroGroundRoads !== this.world.roads) {
-      this.metroGroundRoads = this.world.roads;
-      const orthoRoads = this.world.roads.filter(road => road.axis !== "diag");
-      this.metroDiagRoads = this.world.roads.filter(road => road.axis === "diag");
-      this.metroAsphalt = orthoRoads.map(road => roadRect(road));
-      this.metroPavement = orthoRoads.map(road => roadRect(road, -2.5));
+    if (this.metroGroundRoads !== this.world.roads || !this._metroRoadGrid) {
+      this._rebuildMetroRoadHeightGrid(this.world.roads);
     }
     const elev = this.world.terrainElevationAt ? this.world.terrainElevationAt(x, z) : 0;
-    for (const road of this.metroAsphalt) if (containsXZ(road, x, z)) return .115 + elev;
-    if (this.metroDiagRoads.length && pointOnAnyRoad({ x, z }, this.metroDiagRoads, 0)) return .115 + elev;
-    for (const road of this.metroPavement) if (containsXZ(road, x, z)) return .07 + elev;
-    if (this.metroDiagRoads.length && pointOnAnyRoad({ x, z }, this.metroDiagRoads, -2.5)) return .07 + elev;
+    const key = (Math.floor(x * 0.0625) << 16) ^ (Math.floor(z * 0.0625) & 0xffff);
+    const cell = this._metroRoadGrid.get(key);
+    if (!cell) return -.05 + elev;
+    if (cell.asphalt) {
+      for (let i = 0; i < cell.asphalt.length; i++) {
+        if (containsXZ(cell.asphalt[i], x, z)) return .115 + elev;
+      }
+    }
+    const pt = this._groundPtScratch;
+    if (cell.diag) {
+      pt.x = x; pt.z = z;
+      if (pointOnAnyRoad(pt, cell.diag, 0)) return .115 + elev;
+    }
+    if (cell.pavement) {
+      for (let i = 0; i < cell.pavement.length; i++) {
+        if (containsXZ(cell.pavement[i], x, z)) return .07 + elev;
+      }
+    }
+    if (cell.diag) {
+      pt.x = x; pt.z = z;
+      if (pointOnAnyRoad(pt, cell.diag, -2.5)) return .07 + elev;
+    }
     return -.05 + elev;
   }
   updateSunShadowAnchor(anchorX, anchorZ) {
@@ -2490,7 +2587,39 @@ export class WorldView {
     this.pursuitView?.update(world, alpha);
     this.stepCrashEffects(alpha, cameras?.[0] ?? null);
     this.scene.matrixWorldAutoUpdate = false;
-    this.scene.updateMatrixWorld();
+    if (this.scene.matrixAutoUpdate) this.scene.updateMatrix();
+    if (!this._staticSceneFrozenOnce) {
+      this.scene.updateMatrixWorld();
+      for (const roadMesh of this.surfaces.road) {
+        roadMesh.matrixAutoUpdate = roadMesh.matrixWorldAutoUpdate = false;
+        roadMesh.userData._staticWorldFrozen = true;
+      }
+      for (const paveMesh of this.surfaces.pavement) {
+        paveMesh.matrixAutoUpdate = paveMesh.matrixWorldAutoUpdate = false;
+        paveMesh.userData._staticWorldFrozen = true;
+      }
+      if (this._roadMarkingsMesh) {
+        this._roadMarkingsMesh.matrixAutoUpdate = this._roadMarkingsMesh.matrixWorldAutoUpdate = false;
+        this._roadMarkingsMesh.userData._staticWorldFrozen = true;
+      }
+      this._staticSceneFrozenOnce = true;
+    } else {
+      const children = this.scene.children;
+      const streetsRoot = this.egyptStreets?.root;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (
+          !child ||
+          child === streetsRoot ||
+          child.userData?._staticWorldFrozen ||
+          (child.isInstancedMesh && !child.matrixAutoUpdate) ||
+          (!child.visible && !child.matrixWorldNeedsUpdate)
+        ) {
+          continue;
+        }
+        child.updateMatrixWorld();
+      }
+    }
   }
   stepCrashEffects(alpha = 1, camera = null) {
     if (!this.crashEffects && !this.streetSurfaces) return;
