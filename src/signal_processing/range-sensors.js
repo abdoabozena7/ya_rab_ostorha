@@ -35,20 +35,22 @@ function boxSpan(origin, ray, body, limit = Infinity) {
   const s = Math.sin(angle);
   const dx = origin.x - body.x;
   const dz = origin.z - body.z;
-  const local = { x: dx * c - dz * s, z: dx * s + dz * c };
-  const direction = { x: ray.x * c - ray.z * s, z: ray.x * s + ray.z * c };
-  let near = 0;
-  let far = limit;
-  for (const [axis, extent] of [
-    ["x", body.width / 2],
-    ["z", body.length / 2],
-  ]) {
-    if (Math.abs(direction[axis]) < PARALLEL) {
-      if (Math.abs(local[axis]) > extent) return null;
-      continue;
-    }
-    const a = (-extent - local[axis]) / direction[axis];
-    const b = (extent - local[axis]) / direction[axis];
+  const x = dx * c - dz * s, z = dx * s + dz * c;
+  const rx = ray.x * c - ray.z * s, rz = ray.x * s + ray.z * c;
+  const w = body.width / 2, l = body.length / 2;
+  let near = 0, far = limit;
+  if (Math.abs(rx) < PARALLEL) {
+    if (Math.abs(x) > w) return null;
+  } else {
+    const a = (-w - x) / rx, b = (w - x) / rx;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+    if (near > far) return null;
+  }
+  if (Math.abs(rz) < PARALLEL) {
+    if (Math.abs(z) > l) return null;
+  } else {
+    const a = (-l - z) / rz, b = (l - z) / rz;
     near = Math.max(near, Math.min(a, b));
     far = Math.min(far, Math.max(a, b));
     if (near > far) return null;
@@ -189,6 +191,20 @@ function legacyHit(terrain, origin, ray, body, nearest) {
   return hit;
 }
 
+const rangeActors = [], rangeStatics = [], rangeObstacles = [];
+const nearBodies = (index, point, radius, scratch) => typeof index.nearInto === "function"
+  ? index.nearInto(point, radius, scratch)
+  : index.near(point, radius);
+
+function addRangeObstacles(bodies, car, reach, out) {
+  for (const body of bodies) {
+    if (body === car || (car.id !== undefined && body.id === car.id)) continue;
+    const radius = body.type === "pedestrian" ? body.radius : Math.hypot(body.width, body.length) / 2;
+    if (Number.isFinite(radius) && radius > 0 && Number.isFinite(body.x) && Number.isFinite(body.z) &&
+        Math.hypot(body.x - car.x, body.z - car.z) <= reach + radius) out.push(body);
+  }
+}
+
 export function measureVehicleSensors(world, car) {
   // World snapshots contain raw beam geometry; unmarked replays retain it verbatim.
   const cast3D = world.config == null || world.config.cityIntegrity === "city-integrity-v1";
@@ -214,24 +230,14 @@ export function measureVehicleSensors(world, car) {
   const mountReach = cast3D
     ? Math.max(...proximityMounts.map(({ position }) => Math.hypot(position.x - car.x, position.z - car.z)))
     : Math.max(...[...local.ranges, ...local.auxiliary].map(({ position }) => Math.hypot(position.x, position.z)));
-  const population = world.config?.densityProfile && world.actorIndex && world.staticIndex
-    ? world.actorIndex.near(car, SENSOR_MAX_M + mountReach + world.actorIndex.maxHalfDiag + 1)
-      .concat(world.staticIndex.near(car, SENSOR_MAX_M + mountReach + world.staticIndex.maxHalfDiag))
-    : [...(world.actors ?? []), ...(world.statics ?? [])];
-  const obstacles = population.filter((body) => {
-    if (body === car || (car.id !== undefined && body.id === car.id)) return false;
-    const radius =
-      body.type === "pedestrian"
-        ? body.radius
-        : Math.hypot(body.width, body.length) / 2;
-    return (
-      Number.isFinite(radius) &&
-      radius > 0 &&
-      Number.isFinite(body.x) &&
-      Number.isFinite(body.z) &&
-      Math.hypot(body.x - car.x, body.z - car.z) <= SENSOR_MAX_M + mountReach + radius
-    );
-  });
+  const reach = SENSOR_MAX_M + mountReach;
+  const indexed = world.config?.densityProfile && world.actorIndex && world.staticIndex;
+  const actors = indexed ? nearBodies(world.actorIndex, car, reach + world.actorIndex.maxHalfDiag + 1, rangeActors) : world.actors ?? [];
+  const statics = indexed ? nearBodies(world.staticIndex, car, reach + world.staticIndex.maxHalfDiag, rangeStatics) : world.statics ?? [];
+  const obstacles = rangeObstacles;
+  obstacles.length = 0;
+  addRangeObstacles(actors, car, reach, obstacles);
+  addRangeObstacles(statics, car, reach, obstacles);
   const rays = proximityMounts.map((mount) => {
     const origin = { ...mount.position };
     const ray = mountDirectionToWorld(beamPose, mount.angleDeg);
@@ -258,6 +264,7 @@ export function measureVehicleSensors(world, car) {
       rangeM: nearest,
     };
   });
+  obstacles.length = rangeActors.length = rangeStatics.length = 0;
   return {
     rawM: rays.slice(0, SENSOR_ANGLES_DEG.length).map(
       (ray) => Math.round(ray.rangeM * 100) / 100,

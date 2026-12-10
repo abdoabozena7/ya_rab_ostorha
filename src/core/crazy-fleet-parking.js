@@ -7,7 +7,11 @@ import { markImmutablePath } from "./vehicle.js";
 const pendingParking = new WeakMap();
 const LAUNCH_STRIDE = 24;
 const LAUNCH_BATCH = 4;
+const ASSAULT_LAUNCH_STRIDE = 8;
+const ASSAULT_LAUNCH_BATCH = 4;
+const ASSAULT_NEAR_M = 95;
 const carriesPendingParking = world => world.config?.cityIntegrity === "city-integrity-v1";
+const isAssaultParking = run => run?.crazy?.mode === "metro-crazy-v3";
 
 function replaceStatics(world, statics) {
   world.statics = statics;
@@ -34,12 +38,12 @@ export function createCrazyParking(world) {
       return along >= r.min && along <= r.max && absLateral <= r.width / 2 + 5 &&
         Math.abs(Math.cos(site.heading - roadFrame(r).heading)) > .95;
     }).sort((a, b) => roadProject(a, site).absLateral - roadProject(b, site).absLateral)[0];
-    slots.set(site.id, { site, road, phase: (i * .23) % 1, retry: world.tick, actor: null });
+    slots.set(site.id, { site, road, phase: (i * .23) % 1, retry: world.tick, actor: null, usedCurb: false });
   }
-  return { slots, layout, nextWave: world.tick, released: 0 };
+  return { slots, layout, nextWave: world.tick, released: 0, launched: new Set() };
 }
 
-function laneExit(world, slot, span) {
+function laneExit(world, slot, span, assault = false, allowRoadCurb = false) {
   const { site, road } = slot;
   if (!road) return null;
   const frame = roadFrame(road), { along, leftOffset } = roadProject(road, site);
@@ -49,19 +53,20 @@ function laneExit(world, slot, span) {
   const room = side > 0 ? road.max - along : along - road.min;
   const runway = room - site.length / 2 - .35;
   const merge = Math.min(span, runway);
-  const support = site.roadId ? [road] : world.roads;
-  const curb = !site.roadId && world.pursuit.gta.curb;
+  const useCurb = (!site.roadId || (assault && allowRoadCurb)) && world.pursuit?.gta?.curb;
+  const support = site.roadId && !allowRoadCurb ? [road] : world.roads;
   const supported = pose => bodyOnRoad(pose, support) ||
-    (curb && isPoseSupportedWithCurbs(curb, support, pose));
-  if (merge < 9 || !supported(site)) return null;
+    (useCurb && isPoseSupportedWithCurbs(useCurb, world.roads, pose));
+  if (merge < (assault ? 5.0 : 9) || !supported(site)) return null;
   // The old apron slots can sit just before a junction. Complete the
   // merge first, then leave real exit storage on the destination lane.
-  const length = curb ? Math.min(runway, merge + 16) : merge;
+  const length = !site.roadId && useCurb ? Math.min(runway, merge + (assault ? 10 : 16)) : merge;
   const fixed = world.staticIndex.near(site, length + world.staticIndex.maxHalfDiag + 4)
     .filter(body => body !== site);
   const moving = world.actorIndex.near(site, 14);
   const steps = Math.ceil(length / .7), path = [];
   const wheelbase = site.vehicleKind === "tuktuk" ? 1.9 : VEHICLE.wheelbase;
+  let touchedCurb = Boolean(!site.roadId && useCurb);
   for (let i = 0; i <= steps; i++) {
     const advance = length * i / steps, u = Math.min(1, advance / merge);
     const offset = leftOffset + gap * u * u * (3 - 2 * u);
@@ -69,16 +74,38 @@ function laneExit(world, slot, span) {
     const cross = 6 * gap * u * (1 - u) / merge;
     const heading = i ? Math.atan2(frame.ux * side - frame.uz * cross, frame.uz * side + frame.ux * cross) : site.heading;
     const pose = { ...point, type: "vehicle", heading, width: site.width, length: site.length };
-    if (!supported(pose) || fixed.some(a => overlaps(pose, a, .12)) ||
-        (advance <= 4.5 && moving.some(a => overlaps(pose, a, .30)))) return null;
+    const onRoad = bodyOnRoad(pose, support);
+    if (!onRoad) {
+      if (!(useCurb && isPoseSupportedWithCurbs(useCurb, world.roads, pose))) return null;
+      touchedCurb = true;
+    }
+    if (assault) {
+      if (fixed.some(a => overlaps(pose, a, i === 0 ? .04 : .10))) return null;
+      if (i === 0 && moving.some(a => overlaps(pose, a, .05))) return null;
+      if (moving.some(a => a.type === "pedestrian" && overlaps(pose, a, .35))) return null;
+      if (advance > 0 && advance <= 2.4 &&
+          moving.some(a => a !== world.player && a.type !== "pedestrian" && overlaps(pose, a, .10))) return null;
+    } else {
+      if (fixed.some(a => overlaps(pose, a, .12)) ||
+          (advance <= 4.5 && moving.some(a => overlaps(pose, a, .30)))) return null;
+    }
     path.push(Object.freeze({ x: point.x - Math.sin(heading) * wheelbase / 2,
       z: point.z - Math.cos(heading) * wheelbase / 2 }));
   }
+  slot.usedCurb = touchedCurb;
   return markImmutablePath(Object.freeze(path));
 }
 
-function orderDepartures(parking, player, tick) {
+function orderDepartures(parking, player, tick, assault = false) {
   const eligible = [...parking.slots.values()].filter(slot => !slot.actor && slot.retry <= tick);
+  if (assault) {
+    const withDist = eligible.map(slot => ({
+      slot,
+      d: Math.hypot(slot.site.x - player.x, slot.site.z - player.z),
+    }));
+    return withDist.filter(item => item.d <= ASSAULT_NEAR_M).sort((a, b) => a.d - b.d)
+      .slice(0, 24).map(item => item.slot);
+  }
   const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
   const weight = ({ site }) => {
     const dx = site.x - player.x, dz = site.z - player.z, d = Math.hypot(dx, dz);
@@ -92,20 +119,30 @@ function orderDepartures(parking, player, tick) {
 
 export function launchCrazyParking(world, run, parking) {
   if (world.tick < parking.nextWave) return;
+  const assault = isAssaultParking(run);
+  const stride = assault ? ASSAULT_LAUNCH_STRIDE : LAUNCH_STRIDE;
+  const batch = assault ? ASSAULT_LAUNCH_BATCH : LAUNCH_BATCH;
   const record = carriesPendingParking(world) ? pendingParking.get(world) : null;
   if (!record && parking.released === parking.slots.size) return;
-  parking.nextWave = world.tick + LAUNCH_STRIDE;
+  parking.nextWave = world.tick + stride;
   if (record) {
     for (const slot of restoreParking(world, record)) {
-      parking.slots.set(slot.site.id, { ...slot, actor: null, retry: world.tick });
+      parking.slots.set(slot.site.id, { ...slot, actor: null, retry: world.tick, usedCurb: false });
     }
     if (!record.pending.length) pendingParking.delete(world);
   }
   const newActors = [];
-  for (const slot of orderDepartures(parking, world.player, world.tick)) {
-    slot.retry = world.tick + 92;
-    const path = (!slot.site.roadId && laneExit(world, slot, 17)) ||
-      laneExit(world, slot, 24) || laneExit(world, slot, 18) || laneExit(world, slot, 28);
+  for (const slot of orderDepartures(parking, world.player, world.tick, assault)) {
+    slot.retry = world.tick + (assault ? 16 : 92);
+    const path = assault
+      ? (!slot.site.roadId && (laneExit(world, slot, 14, true) || laneExit(world, slot, 9, true))) ||
+        laneExit(world, slot, 16, true, false) ||
+        laneExit(world, slot, 11, true, false) ||
+        laneExit(world, slot, 22, true, false) ||
+        laneExit(world, slot, 8, true, true) ||
+        laneExit(world, slot, 6, true, true)
+      : (!slot.site.roadId && laneExit(world, slot, 17)) ||
+        laneExit(world, slot, 24) || laneExit(world, slot, 18) || laneExit(world, slot, 28);
     if (!path) continue;
     const { site } = slot;
     const actor = world.makeVehicle(site.id, site.vehicleKind, {
@@ -114,8 +151,9 @@ export function launchCrazyParking(world, run, parking) {
     Object.assign(actor, { path, phase: slot.phase, width: site.width, length: site.length, height: site.height });
     world._activeJoltActors?.delete(site);
     slot.actor = actor;
+    parking.launched?.add(actor.id);
     newActors.push(actor);
-    if (newActors.length === LAUNCH_BATCH) break;
+    if (newActors.length === batch) break;
   }
   if (!newActors.length) return;
   const vacated = new Set(newActors.map(actor => actor.id));
@@ -143,6 +181,7 @@ function restoreParking(world, record, patrols) {
 }
 
 export function endCrazyParking(world, run, parking) {
+  parking.launched?.clear();
   const departed = [...parking.slots.values()].filter(slot => slot.actor);
   if (!departed.length) return;
   const converted = new Set(departed.map(slot => slot.actor));

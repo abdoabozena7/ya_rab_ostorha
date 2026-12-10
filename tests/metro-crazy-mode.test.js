@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { angleDelta, bodyOnRoad, distance, overlaps, roadFrame, roadProject } from "../src/core/geometry.js";
+import { stageAiSurviveEncirclement } from "../src/core/ai-survive.js";
+import { NATURAL_CROWD_PROFILE } from "../src/core/pedestrian.js";
 import { METRO_CRAZY_FLEET, METRO_CRAZY_MODE } from "../src/core/metro-crazy.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
@@ -17,6 +19,32 @@ const config = {
 };
 const start = (world, config) => world.command({ type: "street-pursuit-start", level: 5, variant: "gta", config });
 const cityIntegrity = "city-integrity-v1";
+
+test("AI Survive stages a moving, solid pocket in Metro and replays its start and cleanup", () => {
+  const world = new World({ seed: "survive-alpha-01", cityVersion: 5, densityProfile: METRO_DENSE_CITY,
+    cityIntegrity, pedestrianRealism: NATURAL_CROWD_PROFILE, traffic: 20, pedestrians: 24 }, "metro");
+  const original = [...world.actors], { district, roads, player } = world;
+  const survive = stageAiSurviveEncirclement(world, { seed: "survive-alpha-01" });
+  const { pursuit: run } = world;
+  assert.ok(survive.initialEncirclers >= 8);
+  assert.ok(survive.escapeGapWidthM > player.width + 0.35 && survive.escapeGapWidthM < 4);
+  const patrols = [...run.patrols];
+  assert.ok(patrols.filter(actor => actor.gtaRoadblock).length >= 2);
+  assert.ok(patrols.filter(actor => actor.speed > 2 && distance(actor, player) < 25).length >= 2);
+  for (const actor of patrols) {
+    assert.ok(bodyOnRoad(actor, roads));
+    assert.ok(!world.actors.some(other => other !== actor && overlaps(actor, other)));
+  }
+  const poses = new Map(patrols.map(unit => [unit, { x: unit.x, z: unit.z }]));
+  for (let tick = 0; tick < 24; tick++) world.step();
+  assert.ok(patrols.filter(unit => distance(unit, poses.get(unit)) > 1).length >= 2);
+  assert.deepEqual(World.fromReplay(world.replay()).snapshot(), world.snapshot());
+  world.command({ type: "street-pursuit-stop" });
+  assert.equal(world.district, district);
+  assert.equal(world.roads, roads);
+  assert.equal(world.player, player);
+  assert.deepEqual(world.actors, original);
+});
 
 test("Crazy Mode routes original simulated cars and runners, and releases them in the same City", () => {
   const world = new World({ cityVersion: 5, densityProfile: METRO_DENSE_CITY, traffic: 12, pedestrians: 20 }, "metro");

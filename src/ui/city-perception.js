@@ -3,7 +3,8 @@ import {
   forecastPursuitSurface, PURSUIT_SCAN_RANGE_M, PURSUIT_SCAN_RAYS, PURSUIT_SCAN_TICKS,
 } from "../signal_processing/pursuit-scanner.js";
 
-const hues = { static: "#657870", civilian: "#b2d0c6", police: "#ff8f86", pedestrian: "#ffca83" };
+const hues = { static: "#7d7365", civilian: "#38b29a", police: "#e85d2a", pedestrian: "#f0a830" };
+const returnRadii = { pedestrian: 3.6, police: 3.1, civilian: 2.7, static: 2.0 };
 const rayStep = 2 * Math.PI / PURSUIT_SCAN_RAYS;
 const labels = { matched: "Camera recognition live", off: "Detector off", waiting: "Waiting for recognition",
   stale: "Camera result expired", starting: "Starting detector", mismatch: "Image does not match result",
@@ -71,9 +72,9 @@ export function pedestrianForecasts({ scan, tick, pair, paused = false }) {
 function drawRange(ctx, scan) {
   const { width, height } = ctx.canvas, size = Math.min(width, height), center = width / 2, y = height / 2;
   const scale = size * .451 / PURSUIT_SCAN_RANGE_M;
-  ctx.fillStyle = "#14251f";
+  ctx.fillStyle = "#161412";
   ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = "#3e584f";
+  ctx.strokeStyle = "rgba(216, 202, 178, 0.18)";
   ctx.lineWidth = 1;
   for (let ring = 1; ring <= 4; ring++) {
     ctx.beginPath();
@@ -82,7 +83,7 @@ function drawRange(ctx, scan) {
   }
   if (scan) {
     const returns = [];
-    ctx.strokeStyle = "#8faf9f";
+    ctx.strokeStyle = "rgba(216, 202, 178, 0.36)";
     ctx.beginPath();
     for (const [i, ray] of scan.rays.entries()) {
       const angle = i * rayStep, extent = ray.rangeM * scale;
@@ -95,7 +96,7 @@ function drawRange(ctx, scan) {
     for (const { x, y: endY, kind } of returns) {
       ctx.fillStyle = hues[kind] ?? hues.static;
       ctx.beginPath();
-      ctx.arc(x, endY, kind === "pedestrian" ? 3.3 : 2.4, 0, Math.PI * 2);
+      ctx.arc(x, endY, returnRadii[kind] ?? returnRadii.static, 0, Math.PI * 2);
       ctx.fill();
     }
     // Fine pedestrian observations provide return points, not another clearance scan.
@@ -107,15 +108,15 @@ function drawRange(ctx, scan) {
       ctx.fill();
     }
   }
-  ctx.fillStyle = "#edf3e9";
+  ctx.fillStyle = "#f6efe2";
   ctx.beginPath();
   ctx.moveTo(center, y - 8);
   ctx.lineTo(center + 5, y + 5);
   ctx.lineTo(center - 5, y + 5);
   ctx.closePath();
   ctx.fill();
-  ctx.font = "13px system-ui";
-  ctx.fillStyle = "#c1d3c8";
+  ctx.font = '600 12px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = "#c4b69e";
   ctx.fillText(`${PURSUIT_SCAN_RANGE_M} m`, 9, height - 8);
   ctx.fillText("Front", 9, 17);
 }
@@ -206,11 +207,11 @@ export function mountCityPerception(get, { onVisibility, onDetector }) {
             const [x1, y1, x2, y2] = detection.box;
             const label = detection.label === "person" ? "Person" : detection.label === "vehicle" ? "Vehicle" : "Motion";
             const labelY = Math.max(21, y1);
-            camera.strokeStyle = detection.label === "person" ? "#ffca83" : "#9ee4ce";
+            camera.strokeStyle = detection.label === "person" ? "#f0a830" : "#38b29a";
             camera.lineWidth = 3;
             camera.strokeRect(x1, y1, x2 - x1, y2 - y1);
-            camera.font = "21px system-ui";
-            camera.fillStyle = "#14251f";
+            camera.font = '700 20px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
+            camera.fillStyle = "rgba(24, 21, 18, 0.90)";
             camera.fillRect(x1, labelY - 21, camera.measureText(label).width + 12, 23);
             camera.fillStyle = camera.strokeStyle;
             camera.fillText(label, x1 + 5, labelY - 3);

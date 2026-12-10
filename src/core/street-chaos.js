@@ -5,9 +5,11 @@ import {
   coordsOn, idealPathSpeed, lanePoint, laneFrame, normalizeAngle, straightLanePath, zoneAheadM,
 } from "./lane-geometry.js";
 import { SpatialIndex } from "./spatial-index.js";
-import { followPath, integrateVehicle, markImmutablePath } from "./vehicle.js";
+import { clearVehicleMotion, createVehicleProbeScratch, followPath, integrateVehicle, markImmutablePath } from "./vehicle.js";
 import { LIVE_MANUAL_DRIVE_PROFILE } from "./vehicle-spec.js";
 import { getPatrolVisualDamage, recordActorVisualCrash } from "./pursuit-world.js";
+
+const truckRolloutProbes = [createVehicleProbeScratch(), createVehicleProbeScratch()];
 
 // Re-exported so existing street-chaos importers keep working.
 export { coordsOn, idealPathSpeed, laneFrame, lanePoint, straightLanePath, zoneAheadM };
@@ -86,6 +88,8 @@ const NEAR_COMMAND_M = 115;
 const originals = new WeakMap();
 const legacyTrafficTraits = new WeakMap();
 const maneuvers = new WeakMap();
+const actorLookups = new WeakMap();
+const EMPTY_ACTORS = Object.freeze([]);
 
 export function classOfVehicle(actor) {
   return VEHICLE_CLASS_DYNAMICS[actor?.kind] ? actor.kind : "sedan";
@@ -165,7 +169,7 @@ function slotReason(world, body, { actorGap = 2.4, staticGap = 0.5, minPlayerDis
 }
 
 const slotFree = (world, body, options) => slotReason(world, body, options) === null;
-function regionClear(world, frame, sMin, sMax, latMin, latMax, ignore = []) {
+function regionClear(world, frame, sMin, sMax, latMin, latMax, ignore = EMPTY_ACTORS) {
   for (const actor of world.actors) {
     if (actor === world.player || actor.type === "pedestrian" || ignore.includes(actor)) continue;
     const e = bodyExtentsOnLane(frame, actor);
@@ -407,17 +411,30 @@ export function continueStreetChaosTruck(world, truck) {
         pts.push(lanePoint(rOut, dOut, s, -outLaneOff));
       }
       if (pts.length <= 30) continue;
-      let probe = {
-        type: "vehicle", kind: "truck", x: truck.x, z: truck.z, heading: truck.heading,
-        speed: Math.min(Math.max(truck.speed ?? 0, 3.5), 4.5), steer: 0,
-        length: truck.length, width: truck.width, spec: truck.spec, maxSpeed: truck.maxSpeed,
-      };
+      const speed = Math.min(Math.max(truck.speed ?? 0, 3.5), 4.5);
+      for (let i = 0; i < 2; i++) {
+        const out = truckRolloutProbes[i];
+        out.kind = "truck";
+        out.x = truck.x;
+        out.z = truck.z;
+        out.heading = truck.heading;
+        out.speed = speed;
+        out.steer = 0;
+        out.length = truck.length;
+        out.width = truck.width;
+        out.spec = truck.spec;
+        out.maxSpeed = truck.maxSpeed;
+        out.arcadeSlip = undefined;
+        out.chaseSlipRad = undefined;
+        clearVehicleMotion(out);
+      }
+      let probe = truckRolloutProbes[0];
       let cursor = 0, ok = true;
       for (let step = 0; step < 220; step++) {
         const cmd = followPath(probe, pts, cursor);
         cursor = cmd.cursor;
         cmd.targetSpeed = Math.min(cmd.targetSpeed, 4.5);
-        probe = integrateVehicle(probe, cmd, 0.1);
+        probe = integrateVehicle(probe, cmd, 0.1, truckRolloutProbes[(step + 1) & 1]);
         if (!bodyOnRoad(probe, world.roads, 0.08)) { ok = false; break; }
         if (world.staticIndex) {
           const nearSt = world.staticIndex.near(probe, 12);
@@ -713,7 +730,20 @@ function newEvent(world, state, kind, actorIds, extra = {}) {
 }
 
 function actorById(world, id) {
-  return world.actors.find((actor) => actor.id === id) ?? null;
+  const actors = world.actors;
+  let index = actorLookups.get(world);
+  if (!index) {
+    index = { tick: null, actors: null, length: -1, byId: new Map() };
+    actorLookups.set(world, index);
+  }
+  if (index.tick !== world.tick || index.actors !== actors || index.length !== actors.length) {
+    index.tick = world.tick;
+    index.actors = actors;
+    index.length = actors.length;
+    index.byId.clear();
+    for (const actor of actors) if (!index.byId.has(actor.id)) index.byId.set(actor.id, actor);
+  }
+  return index.byId.get(id) ?? null;
 }
 
 // Temporary vehicles keep driving on afterwards: give them a straight lane-centre route to follow.
@@ -755,7 +785,8 @@ function finishEvent(world, state, event, outcome) {
     rebaseOnLane(world, actorById(world, id));
     state.cleanup.push({ id, afterTick: world.tick + TICKS(5), minDistanceM: 85 });
   }
-  state.events = state.events.filter((candidate) => candidate !== event);
+  const eventIndex = state.events.indexOf(event);
+  if (eventIndex !== -1) state.events.splice(eventIndex, 1);
   state.recent.unshift({
     id: event.id, kind: event.kind, label: event.label, startTick: event.startTick,
     endTick: event.endTick, outcome, actorIds: [...event.actorIds],
@@ -944,6 +975,11 @@ function startLaneChange(world, state) {
 const ACCIDENT_AHEAD_M = Object.freeze(Array.from({ length: 27 }, (_, i) => 28 + i).sort((a, b) => Math.abs(a - 40) - Math.abs(b - 40)));
 const WRECK_CLEARANCE_M = 3.45;
 const WRECK_HALF_EXTENT_M = 1.4;
+const ACCIDENT_KINDS = ["taxi", "sedan", "suv", "van"];
+const ACCIDENT_ZONE_MARGINS = [10, 6, 3, 0.5];
+const WRECK_VARIANTS = ["inner", "outer"];
+const WRECK_SWEEP = [[0.40, 0.6], [0.34, 0.55], [0.3, 0.5], [0.25, 0.45]];
+const WRECK_CLEAR_TIERS = [WRECK_CLEARANCE_M - 0.35, WRECK_CLEARANCE_M - 0.7];
 
 function startAccident(world, state) {
   const ego = world.player;
@@ -951,10 +987,8 @@ function startAccident(world, state) {
   if (!ef) return fail(state, "accident: player is not on a wide avenue");
   if (state.accident) return fail(state, "accident: one is already active");
   const egoZoneAhead = zoneAheadM(world, ef, ef.s);
-  const kinds = ["taxi", "sedan", "suv", "van"];
-  const leadKind = state.rng.pick(kinds);
-  const followKind = state.rng.pick(kinds);
-  const lead = { length: 4.2, width: 1.85 };
+  const leadKind = state.rng.pick(ACCIDENT_KINDS);
+  const followKind = state.rng.pick(ACCIDENT_KINDS);
   const room = aheadRoomM(ef);
   const speedL = state.rng.range(8.2, 9.2);
   const speedF = speedL + 1.4;
@@ -971,31 +1005,31 @@ function startAccident(world, state) {
     // Outer: near the kerb side (1.0 m skid guard keeps lead strictly on-road) so inner bypass stays >= 3.4 m wide.
     outer: -(ef.halfW - 2.35),
   };
-  const levels = [
-    { zoneMargin: 10, approachM: 28 }, { zoneMargin: 6, approachM: 28 }, { zoneMargin: 3, approachM: 28 }, { zoneMargin: 0.5, approachM: 28 },
-  ];
   let site = null;
   const rejected = { room: 0 };
-  search: for (const level of levels) {
-    for (const variant of ["inner", "outer"]) {
+  const bodyL = { type: "vehicle", x: 0, z: 0, heading: ef.laneHeading, length: 4.2, width: 1.85 };
+  const bodyF = { ...bodyL };
+  const opts = { minPlayerDistance: 22, actorGap: 1.4, zoneMargin: 0, roadMargin: 0.2 };
+  search: for (const zoneMargin of ACCIDENT_ZONE_MARGINS) {
+    opts.zoneMargin = zoneMargin;
+    for (const variant of WRECK_VARIANTS) {
       const latW = wreckLat[variant];
       for (const ahead of ACCIDENT_AHEAD_M) {
         const sL = ef.s + ahead;
-        const sF = sL - (lead.length / 2 + 2.1 + gapM);
+        const sF = sL - (2.1 + 2.1 + gapM);
         if (room < ahead + 34) { rejected.room++; continue; }
         // No junction between the player and the wreck: the player cannot turn off before reaching it,
         // and traffic queued behind it cannot choke a junction exit.
         if (egoZoneAhead < ahead + 9) { rejected.junction_between = (rejected.junction_between ?? 0) + 1; continue; }
         const pl = lanePoint(ef.road, ef.d, sL, latW);
         const pf = lanePoint(ef.road, ef.d, sF, latW);
-        const bodyL = { type: "vehicle", x: pl.x, z: pl.z, heading: ef.laneHeading, length: 4.2, width: 1.85 };
-        const bodyF = { type: "vehicle", x: pf.x, z: pf.z, heading: ef.laneHeading, length: 4.2, width: 1.85 };
-        const opts = { minPlayerDistance: 22, actorGap: 1.4, zoneMargin: level.zoneMargin, roadMargin: 0.2 };
+        bodyL.x = pl.x; bodyL.z = pl.z;
+        bodyF.x = pf.x; bodyF.z = pf.z;
         const why = slotReason(world, bodyL, opts) ?? slotReason(world, bodyF, opts);
         if (why) { rejected[why] = (rejected[why] ?? 0) + 1; continue; }
         // The braking lead rolls on several metres before it stops; keep the final wreck out of junctions too.
         const pr = lanePoint(ef.road, ef.d, sL + 7, latW);
-        if (inJunctionZone(world, { x: pr.x, z: pr.z, length: 4.2, width: 1.85 }, level.zoneMargin)) { rejected.wreck_junction = (rejected.wreck_junction ?? 0) + 1; continue; }
+        if (inJunctionZone(world, { x: pr.x, z: pr.z, length: 4.2, width: 1.85 }, zoneMargin)) { rejected.wreck_junction = (rejected.wreck_junction ?? 0) + 1; continue; }
         if (pedestrianIn(world, ef, sF - 4, sL + 10, latW - 1.3, latW + 1.3)) { rejected.pedestrian = (rejected.pedestrian ?? 0) + 1; continue; }
         const truckInCorridor = state.trucks.some((truck) => {
           const tc = coordsOn(ef.road, ef.d, truck);
@@ -1004,14 +1038,16 @@ function startAccident(world, state) {
         if (truckInCorridor) { rejected.truck = (rejected.truck ?? 0) + 1; continue; }
         if (!regionClear(world, ef, sF - 12, sL + 7, -ef.halfW, -0.2)) { rejected.region = (rejected.region ?? 0) + 1; continue; }
         // The wreck itself and the whole bypass side must be free of kerbside parked cars and props.
-        const bypassBand = variant === "inner" ? [-ef.halfW, latW - 1.2] : [latW + 1.2, -0.2];
+        const bypassMin = variant === "inner" ? -ef.halfW : latW + 1.2;
+        const bypassMax = variant === "inner" ? latW - 1.2 : -0.2;
         if (!staticsClear(world, ef, sF - 1, sL + 9, latW - 1.6, latW + 1.6)
-            || !staticsClear(world, ef, sF - level.approachM, sL + 12, bypassBand[0], bypassBand[1])) { rejected.wreck_statics = (rejected.wreck_statics ?? 0) + 1; continue; }
+            || !staticsClear(world, ef, sF - 28, sL + 12, bypassMin, bypassMax)) { rejected.wreck_statics = (rejected.wreck_statics ?? 0) + 1; continue; }
         site = { sL, sF, latW, variant };
         break search;
       }
     }
-  }  if (site) {
+  }
+  if (site) {
     const { sL, sF, latW, variant } = site;
     const leadCar = makeEventVehicle(world, state, leadKind, ef, sL, latW, speedL, 260);
     const followCar = makeEventVehicle(world, state, followKind, ef, sF, latW, speedF, 260);
@@ -1095,9 +1131,10 @@ function retryPending(world, state) {
   const ego = world.player;
   // The countdown only runs while the ego is actually driving, not queued at a junction line.
   const parked = ((ego.speed ?? 0) < 0.5 && Boolean(world.districtBehavior?.holds?.[ego.id])) || (ego.speed ?? 0) < 2.5;
-  state.pending = state.pending.filter((entry) => {
+  let kept = 0;
+  for (const entry of state.pending) {
     if (parked) entry.untilTick++;
-    if (world.tick < entry.nextTick) return true;
+    if (world.tick < entry.nextTick) { state.pending[kept++] = entry; continue; }
     entry.nextTick = world.tick + 6;
     state.lastFailure = null;
     // Only the newest request owns the HUD line; older ones still retry silently.
@@ -1106,16 +1143,17 @@ function retryPending(world, state) {
     if (started) started.request = entry.request;
     if (started) {
       if (current) setRequest(state, entry.request, "started", null, world.tick);
-      return false;
+      continue;
     }
     entry.reason = state.lastFailure;
     if (world.tick >= entry.untilTick) {
       if (current) setRequest(state, entry.request, "expired", entry.reason, world.tick);
-      return false;
+      continue;
     }
     if (current) setRequest(state, entry.request, "pending", entry.reason, world.tick, entry.untilTick);
-    return true;
-  });
+    state.pending[kept++] = entry;
+  }
+  state.pending.length = kept;
 }
 function eventSummary(world, event) {
   const ids = event.actorIds;
@@ -1599,8 +1637,7 @@ function skewWreck(world, acc, follow, lead) {
   const slide = acc.variant === "inner" ? 1 : -1;
   const sign = -slide;
   const leadExt = bodyExtentsOnLane(frame, lead);
-  const tiers = [WRECK_CLEARANCE_M - 0.35, WRECK_CLEARANCE_M - 0.7];
-  for (const needClear of tiers) for (const [yaw, shift] of [[0.40, 0.6], [0.34, 0.55], [0.3, 0.5], [0.25, 0.45]]) {
+  for (const needClear of WRECK_CLEAR_TIERS) for (const [yaw, shift] of WRECK_SWEEP) {
     const p = lanePoint(frame.road, frame.d, here.s, here.lat + slide * shift);
     const cand = { type: "vehicle", length: follow.length, width: follow.width, heading: normalizeAngle(frame.laneHeading + sign * yaw), x: p.x, z: p.z };
     // The roadway beside the wreck must stay at least ~3.1 m wide on the bypass side.
@@ -1669,20 +1706,21 @@ function trackEgo(world, state) {
 function processCleanup(world, state) {
   if (!state.cleanup.length) return;
   const ego = world.player;
-  const remove = new Set();
-  state.cleanup = state.cleanup.filter((entry) => {
+  let remove = null, kept = 0;
+  for (const entry of state.cleanup) {
     const actor = actorById(world, entry.id);
-    if (!actor) return false;
-    if (world.tick < entry.afterTick) return true;
-    const far = Math.hypot(actor.x - ego.x, actor.z - ego.z) >= entry.minDistanceM;
-    const stuckAway = world.tick > entry.afterTick + TICKS(70);
-    if (far || stuckAway && Math.hypot(actor.x - ego.x, actor.z - ego.z) > 40) {
-      remove.add(actor);
-      return false;
+    if (!actor) continue;
+    if (world.tick >= entry.afterTick) {
+      const distance = Math.hypot(actor.x - ego.x, actor.z - ego.z);
+      if (distance >= entry.minDistanceM || (world.tick > entry.afterTick + TICKS(70) && distance > 40)) {
+        (remove ??= new Set()).add(actor);
+        continue;
+      }
     }
-    return true;
-  });
-  if (remove.size) {
+    state.cleanup[kept++] = entry;
+  }
+  state.cleanup.length = kept;
+  if (remove) {
     removeActors(world, (actor) => remove.has(actor));
     for (const actor of remove) { originals.delete(actor); maneuvers.delete(actor); state.managed.delete(actor); }
   }
@@ -1788,7 +1826,11 @@ export function stepStreetChaos(world) {
   state.metrics.ticksActive++;
   if (world.mode === "manual") state.egoReaction = null;
   trackEgo(world, state);
-  for (const event of [...state.events]) updateEvent(world, state, event);
+  for (let i = 0; i < state.events.length;) {
+    const event = state.events[i];
+    updateEvent(world, state, event);
+    if (state.events[i] === event) i++;
+  }
   processCleanup(world, state);
   recycleTrucks(world, state);
   keepTrucksStraight(world, state);
@@ -1813,9 +1855,11 @@ function activeHazardOf(world, state) {
   let best = null;
   let bestDistance = Infinity;
   for (const event of state.events) {
-    const actors = event.actorIds.map((id) => actorById(world, id)).filter(Boolean);
-    if (!actors.length) continue;
-    const distanceM = Math.min(...actors.map((a) => Math.hypot(a.x - ego.x, a.z - ego.z)));
+    let distanceM = Infinity;
+    for (const id of event.actorIds) {
+      const actor = actorById(world, id);
+      if (actor) distanceM = Math.min(distanceM, Math.hypot(actor.x - ego.x, actor.z - ego.z));
+    }
     if (distanceM < bestDistance) {
       bestDistance = distanceM;
       best = { kind: event.kind, label: event.label, actorIds: [...event.actorIds], distanceM: Math.round(distanceM * 10) / 10 };

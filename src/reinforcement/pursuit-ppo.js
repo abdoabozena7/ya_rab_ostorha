@@ -250,7 +250,9 @@ export class PursuitPpo {
     return { loss: loss / batches, transitions: rollout.length, optimizerSteps: this.optimizerSteps };
   }
 
-  warmStart(demonstrations, epochs) {
+  warmStart(demonstrations, epochs, rate = .001) {
+    if (!Number.isFinite(rate) || rate <= 0 || rate > .001)
+      throw new RangeError("Warm start rate must be in (0, 0.001]");
     if (this.updates || this.demonstrations || !this.layout.schema.navigation || demonstrations.length < 60 ||
         !Number.isInteger(epochs) || epochs < 1 || epochs > 80)
       throw new RangeError("Warm start needs a new route model, demonstrations and 1-80 epochs");
@@ -281,7 +283,7 @@ export class PursuitPpo {
           }
           accumulate(this.layout, this.weights, grad, obs, hidden, derivatives);
         }
-        this.applyAdam(grad, .001);
+        this.applyAdam(grad, rate);
       }
       losses.push(loss / order.length);
     }

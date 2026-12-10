@@ -1,36 +1,42 @@
 .neural-net-panel {
-  --nn-surface: rgba(12, 20, 22, 0.96);
-  --nn-border: rgba(138, 179, 166, 0.34);
-  --nn-divider: rgba(146, 186, 174, 0.16);
-  --nn-ink: #edf5f1;
-  --nn-secondary: #b7cdc6;
-  --nn-muted: #98b1a9;
-  --nn-accent: #9fe0bc;
-  --nn-excitatory: #2ce886;
-  --nn-inhibitory: #ee8a34;
-  --nn-cyan: #3eeafc;
+  --nn-surface: rgba(24, 21, 18, 0.94);
+  --nn-border: rgba(216, 202, 178, 0.28);
+  --nn-divider: rgba(216, 202, 178, 0.16);
+  --nn-ink: #f6efe2;
+  --nn-secondary: #bcae98;
+  --nn-muted: #8c806d;
+  --nn-accent: #e05528;
+  --nn-accent-ink: #16110d;
+  --nn-excitatory: #eba438;
+  --nn-inhibitory: #74a2d6;
+  --nn-node: #f6efe2;
   position: fixed;
   z-index: 6;
-  top: 82px;
-  left: 24px;
-  width: min(492px, calc(100vw - 48px));
+  top: 52px;
+  left: 16px;
+  width: min(418px, calc(100vw - 32px));
   max-height: calc(100vh - 256px);
   max-height: calc(100dvh - 256px);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #6b8d84 #111c1f;
-  padding: 12px 14px 11px;
+  scrollbar-color: #6b6154 #11100e;
+  padding: 10px 12px 10px;
   border: 1px solid var(--nn-border);
-  border-radius: 10px;
+  border-top: 2px solid #eba438;
+  border-radius: 6px;
   color: var(--nn-ink);
-  background: var(--nn-surface);
-  box-shadow: 0 16px 42px rgba(5, 13, 15, 0.62);
-  font-size: 12px;
-  line-height: 1.45;
+  background-color: #181614;
+  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 3px 0 #0d0b0a,
+    0 12px 26px rgba(8, 7, 6, 0.56);
+  font-size: 11.5px;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   text-shadow: none;
   animation: nnPanelReveal 180ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -48,129 +54,146 @@
 
 .neural-net-panel::selection,
 .neural-net-panel ::selection {
-  color: #0b1c15;
-  background: #9fe0bc;
+  color: #181410;
+  background-color: #eba438;
 }
 
 body:has(#chaseBar:not([hidden])) .neural-net-panel,
 body:has(#chaosBar:not([hidden])) .neural-net-panel {
-  top: 100px;
-  max-height: calc(100vh - 274px);
-  max-height: calc(100dvh - 274px);
+  top: 74px;
+  max-height: calc(100vh - 256px);
+  max-height: calc(100dvh - 256px);
 }
 
 #neuralNetBtn[aria-expanded="true"] {
-  color: #10241b;
-  border-color: #bddcc6;
-  background: #a5d8ba;
-  font-weight: 700;
+  color: #fff6e6;
+  border-color: rgba(235, 164, 56, 0.56);
+  border-top: 3px solid #eba438;
+  background-color: #2c211a;
+  background-image: linear-gradient(180deg, #38281e 0%, #241b16 100%);
+  box-shadow: 0 1px 0 #0d0b0a, inset 0 1px 8px rgba(235, 164, 56, 0.22);
+  font-weight: 800;
+  transform: translateY(1px);
 }
 
 #neuralNetBtn[aria-expanded="true"]:hover {
-  background: #bfe6ce;
+  background-color: #362820;
 }
 
 .neural-net-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .neural-net-head h2 {
   margin: 0;
   color: var(--nn-ink);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
+  font-size: 17px;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
 }
 
 .neural-net-head-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .neural-net-badge {
   display: inline-flex;
   align-items: center;
-  padding: 3px 8px;
-  border: 1px solid rgba(159, 224, 188, 0.36);
-  border-radius: 5px;
-  color: #cce7d8;
-  background: rgba(24, 43, 38, 0.78);
+  padding: 2px 8px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
+  border-radius: 4px;
+  color: #ede4d3;
+  background-color: #11100e;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
   font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .neural-net-badge[data-state="active"] {
-  border-color: rgba(84, 240, 154, 0.56);
-  color: #bbf7d8;
-  background: rgba(16, 62, 43, 0.72);
+  border-color: rgba(56, 178, 154, 0.56);
+  color: #7cdbc5;
+  background-color: #142521;
 }
 
 .neural-net-badge[data-state="alert"] {
-  border-color: rgba(244, 173, 98, 0.62);
-  color: #fde2c4;
-  background: rgba(68, 40, 18, 0.74);
+  border-color: rgba(235, 164, 56, 0.62);
+  color: #f5bf64;
+  background-color: #261d11;
 }
 
 .neural-net-badge[data-state="standby"] {
-  border-color: rgba(148, 175, 168, 0.32);
+  border-color: rgba(216, 202, 178, 0.20);
   color: var(--nn-secondary);
-  background: rgba(22, 34, 37, 0.74);
+  background-color: #151311;
 }
 
 .neural-net-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border: 1px solid rgba(146, 182, 171, 0.32);
-  border-radius: 6px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
+  border-radius: 4px;
   color: var(--nn-secondary);
-  background: rgba(255, 255, 255, 0.04);
+  background-color: #282420;
+  box-shadow: 0 2px 0 #0d0b0a;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .neural-net-close:hover {
   color: var(--nn-ink);
-  border-color: rgba(165, 216, 186, 0.55);
-  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(216, 202, 178, 0.48);
+  background-color: #332e28;
 }
 
 .neural-net-panel :is(button):focus-visible {
-  outline: 2px solid var(--accent, #a5d8ba);
+  outline: 2px solid #eba438;
   outline-offset: 2px;
 }
 
 .neural-net-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 3px;
+  gap: 3px;
+  padding: 2px;
   border: 1px solid var(--nn-divider);
-  border-radius: 7px;
-  background: #091113;
+  border-radius: 5px;
+  background-color: #11100e;
 }
 
 .neural-net-tabs button {
-  min-height: 30px;
-  padding: 5px 8px;
+  min-height: 27px;
+  padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--nn-secondary);
-  background: transparent;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.2;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,54 +201,64 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
 
 .neural-net-tabs button[aria-selected="false"]:hover {
   color: var(--nn-ink);
-  background: rgba(159, 224, 188, 0.11);
+  background-color: #282420;
+  border-color: rgba(216, 202, 178, 0.18);
+  transform: none;
 }
 
 .neural-net-tabs button[aria-selected="true"],
 .neural-net-tabs button[aria-selected="true"]:hover {
-  border-color: #b7e6cc;
-  color: #0b1e16;
-  background: var(--nn-accent);
-  font-weight: 700;
+  border-color: #f2845a;
+  color: var(--nn-accent-ink);
+  background-color: var(--nn-accent);
+  background-image: none;
+  font-weight: 800;
+  transform: none;
 }
 
 .neural-net-subrow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 22px;
+  gap: 8px;
+  min-height: 20px;
 }
 
 .neural-net-subtitle {
   margin: 0;
   color: var(--nn-secondary);
-  font-size: 11.5px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.32;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .neural-net-start-cv {
   flex: 0 0 auto;
-  min-height: 26px;
-  padding: 4px 10px;
-  border: 1px solid rgba(159, 224, 188, 0.5);
-  border-radius: 5px;
-  color: #dff5e8;
-  background: #1b362b;
+  min-height: 25px;
+  padding: 3px 9px;
+  border: 1px solid #f2845a;
+  border-radius: 4px;
+  box-shadow: 0 2px 0 #0d0b0a;
+  color: #16110d;
+  background-color: #e05528;
+  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 800;
+  text-transform: uppercase;
 }
 
 .neural-net-start-cv:not(:disabled):hover {
-  background: #25493a;
+  background-color: #ec6436;
 }
 
 .neural-net-start-cv:disabled {
   color: var(--nn-muted);
-  border-color: rgba(146, 182, 171, 0.24);
-  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(216, 202, 178, 0.14);
+  background-color: #161412;
+  background-image: none;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -233,32 +266,35 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
   position: relative;
   display: flex;
   justify-content: center;
-  border: 1px solid rgba(146, 188, 176, 0.22);
-  border-radius: 7px;
+  border: 1px solid rgba(216, 202, 178, 0.24);
+  border-radius: 5px;
   overflow: hidden;
-  background: #0a1012;
+  background-color: #11100e;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65);
 }
 
 .neural-net-canvas {
   display: block;
-  width: auto;
+  width: 100%;
   max-width: 100%;
   height: auto;
-  max-height: calc(100vh - 408px);
-  max-height: calc(100dvh - 408px);
+  max-height: calc(100vh - 384px);
+  max-height: calc(100dvh - 384px);
   aspect-ratio: 520 / 540;
 }
 
 .neural-net-inspector {
-  padding-top: 6px;
-  border-top: 1px solid var(--nn-divider);
+  padding: 5px 8px;
+  background-color: #11100e;
+  border: 1px solid var(--nn-divider);
+  border-radius: 4px;
 }
 
 .neural-net-readout {
   margin: 0;
-  color: #d2e5df;
-  font-size: 11px;
-  line-height: 1.4;
+  color: #ede4d3;
+  font-size: 11.5px;
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -268,45 +304,46 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding-top: 6px;
+  gap: 5px 10px;
+  padding-top: 5px;
   border-top: 1px solid var(--nn-divider);
   color: var(--nn-secondary);
   font-size: 11px;
+  font-weight: 600;
 }
 
 .neural-net-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
 }
 
 .neural-net-swatch {
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   flex: 0 0 auto;
 }
 
 .neural-net-swatch--excitatory {
-  background: var(--nn-excitatory);
+  background-color: var(--nn-excitatory);
 }
 
 .neural-net-swatch--inhibitory {
-  background: var(--nn-inhibitory);
+  background-color: var(--nn-inhibitory);
 }
 
 .neural-net-swatch--neuron {
-  background: var(--nn-cyan);
+  background-color: var(--nn-node);
 }
 
 .neural-net-swatch--active-output {
-  width: 10px;
-  height: 10px;
-  background: var(--nn-cyan);
-  border: 2px solid #32f292;
+  width: 9px;
+  height: 9px;
+  background-color: var(--nn-node);
+  border: 2px solid #e05528;
 }
 
 @keyframes nnPanelReveal {
@@ -322,9 +359,9 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
 
 @media (max-width: 850px) {
   .neural-net-panel {
-    left: 14px;
-    top: 76px;
-    width: min(500px, calc(100vw - 28px));
+    left: 12px;
+    top: 70px;
+    width: min(388px, calc(100vw - 24px));
     max-height: calc(100vh - 256px);
     max-height: calc(100dvh - 256px);
   }
@@ -334,16 +371,16 @@ body:has(#chaosBar:not([hidden])) .neural-net-panel {
   .neural-net-panel {
     left: 10px;
     right: 10px;
-    top: 108px;
+    top: 104px;
     width: auto;
-    max-height: calc(100vh - 284px);
-    max-height: calc(100dvh - 284px);
-    padding: 10px 11px;
+    max-height: calc(100vh - 280px);
+    max-height: calc(100dvh - 280px);
+    padding: 9px 10px;
   }
 
   .neural-net-tabs button {
-    padding: 5px 4px;
-    font-size: 11px;
+    padding: 4px 4px;
+    font-size: 10.5px;
   }
 }
 

@@ -666,6 +666,12 @@ export function createVisualClient({ renderer, onResult, onStatus, onFrame }) {
     getResult(resultStream, resultFrame) {
       return resultStream === stream.id ? results.get(resultFrame) ?? null : null;
     },
+    getFreshResult(resultStream, resultFrame) {
+      if (!enabled || status.status !== "ready" || resultStream !== stream.id) return null;
+      const timing = timings.find(item => item.streamId === resultStream && item.frameId === resultFrame);
+      if (!timing || timing.observedAfterMs === undefined || ageOf(timing) >= maxResultAgeMs) return null;
+      return results.get(resultFrame) ?? null;
+    },
     get latestFrame() { return latestFrame; },
     // The target's rendered stamp can precede its CPU readback and JPEG.
     get previewFrame() { return previewFrame; },

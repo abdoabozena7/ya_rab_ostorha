@@ -1,11 +1,35 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
 
 const TRACKS = 6, GHOSTS = 3, DOTS = 24;
-const TINT = { sensor: 0xf6b567, camera: 0x7cdecf };
+const RALLY_AMBER_HEX = CEL_PALETTE.egoTrajectoryAmber ?? 0xf0a830;
+const WARM_GOLD_HEX = 0xf4c258;
+const SOFT_IVORY_GOLD_HEX = 0xf7e6be;
+const TINT = {
+  sensor: CEL_PALETTE.taxiGoldenYellow ?? 0xeab338,
+  camera: RALLY_AMBER_HEX,
+};
+const HORIZON_TINTS = {
+  camera: [RALLY_AMBER_HEX, WARM_GOLD_HEX, SOFT_IVORY_GOLD_HEX],
+  sensor: [RALLY_AMBER_HEX, 0xf2ba49, 0xf5e0b2],
+};
 const GROUND_Y = .158; // Clear the City's pavement, road paint, and sloped triangles cleanly.
 const DOT_SPACING = .34, MIN_SEPARATION = .24;
 const ignoreRaycast = () => {};
+
+function withSensorCleanDiscard(material, cacheKey) {
+  material.userData = { ...material.userData, creaseInk: 0 };
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;")
+      .replace("void main() {", "void main() {\n  if (uCelSensorClean > 0.5) discard;");
+  };
+  return material;
+}
 
 function figureGeometry() {
   const pieces = [];
@@ -15,8 +39,12 @@ function figureGeometry() {
     const normals = geometry.attributes.normal;
     const colors = new Float32Array(normals.count * 3);
     for (let i = 0; i < normals.count; i++) {
-      const value = shade * (.86 + .14 * Math.max(0, normals.getY(i)));
-      colors.fill(value, i * 3, i * 3 + 3);
+      const ny = normals.getY(i);
+      const wrap = 0.78 + 0.22 * (0.5 + 0.5 * ny);
+      const v = shade * wrap;
+      colors[i * 3] = Math.min(1, v * 1.02);
+      colors[i * 3 + 1] = Math.min(1, v * 0.99);
+      colors[i * 3 + 2] = Math.min(1, v * 0.92);
     }
     geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     pieces.push(geometry);
@@ -130,11 +158,17 @@ export function createPedestrianForecastView() {
   const group = new THREE.Group();
   group.name = "pedestrian-forecast";
   const figure = figureGeometry();
-  const dot = new THREE.CircleGeometry(.074, 6).rotateX(-Math.PI / 2);
-  const materialOptions = { transparent: true, depthWrite: false, depthTest: true, toneMapped: false };
+  const dot = new THREE.CircleGeometry(.082, 8).rotateX(-Math.PI / 2);
+  const materialOptions = { transparent: true, depthWrite: false, depthTest: true, toneMapped: true };
   const tracePaint = {
-    sensor: new THREE.MeshBasicMaterial({ ...materialOptions, color: TINT.sensor, opacity: .46 }),
-    camera: new THREE.MeshBasicMaterial({ ...materialOptions, color: TINT.camera, opacity: .46 }),
+    sensor: withSensorCleanDiscard(
+      new THREE.MeshBasicMaterial({ ...materialOptions, color: TINT.sensor, opacity: .42 }),
+      "ped-forecast-trace-sensor-v1",
+    ),
+    camera: withSensorCleanDiscard(
+      new THREE.MeshBasicMaterial({ ...materialOptions, color: TINT.camera, opacity: .42 }),
+      "ped-forecast-trace-camera-v1",
+    ),
   };
   const slots = Array.from({ length: TRACKS }, () => {
     const root = new THREE.Group();
@@ -145,7 +179,13 @@ export function createPedestrianForecastView() {
     trace.renderOrder = 5;
     trace.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const ghosts = Array.from({ length: GHOSTS }, () => {
-      const mesh = new THREE.Mesh(figure, new THREE.MeshBasicMaterial({ ...materialOptions, vertexColors: true }));
+      const mesh = new THREE.Mesh(
+        figure,
+        withSensorCleanDiscard(
+          new THREE.MeshBasicMaterial({ ...materialOptions, vertexColors: true }),
+          "ped-forecast-ghost-v1",
+        ),
+      );
       mesh.name = "forecast-silhouette";
       mesh.raycast = ignoreRaycast;
       mesh.renderOrder = 5;
@@ -171,6 +211,8 @@ export function createPedestrianForecastView() {
       if (slot.source !== track.source || slot.heading !== track.heading || slot.elevFn !== elevationAt || !samePath(slot.previous, path)) {
         selectPoses(path, poses);
         if (!poses.length) continue;
+        const horizonColors = HORIZON_TINTS[track.source] ?? HORIZON_TINTS.camera;
+        const anchorPt = path[0];
         for (let i = 0; i < GHOSTS; i++) {
           const ghost = slot.ghosts[i], point = poses[i];
           ghost.visible = Boolean(point);
@@ -179,8 +221,11 @@ export function createPedestrianForecastView() {
           ghost.position.set(point.x, gy, point.z);
           ghost.rotation.y = track.heading;
           ghost.updateMatrix();
-          ghost.material.color.setHex(TINT[track.source]);
-          ghost.material.opacity = .62 / (1 + .9 * point.secondsAhead);
+          ghost.material.color.setHex(horizonColors[i] ?? TINT[track.source]);
+          const stepDist = anchorPt ? distance(anchorPt, point) : 0;
+          const horizonTaper = Math.exp(-0.56 * point.secondsAhead) * (1 - i * 0.14);
+          const distTaper = 1 / (1 + 0.08 * stepDist);
+          ghost.material.opacity = Math.max(0.14, Math.min(0.62, 0.60 * horizonTaper * distTaper));
         }
         slot.trace.material = tracePaint[track.source];
         updateTrace(slot.trace, path, matrix, elevationAt);

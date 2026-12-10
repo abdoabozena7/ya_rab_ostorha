@@ -1,6 +1,6 @@
 import { STEP, VEHICLE, clamp } from "../config.js";
 import { angleDelta, bodyOnRoad, overlaps } from "../geometry.js";
-import { integrateVehicle, nearestPathPoint, vehicleProbe } from "../vehicle.js";
+import { integrateVehicle, nearestPathPoint, vehicleProbeInto } from "../vehicle.js";
 import { KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "../vehicle-spec.js";
 import { coordsOn, idealPathSpeed, zoneAheadM } from "../lane-geometry.js";
 import { policySpeed } from "../../reinforcement/policy.js";
@@ -95,12 +95,19 @@ function routeSpeedProfile(player) {
 
 /* ---------------------------------------------------------------- rollout */
 
+const simProbe = {}, blockProbe = {}, previewProbe = {};
+const simCommand = { steer: 0, targetSpeed: 0 }, simAim = { steer: 0, cursor: 0 };
+const blockCommand = { steer: 0, targetSpeed: 0 }, blockAim = { steer: 0, cursor: 0 };
+const previewCommand = { steer: 0, targetSpeed: 0 }, previewAim = { steer: 0, cursor: 0 };
+const blockingObstacles = [];
+
 export function simulate(ctx, offset, factor) {
   const { player, path, cursor0, vCruise, obstacles, roads, lane, roadMargin } = ctx;
   const crossLane = Boolean(lane) && lane.road.width >= ctx.laneCrossMinWidthM;
-  const probe = vehicleProbe(player, player.speed);
-  const cmd = { steer: 0, targetSpeed: factor * vCruise };
-  const aim = { steer: 0, cursor: cursor0 };
+  const probe = vehicleProbeInto(player, player.speed, simProbe);
+  const cmd = simCommand, aim = simAim;
+  cmd.targetSpeed = factor * vCruise;
+  aim.cursor = cursor0;
   let cursor = cursor0;
   let prevT = 0;
   let travelled = 0;
@@ -167,11 +174,18 @@ export function simulate(ctx, offset, factor) {
 // far each lateral offset can travel before it meets something that is not going to move away.
 export function blockedDistance(ctx, offset) {
   const { player, path, cursor0, obstacles, roads, roadMargin, blockLookaheadM } = ctx;
-  const holds = obstacles.filter((o) => !o.isPed && (o.kind === "static" || o.speed < 0.6));
-  if (!holds.length) return { distanceM: Infinity, obstacle: null };
-  const probe = vehicleProbe(player, clamp(Math.max(player.speed, 4), 4, 9));
-  const cmd = { steer: 0, targetSpeed: probe.speed };
-  const aim = { steer: 0, cursor: cursor0 };
+  let holdCount = 0;
+  const holds = blockingObstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (!o.isPed && (o.kind === "static" || o.speed < 0.6)) holds[holdCount++] = o;
+  }
+  holds.length = holdCount;
+  if (holdCount === 0) return { distanceM: Infinity, obstacle: null };
+  const probe = vehicleProbeInto(player, clamp(Math.max(player.speed, 4), 4, 9), blockProbe);
+  const cmd = blockCommand, aim = blockAim;
+  cmd.targetSpeed = probe.speed;
+  aim.cursor = cursor0;
   let travelled = 0;
   for (let k = 0; k < 30 && travelled < blockLookaheadM; k++) {
     aimSteer(probe, path, aim.cursor, offset, aim);
@@ -497,9 +511,10 @@ function recordTrajectoryPreview(world, player, perception, strategy, state, tar
   const egoArc = [{ x: player.x, z: player.z }];
   const curSpeed = Math.max(player.speed ?? 0, 0);
   const goalSpeed = atHold ? Math.min(curSpeed, desiredSpeed) : Math.max(desiredSpeed, curSpeed > 0.15 ? curSpeed : 2.2);
-  const probe = vehicleProbe(player, curSpeed);
-  const aim = { steer: 0, cursor: player.cursor ?? 0 };
-  const cmd = { steer: 0, targetSpeed: curSpeed };
+  const probe = vehicleProbeInto(player, curSpeed, previewProbe);
+  const aim = previewAim, cmd = previewCommand;
+  aim.cursor = player.cursor ?? 0;
+  cmd.targetSpeed = curSpeed;
   let simOffset = state.commandOffset ?? 0;
   const dt = 0.14;
   const slewStep = (strategy.offsetSlewMps ?? 2.2) * dt;

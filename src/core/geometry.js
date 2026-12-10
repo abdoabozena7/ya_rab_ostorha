@@ -3,27 +3,76 @@ import { KING_LONG_MICROBUS, PLAYER_VEHICLE, playerVehicleDimensions } from "./v
 const EPS = 1e-7;
 export const CITY_INTEGRITY_V1 = "city-integrity-v1";
 export const CIRCULAR_CONTACT_TOLERANCE_M = 1e-7;
+// The index is approximate; cache hits always compare the exact heading.
+const TRIG_MASK = 127;
+const trigHeading = new Float64Array(TRIG_MASK + 2).fill(NaN);
+const trigSin = new Float64Array(TRIG_MASK + 2);
+const trigCos = new Float64Array(TRIG_MASK + 2);
+trigHeading[0] = 0;
+trigCos[0] = 1;
+
+function rememberHeading(heading) {
+  const bucket = heading === 0 ? 0 : 1 + (((heading * 16384) | 0) & TRIG_MASK);
+  if (heading !== 0 && trigHeading[bucket] !== heading) {
+    trigHeading[bucket] = heading;
+    trigSin[bucket] = Math.sin(heading);
+    trigCos[bucket] = Math.cos(heading);
+  }
+  return bucket;
+}
+
 export const distance = (a, b) => {
   const dx = a.x - b.x, dz = a.z - b.z;
   return dx === 0 && dz === 0 ? 0 : Math.hypot(dx, dz);
 };
 export const angleDelta = (a, b) =>
   Math.atan2(Math.sin(a - b), Math.cos(a - b));
-function corner(x, z, s, c, w, l, sx, sz) {
-  return { x: x + c * w * sx + s * l * sz, z: z + -s * w * sx + c * l * sz };
-}
-export function corners(body, gap = 0) {
-  const s = Math.sin(body.heading ?? 0), c = Math.cos(body.heading ?? 0);
-  const l = (body.length ?? 0) / 2 + gap,
-    w = (body.width ?? 0) / 2 + gap;
+export function corners(body, gap = 0, out = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }]) {
+  const heading = body.heading ?? 0;
+  const i = rememberHeading(heading);
+  const s = heading === 0 ? heading : trigSin[i], c = trigCos[i];
+  const l = (body.length ?? 0) / 2 + gap, w = (body.width ?? 0) / 2 + gap;
+  const cw = c * w, sw = -s * w, sl = s * l, cl = c * l;
   const x = body.x, z = body.z;
-  return [
-    corner(x, z, s, c, w, l, -1, -1),
-    corner(x, z, s, c, w, l, 1, -1),
-    corner(x, z, s, c, w, l, 1, 1),
-    corner(x, z, s, c, w, l, -1, 1),
-  ];
+  out[0].x = x - cw - sl; out[0].z = z - sw - cl;
+  out[1].x = x + cw - sl; out[1].z = z + sw - cl;
+  out[2].x = x + cw + sl; out[2].z = z + sw + cl;
+  out[3].x = x - cw + sl; out[3].z = z - sw + cl;
+  return out;
 }
+
+function rectangleVertexToEdgeGap(vertices, edges, best) {
+  let conservativeBestSq = best * best * 1.000000000000004 + 1e-12;
+  for (let i = 0; i < 4; i++) {
+    const { x: px, z: pz } = vertices[i];
+    for (let j = 0; j < 4; j++) {
+      const { x: ax, z: az } = edges[j];
+      const { x: bx, z: bz } = edges[(j + 1) & 3];
+      const vx = bx - ax, vz = bz - az;
+      const lenSq = vx * vx + vz * vz;
+      let dx = px - ax, dz = pz - az;
+      if (!(lenSq <= 1e-12)) {
+        const t = Math.max(0, Math.min(1, (dx * vx + dz * vz) / lenSq));
+        dx = px - (ax + t * vx);
+        dz = pz - (az + t * vz);
+      }
+      // Only reject obvious non-winners; compute the original exact gap at ties.
+      if (dx * dx + dz * dz > conservativeBestSq) continue;
+      const gap = Math.hypot(dx, dz);
+      if (gap < best) {
+        best = gap;
+        conservativeBestSq = best * best * 1.000000000000004 + 1e-12;
+      }
+    }
+  }
+  return best;
+}
+
+// For disjoint rectangles, the closest perimeter points include a vertex of at least one rectangle.
+export function rectanglePerimeterGapM(a, b) {
+  return rectangleVertexToEdgeGap(b, a, rectangleVertexToEdgeGap(a, b, Infinity));
+}
+
 const usesTyreContact = body => body.spec?.cityIntegrity === CITY_INTEGRITY_V1;
 
 function frontSteerAngles(body, dimensions) {
@@ -90,15 +139,8 @@ function steeredTyresNearOther(body, otherX, otherZ, otherRadius, gap) {
   const halfTrack = (dimensions.trackM * scale) * 0.5;
   const frontZ = (dimensions.wheelbaseM * 0.5 + (dimensions.axleCenterZM ?? 0)) * scale;
   const h = body.heading ?? 0;
-  let s, c;
-  if (h === 0) {
-    s = 0; c = 1;
-  } else if (h === _trigH0) {
-    s = _trigS0; c = _trigC0;
-  } else {
-    s = Math.sin(h); c = Math.cos(h);
-    _trigH0 = h; _trigS0 = s; _trigC0 = c;
-  }
+  const i = rememberHeading(h);
+  const s = trigSin[i], c = trigCos[i];
   const fx = body.x + s * frontZ, fz = body.z + c * frontZ;
   const tyreR = (dimensions === KING_LONG_MICROBUS ? MICROBUS_TYRE_RAD_M : SUV_TYRE_RAD_M) * scale;
   const reach = halfTrack + tyreR + otherRadius + Math.abs(gap) + 0.05;
@@ -318,29 +360,11 @@ export function tyreContactNormal(a, b) {
   return normal;
 }
 
-let _trigH0 = 0, _trigS0 = 0, _trigC0 = 1;
-let _trigH1 = 0, _trigS1 = 0, _trigC1 = 1;
-
 function rectanglesOverlap(a, b, gap, dx, dz) {
-  const ah = a.heading ?? 0, bh = b.heading ?? 0;
-  let sa, ca;
-  if (ah === 0) {
-    sa = 0; ca = 1;
-  } else if (ah === _trigH0) {
-    sa = _trigS0; ca = _trigC0;
-  } else {
-    sa = Math.sin(ah); ca = Math.cos(ah);
-    _trigH0 = ah; _trigS0 = sa; _trigC0 = ca;
-  }
-  let sb, cb;
-  if (bh === 0) {
-    sb = 0; cb = 1;
-  } else if (bh === _trigH1) {
-    sb = _trigS1; cb = _trigC1;
-  } else {
-    sb = Math.sin(bh); cb = Math.cos(bh);
-    _trigH1 = bh; _trigS1 = sb; _trigC1 = cb;
-  }
+  const ai = rememberHeading(a.heading ?? 0);
+  const sa = trigSin[ai], ca = trigCos[ai];
+  const bi = rememberHeading(b.heading ?? 0);
+  const sb = trigSin[bi], cb = trigCos[bi];
   const halfGap = gap * 0.5;
   const wa = Math.abs((a.width ?? 0) * 0.5 + halfGap), la = Math.abs((a.length ?? 0) * 0.5 + halfGap);
   const wb = Math.abs((b.width ?? 0) * 0.5 + halfGap), lb = Math.abs((b.length ?? 0) * 0.5 + halfGap);
@@ -369,12 +393,13 @@ export function overlaps(a, b, gap = 0) {
     (bc ? Math.abs(b.radius) : (Math.abs(b.length) + Math.abs(b.width)) * 0.5) + Math.abs(gap);
   const bound = reach + EPS + reach * Number.EPSILON * 4;
   if (Math.abs(dx) > bound || Math.abs(dz) > bound) return false;
+  const sep2 = dx * dx + dz * dz;
+  if (sep2 > bound * bound) return false;
   const raFast = ac ? a.radius : bodyHalfDiagFast(a);
   const rbFast = bc ? b.radius : bodyHalfDiagFast(b);
   const rSumFast = raFast + rbFast + gap;
   if (rSumFast <= -1e-9 && Number.isFinite(dx) && Number.isFinite(dz)) return false;
   if (rSumFast > 0) {
-    const sep2 = dx * dx + dz * dz;
     const rSum2 = rSumFast * rSumFast;
     if (sep2 > rSum2 * 1.00000004 + 1e-12) return false;
     if (ac && bc) {
@@ -404,15 +429,8 @@ export function overlaps(a, b, gap = 0) {
   if (ac || bc) {
     const circle = ac ? a : b, rect = ac ? b : a;
     const h = rect.heading ?? 0, cdx = circle.x - rect.x, cdz = circle.z - rect.z;
-    let sh, ch;
-    if (h === 0) {
-      sh = 0; ch = 1;
-    } else if (h === _trigH0) {
-      sh = _trigS0; ch = _trigC0;
-    } else {
-      sh = Math.sin(h); ch = Math.cos(h);
-      _trigH0 = h; _trigS0 = sh; _trigC0 = ch;
-    }
+    const i = rememberHeading(h);
+    const sh = trigSin[i], ch = trigCos[i];
     const localX = cdx * ch - cdz * sh;
     const localZ = cdx * sh + cdz * ch;
     const ex = Math.max(0, Math.abs(localX) - rect.width / 2);
@@ -634,7 +652,9 @@ const roadsGridCache = new WeakMap();
 const SQRT2 = Math.SQRT2;
 const ROAD_GRID_CELL = 32;
 const ROAD_GRID_INV = 1 / ROAD_GRID_CELL;
-const ROAD_GRID_PAD = 7.0;
+const MAX_INDEXED_ROAD_MARGIN = 4;
+const ROAD_GRID_PAD = 7;
+const EMPTY_ROAD_BUCKET = [];
 
 function roadCellKey(cx, cz) {
   return (cx << 16) ^ (cz & 0xffff);
@@ -642,98 +662,108 @@ function roadCellKey(cx, cz) {
 
 function buildRoadsGrid(roads) {
   const len = roads.length;
-  const cells = new Map();
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (let i = 0; i < len; i++) {
-    const r = computeRoadRect(roads[i], 0);
-    const x0 = r.minX - ROAD_GRID_PAD, x1 = r.maxX + ROAD_GRID_PAD;
-    const z0 = r.minZ - ROAD_GRID_PAD, z1 = r.maxZ + ROAD_GRID_PAD;
-    if (x0 < minX) minX = x0;
-    if (x1 > maxX) maxX = x1;
-    if (z0 < minZ) minZ = z0;
-    if (z1 > maxZ) maxZ = z1;
-    const cx0 = Math.floor(x0 * ROAD_GRID_INV);
-    const cx1 = Math.floor(x1 * ROAD_GRID_INV);
-    const cz0 = Math.floor(z0 * ROAD_GRID_INV);
-    const cz1 = Math.floor(z1 * ROAD_GRID_INV);
-    for (let cx = cx0; cx <= cx1; cx++) {
-      const hi = cx << 16;
-      for (let cz = cz0; cz <= cz1; cz++) {
-        const k = hi ^ (cz & 0xffff);
-        let bucket = cells.get(k);
-        if (bucket) bucket.push(roads[i]);
-        else cells.set(k, [roads[i]]);
-      }
-    }
-  }
-  const minCx = Math.floor(minX * ROAD_GRID_INV);
-  const maxCx = Math.floor(maxX * ROAD_GRID_INV);
-  const minCz = Math.floor(minZ * ROAD_GRID_INV);
-  const maxCz = Math.floor(maxZ * ROAD_GRID_INV);
-  const spanX = maxCx - minCx + 1;
-  const spanZ = maxCz - minCz + 1;
-  let flat = null;
-  if (spanX > 0 && spanZ > 0 && spanX * spanZ <= 65536) {
-    flat = new Array(spanX * spanZ);
-    for (let cx = minCx; cx <= maxCx; cx++) {
-      const hi = cx << 16;
-      const base = (cx - minCx) * spanZ;
-      for (let cz = minCz; cz <= maxCz; cz++) {
-        flat[base + (cz - minCz)] = cells.get(hi ^ (cz & 0xffff)) ?? null;
-      }
-    }
-  }
-  const first = roads[0], last = roads[len - 1], mid = roads[len >> 1];
   const grid = {
-    cells,
-    flat,
-    minCx,
-    maxCx,
-    minCz,
-    maxCz,
-    spanZ,
-    len,
-    first,
-    last,
-    mid,
-    w0: first.width,
-    wL: last.width,
-    wM: mid.width,
-    f0: first.fixed,
-    fL: last.fixed,
-    minX,
-    maxX,
-    minZ,
-    maxZ,
+    len, first: roads[0], last: roads[len - 1], immutable: Object.isFrozen(roads),
+    cells: new Map(), flat: null, minCx: Infinity, maxCx: -Infinity,
+    minCz: Infinity, maxCz: -Infinity, spanZ: 0,
+    indices: [], marks: new Uint32Array(len), stamp: 0,
   };
   roadsGridCache.set(roads, grid);
+  let cellCount = 0;
+  for (let i = 0; i < len; i++) {
+    const road = roads[i];
+    grid.immutable &&= Object.isFrozen(road);
+    if (!road || (isDiagonalRoad(road) && !(Math.abs(road.ux * road.ux + road.uz * road.uz - 1) <= EPS))) {
+      grid.cells = null;
+      return grid;
+    }
+    const r = computeRoadRect(road, 0);
+    const cx0 = Math.floor((r.minX - ROAD_GRID_PAD) * ROAD_GRID_INV);
+    const cx1 = Math.floor((r.maxX + ROAD_GRID_PAD) * ROAD_GRID_INV);
+    const cz0 = Math.floor((r.minZ - ROAD_GRID_PAD) * ROAD_GRID_INV);
+    const cz1 = Math.floor((r.maxZ + ROAD_GRID_PAD) * ROAD_GRID_INV);
+    cellCount += (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+    if (!(cx0 >= -32768 && cx1 < 32768 && cz0 >= -32768 && cz1 < 32768 &&
+        cx0 <= cx1 && cz0 <= cz1 && cellCount <= 65536)) {
+      grid.cells = null;
+      return grid;
+    }
+    grid.minCx = Math.min(grid.minCx, cx0);
+    grid.maxCx = Math.max(grid.maxCx, cx1);
+    grid.minCz = Math.min(grid.minCz, cz0);
+    grid.maxCz = Math.max(grid.maxCz, cz1);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const key = roadCellKey(cx, cz);
+        const bucket = grid.cells.get(key);
+        if (bucket) bucket.push(i);
+        else grid.cells.set(key, [i]);
+      }
+    }
+  }
+  const { minCx, maxCx, minCz, maxCz } = grid;
+  const spanZ = grid.spanZ = maxCz - minCz + 1;
+  const size = (maxCx - minCx + 1) * spanZ;
+  if (size <= 65536) {
+    const flat = grid.flat = new Array(size);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const base = (cx - minCx) * spanZ;
+      for (let cz = minCz; cz <= maxCz; cz++)
+        flat[base + cz - minCz] = grid.cells.get(roadCellKey(cx, cz)) ?? EMPTY_ROAD_BUCKET;
+    }
+  }
   return grid;
 }
 
-function getRoadsBucket(roads, x, z) {
-  const len = roads.length;
+function getRoadsGrid(roads) {
   let grid = roadsGridCache.get(roads);
-  const first = roads[0], last = roads[len - 1], mid = roads[len >> 1];
-  if (!grid ||
-      grid.len !== len ||
-      grid.first !== first ||
-      grid.last !== last ||
-      grid.mid !== mid ||
-      grid.w0 !== first.width ||
-      grid.wL !== last.width ||
-      grid.wM !== mid.width ||
-      grid.f0 !== first.fixed ||
-      grid.fL !== last.fixed) {
+  const len = roads.length;
+  if (!grid || grid.len !== len || grid.first !== roads[0] || grid.last !== roads[len - 1]) {
     grid = buildRoadsGrid(roads);
   }
-  if (x < grid.minX || x > grid.maxX || z < grid.minZ || z > grid.maxZ) return null;
-  const cx = Math.floor(x * ROAD_GRID_INV);
-  const cz = Math.floor(z * ROAD_GRID_INV);
-  if (grid.flat !== null && cx >= grid.minCx && cx <= grid.maxCx && cz >= grid.minCz && cz <= grid.maxCz) {
-    return grid.flat[(cx - grid.minCx) * grid.spanZ + (cz - grid.minCz)];
-  }
-  return grid.cells.get(roadCellKey(cx, cz)) ?? null;
+  return grid.cells === null ? null : grid;
 }
+
+function roadBucket(grid, cx, cz) {
+  if (cx < grid.minCx || cx > grid.maxCx || cz < grid.minCz || cz > grid.maxCz) return EMPTY_ROAD_BUCKET;
+  if (grid.flat !== null) return grid.flat[(cx - grid.minCx) * grid.spanZ + cz - grid.minCz];
+  return grid.cells.get(roadCellKey(cx, cz)) ?? EMPTY_ROAD_BUCKET;
+}
+
+function roadIndicesForBody(grid, roads, bx, bz, minX, maxX, minZ, maxZ, expansion) {
+  if (Math.max(bx - minX, maxX - bx, bz - minZ, maxZ - bz) + expansion <= ROAD_GRID_PAD) {
+    const bucket = roadBucket(grid, Math.floor(bx * ROAD_GRID_INV), Math.floor(bz * ROAD_GRID_INV));
+    return bucket;
+  }
+  const firstX = Math.max(grid.minCx, Math.floor(minX * ROAD_GRID_INV));
+  const lastX = Math.min(grid.maxCx, Math.floor(maxX * ROAD_GRID_INV));
+  const firstZ = Math.max(grid.minCz, Math.floor(minZ * ROAD_GRID_INV));
+  const lastZ = Math.min(grid.maxCz, Math.floor(maxZ * ROAD_GRID_INV));
+  if (firstX > lastX || firstZ > lastZ) return EMPTY_ROAD_BUCKET;
+  if ((lastX - firstX + 1) * (lastZ - firstZ + 1) > roads.length) return null;
+  const indices = grid.indices;
+  indices.length = 0;
+  if (grid.stamp === 0xffffffff) {
+    grid.marks.fill(0);
+    grid.stamp = 0;
+  }
+  const stamp = ++grid.stamp;
+  for (let cx = firstX; cx <= lastX; cx++) {
+    for (let cz = firstZ; cz <= lastZ; cz++) {
+      const bucket = roadBucket(grid, cx, cz);
+      for (let i = 0; i < bucket.length; i++) {
+        const index = bucket[i];
+        if (grid.marks[index] === stamp) continue;
+        grid.marks[index] = stamp;
+        indices.push(index);
+      }
+    }
+  }
+  indices.sort(compareRoadIndices);
+  return indices;
+}
+
+const compareRoadIndices = (a, b) => a - b;
 
 function computeRoadRect(road, margin = 0) {
   if (isDiagonalRoad(road)) {
@@ -781,13 +811,21 @@ export function roadRect(road, margin = 0) {
 }
 export function pointOnRoad(p, roads, margin = 0) {
   const x = p.x, z = p.z;
-  let list = roads;
-  if (Array.isArray(roads) && roads.length > 8 && margin >= -4.9 && Number.isFinite(x) && Number.isFinite(z)) {
-    list = getRoadsBucket(roads, x, z);
-    if (!list) return false;
+  const grid = Array.isArray(roads) && roads.length > 8 && Math.abs(margin) <= MAX_INDEXED_ROAD_MARGIN &&
+    Number.isFinite(x) && Number.isFinite(z) ? getRoadsGrid(roads) : null;
+  if (grid) {
+    const indices = roadBucket(grid, Math.floor(x * ROAD_GRID_INV), Math.floor(z * ROAD_GRID_INV));
+    if (pointOnRoadList(x, z, roads, margin, indices)) return true;
+    // Mutable road arrays can change in their interior without changing their identity or endpoints.
+    if (grid.immutable) return false;
   }
-  for (let i = 0; i < list.length; i++) {
-    const road = list[i];
+  return pointOnRoadList(x, z, roads, margin);
+}
+
+function pointOnRoadList(x, z, roads, margin, indices = null) {
+  const count = indices === null ? roads.length : indices.length;
+  for (let i = 0; i < count; i++) {
+    const road = roads[indices === null ? i : indices[i]];
     const h = road.width / 2 - margin;
     if (h <= 0) continue;
     if (isDiagonalRoad(road)) {
@@ -867,9 +905,10 @@ function splitHalfPlane(poly, nx, nz, minVal) {
   }
   return { inside, outside };
 }
-function pointInRoadList(x, z, list, margin) {
-  for (let i = 0; i < list.length; i++) {
-    const road = list[i];
+function pointInRoadList(x, z, roads, indices, margin) {
+  const count = indices ? indices.length : roads.length;
+  for (let i = 0; i < count; i++) {
+    const road = roads[indices ? indices[i] : i];
     const h = road.width / 2 - margin;
     if (h <= 0) continue;
     if (isDiagonalRoad(road)) {
@@ -894,16 +933,10 @@ function pointInRoadList(x, z, list, margin) {
 // Checking only a centre or four corners can miss a curb under the body.
 export function bodyOnRoad(body, roads, margin = 0.08) {
   const bh = body.heading ?? 0;
-  let s, c;
-  if (bh === 0) {
-    s = 0; c = 1;
-  } else if (bh === _trigH0) {
-    s = _trigS0; c = _trigC0;
-  } else {
-    s = Math.sin(bh); c = Math.cos(bh);
-    _trigH0 = bh; _trigS0 = s; _trigC0 = c;
-  }
-  const l = (body.length ?? 0) / 2, w = (body.width ?? 0) / 2;
+  const i = rememberHeading(bh);
+  const s = trigSin[i], c = trigCos[i];
+  const length = body.length ?? 0, width = body.width ?? 0;
+  const l = length / 2, w = width / 2;
   const cw = c * w, sw = s * w, cl = s * l, sl = c * l;
   const bx = body.x, bz = body.z;
   const x0 = bx - cw - cl, z0 = bz + sw - sl;
@@ -914,18 +947,24 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
   const bMaxX = Math.max(x0, x1, x2, x3);
   const bMinZ = Math.min(z0, z1, z2, z3);
   const bMaxZ = Math.max(z0, z1, z2, z3);
-  const halfSpan = Math.max(bMaxX - bx, bMaxZ - bz) + (margin < 0 ? -margin * SQRT2 : 0);
-  let list = roads;
-  if (Array.isArray(roads) && roads.length > 8 && halfSpan <= ROAD_GRID_PAD && Number.isFinite(bx) && Number.isFinite(bz)) {
-    list = getRoadsBucket(roads, bx, bz);
-    if (!list) return Math.abs((body.length ?? 0) * (body.width ?? 0)) < EPS;
-  }
+  const grid = Array.isArray(roads) && roads.length > 8 && Math.abs(margin) <= MAX_INDEXED_ROAD_MARGIN &&
+    Number.isFinite(bMinX) && Number.isFinite(bMaxX) && Number.isFinite(bMinZ) && Number.isFinite(bMaxZ)
+    ? getRoadsGrid(roads) : null;
+  const expansion = Math.max(0, 0.002 - margin) * SQRT2 + EPS;
+  const indices = grid ? roadIndicesForBody(grid, roads, bx, bz, bMinX, bMaxX, bMinZ, bMaxZ, expansion) : null;
+  if (clipBodyToRoads(roads, indices, margin, l, w, length * width, bMinX, bMaxX, bMinZ, bMaxZ, x0, z0, x1, z1, x2, z2, x3, z3)) return true;
+  return indices !== null && !grid.immutable &&
+    clipBodyToRoads(roads, null, margin, l, w, length * width, bMinX, bMaxX, bMinZ, bMaxZ, x0, z0, x1, z1, x2, z2, x3, z3);
+}
+
+function clipBodyToRoads(roads, indices, margin, l, w, bodyArea, bMinX, bMaxX, bMinZ, bMaxZ, x0, z0, x1, z1, x2, z2, x3, z3) {
   let cornersChecked = w < 0.01 || l < 0.01;
   const cornerMargin = margin - 0.002;
   let uncovered = null;
 
-  for (let rIdx = 0; rIdx < list.length; rIdx++) {
-    const road = list[rIdx];
+  const count = indices ? indices.length : roads.length;
+  for (let rIdx = 0; rIdx < count; rIdx++) {
+    const road = roads[indices ? indices[rIdx] : rIdx];
     const h = road.width / 2 - margin;
     if (h <= 0) continue;
     if (isDiagonalRoad(road)) {
@@ -954,10 +993,10 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
             (l0 <= -h && l1 <= -h && l2 <= -h && l3 <= -h) ||
             (l0 >= h && l1 >= h && l2 >= h && l3 >= h)) continue;
         if (!cornersChecked) {
-          if (!pointInRoadList(x0, z0, list, cornerMargin) ||
-              !pointInRoadList(x1, z1, list, cornerMargin) ||
-              !pointInRoadList(x2, z2, list, cornerMargin) ||
-              !pointInRoadList(x3, z3, list, cornerMargin)) return false;
+          if (!pointInRoadList(x0, z0, roads, indices, cornerMargin) ||
+              !pointInRoadList(x1, z1, roads, indices, cornerMargin) ||
+              !pointInRoadList(x2, z2, roads, indices, cornerMargin) ||
+              !pointInRoadList(x3, z3, roads, indices, cornerMargin)) return false;
           cornersChecked = true;
         }
         uncovered = [[
@@ -987,15 +1026,11 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
           remaining.push(polygon);
           continue;
         }
-        const planes = [
-          [ux, uz, p0Min],
-          [-ux, -uz, p1Min],
-          [-uz, ux, p2Min],
-          [uz, -ux, p3Min],
-        ];
         for (let q = 0; q < 4; q++) {
           if (polygon.length < 3) break;
-          const [nx, nz, minVal] = planes[q];
+          const nx = q === 0 ? ux : q === 1 ? -ux : q === 2 ? -uz : uz;
+          const nz = q === 0 ? uz : q === 1 ? -uz : q === 2 ? ux : -ux;
+          const minVal = q === 0 ? p0Min : q === 1 ? p1Min : q === 2 ? p2Min : p3Min;
           const parts = splitHalfPlane(polygon, nx, nz, minVal);
           if (parts.outside.length >= 3 && area(parts.outside) > EPS)
             remaining.push(parts.outside);
@@ -1017,10 +1052,10 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
     if (uncovered === null) {
       if (bMinX >= rMinX && bMaxX <= rMaxX && bMinZ >= rMinZ && bMaxZ <= rMaxZ) return true;
       if (!cornersChecked) {
-        if (!pointInRoadList(x0, z0, list, cornerMargin) ||
-            !pointInRoadList(x1, z1, list, cornerMargin) ||
-            !pointInRoadList(x2, z2, list, cornerMargin) ||
-            !pointInRoadList(x3, z3, list, cornerMargin)) return false;
+        if (!pointInRoadList(x0, z0, roads, indices, cornerMargin) ||
+            !pointInRoadList(x1, z1, roads, indices, cornerMargin) ||
+            !pointInRoadList(x2, z2, roads, indices, cornerMargin) ||
+            !pointInRoadList(x3, z3, roads, indices, cornerMargin)) return false;
         cornersChecked = true;
       }
       uncovered = [[
@@ -1046,13 +1081,11 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
         remaining.push(polygon);
         continue;
       }
-      for (const [axis, value, sign] of [
-        ["x", rMinX, 1],
-        ["x", rMaxX, -1],
-        ["z", rMinZ, 1],
-        ["z", rMaxZ, -1],
-      ]) {
+      for (let q = 0; q < 4; q++) {
         if (polygon.length < 3) break;
+        const axis = q < 2 ? "x" : "z";
+        const value = q === 0 ? rMinX : q === 1 ? rMaxX : q === 2 ? rMinZ : rMaxZ;
+        const sign = (q & 1) === 0 ? 1 : -1;
         const parts = split(polygon, axis, value, sign);
         if (parts.outside.length >= 3 && area(parts.outside) > EPS)
           remaining.push(parts.outside);
@@ -1062,7 +1095,7 @@ export function bodyOnRoad(body, roads, margin = 0.08) {
     uncovered = remaining;
     if (!uncovered.length) return true;
   }
-  if (uncovered === null) return Math.abs((body.length ?? 0) * (body.width ?? 0)) < EPS;
+  if (uncovered === null) return Math.abs(bodyArea) < EPS;
   return uncovered.reduce((sum, p) => sum + area(p), 0) < EPS;
 }
 export function interpolate(a, b, t, pose = { ...b }) {

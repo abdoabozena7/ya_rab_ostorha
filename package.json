@@ -11,6 +11,8 @@
     "test": "node --test tests/*.test.js",
     "test:standalone": "node --test --test-skip-pattern=\"spatial queries\" tests/core.test.js tests/city-realism-physics.test.js tests/city-surfaces-physics.test.js tests/metro-dense-layout.test.js tests/embedded-pursuit-world.test.js",
     "benchmark:standalone": "node --test --test-concurrency=1 --test-name-pattern=\"spatial queries|Performance benchmark\" tests/city-surfaces-physics.test.js tests/perf-scanner-and-surfaces.test.js",
+    "test:decisions": "node tools/run-decision-lab.mjs --mode audit",
+    "train:decisions": "node tools/run-decision-lab.mjs --mode train-and-verify",
     "train:policy": "node tools/train-policy.mjs"
   },
   "dependencies": {

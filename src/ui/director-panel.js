@@ -1,8 +1,10 @@
 import { DIRECTOR_CAMERA_SPECS } from "../render/director-cameras.js";
 
-const CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
-const PLAY_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M5 3.5l7.5 4.5L5 12.5V3.5z"/></svg>`;
-const PAUSE_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>`;
+const CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+const PLAY_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5l7.5 4.5L5 12.5V3.5z"/></svg>`;
+const PAUSE_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>`;
+const MINUS_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6h7"/></svg>`;
+const PLUS_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>`;
 
 const SPEED_PRESETS = [
   { value: -2, label: "-2×" },
@@ -37,7 +39,7 @@ export function mountDirectorPanel({
     <header class="director-header">
       <div class="director-title-group">
         <h2>Director View</h2>
-        <span id="directorModePill" class="director-mode-pill" data-mode="live">6 Cams Live · 360° Drag</span>
+        <span id="directorModePill" class="director-mode-pill" data-mode="live" title="Drag any tile to spin 360° rig · Mouse wheel to zoom lens">6 Cams Live · Drag 360° · Wheel Zoom</span>
       </div>
       <div class="director-telemetry" role="status" aria-label="Live safe-space clearance telemetry">
         <span id="directorPedMetric" class="director-metric" data-space-state="safe">
@@ -127,8 +129,8 @@ export function mountDirectorPanel({
           <span class="director-tile__spec" data-spec-readout="${spec.id}">${spec.baseFov}° · 1.0×</span>
         </span>
         <div class="director-tile__tools">
-          <button type="button" data-tile-zoom="-0.25" title="Zoom out ${spec.label}" aria-label="Zoom out ${spec.label}">−</button>
-          <button type="button" data-tile-zoom="0.25" title="Zoom in ${spec.label}" aria-label="Zoom in ${spec.label}">+</button>
+          <button type="button" data-tile-zoom="-0.25" title="Zoom out ${spec.label}" aria-label="Zoom out ${spec.label}">${MINUS_SVG}</button>
+          <button type="button" data-tile-zoom="0.25" title="Zoom in ${spec.label}" aria-label="Zoom in ${spec.label}">${PLUS_SVG}</button>
           <button type="button" data-tile-focus="${spec.id}" title="Promote ${spec.label} to primary focus">Focus</button>
         </div>
       </div>
@@ -351,7 +353,7 @@ export function mountDirectorPanel({
 
     modePillEl.dataset.mode = tl.mode;
     modePillEl.textContent = isLive
-      ? `${directorCameras.layout === "single-360" ? "360° Stage" : "6 Cams"} · Live ${tl.speed.toFixed(2).replace(/\.00$/, ".0")}×`
+      ? `${directorCameras.layout === "single-360" ? "360° Stage" : "6 Cams"} · Drag 360° · Live ${tl.speed.toFixed(2).replace(/\.00$/, ".0")}×`
       : `${tl.playing ? (tl.speed < 0 ? `Reversing ${tl.speed}×` : `Replay ${tl.speed}×`) : "Paused Frame"} · ${tl.offsetSeconds.toFixed(1)}s`;
 
     const c = clearance ?? tl.clearance;

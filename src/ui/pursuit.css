@@ -1,25 +1,30 @@
 .pursuit-panel {
-  --pursuit-line: #b7c8b83b;
-  --pursuit-text: #eef2e9;
-  --pursuit-muted: #bccdc0;
+  --pursuit-line: rgba(216, 202, 178, 0.18);
+  --pursuit-text: #f6efe2;
+  --pursuit-muted: #bcae98;
   position: fixed;
   z-index: 3;
-  top: 118px;
-  right: 24px;
-  width: min(304px, calc(100vw - 28px));
-  max-height: calc(100vh - 180px);
-  max-height: calc(100dvh - 180px);
+  top: 72px;
+  right: 14px;
+  width: min(292px, calc(100vw - 28px));
+  max-height: calc(100vh - 150px);
+  max-height: calc(100dvh - 150px);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #839d89 #25312a;
-  padding: 13px 15px 11px;
-  border: 1px solid #76857a99;
-  border-radius: 8px;
+  scrollbar-color: #6b6154 #11100e;
+  padding: 11px 12px 10px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
+  border-top: 2px solid #eba438;
+  border-radius: 6px;
   color: var(--pursuit-text);
-  background: #222d27;
-  box-shadow: 0 7px 20px #14271c55;
-  font-size: 13px;
+  background-color: rgba(24, 21, 18, 0.92);
+  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 3px 0 #0d0b0a,
+    0 10px 24px rgba(8, 7, 6, 0.54);
+  font-size: 12.5px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   text-shadow: none;
@@ -31,22 +36,29 @@
 }
 
 .pursuit-panel ::selection {
-  color: #17271e;
-  background: #b6dfc3;
+  color: #181410;
+  background-color: #eba438;
 }
 
 .pursuit-panel header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 9px;
 }
 
 .pursuit-panel h2 {
   margin: 0;
-  font-size: 19px;
-  line-height: 1.12;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
+  font-size: 17.5px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
+  color: var(--pursuit-text);
 }
 
 #pursuitScene {
@@ -58,40 +70,57 @@
 .pursuit-phase {
   flex: 0 0 auto;
   margin: 0;
-  padding: 3px 7px;
-  border: 1px solid currentColor;
+  padding: 2px 8px;
+  border: 1px solid rgba(216, 202, 178, 0.30);
   border-radius: 4px;
-  color: #c7d7c8;
-  font-size: 11px;
-  font-weight: bold;
-  line-height: 1.35;
+  background-color: #11100e;
+  color: #ede4d3;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
 }
 
 .pursuit-panel:is([data-phase="running"], [data-phase="escaped"]) .pursuit-phase {
-  color: #b7e5c7;
+  color: #7cdbc5;
+  border-color: rgba(56, 178, 154, 0.56);
+  background-color: #142521;
 }
 
 .pursuit-panel:is([data-phase="paused"], [data-phase="timeout"]) .pursuit-phase {
-  color: #ecd2a2;
+  color: #f5bf64;
+  border-color: rgba(235, 164, 56, 0.58);
+  background-color: #261d11;
 }
 
 .pursuit-panel:is([data-phase="captured"], [data-phase="crashed"]) .pursuit-phase,
 .pursuit-error {
-  color: #f5bbac;
+  color: #ffd4cc;
+}
+
+.pursuit-panel:is([data-phase="captured"], [data-phase="crashed"]) .pursuit-phase {
+  border-color: rgba(217, 59, 46, 0.62);
+  background-color: #291311;
 }
 
 .pursuit-controls {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.16fr) minmax(0, 0.89fr);
   align-items: end;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pursuit-controls label {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   color: var(--pursuit-muted);
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
   font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .pursuit-controls .pursuit-style {
@@ -106,48 +135,94 @@
 
 #pakoWorkflows {
   grid-template-columns: 1fr;
-  margin-top: 8px;
+  margin-top: 7px;
 }
+
 .pursuit-panel--simple .pursuit-controls:first-of-type {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
 }
+
 .pursuit-panel--simple:not([data-phase="running"]):not([data-phase="paused"]) #pursuitRunBtn {
-  background: #acd5b9;
-  border-color: #bddcc6;
-  color: #172a20;
-  font-weight: 700;
-}
-.pursuit-panel--simple #pursuitRunBtn:hover { background: #c9e9d1; }
-#pakoCheckpointChoice summary {
-  min-height: 32px;
-  padding: 7px 4px;
-  color: var(--pursuit-muted);
-  cursor: pointer;
-}
-#pakoCheckpointChoice input { width: 100%; }
-#pakoLabSetup { margin: 10px 0; }
-#pakoEpisodeOutcomes {
-  padding-top: 8px;
-  border-top: 1px solid #697f71;
-  color: #e4f1e7;
-}
-#settingsPanel[data-pako-workspace] :is(#pakoPause, #pakoStop, #metroPpoUse):disabled { display: none; }
-#pakoWatchLast { margin-bottom: 8px; }
-@media (max-width: 660px) {
-  .pursuit-panel.pursuit-panel--simple { top: 110px; }
+  background-color: #e05528;
+  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
+  border-color: #f2845a;
+  color: #16110d;
+  font-weight: 800;
 }
 
-.pako-session-limits, .pako-playback {
+.pursuit-panel--simple #pursuitRunBtn:hover {
+  background-color: #ec6436;
+}
+
+#pakoCheckpointChoice summary {
+  min-height: 28px;
+  padding: 5px 4px;
+  color: var(--pursuit-muted);
+  cursor: pointer;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+#pakoCheckpointChoice input {
+  width: 100%;
+}
+
+#pakoLabSetup {
+  margin: 8px 0;
+}
+
+#pakoEpisodeOutcomes {
+  padding-top: 7px;
+  border-top: 1px solid var(--pursuit-line);
+  color: var(--pursuit-text);
+  font-variant-numeric: tabular-nums;
+}
+
+#settingsPanel[data-pako-workspace] :is(#pakoPause, #pakoStop, #metroPpoUse):disabled {
+  display: none;
+}
+
+#pakoWatchLast {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 660px) {
+  .pursuit-panel.pursuit-panel--simple {
+    top: 106px;
+  }
+}
+
+.pako-session-limits,
+.pako-playback {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px 12px;
+  gap: 7px 10px;
+}
+
+.pako-session-limits {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid rgba(216, 202, 178, 0.24);
+  border-radius: 5px;
+  background-color: #11100e;
+}
+
+.pako-session-limits legend {
+  padding: 0 5px;
+  color: #bcae98;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 #settingsPanel[data-pako-workspace] {
-  width: min(440px, calc(100vw - 32px));
-  background: #202f2b;
-  scrollbar-color: #74918b #21322d;
+  width: min(428px, calc(100vw - 32px));
+  background-color: #181614;
+  scrollbar-color: #6b6154 #11100e;
 }
 
 #settingsPanel[data-pako-workspace] > :not(.drawer-head, #labScenarios),
@@ -160,7 +235,9 @@
   min-width: 0;
 }
 
-.pako-session-limits input, .pako-session-limits select, #pakoGhostFocus {
+.pako-session-limits input,
+.pako-session-limits select,
+#pakoGhostFocus {
   width: 100%;
 }
 
@@ -168,8 +245,9 @@
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid #405960;
-  border-radius: 4px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
+  border-radius: 5px;
+  background-color: #11100e;
 }
 
 body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-label, #loadingStatus) {
@@ -193,12 +271,13 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 #pursuitCheckpoint::file-selector-button {
   margin-inline-end: 6px;
-  padding: 5px 8px;
-  border: 1px solid var(--pursuit-line);
+  padding: 4px 8px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
   border-radius: 4px;
-  background: transparent;
-  color: inherit;
+  background-color: #282420;
+  color: var(--pursuit-text);
   font: inherit;
+  cursor: pointer;
 }
 
 #pursuitCheckpointStatus {
@@ -209,10 +288,12 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px 10px;
-  margin: 0 0 10px;
-  padding: 8px 0;
-  border-block: 1px solid var(--pursuit-line);
+  gap: 5px 8px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  background-color: #11100e;
+  border: 1px solid var(--pursuit-line);
+  border-radius: 5px;
 }
 
 .pursuit-arcade dl {
@@ -223,18 +304,61 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   margin: 0;
 }
 
-.pursuit-arcade dt { color: var(--pursuit-muted); }
-.pursuit-arcade dd { margin: 0 10px 0 0; font-weight: bold; }
-#pursuitTime { color: #f0cd89; }
-#pursuitPower { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-#pursuitPower[data-kind="giant"] { color: #f4cd83; }
-#pursuitPower[data-kind="ghost"] { color: #9de5df; }
-#pursuitPower[data-kind="mine"] { color: #f5b5ce; }
-#pursuitPower[data-kind="pulse"] { color: #b7d0f9; }
-.pursuit-arcade button { min-height: 34px; padding: 4px 8px; font-size: 12px; }
-#pursuitSoundNote { grid-column: 1 / -1; margin: 0; color: var(--pursuit-muted); }
-#pursuitSoundNote:empty { display: none; }
-#pursuitTouch { display: none; }
+.pursuit-arcade dt {
+  color: var(--pursuit-muted);
+}
+
+.pursuit-arcade dd {
+  margin: 0 10px 0 0;
+  font-weight: 800;
+}
+
+#pursuitTime {
+  color: #f5bf64;
+}
+
+#pursuitPower {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+#pursuitPower[data-kind="giant"] {
+  color: #f5bf64;
+}
+
+#pursuitPower[data-kind="ghost"] {
+  color: #7cdbc5;
+}
+
+#pursuitPower[data-kind="mine"] {
+  color: #ffd4cc;
+}
+
+#pursuitPower[data-kind="pulse"] {
+  color: #f7b288;
+}
+
+.pursuit-arcade button {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+#pursuitSoundNote {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--pursuit-muted);
+}
+
+#pursuitSoundNote:empty {
+  display: none;
+}
+
+#pursuitTouch {
+  display: none;
+}
 
 @media (pointer: coarse), (max-width: 660px) {
   #pursuitTouch:not([hidden]) {
@@ -243,21 +367,34 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
     z-index: 4;
     left: 14px;
     right: 14px;
-    bottom: max(122px, env(safe-area-inset-bottom));
+    bottom: max(116px, env(safe-area-inset-bottom));
     justify-content: center;
     gap: 7px;
   }
   #pursuitTouch button {
-    background: #222d27;
-    font-weight: bold;
-    min-width: 46px;
-    min-height: 48px;
-    padding: 6px 8px;
+    background-color: rgba(24, 21, 18, 0.94);
+    border: 1px solid rgba(216, 202, 178, 0.36);
+    border-top: 2px solid #eba438;
+    border-radius: 5px;
+    color: #f6efe2;
+    font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    min-width: 48px;
+    min-height: 46px;
+    padding: 6px 10px;
     touch-action: none;
     user-select: none;
+    box-shadow: 0 3px 0 #0d0b0a, 0 8px 18px rgba(8, 7, 6, 0.54);
   }
-  #pursuitTouch button:active { background: #48604d; }
-  .pursuit-arcade button { min-height: 44px; }
+  #pursuitTouch button:active {
+    background-color: #e05528;
+    color: #16110d;
+  }
+  .pursuit-arcade button {
+    min-height: 42px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -265,9 +402,9 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
     display: grid;
     grid-template-columns: minmax(0, 1fr) max-content;
     align-items: center;
-    gap: 6px 12px;
-    left: 14px;
-    right: 14px;
+    gap: 6px 10px;
+    left: 12px;
+    right: 12px;
     width: auto;
   }
   .pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) > :not([hidden]) {
@@ -290,70 +427,123 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
     grid-template-columns: auto auto;
     gap: 0 5px;
   }
-  .pursuit-panel--city-arcade .pursuit-arcade dd { margin: 0; }
-  .pursuit-panel--city-arcade .pursuit-controls { order: 2; }
-  .pursuit-panel--city-arcade #pursuitDiagnostics { order: 2; }
-  body:has(#pursuitTouch:not([hidden])) :is(#minimap, #mapLabel) { visibility: hidden; }
+  .pursuit-panel--city-arcade .pursuit-arcade dd {
+    margin: 0;
+  }
+  .pursuit-panel--city-arcade .pursuit-controls {
+    order: 2;
+  }
+  .pursuit-panel--city-arcade #pursuitDiagnostics {
+    order: 2;
+  }
+  body:has(#pursuitTouch:not([hidden])) :is(#minimap, #mapLabel) {
+    visibility: hidden;
+  }
 }
 
 .pursuit-controls :is(button, select) {
   width: 100%;
   min-width: 0;
-  min-height: 35px;
-  padding: 5px 6px;
-  border: 1px solid #879e8b99;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid rgba(216, 202, 178, 0.28);
   border-radius: 5px;
   color: var(--pursuit-text);
-  background: #304337;
-  font: inherit;
+  background-color: #282420;
+  box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.06);
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
   font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   text-align: center;
 }
 
+.pursuit-controls select {
+  padding-right: 24px;
+}
+
 .pursuit-controls :is(button, select):not(:disabled):hover {
-  background: #405648;
+  background-color: #332e28;
+  border-color: rgba(216, 202, 178, 0.48);
 }
 
 .pursuit-controls :is(button, select):focus-visible {
-  outline: 2px solid #b6dfc3;
+  outline: 2px solid #eba438;
   outline-offset: 2px;
 }
 
 .pursuit-controls select option {
   color: var(--pursuit-text);
-  background: #304337;
+  background-color: #282420;
+}
+
+#pursuitSurviveScenario {
+  padding-inline: 8px 24px;
+  text-align: start;
+}
+
+.lab-survive-arena {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid rgba(235, 164, 56, 0.38);
+  border-top: 2px solid #eba438;
+  border-radius: 5px;
+  background-color: #11100e;
+}
+
+.lab-survive-arena h3 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  color: #f5bf64;
+}
+
+.lab-survive-arena > p {
+  margin: 0 0 8px;
+  line-height: 1.42;
+}
+
+.lab-survive-arena select {
+  margin-block: 4px 8px;
+  padding: 6px 24px 6px 8px;
+  font-size: 12px;
 }
 
 .pursuit-controls #pursuitRunBtn:not(:disabled) {
-  border-color: #b0d7bc;
-  color: #17271e;
-  background: #b0d7bc;
-  font-weight: bold;
+  border-color: #f2845a;
+  color: #16110d;
+  background-color: #e05528;
+  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
+  font-weight: 800;
+  text-transform: uppercase;
 }
 
 .pursuit-controls #pursuitRunBtn:not(:disabled):hover {
-  background: #c7e4cd;
+  background-color: #ec6436;
 }
 
 .pursuit-controls :is(button, select):disabled {
-  border-color: #879e8b4d;
-  color: #a7baab;
-  background: #27352d;
+  border-color: rgba(216, 202, 178, 0.14);
+  color: #8c806d;
+  background-color: #161412;
+  background-image: none;
+  box-shadow: none;
   cursor: default;
 }
 
 .pursuit-readings {
   display: grid;
-  grid-template-columns: 61px minmax(0, 1fr);
+  grid-template-columns: 62px minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pursuit-readings:has(dd:not([hidden])) {
-  margin-top: 11px;
-  padding-top: 9px;
-  border-top: 1px solid var(--pursuit-line);
+  margin-top: 9px;
+  padding: 7px 9px;
+  background-color: #11100e;
+  border: 1px solid var(--pursuit-line);
+  border-radius: 5px;
 }
 
 .pursuit-readings dt,
@@ -370,10 +560,12 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 .pursuit-danger {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin: 10px 0 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--pursuit-line);
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 7px 8px;
+  background-color: #11100e;
+  border: 1px solid var(--pursuit-line);
+  border-radius: 5px;
 }
 
 .pursuit-danger div {
@@ -385,55 +577,57 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-danger dt {
-  font-size: 11px;
+  font-size: 10.5px;
+  text-transform: uppercase;
 }
 
 .pursuit-danger dd {
-  color: #f1dab0;
+  color: #f5bf64;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
   font-size: 15px;
-  font-weight: bold;
+  font-weight: 800;
 }
 
 .pursuit-progress,
 .pursuit-error {
-  margin: 7px 0 0;
-  font-size: 11px;
+  margin: 6px 0 0;
+  font-size: 11.5px;
 }
 
 @media (max-width: 850px) {
   .pursuit-panel {
-    top: 112px;
-    right: 14px;
-    width: min(280px, calc(100vw - 28px));
+    top: 102px;
+    right: 12px;
+    width: min(270px, calc(100vw - 24px));
   }
 }
 
 @media (max-width: 520px) {
   .pursuit-panel {
-    right: 12px;
-    width: min(258px, calc(100vw - 24px));
-    max-height: min(40vh, calc(100vh - 152px));
-    max-height: min(40dvh, calc(100dvh - 152px));
-    padding: 10px 11px;
+    right: 10px;
+    width: min(252px, calc(100vw - 20px));
+    max-height: min(40vh, calc(100vh - 146px));
+    max-height: min(40dvh, calc(100dvh - 146px));
+    padding: 9px 10px;
   }
 
   .pursuit-panel header {
-    margin-bottom: 8px;
+    margin-bottom: 7px;
   }
 
   .pursuit-controls :is(button, select) {
-    min-height: 42px;
+    min-height: 38px;
   }
 
   .pursuit-readings {
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: 54px minmax(0, 1fr);
   }
 }
 
 @media (max-height: 560px) and (orientation: landscape) {
   .pursuit-panel {
-    top: 94px;
-    max-height: calc(100dvh - 142px);
+    top: 88px;
+    max-height: calc(100dvh - 134px);
   }
 }
 
@@ -441,8 +635,8 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   display: flex;
   flex-direction: column;
   width: min(236px, calc(100vw - 28px));
-  max-height: calc(100dvh - 154px);
-  padding: 11px 12px 9px;
+  max-height: calc(100dvh - 146px);
+  padding: 10px 11px 9px;
 }
 
 .pursuit-panel--cinematic > :not(#pursuitDiagnostics) {
@@ -451,13 +645,13 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 @media (min-width: 521px) {
   .pursuit-panel:has(#pursuitDiagnostics[open]) {
-    max-height: calc(100dvh - 383px);
+    max-height: calc(100dvh - 370px);
   }
 }
 
 @media (min-width: 521px) and (max-height: 740px) {
   .pursuit-panel:has(#pursuitDiagnostics[open]) {
-    max-height: calc(100dvh - 251px);
+    max-height: calc(100dvh - 242px);
   }
 }
 
@@ -465,13 +659,13 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 3px 7px;
-  margin-bottom: 8px;
+  gap: 3px 6px;
+  margin-bottom: 7px;
 }
 
 .pursuit-panel--cinematic h2 {
   font-size: 16px;
-  line-height: 1.3;
+  line-height: 1.2;
 }
 
 .pursuit-panel--cinematic header > div {
@@ -482,7 +676,7 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   grid-column: 1 / -1;
   grid-row: 2;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pursuit-panel--cinematic .pursuit-phase {
@@ -491,39 +685,47 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-panel--cinematic[data-response="contact"] .pursuit-phase {
-  color: #efd1a0;
+  color: #f5bf64;
+  border-color: rgba(235, 164, 56, 0.58);
+  background-color: #261d11;
 }
 
 .pursuit-panel--cinematic[data-response="search"] .pursuit-phase {
-  color: #d3ded2;
+  color: #d6e4f2;
+  border-color: rgba(134, 180, 232, 0.48);
+  background-color: #18202b;
 }
 
 .pursuit-heat {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
-  padding: 3px 0 7px;
+  gap: 7px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  background-color: #11100e;
+  border: 1px solid var(--pursuit-line);
+  border-radius: 4px;
   color: var(--pursuit-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 #pursuitWanted {
-  color: #f8cc79;
-  font-size: 17px;
+  color: #eba438;
+  font-size: 16.5px;
   letter-spacing: 1px;
   line-height: 1;
 }
 
 #pursuitWanted span + span {
-  color: #b6c1b6;
+  color: #786d5e;
 }
 
 .pursuit-practice,
 .pursuit-practice-status {
-  margin: 8px 0 0;
+  margin: 7px 0 0;
   color: var(--pursuit-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pursuit-practice {
@@ -538,21 +740,24 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   width: 15px;
   height: 15px;
   margin: 0;
-  accent-color: #b0d7bc;
+  accent-color: #e05528;
 }
 
 .pursuit-situation {
-  padding: 5px 0 7px;
-  border-top: 1px solid var(--pursuit-line);
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  background-color: #11100e;
+  border: 1px solid var(--pursuit-line);
+  border-radius: 4px;
 }
 
 .pursuit-situation dl {
   display: grid;
   grid-template-columns: max-content 1fr max-content auto;
   align-items: baseline;
-  gap: 5px;
+  gap: 4px 6px;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pursuit-situation dt {
@@ -560,7 +765,7 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-situation dd {
-  font-weight: bold;
+  font-weight: 700;
 }
 
 #pursuitHealth {
@@ -576,29 +781,33 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-panel--cinematic #pursuitRestartBtn:not(:disabled) {
-  background: #27382f;
+  background-color: #282420;
 }
 
 .pursuit-panel--cinematic #pursuitRestartBtn:not(:disabled):hover {
-  background: #405648;
+  background-color: #332e28;
 }
 
 #pursuitDiagnostics {
   min-height: 0;
-  max-height: min(36dvh, 17rem);
-  margin-top: 3px;
+  max-height: min(36dvh, 16rem);
+  margin-top: 4px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #839d89 #25312a;
+  scrollbar-color: #6b6154 #11100e;
 }
 
 #pursuitDiagnostics summary {
-  padding: 7px 2px 3px;
-  border-radius: 2px;
+  padding: 6px 2px 3px;
+  border-radius: 3px;
   color: var(--pursuit-muted);
   cursor: pointer;
-  font-size: 12px;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 #pursuitDiagnostics summary:hover {
@@ -607,11 +816,11 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 @media (max-width: 520px) {
   .pursuit-panel--dispatch:is([data-phase="running"], [data-phase="paused"]) {
-    left: 14px;
-    right: 14px;
+    left: 12px;
+    right: 12px;
     width: auto;
     max-height: 23dvh;
-    padding: 8px 11px;
+    padding: 8px 10px;
   }
   .pursuit-panel--dispatch:is([data-phase="running"], [data-phase="paused"]) #pursuitScene {
     display: none;
@@ -619,14 +828,14 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 #pursuitDiagnostics summary:focus-visible {
-  outline: 2px solid #b6dfc3;
+  outline: 2px solid #eba438;
   outline-offset: -2px;
 }
 
 #pursuitDiagnostics[open] summary {
   position: sticky;
   top: 0;
-  background: #222d27;
+  background-color: #181614;
 }
 
 #pursuitDiagnostics .pursuit-readings:has(dd:not([hidden])) {
@@ -639,14 +848,14 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-pack-case select {
-  padding-inline: 8px;
+  padding-inline: 8px 24px;
   text-align: start;
 }
 
 #packCaseDescription {
   margin: 4px 0 0;
   color: var(--pursuit-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pursuit-panel--pack #pursuitUnitCount {
@@ -659,30 +868,31 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 }
 
 .pursuit-panel--pack .pursuit-practice input:focus-visible {
-  outline: 2px solid #b6dfc3;
+  outline: 2px solid #eba438;
   outline-offset: 2px;
 }
 
 .pursuit-pack-feedback,
 .pursuit-pack-reward {
-  margin: 0 0 7px;
-  font-size: 12px;
+  margin: 0 0 6px;
+  font-size: 11.5px;
 }
 
 .pursuit-pack-feedback {
-  color: #ecd2a2;
-  font-weight: bold;
+  color: #f5bf64;
+  font-weight: 700;
 }
 
 .pursuit-pack-feedback[data-kind="impact"] {
-  padding: 5px 7px;
+  padding: 5px 8px;
+  border: 1px solid rgba(217, 59, 46, 0.58);
   border-radius: 4px;
-  color: #ffdbd0;
-  background: #4a332d;
+  color: #ffd4cc;
+  background-color: #291311;
 }
 
 .pursuit-pack-feedback[data-kind="clear"] {
-  color: #b7e5c7;
+  color: #7cdbc5;
 }
 
 .pursuit-pack-reward {
@@ -691,11 +901,11 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 @media (max-width: 520px) {
   .pursuit-panel--pack {
-    max-height: min(45dvh, calc(100dvh - 156px));
+    max-height: min(45dvh, calc(100dvh - 150px));
   }
 }
 
-/* --- Active Chase Horizontal HUD Strip (#chaseBar) + Nitro + Crowd Ahead --- */
+/* --- 4. Active Chase Horizontal HUD Strip (#chaseBar) + Nitro + Crowd Ahead --- */
 
 .touch-controls-host {
   display: contents;
@@ -703,27 +913,32 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 .chase-bar {
   position: fixed;
-  z-index: 3;
-  top: 58px;
+  z-index: 5;
+  top: 38px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   max-width: calc(100vw - 24px);
-  padding: 5px 8px 5px 14px;
-  border: 1px solid rgba(164, 198, 176, 0.34);
+  padding: 2px 7px 2px 10px;
+  border: 1px solid rgba(216, 202, 178, 0.30);
+  border-top: 2px solid #e05528;
   border-radius: 999px;
-  color: #eef4ef;
-  background: rgba(20, 29, 25, 0.84);
-  backdrop-filter: blur(12px) saturate(1.25);
-  -webkit-backdrop-filter: blur(12px) saturate(1.25);
-  box-shadow: 0 10px 28px rgba(8, 16, 13, 0.48);
-  font-size: 12px;
-  line-height: 1.25;
+  color: #f6efe2;
+  background-color: rgba(24, 21, 18, 0.88);
+  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.90) 0%, rgba(22, 19, 16, 0.94) 100%);
+  backdrop-filter: blur(4px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 2px 0 #0d0b0a,
+    0 6px 16px rgba(8, 7, 6, 0.48);
+  font-size: 11px;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  pointer-events: auto;
 }
 
 .chase-bar[hidden],
@@ -733,106 +948,113 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 .chase-bar__stars {
   flex: 0 0 auto;
-  color: #f8cc79;
-  font-size: 14px;
-  letter-spacing: 1px;
+  color: #eba438;
+  text-shadow: 1px 1px 0 rgba(12, 10, 8, 0.92);
+  font-size: 13.5px;
+  letter-spacing: 0.5px;
   line-height: 1;
 }
 
 .chase-bar__stars[data-cooling="true"] {
-  color: #fde68a;
-  opacity: 0.9;
+  color: #f5bf64;
+  opacity: 0.92;
 }
 
 .chase-bar__status {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 250px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #d6e5da;
-  font-weight: 600;
+  color: #ede4d3;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .chase-nitro {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 9px;
-  border: 1px solid rgba(94, 234, 212, 0.36);
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid rgba(216, 202, 178, 0.24);
   border-radius: 999px;
-  background: rgba(12, 24, 28, 0.78);
-  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  background-color: #11100e;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .chase-nitro__label {
-  min-width: 54px;
-  color: #9be7ff;
-  font-size: 10px;
+  min-width: 46px;
+  color: #f5bf64;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  font-style: italic;
+  letter-spacing: 0.05em;
   text-align: center;
   text-transform: uppercase;
 }
 
 .chase-nitro__track {
   position: relative;
-  width: 68px;
-  height: 7px;
+  width: 58px;
+  height: 6px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.13);
+  background-color: #282420;
+  border: 1px solid rgba(216, 202, 178, 0.22);
 }
 
 .chase-nitro__fill {
   width: 100%;
   height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #38bdf8 0%, #5eead4 100%);
+  background: linear-gradient(90deg, #e05528 0%, #eba438 100%);
   transition: width 90ms linear, background 160ms ease, box-shadow 160ms ease;
 }
 
 .chase-nitro[data-nitro-state="boosting"] {
-  border-color: rgba(103, 232, 249, 0.85);
-  background: rgba(14, 34, 42, 0.92);
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.42), inset 0 0 8px rgba(251, 191, 36, 0.22);
+  border-color: #e05528;
+  background-color: #28160f;
+  box-shadow: 0 3px 0 #0d0b0a, inset 0 1px 6px rgba(224, 85, 40, 0.28);
 }
 
 .chase-nitro[data-nitro-state="boosting"] .chase-nitro__label {
-  color: #fef08a;
+  color: #ffd9b8;
 }
 
 .chase-nitro[data-nitro-state="boosting"] .chase-nitro__fill {
-  background: linear-gradient(90deg, #22d3ee 0%, #67e8f9 48%, #fbbf24 100%);
-  box-shadow: 0 0 10px rgba(34, 211, 238, 0.65);
+  background: linear-gradient(90deg, #e05528 0%, #eba438 55%, #fff6e0 100%);
 }
 
 .chase-nitro[data-nitro-state="ped-hold"] {
-  border-color: rgba(251, 191, 36, 0.78);
-  background: rgba(44, 37, 17, 0.9);
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.28);
+  border-color: rgba(56, 178, 154, 0.68);
+  background-color: #142521;
+  box-shadow: 0 3px 0 #0d0b0a;
 }
 
 .chase-nitro[data-nitro-state="ped-hold"] .chase-nitro__label {
-  color: #fcd34d;
+  color: #7cdbc5;
 }
 
 .chase-nitro[data-nitro-state="ped-hold"] .chase-nitro__fill {
-  background: linear-gradient(90deg, #10b981 0%, #f59e0b 100%);
+  background: linear-gradient(90deg, #38b29a 0%, #eba438 100%);
 }
 
 .chase-nitro[data-nitro-state="recharging"] {
-  border-color: rgba(148, 163, 184, 0.34);
-  background: rgba(18, 25, 30, 0.76);
+  border-color: rgba(216, 202, 178, 0.20);
+  background-color: #151311;
 }
 
 .chase-nitro[data-nitro-state="recharging"] .chase-nitro__label {
-  color: #94a3b8;
+  color: #bcae98;
 }
 
 .chase-nitro[data-nitro-state="recharging"] .chase-nitro__fill {
-  background: linear-gradient(90deg, #64748b 0%, #94a3b8 100%);
+  background: linear-gradient(90deg, #874124 0%, #c4642c 100%);
 }
 
 .chase-bar__crowd-btn,
@@ -840,97 +1062,107 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 11px;
+  gap: 4px;
+  min-height: 21px;
+  padding: 1px 8px;
   border-radius: 999px;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 700;
+  box-shadow: 0 1.5px 0 #0d0b0a;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .chase-bar__crowd-btn {
-  border: 1px solid rgba(251, 191, 36, 0.58);
-  color: #fde68a;
-  background: linear-gradient(180deg, rgba(64, 49, 21, 0.92), rgba(44, 34, 15, 0.92));
+  border: 1px solid rgba(235, 164, 56, 0.48);
+  color: #f5bf64;
+  background-color: #251e16;
+  background-image: none;
 }
 
 .chase-bar__crowd-btn:not(:disabled):hover {
-  border-color: rgba(253, 224, 71, 0.84);
-  background: linear-gradient(180deg, rgba(82, 63, 26, 0.95), rgba(56, 43, 19, 0.95));
+  border-color: #eba438;
+  background-color: #31271c;
+  color: #fff6e4;
 }
 
 .chase-bar__crowd-btn:not([data-just-spawned="true"])::after {
   content: "G";
   display: inline-block;
   padding: 1px 5px;
-  border: 1px solid rgba(253, 230, 138, 0.36);
-  border-radius: 4px;
-  color: #fef3c7;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 10px;
+  border: 1px solid rgba(245, 191, 100, 0.44);
+  border-radius: 3px;
+  color: #f5bf64;
+  background-color: #11100e;
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
+  font-size: 10.5px;
   font-weight: 800;
   line-height: 1.2;
 }
 
 .chase-bar__crowd-btn[data-just-spawned="true"] {
-  border-color: #6ee7b7;
-  color: #ecfdf5;
-  background: linear-gradient(180deg, rgba(16, 94, 67, 0.96), rgba(12, 68, 49, 0.96));
-  box-shadow: 0 0 14px rgba(52, 211, 153, 0.42);
+  border-color: #38b29a;
+  color: #dffaf2;
+  background-color: #152a25;
+  box-shadow: 0 2px 0 #0d0b0a;
 }
 
 .chase-bar__stop-btn {
-  border: 1px solid rgba(248, 165, 152, 0.48);
-  color: #fecaca;
-  background: rgba(68, 33, 30, 0.86);
+  margin-left: 2px;
+  border: 1px solid rgba(217, 59, 46, 0.66);
+  color: #ffd4cc;
+  background-color: #291311;
+  background-image: none;
 }
 
 .chase-bar__stop-btn:not(:disabled):hover {
-  border-color: rgba(252, 165, 165, 0.76);
-  background: rgba(90, 41, 37, 0.92);
+  border-color: #ef5a50;
+  background-color: #c9332a;
+  color: #fffaf5;
 }
 
 .chase-bar :is(button):focus-visible {
-  outline: 2px solid #b6dfc3;
+  outline: 2px solid #eba438;
   outline-offset: 2px;
 }
 
 #pursuitTouch #touchNitro {
-  border: 1px solid rgba(56, 189, 248, 0.65);
-  color: #bae6fd;
-  background: #172b34;
-  letter-spacing: 0.04em;
+  border: 1px solid rgba(224, 85, 40, 0.72);
+  border-top: 2px solid #e05528;
+  color: #ffd9b8;
+  background-color: #28160f;
+  letter-spacing: 0.05em;
 }
 
 #pursuitTouch #touchNitro[data-nitro-state="boosting"],
 #pursuitTouch #touchNitro:active {
-  border-color: #67e8f9;
-  color: #fef08a;
-  background: #164152;
-  box-shadow: 0 0 12px rgba(34, 211, 238, 0.42);
+  border-color: #f2845a;
+  color: #16110d;
+  background-color: #e05528;
+  box-shadow: 0 2px 0 #0d0b0a;
 }
 
 #pursuitTouch #touchNitro[data-nitro-state="ped-hold"] {
-  border-color: rgba(251, 191, 36, 0.75);
-  color: #fcd34d;
-  background: #332b16;
+  border-color: rgba(56, 178, 154, 0.72);
+  color: #7cdbc5;
+  background-color: #142521;
 }
 
 @media (max-width: 960px) {
   .chase-bar {
-    gap: 7px;
-    padding: 4px 7px 4px 11px;
+    gap: 6px;
+    padding: 4px 7px 4px 10px;
   }
 
   .chase-bar__status {
-    max-width: 148px;
+    max-width: 142px;
   }
 
   .chase-nitro__track {
-    width: 52px;
+    width: 50px;
   }
 
   .chase-bar__crowd-btn:not([data-just-spawned="true"])::after {
@@ -940,13 +1172,13 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 @media (max-width: 640px) {
   .chase-bar {
-    top: 54px;
+    top: 50px;
     left: 8px;
     right: 8px;
     transform: none;
     max-width: none;
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
     padding: 4px 8px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -957,8 +1189,8 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   }
 
   .chase-bar__status {
-    max-width: 96px;
-    font-size: 11px;
+    max-width: 94px;
+    font-size: 11.5px;
   }
 
   .chase-nitro {
@@ -967,8 +1199,8 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   }
 
   .chase-nitro__label {
-    min-width: 46px;
-    font-size: 9.5px;
+    min-width: 48px;
+    font-size: 11px;
   }
 
   .chase-nitro__track {
@@ -977,7 +1209,7 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
   .chase-bar__crowd-btn,
   .chase-bar__stop-btn {
-    min-height: 28px;
+    min-height: 26px;
     padding: 3px 8px;
     font-size: 11px;
   }
@@ -987,8 +1219,158 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   .chase-nitro,
   .chase-nitro__fill,
   .chase-bar__crowd-btn,
-  .chase-bar__stop-btn {
+  .chase-bar__stop-btn,
+  .survive-intro-banner__progress-fill,
+  .survive-intro-banner__skip {
     transition: none !important;
   }
 }
+
+/* --- 5. Cinematic AI Survive 360° Establishing Intro Banner (#surviveIntroBanner) --- */
+
+.survive-intro-banner {
+  position: fixed;
+  z-index: 4;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  padding: 2px 8px 3px 11px;
+  border: 1px solid rgba(235, 164, 56, 0.42);
+  border-top: 1.5px solid #eba438;
+  border-radius: 999px;
+  color: #f6efe2;
+  background-color: rgba(24, 21, 18, 0.84);
+  background-image: linear-gradient(90deg, rgba(40, 36, 32, 0.88) 0%, rgba(22, 19, 16, 0.92) 100%);
+  backdrop-filter: blur(4px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 2px 0 #0d0b0a,
+    0 6px 16px rgba(8, 7, 6, 0.44);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.survive-intro-banner[hidden] {
+  display: none !important;
+}
+
+.survive-intro-banner__body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.survive-intro-banner__meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.survive-intro-banner__tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #f5bf64;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.survive-intro-banner__tag::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: #e05528;
+}
+
+.survive-intro-banner__title {
+  overflow: hidden;
+  color: #f6efe2;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
+  font-size: 11.5px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  text-shadow: 1px 1px 0 rgba(15, 13, 11, 0.94);
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.survive-intro-banner__skip {
+  flex: 0 0 auto;
+  min-height: 18px;
+  padding: 1px 7px;
+  border: 1px solid rgba(235, 164, 56, 0.52);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 #0d0b0a;
+  color: #f5bf64;
+  background-color: #251e16;
+  background-image: none;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.survive-intro-banner__skip:not(:disabled):hover,
+.survive-intro-banner__skip:hover {
+  border-color: #eba438;
+  color: #fff6e4;
+  background-color: #32281c;
+}
+
+.survive-intro-banner__skip:focus-visible {
+  outline: 2px solid #eba438;
+  outline-offset: 2px;
+}
+
+.survive-intro-banner__progress {
+  width: 100%;
+  height: 2px;
+  margin-top: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: #11100e;
+}
+
+.survive-intro-banner__progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #e05528 0%, #eba438 100%);
+  transition: width 70ms linear;
+}
+
+@media (max-width: 640px) {
+  .survive-intro-banner {
+    top: 88px;
+    width: calc(100vw - 16px);
+    padding: 7px 9px 8px 11px;
+  }
+
+  .survive-intro-banner__title {
+    font-size: 12px;
+  }
+
+  .survive-intro-banner__skip {
+    min-height: 25px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+}
+
 

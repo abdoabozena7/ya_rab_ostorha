@@ -3,9 +3,9 @@ import { angleDelta, distance, overlaps, pointOnRoad, sweepSafe } from "./geomet
 import {
   AGGRESSIVE_CHASE_PRESENCE, aggressivePatrolPace, isAggressiveChase,
 } from "./pako-aggressive-police.js";
-import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, sweepSafeWithCurbs } from "./pako-curb.js";
+import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, curbStaticsInBounds, prepareCurbSweepStatics, sweepSafeWithCurbs } from "./pako-curb.js";
 import { PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
-import { METRO_CRAZY_FLEET, METRO_CRAZY_MODE } from "./metro-crazy.js";
+import { METRO_CRAZY_ASSAULT, METRO_CRAZY_FLEET, METRO_CRAZY_MODE, isCrazyMode } from "./metro-crazy.js";
 import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "./pursuit-controls.js";
 import {
   CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE,
@@ -17,7 +17,7 @@ import {
   resolveSurveillanceZones, updateDispatchEscape,
 } from "./pursuit-dispatch.js";
 import { playerVehicleDimensions } from "./vehicle-spec.js";
-import { followPath, integrateVehicle, vehicleProbe } from "./vehicle.js";
+import { followPath, integrateVehicle, vehicleProbe, vehicleProbeInto, clearVehicleMotion } from "./vehicle.js";
 import {
   WHEEL_SCRUB_MODE,
   computeWheelWorldPositions,
@@ -91,6 +91,12 @@ export const CIVILIAN_TIMED_YIELD = "timed-stop-reserve-v4";
 export const PATROL_TRAFFIC_PREVIEW = "visible-traffic-v1";
 export const DISPATCH_DAMAGE_FEEDBACK = "accepted-contact-v1";
 export const ASPHALT_WEAVE_PROFILE = "asphalt-weave-v1";
+export const HIGH_TEMPO_CHASE_PROFILE = "high-tempo-v1";
+export const RELENTLESS_RAM_PURSUIT = "relentless-ram-v1";
+
+export function isRelentlessRamPursuit(state) {
+  return (state?.gta?.config ?? state)?.pursuitAggression === RELENTLESS_RAM_PURSUIT;
+}
 export const GTA_UNIT_TYPES = Object.freeze(["patrol", "interceptor", "swat"]);
 export const GTA_AI_STATES = Object.freeze([
   "APPROACH", "PURSUIT", "FLANK", "PIT_MANEUVER", "RAM", "BLOCK_INTERCEPT",
@@ -122,7 +128,7 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
     if (!Object.hasOwn(GtaChaseConfig, key) &&
         !["ruleset", "surveillanceZones", "civilianCrossingPreview", "patrolTrafficPreview", "damageFeedback", "curbSupport",
           "patrolChainYield", "chasePresence", "tacticalPursuit", "policeFairness", "cityPackPressure", "routeMemory",
-          "crazyMode", "chaseWeavingProfile"].includes(key))
+          "crazyMode", "chaseWeavingProfile", "chasePaceProfile", "pursuitAggression", "surviveMode", "surviveSeed"].includes(key))
       throw new TypeError(`Unknown GTA chase config field: ${key}`);
   const config = { ...GtaChaseConfig, wantedLevelStart: level, ...options };
   if (Object.hasOwn(config, "ruleset") && config.ruleset !== "legacy" && config.ruleset !== DISPATCH_RULESET)
@@ -165,7 +171,7 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
         config.routeMemory === OBSERVED_CORRIDOR_RETREAT && isSustainedCityPack(config) && config.wantedLevelStart >= 4))
     throw new TypeError(`routeMemory requires "${OBSERVED_CORRIDOR_MEMORY}" with Metro Pack Pressure or "${OBSERVED_CORRIDOR_RETREAT}" with sustained Metro Pack Pressure at Level 4 or 5`);
   if (Object.hasOwn(config, "crazyMode") &&
-      (![METRO_CRAZY_MODE, METRO_CRAZY_FLEET].includes(config.crazyMode) ||
+      (!isCrazyMode(config.crazyMode) ||
         !isSustainedCityPack(config) || config.curbSupport !== METRO_CITY_CURBS))
     throw new TypeError("Crazy Mode requires sustained Metro Pack Pressure and City curb support");
   if (Object.hasOwn(config, "patrolChainYield") &&
@@ -174,6 +180,20 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
   if (Object.hasOwn(config, "chaseWeavingProfile") &&
       (config.ruleset !== DISPATCH_RULESET || config.chaseWeavingProfile !== ASPHALT_WEAVE_PROFILE))
     throw new TypeError(`chaseWeavingProfile requires "${ASPHALT_WEAVE_PROFILE}" and ruleset "${DISPATCH_RULESET}"`);
+  if (Object.hasOwn(config, "chasePaceProfile") &&
+      (config.ruleset !== DISPATCH_RULESET || config.chasePaceProfile !== HIGH_TEMPO_CHASE_PROFILE))
+    throw new TypeError(`chasePaceProfile requires "${HIGH_TEMPO_CHASE_PROFILE}" and ruleset "${DISPATCH_RULESET}"`);
+  if (Object.hasOwn(config, "pursuitAggression") &&
+      (config.ruleset !== DISPATCH_RULESET || config.pursuitAggression !== RELENTLESS_RAM_PURSUIT))
+    throw new TypeError(`pursuitAggression requires "${RELENTLESS_RAM_PURSUIT}" and ruleset "${DISPATCH_RULESET}"`);
+  if (Object.hasOwn(config, "surviveMode") &&
+      (config.ruleset !== DISPATCH_RULESET || config.surviveMode !== "ai-survive-v1"))
+    throw new TypeError(`surviveMode requires "ai-survive-v1" and ruleset "${DISPATCH_RULESET}"`);
+  if (Object.hasOwn(config, "surviveSeed") &&
+      (config.ruleset !== DISPATCH_RULESET ||
+        (typeof config.surviveSeed !== "string" &&
+          !(typeof config.surviveSeed === "number" && Number.isFinite(config.surviveSeed)))))
+    throw new TypeError(`surviveSeed requires a string or finite number and ruleset "${DISPATCH_RULESET}"`);
   for (const key of ["wantedLevelStart", "wantedLevelMax", "maxActivePatrols"]) {
     const min = key === "maxActivePatrols" ? 0 : 1, max = key === "maxActivePatrols" ? 32 : 5;
     if (!Number.isInteger(config[key]) || config[key] < min || config[key] > max)
@@ -194,8 +214,11 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
 
 export function initializeGtaPursuit(state, player, config) {
   const dispatch = config.ruleset === DISPATCH_RULESET;
-  const fairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config)
-    ? playerVehicleDimensions(player).chaseMaxSpeedMps : undefined;
+  const highTempo = config.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE;
+  const relentless = isRelentlessRamPursuit(config);
+  const baseChaseMaxSpeed = playerVehicleDimensions(player).chaseMaxSpeedMps;
+  const fairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) && !relentless
+    ? (highTempo && baseChaseMaxSpeed !== undefined ? 31 : baseChaseMaxSpeed) : undefined;
   state.wantedLevel = config.wantedLevelStart;
   state.stepEvents = [];
   state.gta = {
@@ -217,13 +240,14 @@ export function initializeGtaDurability(actor, maxHealth, massKg) {
 function dispatchPatrolSpec(state, unitType) {
   const { config, fairPatrolMaxSpeedMps } = state.gta;
   const sustained = isSustainedCityPack(config);
+  const relentless = isRelentlessRamPursuit(config);
   const spec = tacticalPatrolSpec(unitType, state.wantedLevel, config.npcSpeedMultiplier,
-    sustained ? undefined : config.policeFairness);
+    (sustained || relentless) ? undefined : config.policeFairness);
   return {
     ...spec,
-    maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (sustained ? 36 : Infinity)),
-    acceleration: spec.acceleration * (sustained ? 1.18 : 1),
-    braking: spec.braking * (sustained ? 1.1 : 1),
+    maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (relentless ? 38 : sustained ? 36 : Infinity)),
+    acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1),
+    braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1),
   };
 }
 
@@ -293,19 +317,55 @@ function directCommand(car, aim, pace, steerBias = 0, dispatch = false, lateralA
   return { steer, targetSpeed: Math.min(car.maxSpeed, pace, curveSpeed) };
 }
 
+const recoveryWorldGrids = new WeakMap();
+const recoveryStaticCandidates = [], recoveryActorCandidates = [];
+
+function recoveryWorldGrid(world) {
+  const { statics, staticIndex, tick } = world;
+  if (!Array.isArray(statics) || !staticIndex || !Number.isSafeInteger(tick)) return null;
+  let entry = recoveryWorldGrids.get(world);
+  const count = statics.length, first = statics[0], last = statics[count - 1];
+  if (entry?.statics === statics && entry.index === staticIndex && entry.tick === tick &&
+      entry.revision === staticIndex._rebuilds && entry.indexCount === staticIndex.itemCount &&
+      entry.count === count && entry.first === first && entry.last === last) {
+    return entry.grid;
+  }
+  if (!entry) recoveryWorldGrids.set(world, entry = {});
+  entry.statics = statics; entry.index = staticIndex; entry.tick = tick;
+  entry.revision = staticIndex._rebuilds; entry.indexCount = staticIndex.itemCount;
+  entry.count = count; entry.first = first; entry.last = last;
+  // World updates its static index when an obstacle moves during the tick.
+  return entry.grid = statics.some(body => body.type === "pedestrian") ? null : prepareCurbSweepStatics(statics);
+}
+
 function recoveryBlockers(world, car) {
-  const { player, pursuit } = world;
-  const localStatics = world.statics.filter(s => {
-    const span = ((s.width ?? 0) + (s.length ?? 0)) * 0.5 + 9;
-    return Math.abs(s.x - car.x) <= span && Math.abs(s.z - car.z) <= span;
-  });
-  const blockers = localStatics.concat(world.actorIndex.near(car, 9)
-    .filter(body => body !== car && body !== player));
+  const { player, pursuit, statics } = world;
+  const grid = recoveryWorldGrid(world);
+  // The grid enclosure uses absolute half-extents. Keep the original recovery predicate and order.
+  const localStatics = grid && Number.isFinite(car.x) && Number.isFinite(car.z)
+    ? curbStaticsInBounds(statics, car.x - 9 - 1e-7, car.x + 9 + 1e-7,
+      car.z - 9 - 1e-7, car.z + 9 + 1e-7, recoveryStaticCandidates, grid)
+    : statics;
+  const blockers = [];
+  for (let i = 0; i < localStatics.length; i++) {
+    const solid = localStatics[i];
+    const span = ((solid.width ?? 0) + (solid.length ?? 0)) * 0.5 + 9;
+    if (Math.abs(solid.x - car.x) <= span && Math.abs(solid.z - car.z) <= span) blockers.push(solid);
+  }
+  const actorIndex = world.actorIndex;
+  const near = typeof actorIndex.nearInto === "function"
+    ? actorIndex.nearInto(car, 9, recoveryActorCandidates) : actorIndex.near(car, 9);
+  for (let i = 0; i < near.length; i++) {
+    const body = near[i];
+    if (body !== car && body !== player) blockers.push(body);
+  }
   if (isDispatchTracked(pursuit.response)) {
     blockers.push({ ...vehicleProbe(player, 0), ...pursuit.response.lastSeen });
   }
   return blockers;
 }
+
+const recoveryProbeA = {}, recoveryProbeB = {};
 
 function projectRecovery(world, car, command, steps, blockers) {
   const aggressive = isAggressiveChase(world.pursuit);
@@ -316,19 +376,28 @@ function projectRecovery(world, car, command, steps, blockers) {
     ? blockers.filter(b => !closeNonPed.includes(b))
     : blockers;
   const curbPrivilege = canPatrolUseCurbPrivilege(world, car);
-  let pose = { ...vehicleProbe(car, car.speed), gtaSlipMps: car.gtaSlipMps, gtaYawRate: car.gtaYawRate };
+  const broadPhase = curbPrivilege ? prepareCurbSweepStatics(strictBlockers) : null;
+  let pose = vehicleProbeInto(car, car.speed, recoveryProbeA);
+  let next = vehicleProbeInto(car, car.speed, recoveryProbeB);
+  // The former spread seeded geometry, not the probe's private motion state.
+  clearVehicleMotion(pose);
+  clearVehicleMotion(next);
+  pose.gtaSlipMps = car.gtaSlipMps;
+  pose.gtaYawRate = car.gtaYawRate;
   for (let i = 0; i < steps; i++) {
-    const next = integrateVehicle(pose, command, STEP);
+    integrateVehicle(pose, command, STEP, next);
     integrateGtaSlip(pose, next);
     const supported = curbPrivilege
-      ? sweepSafeWithCurbs(pose, next, strictBlockers, world.roads, world.pursuit.gta.curb).safe
+      ? sweepSafeWithCurbs(pose, next, strictBlockers, world.roads, world.pursuit.gta.curb, broadPhase).safe
       : sweepSafe(pose, next, strictBlockers, world.roads).safe;
     if (!supported) return null;
     for (const close of closeNonPed) {
       if (overlaps(next, close) || distance(next, close) < distance(pose, close) - .002)
         return null;
     }
+    const before = pose;
     pose = next;
+    next = before;
   }
   return pose;
 }
@@ -532,17 +601,20 @@ export function gtaPatrolCommand(world, car, planRoute, canDriveDirect, steerBia
   const range = distance(car, report), rel = gtaLocal(report, car);
   const reportSpeed = Math.abs(report.speed);
   const activeContact = (s.response?.unitsInContact ?? 0) > 0;
+  const relentless = isRelentlessRamPursuit(config);
   const reportHeadingErr = Math.abs(angleDelta(headingTo(car, report), car.heading ?? 0));
-  const pace = tactical && tracked && activeContact
-    ? Math.max(aggressivePatrolPace(s, car, reportSpeed, range), tacticalSurgePace(s, car, reportSpeed, range, reportHeadingErr))
-    : (isAggressiveChase(s) || tactical) && tracked
-      ? aggressivePatrolPace(s, car, reportSpeed, range)
-      : tactical && !tracked
-        ? Math.min(car.maxSpeed, 25.5 * config.npcSpeedMultiplier)
-        : Math.min(car.maxSpeed, Math.max(5.5,
-          (dispatch && tracked ? reportSpeed * 1.14 : reportSpeed) + 2.8 + range * .15) * config.npcSpeedMultiplier);
+  const pace = relentless && tracked && activeContact
+    ? car.maxSpeed
+    : tactical && tracked && activeContact
+      ? Math.max(aggressivePatrolPace(s, car, reportSpeed, range), tacticalSurgePace(s, car, reportSpeed, range, reportHeadingErr))
+      : (isAggressiveChase(s) || tactical) && tracked
+        ? aggressivePatrolPace(s, car, reportSpeed, range)
+        : tactical && !tracked
+          ? Math.min(car.maxSpeed, 25.5 * config.npcSpeedMultiplier)
+          : Math.min(car.maxSpeed, Math.max(5.5,
+            (dispatch && tracked ? reportSpeed * 1.14 : reportSpeed) + 2.8 + range * .15) * config.npcSpeedMultiplier);
   let state, aim, command;
-  if (!seen) ai.commitUntil = null;
+  if (!seen && !(relentless && activeContact && currentReport)) ai.commitUntil = null;
   if (!tracked) {
     const searching = dispatch ? s.response.dispatch.state !== "LAST_KNOWN" : s.gta.lostTicks >= 75;
     state = searching || range < 7 ? "SEARCH" : "APPROACH";
@@ -568,93 +640,118 @@ export function gtaPatrolCommand(world, car, planRoute, canDriveDirect, steerBia
     if (effectiveSlot === 1) {
       state = "FLANK";
     } else if (effectiveSlot === 2) {
-      state = "BLOCK_INTERCEPT";
-      if (rel.forward > 6 && distance(car, aim) < 5.5) {
-        const inward = angleDelta(headingTo(car, report), car.heading);
-        command = { steer: clamp(inward, -.55, .55), targetSpeed: distance(car, aim) < 2.8 ? 0 : 1.8 };
+      if (relentless && range <= 24) {
+        state = report.speed > 2.4 && rel.forward >= -5.2 && rel.forward < .6 && Math.abs(rel.right) > .9
+          ? "PIT_MANEUVER" : "RAM";
+        aim = gtaOffset(report, clamp(report.speed * .22, -1.5, 3.5));
+      } else {
+        state = "BLOCK_INTERCEPT";
+        if (!relentless && rel.forward > 6 && distance(car, aim) < 5.5) {
+          const inward = angleDelta(headingTo(car, report), car.heading);
+          command = { steer: clamp(inward, -.55, .55), targetSpeed: distance(car, aim) < 2.8 ? 0 : 1.8 };
+        }
       }
     } else {
       state = "PURSUIT";
     }
-    const pit = !pressure && seen && config.enablePitManeuver && s.wantedLevel >= 2 && car.unitType !== "swat" &&
-      car.squadRole === "PRIMARY_CHASER" && report.speed > 2.8 &&
-      rel.forward >= -4.5 && rel.forward < -.5 && Math.abs(rel.right) > 1.2 && Math.abs(rel.right) < 4.8 &&
-      Math.abs(car.speed - report.speed) < 6.5 && Math.abs(angleDelta(report.heading, car.heading)) < .57;
-    const ramAim = gtaOffset(report, clamp(report.speed * .28, -3, 5));
-    const ram = !pressure && seen && config.enableRamming && s.wantedLevel >= 3 &&
-      (car.unitType === "swat" || (s.wantedLevel >= 4 && car.squadRole !== "PRIMARY_CHASER")) &&
-      car.speed >= 5 && range <= 19 && rel.forward < 3 &&
-      Math.abs(angleDelta(headingTo(car, ramAim), car.heading)) < .48 && canDriveDirect(world, car, ramAim, true);
+    const allowTacticalStrike = !pressure || relentless;
+    const pit = allowTacticalStrike && seen && config.enablePitManeuver &&
+      s.wantedLevel >= (relentless ? 1 : 2) && car.unitType !== "swat" &&
+      (relentless || car.squadRole === "PRIMARY_CHASER") &&
+      report.speed > (relentless ? 2.2 : 2.8) &&
+      rel.forward >= (relentless ? -5.4 : -4.5) && rel.forward < (relentless ? .6 : -.5) &&
+      Math.abs(rel.right) > (relentless ? .9 : 1.2) && Math.abs(rel.right) < (relentless ? 5.4 : 4.8) &&
+      (relentless || Math.abs(car.speed - report.speed) < 6.5) &&
+      Math.abs(angleDelta(report.heading, car.heading)) < (relentless ? .75 : .57);
+    const ramAim = gtaOffset(report, clamp(report.speed * (relentless ? .22 : .28), relentless ? -1.5 : -3, relentless ? 3.5 : 5));
+    const ram = allowTacticalStrike && (seen || (relentless && currentReport)) && config.enableRamming &&
+      s.wantedLevel >= (relentless ? 1 : 3) &&
+      (relentless || car.unitType === "swat" || (s.wantedLevel >= 4 && car.squadRole !== "PRIMARY_CHASER")) &&
+      (relentless || (car.speed >= 5 && rel.forward < 3)) &&
+      range <= (relentless ? 32 : 19) &&
+      Math.abs(angleDelta(headingTo(car, ramAim), car.heading)) < (relentless ? .88 : .48) &&
+      canDriveDirect(world, car, ramAim, !relentless);
     if (pit) {
       state = "PIT_MANEUVER";
-      aim = gtaOffset(report, Math.max(2.5, report.speed * .48), Math.sign(rel.right) * .28);
-      command = directCommand(car, aim, report.speed + 4, 0, dispatch, lateralAccel);
-    } else if (seen && (ai.commitUntil > tick || (ram && tick >= (ai.nextRam ?? 0)))) {
+      aim = gtaOffset(report, Math.max(relentless ? 1.6 : 2.5, report.speed * (relentless ? .38 : .48)), Math.sign(rel.right) * .28);
+      command = directCommand(car, aim, relentless ? Math.min(car.maxSpeed, Math.max(pace, report.speed + 8)) : report.speed + 4, 0, dispatch, relentless ? 11.6 : lateralAccel);
+    } else if ((seen || (relentless && currentReport)) && (ai.commitUntil > tick || (ram && tick >= (ai.nextRam ?? 0)))) {
       if (!(ai.commitUntil > tick)) {
-        ai.commitUntil = tick + 38;
-        ai.nextRam = tick + 105;
+        ai.commitUntil = tick + (relentless ? 42 : 38);
+        ai.nextRam = tick + (relentless ? 22 : 105);
+        ai.ramAim = ramAim;
+      } else if (relentless) {
         ai.ramAim = ramAim;
       }
-      if (canDriveDirect(world, car, ai.ramAim, true)) {
+      if (canDriveDirect(world, car, ai.ramAim, !relentless)) {
         state = "RAM";
-        command = directCommand(car, ai.ramAim, car.maxSpeed, 0, dispatch, lateralAccel);
+        command = directCommand(car, ai.ramAim, car.maxSpeed, 0, dispatch, relentless ? 11.6 : lateralAccel);
       } else ai.commitUntil = null;
     }
-    if (!command && canDriveDirect(world, car, aim)) {
+    if (!command && canDriveDirect(world, car, aim, false)) {
       if (car.path.length) {
         car.path = [];
         car.cursor = 0;
         ai.nextPlan = 0;
       }
       const aimError = Math.abs(angleDelta(headingTo(car, aim), car.heading));
-      const directLatAccel = aimError < 0.09 ? 11.6 : lateralAccel;
+      const directLatAccel = relentless || aimError < 0.09 ? 11.6 : lateralAccel;
       command = directCommand(car, aim, pace, steerBias, dispatch, directLatAccel);
     }
   } else {
-    const lead = tactical
-      ? clamp(report.speed * clamp(.40 + range * .017, .38, 1.32), -14, 22)
-      : clamp(report.speed * clamp(.35 + range * .015, .35, 1.1), -12, 12);
-    const roleMinStar = tactical ? 2 : 3;
+    const lead = relentless
+      ? clamp(report.speed * .12, -2, 2.5)
+      : tactical
+        ? clamp(report.speed * clamp(.40 + range * .017, .38, 1.32), -14, 22)
+        : clamp(report.speed * clamp(.35 + range * .015, .35, 1.1), -12, 12);
+    const roleMinStar = relentless ? 1 : tactical ? 2 : 3;
     state = "PURSUIT";
     aim = gtaOffset(report, lead);
     if (s.wantedLevel >= roleMinStar && car.squadRole === "FLANKER") {
       state = "FLANK";
-      aim = gtaOffset(report, lead + 2, car.squadSide * 4.2);
+      aim = gtaOffset(report, lead + 2, car.squadSide * (relentless ? 2.2 : 4.2));
     } else if (s.wantedLevel >= roleMinStar && car.squadRole === "INTERCEPTOR") {
-      state = "BLOCK_INTERCEPT";
-      aim = gtaOffset(report, clamp(lead + 12, 11, 24), car.squadSide * 2.6);
-      if (rel.forward > 6 && distance(car, aim) < 5.5) {
-        const inward = angleDelta(headingTo(car, report), car.heading);
-        command = { steer: clamp(inward, -.55, .55), targetSpeed: distance(car, aim) < 2.8 ? 0 : 1.8 };
+      if (relentless && activeContact && range <= 24) {
+        state = "RAM";
+        aim = gtaOffset(report, clamp(report.speed * .22, -1.5, 3.5));
+      } else {
+        state = "BLOCK_INTERCEPT";
+        aim = gtaOffset(report, clamp(lead + 12, 11, 24), car.squadSide * 2.6);
+        if (!relentless && rel.forward > 6 && distance(car, aim) < 5.5) {
+          const inward = angleDelta(headingTo(car, report), car.heading);
+          command = { steer: clamp(inward, -.55, .55), targetSpeed: distance(car, aim) < 2.8 ? 0 : 1.8 };
+        }
       }
     } else if (s.wantedLevel >= roleMinStar && car.squadRole === "SUPPORT") {
       aim = gtaOffset(report, lead - (4 + ai.order % 4 * 3), (ai.order % 2 ? 1 : -1) * 2.5);
     }
-    const pit = seen && config.enablePitManeuver && s.wantedLevel >= 2 && car.unitType !== "swat" &&
-      car.squadRole === "PRIMARY_CHASER" && report.speed > 2.8 &&
-      rel.forward >= -4.5 && rel.forward < -.5 && Math.abs(rel.right) > 1.2 && Math.abs(rel.right) < 4.8 &&
-      Math.abs(car.speed - report.speed) < (tactical ? 6.5 : 4.5) && Math.abs(angleDelta(report.heading, car.heading)) < .57;
-    const ramAim = gtaOffset(report, clamp(report.speed * .28, -3, 5));
-    const ram = seen && config.enableRamming && s.wantedLevel >= (tactical ? 3 : 4) &&
-      (car.unitType === "swat" || (s.wantedLevel >= (tactical ? 4 : 5) && car.squadRole !== "PRIMARY_CHASER")) &&
-      car.speed >= 5 && range <= 19 && rel.forward < 3 &&
-      Math.abs(angleDelta(headingTo(car, ramAim), car.heading)) < .48 && canDriveDirect(world, car, ramAim, true);
+    const pit = seen && config.enablePitManeuver && s.wantedLevel >= (relentless ? 1 : 2) && car.unitType !== "swat" &&
+      (relentless || car.squadRole === "PRIMARY_CHASER") && report.speed > (relentless ? 2.2 : 2.8) &&
+      rel.forward >= -4.5 && rel.forward < -.5 && Math.abs(rel.right) > (relentless ? .9 : 1.2) && Math.abs(rel.right) < 4.8 &&
+      (relentless || Math.abs(car.speed - report.speed) < (tactical ? 6.5 : 4.5)) && Math.abs(angleDelta(report.heading, car.heading)) < .57;
+    const ramAim = gtaOffset(report, clamp(report.speed * (relentless ? .22 : .28), -3, 5));
+    const ram = seen && config.enableRamming && s.wantedLevel >= (relentless ? 1 : tactical ? 3 : 4) &&
+      (relentless || car.unitType === "swat" || (s.wantedLevel >= (tactical ? 4 : 5) && car.squadRole !== "PRIMARY_CHASER")) &&
+      (relentless || (car.speed >= 5 && rel.forward < 3)) && range <= (relentless ? 32 : 19) &&
+      Math.abs(angleDelta(headingTo(car, ramAim), car.heading)) < (relentless ? .85 : .48) && canDriveDirect(world, car, ramAim, !relentless);
     if (pit) {
       state = "PIT_MANEUVER";
       aim = gtaOffset(report, Math.max(2.5, report.speed * .48), Math.sign(rel.right) * .28);
-      command = directCommand(car, aim, report.speed + 4, 0, dispatch, lateralAccel);
+      command = directCommand(car, aim, relentless ? car.maxSpeed : report.speed + 4, 0, dispatch, lateralAccel);
     } else if (seen && (ai.commitUntil > tick || (ram && tick >= (ai.nextRam ?? 0)))) {
       if (!(ai.commitUntil > tick)) {
         ai.commitUntil = tick + 38;
-        ai.nextRam = tick + 105;
+        ai.nextRam = tick + (relentless ? 22 : 105);
+        ai.ramAim = ramAim;
+      } else if (relentless) {
         ai.ramAim = ramAim;
       }
-      if (canDriveDirect(world, car, ai.ramAim, true)) {
+      if (canDriveDirect(world, car, ai.ramAim, !relentless)) {
         state = "RAM";
         command = directCommand(car, ai.ramAim, car.maxSpeed, 0, dispatch, lateralAccel);
       } else ai.commitUntil = null;
     }
-    if (!command && canDriveDirect(world, car, aim)) {
+    if (!command && canDriveDirect(world, car, aim, false)) {
       if (car.path.length) {
         car.path = [];
         car.cursor = 0;
@@ -671,7 +768,7 @@ export function gtaPatrolCommand(world, car, planRoute, canDriveDirect, steerBia
       ai.routeState = state;
     }
     command = routeCommand(world, car, aim, pace, planRoute, steerBias,
-      dispatch ? (tracked ? Math.max(reportSpeed, tactical ? 18 : 0) : (tactical ? 14 : 0)) : null, tracked);
+      dispatch ? (tracked ? Math.max(reportSpeed, relentless ? car.maxSpeed : tactical ? 18 : 0) : (tactical ? 14 : 0)) : null, tracked);
   }
   car.aiState = state;
   return { ...command, reason: state };
@@ -683,8 +780,8 @@ export function emitGtaEvent(world, type, fields) {
 }
 
 export function integrateGtaSlip(actor, next) {
-  const slip = actor.gtaSlipMps * Math.exp(-3.8 * STEP);
-  const yaw = actor.gtaYawRate * Math.exp(-3 * STEP);
+  const slip = (actor.gtaSlipMps ?? 0) * Math.exp(-3.8 * STEP);
+  const yaw = (actor.gtaYawRate ?? 0) * Math.exp(-3 * STEP);
   next.x += Math.cos(next.heading) * slip * STEP;
   next.z -= Math.sin(next.heading) * slip * STEP;
   next.heading += yaw * STEP;
@@ -772,7 +869,9 @@ export function gtaPreviewLateralPush(patrol, lead, normal) {
 function damage(world, motion, other, closingSpeed, share) {
   const actor = motion.a;
   if (actor.health <= 0) return 0;
-  const scale = isAggressiveChase(world.pursuit) && actor === world.player ? .32 : 1;
+  const scale = actor === world.player
+    ? (isRelentlessRamPursuit(world.pursuit) ? .22 : isAggressiveChase(world.pursuit) ? .32 : 1)
+    : 1;
   const damage = Math.min(actor.health, Math.max(0, closingSpeed - .65) ** 1.45 * share * 1.55 * scale);
   actor.health -= damage;
   if (actor.health <= 0 && world.pursuit.patrols.has(actor)) {
@@ -876,7 +975,8 @@ export function applyGtaContact(world, a, b, pa, pb, normal, sweptClosing, fresh
       }
     }
   }
-  const scrubTwoBody = world.config?.interactionProfile === WHEEL_SCRUB_MODE;
+  const scrubTwoBody = world.config?.interactionProfile === WHEEL_SCRUB_MODE ||
+    pursuit.crazy?.mode === METRO_CRAZY_ASSAULT;
   if (!other && scrubTwoBody && (ownedA || ownedB)) {
     const patrolMotion = ownedA ? a : b;
     const civBody = ownedA ? b.a : a.a;
@@ -955,7 +1055,8 @@ export function updateGtaPhase(world) {
     return dot <= .5 * distance(a, player) * distance(b, player);
   }));
   const aggressive = isAggressiveChase(s);
-  const pinLimit = aggressive ? Math.round(4.0 / STEP) : PIN_TICKS;
+  const relentlessPin = isRelentlessRamPursuit(s) || s.crazy?.mode === METRO_CRAZY_ASSAULT;
+  const pinLimit = relentlessPin ? Math.round(7.5 / STEP) : aggressive ? Math.round(4.0 / STEP) : PIN_TICKS;
   if (aggressive) {
     const closeUnit = nearby.some(unit => distance(unit, player) <= 7.5);
     const heldStill = (player.wait ?? 0) >= .25 ||

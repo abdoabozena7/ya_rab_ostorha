@@ -16,33 +16,96 @@ const MAX_TTC_S = 6;
 const EPS = 1e-9;
 const BOUND_EPS = 1e-7;
 const zeroSmall = n => Math.abs(n) < EPS ? 0 : n;
-const direction = angle => ({
-  right: zeroSmall(Math.sin(angle)),
-  forward: zeroSmall(Math.cos(angle)),
-});
+const BIN_COUNT = 144;
+const BIN_SCALE = BIN_COUNT / (2 * Math.PI);
+const wrapBin = i => i < 0 ? i + BIN_COUNT : i >= BIN_COUNT ? i - BIN_COUNT : i;
+const sector = angle => Math.floor(angle * BIN_SCALE + .5);
+const direction = angle => {
+  const right = zeroSmall(Math.sin(angle)), forward = zeroSmall(Math.cos(angle));
+  return { right, forward, bin: wrapBin(sector(Math.atan2(right, forward))) };
+};
 const beams = Array.from({ length: PURSUIT_SCAN_RAYS }, (_, i) => direction(i * RAY_STEP));
 const pedBeams = Array.from({ length: PED_RAYS }, (_, i) =>
   i % PED_RAYS_PER_PRIMARY ? direction(i * PED_RAY_STEP) : beams[i / PED_RAYS_PER_PRIMARY]);
-const priority = { none: 0, civilian: 1, pedestrian: 2, police: 3, static: 4 };
+const kinds = ["none", "civilian", "pedestrian", "police", "static"];
+const CIVILIAN = 1, PEDESTRIAN = 2, POLICE = 3, STATIC = 4;
+const actorScratch = [], staticScratch = [];
+const seenStatics = new Set();
+const nearBodies = (index, point, radius, scratch) => typeof index.nearInto === "function"
+  ? index.nearInto(point, radius, scratch)
+  : index.near(point, radius);
+
+class ShapeArena {
+  constructor() {
+    this.count = 0;
+    this.capacity = 0;
+    this.binCounts = new Uint32Array(BIN_COUNT);
+    this.pedRays = new Uint8Array(PED_RAYS);
+    this.pedHits = new Array(PED_RAYS);
+    this.grow(1024);
+  }
+
+  grow(capacity) {
+    for (const name of ["right", "forward", "radius", "w", "l", "cos", "sin", "x", "z"]) {
+      const values = new Float64Array(capacity);
+      if (this.capacity) values.set(this[name]);
+      this[name] = values;
+    }
+    const kind = new Uint8Array(capacity);
+    if (this.capacity) kind.set(this.kind);
+    this.kind = kind;
+    this.capacity = capacity;
+    this.binShapes = null;
+  }
+
+  indexSectors() {
+    const { capacity, right, forward, radius, kind, binCounts, pedRays } = this;
+    const binShapes = this.binShapes ??= new Uint32Array(BIN_COUNT * capacity);
+    binCounts.fill(0);
+    pedRays.fill(0);
+    for (let i = 0; i < this.count; i++) {
+      const br = right[i], bf = forward[i];
+      const pedestrian = kind[i] === PEDESTRIAN;
+      const distSq = br * br + bf * bf;
+      const dist = pedestrian || !Number.isFinite(distSq) ? Math.hypot(br, bf) : Math.sqrt(distSq);
+      const bearing = Math.atan2(br, bf);
+      const bound = radius[i];
+      // Use the same tolerance as the broad-phase ray rejection, including at wrap/tangent boundaries.
+      const all = dist <= bound + 1e-3;
+      const coverage = pedestrian ? (bound + EPS) / dist : 0;
+      const pedHalf = pedestrian ? Math.asin(Math.min(1, coverage)) : 0;
+      const half = all ? 0 : pedestrian ? pedHalf : Math.asin(Math.min(1, (bound + BOUND_EPS) / dist));
+      const firstBin = all ? 0 : sector(bearing - half - EPS);
+      const lastBin = all ? BIN_COUNT - 1 : sector(bearing + half + EPS);
+      for (let n = firstBin; n <= lastBin; n++) {
+        const bin = wrapBin(n);
+        binShapes[bin * capacity + binCounts[bin]++] = i;
+      }
+      if (!pedestrian) continue;
+      // Preserve the original fine-ray coverage, regardless of which shape wins the first return.
+      const first = coverage >= 1 ? 0 : Math.ceil((bearing - pedHalf) / PED_RAY_STEP - EPS);
+      const last = coverage >= 1 ? PED_RAYS - 1 : Math.floor((bearing + pedHalf) / PED_RAY_STEP + EPS);
+      for (let n = first; n <= last; n++) pedRays[n < 0 ? n + PED_RAYS : n] = 1;
+    }
+  }
+}
+
 const spatialIndexMetaCache = new WeakMap();
 
 const STATIC_NEAR_RADIUS_CAP_M = 24;
 
 function getStaticIndexMeta(spatialIndex) {
   let meta = spatialIndexMetaCache.get(spatialIndex);
-  if (meta) return meta;
-  if (!(spatialIndex?.cells instanceof Map) || typeof spatialIndex.near !== "function") return null;
+  if (meta && meta.rebuilds === spatialIndex._rebuilds && meta.itemCount === spatialIndex.itemCount) return meta;
+  if (!(spatialIndex?.cells instanceof Map) ||
+      (typeof spatialIndex.nearInto !== "function" && typeof spatialIndex.near !== "function")) return null;
   const indexedSet = new Set();
   const largeStatics = [];
   let maxSmallRadius = 0;
-  let first = undefined;
-  let last = undefined;
   for (const bucket of spatialIndex.cells.values()) {
     for (let i = 0; i < bucket.length; i++) {
       const b = bucket[i];
       if (!b || indexedSet.has(b)) continue;
-      if (indexedSet.size === 0) first = b;
-      last = b;
       indexedSet.add(b);
       const r = Math.hypot((b.width ?? 0) * 0.5, (b.length ?? 0) * 0.5);
       if (Number.isFinite(r) && r > STATIC_NEAR_RADIUS_CAP_M) {
@@ -52,19 +115,30 @@ function getStaticIndexMeta(spatialIndex) {
       }
     }
   }
-  meta = { indexedSet, largeStatics, count: indexedSet.size, maxSmallRadius, first, last };
+  meta = { largeStatics, maxSmallRadius, rebuilds: spatialIndex._rebuilds, itemCount: spatialIndex.itemCount };
   spatialIndexMetaCache.set(spatialIndex, meta);
   return meta;
 }
 
-function gatherCandidates(world, heading, maxRangeM, origin, corridorHalfWidthM) {
+function indexedSources(world) {
+  const { statics, actors, staticIndex, actorIndex } = world;
+  const staticMeta = Array.isArray(statics) && statics.length > 24 && staticIndex &&
+    typeof staticIndex.isAppendedSuperset === "function" && staticIndex.isAppendedSuperset(statics)
+    ? getStaticIndexMeta(staticIndex) : null;
+  const useActors = Array.isArray(actors) && actors.length > 32 && actorIndex &&
+    (typeof actorIndex.nearInto === "function" || typeof actorIndex.near === "function") &&
+    typeof actorIndex.matchesItems === "function" && actorIndex.matchesItems(actors);
+  return { staticMeta, useActors };
+}
+
+function gatherCandidates(shapes, world, sources, heading, maxRangeM, origin, corridorHalfWidthM) {
   const { player } = world;
   const ox = origin.x, oz = origin.z;
   const c = Math.cos(heading), s = Math.sin(heading);
-  const shapes = [];
+  shapes.count = 0;
   function add(body, kind) {
     if (body === player) return;
-    const circle = kind === "pedestrian";
+    const circle = kind === PEDESTRIAN;
     let w = 0, l = 0, maxHalfSpan = 0;
     if (circle) {
       maxHalfSpan = body.radius;
@@ -79,98 +153,91 @@ function gatherCandidates(world, heading, maxRangeM, origin, corridorHalfWidthM)
     const coarseLimit = maxRangeM + maxHalfSpan + BOUND_EPS;
     if (!(Math.abs(dx) <= coarseLimit && Math.abs(dz) <= coarseLimit)) return;
     const radius = circle ? maxHalfSpan : Math.hypot(w, l);
-    if (!Number.isFinite(radius) || !(radius > 0) ||
-        !(Math.hypot(dx, dz) <= maxRangeM + radius + EPS)) return;
+    if (!Number.isFinite(radius) || !(radius > 0)) return;
+    const limit = maxRangeM + radius + EPS;
+    const distanceSq = dx * dx + dz * dz, limitSq = limit * limit;
+    if (distanceSq > limitSq * 1.000000000001 ||
+        (!(distanceSq < limitSq * .999999999999) && !(Math.hypot(dx, dz) <= limit))) return;
     const right = dx * c - dz * s, forward = dx * s + dz * c;
     if (corridorHalfWidthM !== null) {
       if (forward + radius < -EPS) return;
       if (Math.abs(right) > corridorHalfWidthM + radius + BOUND_EPS) return;
     }
-    if (circle) {
-      shapes.push({
-        kind, right, forward, radius, boundRadius: radius,
-        w: 0, l: 0, cos: 1, sin: 0, x: 0, z: 0,
-      });
-    } else {
-      const angle = (body.heading ?? 0) - heading;
-      if (!Number.isFinite(angle)) return;
+    const angle = circle ? 0 : (body.heading ?? 0) - heading;
+    if (!Number.isFinite(angle)) return;
+    const i = shapes.count++;
+    if (i === shapes.capacity) shapes.grow(i * 2);
+    shapes.kind[i] = kind;
+    shapes.right[i] = right;
+    shapes.forward[i] = forward;
+    shapes.radius[i] = radius;
+    if (!circle) {
       const cos = Math.cos(angle), sin = Math.sin(angle);
-      shapes.push({
-        kind, right, forward, radius, boundRadius: radius,
-        w, l, cos, sin,
-        x: -right * cos + forward * sin,
-        z: -right * sin - forward * cos,
-      });
+      shapes.w[i] = w;
+      shapes.l[i] = l;
+      shapes.cos[i] = cos;
+      shapes.sin[i] = sin;
+      shapes.x[i] = -right * cos + forward * sin;
+      shapes.z[i] = -right * sin - forward * cos;
     }
   }
   const { statics, actors, staticIndex, actorIndex } = world;
   const addActorBody = (body) => {
     if (!body) return;
-    if (body.type === "pedestrian" || body.type === "static") add(body, body.type);
+    if (body.type === "pedestrian") add(body, PEDESTRIAN);
+    else if (body.type === "static") add(body, STATIC);
     else if (body.type === "vehicle")
-      add(body, body.pursuitRole === "police" ? "police" : "civilian");
+      add(body, body.pursuitRole === "police" ? POLICE : CIVILIAN);
   };
 
-  if (Array.isArray(statics) && statics.length > 24 && staticIndex) {
-    const sMeta = getStaticIndexMeta(staticIndex);
-    const isSuperset =
-      sMeta &&
-      sMeta.count > 0 &&
-      typeof staticIndex.isAppendedSuperset === "function" &&
-      staticIndex.isAppendedSuperset(statics);
-    if (isSuperset) {
-      const nearStatics = staticIndex.near(origin, maxRangeM + sMeta.maxSmallRadius + 0.05);
-      const seen = new Set();
-      for (let i = 0; i < nearStatics.length; i++) {
-        const st = nearStatics[i];
-        seen.add(st);
-        add(st, "static");
-      }
-      for (let i = 0; i < sMeta.largeStatics.length; i++) {
-        const st = sMeta.largeStatics[i];
-        if (!seen.has(st)) {
-          seen.add(st);
-          add(st, "static");
-        }
-      }
-      const snapLen = staticIndex.snapshot.length;
-      for (let i = snapLen; i < statics.length; i++) {
-        const st = statics[i];
-        if (!seen.has(st)) add(st, "static");
-      }
-    } else {
-      for (let i = 0; i < statics.length; i++) add(statics[i], "static");
+  const sMeta = sources.staticMeta;
+  if (sMeta) {
+    const nearStatics = nearBodies(staticIndex, origin, maxRangeM + sMeta.maxSmallRadius + 0.05, staticScratch);
+    const seen = seenStatics;
+    for (let i = 0; i < nearStatics.length; i++) {
+      const st = nearStatics[i];
+      seen.add(st);
+      add(st, STATIC);
     }
+    for (let i = 0; i < sMeta.largeStatics.length; i++) {
+      const st = sMeta.largeStatics[i];
+      if (!seen.has(st)) {
+        seen.add(st);
+        add(st, STATIC);
+      }
+    }
+    const snapLen = staticIndex.snapshot.length;
+    for (let i = snapLen; i < statics.length; i++) {
+      const st = statics[i];
+      if (!seen.has(st)) add(st, STATIC);
+    }
+    seen.clear();
   } else if (Array.isArray(statics)) {
-    for (let i = 0; i < statics.length; i++) add(statics[i], "static");
+    for (let i = 0; i < statics.length; i++) add(statics[i], STATIC);
   } else if (statics) {
-    for (const body of statics) add(body, "static");
+    for (const body of statics) add(body, STATIC);
   }
 
-  if (
-    Array.isArray(actors) &&
-    actors.length > 32 &&
-    actorIndex &&
-    typeof actorIndex.near === "function" &&
-    typeof actorIndex.matchesItems === "function" &&
-    actorIndex.matchesItems(actors)
-  ) {
+  if (sources.useActors) {
     const actorPadM = Math.max(4.5, Number.isFinite(actorIndex.maxHalfDiag) ? actorIndex.maxHalfDiag : 4.5) + 0.1;
-    const nearActors = actorIndex.near(origin, maxRangeM + actorPadM);
+    const nearActors = nearBodies(actorIndex, origin, maxRangeM + actorPadM, actorScratch);
     for (let i = 0; i < nearActors.length; i++) addActorBody(nearActors[i]);
   } else if (Array.isArray(actors)) {
     for (let i = 0; i < actors.length; i++) addActorBody(actors[i]);
   } else if (actors) {
     for (const body of actors) addActorBody(body);
   }
+  actorScratch.length = staticScratch.length = 0;
   return shapes;
 }
 
-function candidates(world, heading, origin = world.player) {
-  return gatherCandidates(world, heading, PURSUIT_SCAN_RANGE_M, origin, null);
+function candidates(arena, world, sources, heading, origin = world.player) {
+  gatherCandidates(arena, world, sources, heading, PURSUIT_SCAN_RANGE_M, origin, null);
+  arena.indexSectors();
+  return arena;
 }
 
-function circleHit({ right, forward, radius }, r, f) {
+function circleHit(right, forward, radius, r, f) {
   const cross = right * f - forward * r;
   if (Math.abs(cross) > radius + EPS) return Infinity;
   const projection = right * r + forward * f;
@@ -178,7 +245,7 @@ function circleHit({ right, forward, radius }, r, f) {
   return projection + chord < 0 ? Infinity : Math.max(0, projection - chord);
 }
 
-function boxHit({ x, z, w, l, cos, sin }, r, f, far) {
+function boxHit(x, z, w, l, cos, sin, r, f, far) {
   const dx = r * cos - f * sin, dz = r * sin + f * cos;
   let near = 0;
   if (Math.abs(dx) < EPS) {
@@ -202,51 +269,33 @@ function boxHit({ x, z, w, l, cos, sin }, r, f, far) {
 const LONG_RANGE_CORRIDOR_OFFSETS_M = Object.freeze([-1.55, -1.03, -0.52, 0, 0.52, 1.03, 1.55]);
 const NARROW_CENTER_OFFSET_M = Object.freeze([0]);
 const FORWARD_UNIT_DIR = Object.freeze({ right: 0, forward: 1 });
-const _shiftedCircleScratch = { right: 0, forward: 0, radius: 0 };
-const _shiftedBoxScratch = { w: 0, l: 0, cos: 1, sin: 0, x: 0, z: 0 };
-
-function candidatesWithinRange(world, heading, maxRangeM, origin = world.player, corridorHalfWidthM = 1.55) {
-  return gatherCandidates(world, heading, maxRangeM, origin, corridorHalfWidthM);
-}
-
 function firstReturnAtLateralOffset(shapes, offsetRightM, maxRangeM) {
-  let rangeM = maxRangeM, kind = "none";
-  for (let i = 0; i < shapes.length; i++) {
-    const body = shapes[i];
-    const relRight = body.right - offsetRightM;
-    if (Math.abs(relRight) > body.boundRadius + BOUND_EPS ||
-        body.forward - body.boundRadius > rangeM + BOUND_EPS) continue;
-    let hit;
-    if (body.kind === "pedestrian") {
-      _shiftedCircleScratch.right = relRight;
-      _shiftedCircleScratch.forward = body.forward;
-      _shiftedCircleScratch.radius = body.radius;
-      hit = circleHit(_shiftedCircleScratch, 0, 1);
-    } else {
-      _shiftedBoxScratch.w = body.w;
-      _shiftedBoxScratch.l = body.l;
-      _shiftedBoxScratch.cos = body.cos;
-      _shiftedBoxScratch.sin = body.sin;
-      _shiftedBoxScratch.x = body.x + offsetRightM * body.cos;
-      _shiftedBoxScratch.z = body.z + offsetRightM * body.sin;
-      hit = boxHit(_shiftedBoxScratch, 0, 1, rangeM);
-    }
+  let rangeM = maxRangeM, kind = 0;
+  const { right, forward, radius, w, l, cos, sin, x, z } = shapes;
+  for (let i = 0; i < shapes.count; i++) {
+    const relRight = right[i] - offsetRightM;
+    const bound = radius[i];
+    if (Math.abs(relRight) > bound + BOUND_EPS || forward[i] - bound > rangeM + BOUND_EPS) continue;
+    const bodyKind = shapes.kind[i];
+    const hit = bodyKind === PEDESTRIAN
+      ? circleHit(relRight, forward[i], bound, 0, 1)
+      : boxHit(x[i] + offsetRightM * cos[i], z[i] + offsetRightM * sin[i], w[i], l[i], cos[i], sin[i], 0, 1, rangeM);
     if (hit > maxRangeM + EPS) continue;
     const measured = Math.min(hit, maxRangeM);
-    if (measured < rangeM || (measured === rangeM && priority[body.kind] > priority[kind])) {
+    if (measured < rangeM || (measured === rangeM && bodyKind > kind)) {
       rangeM = measured;
-      kind = body.kind;
+      kind = bodyKind;
     }
   }
-  return { rangeM, kind };
+  return { rangeM, kind: kinds[kind] };
 }
 
-function sampleForwardLongRange(world, heading) {
+function sampleForwardLongRange(arena, world, sources, heading) {
   const offsets = world?.pursuit?.frozenDriver?._faultNarrowCenterBeamOnly
     ? NARROW_CENTER_OFFSET_M
     : LONG_RANGE_CORRIDOR_OFFSETS_M;
   const corridorHalfWidthM = offsets.length === 1 ? 0 : 1.55;
-  const shapes = candidatesWithinRange(world, heading, PURSUIT_LONG_RANGE_M + 4, world.player, corridorHalfWidthM);
+  const shapes = gatherCandidates(arena, world, sources, heading, PURSUIT_LONG_RANGE_M + 4, world.player, corridorHalfWidthM);
   let minCorridorM = PURSUIT_LONG_RANGE_M;
   let pedestrianAheadM = null;
   const beamRanges = [];
@@ -271,28 +320,31 @@ function sampleForwardLongRange(world, heading) {
   });
 }
 
-function firstReturn(shapes, { right, forward }) {
-  let rangeM = PURSUIT_SCAN_RANGE_M, kind = "none";
-  for (let i = 0; i < shapes.length; i++) {
-    const body = shapes[i];
+function firstReturn(shapes, { right: r, forward: f, bin }) {
+  let rangeM = PURSUIT_SCAN_RANGE_M, kind = 0;
+  const { right, forward, radius, w, l, cos, sin, x, z, binShapes } = shapes;
+  const start = bin * shapes.capacity, end = start + shapes.binCounts[bin];
+  for (let n = start; n < end; n++) {
+    const i = binShapes[n];
+    const bodyKind = shapes.kind[i], br = right[i], bf = forward[i], bound = radius[i];
     let hit;
-    if (body.kind === "pedestrian") {
-      hit = circleHit(body, right, forward);
+    if (bodyKind === PEDESTRIAN) {
+      hit = circleHit(br, bf, bound, r, f);
     } else {
-      const dot = body.right * right + body.forward * forward;
-      if (dot + body.boundRadius < -BOUND_EPS || dot - body.boundRadius > rangeM + BOUND_EPS) continue;
-      const perp = Math.abs(body.right * forward - body.forward * right);
-      if (perp > body.boundRadius + BOUND_EPS) continue;
-      hit = boxHit(body, right, forward, rangeM);
+      const dot = br * r + bf * f;
+      if (dot + bound < -BOUND_EPS || dot - bound > rangeM + BOUND_EPS) continue;
+      const perp = Math.abs(br * f - bf * r);
+      if (perp > bound + BOUND_EPS) continue;
+      hit = boxHit(x[i], z[i], w[i], l[i], cos[i], sin[i], r, f, rangeM);
     }
     if (hit > PURSUIT_SCAN_RANGE_M + EPS) continue;
     const measured = Math.min(hit, PURSUIT_SCAN_RANGE_M);
-    if (measured < rangeM || (measured === rangeM && priority[body.kind] > priority[kind])) {
+    if (measured < rangeM || (measured === rangeM && bodyKind > kind)) {
       rangeM = measured;
-      kind = body.kind;
+      kind = bodyKind;
     }
   }
-  return { rangeM, kind };
+  return { rangeM, kind: kinds[kind] };
 }
 
 const cornerBeams = Object.freeze(Object.fromEntries([["left-outer", -1], ["right-outer", 1]].map(([id, side]) =>
@@ -301,6 +353,8 @@ const cornerBeams = Object.freeze(Object.fromEntries([["left-outer", -1], ["righ
     return { angleRad, ...direction(angleRad) };
   })])));
 
+const cornerArena = new ShapeArena();
+
 // Supplementary planar observation only; the primary scan and guard do not use it.
 export function samplePursuitCornerRays(world) {
   const { tick, player } = world;
@@ -308,11 +362,12 @@ export function samplePursuitCornerRays(world) {
   if (!Number.isSafeInteger(tick) || tick < 0 || ![player.x, player.z, heading].every(Number.isFinite))
     throw new RangeError("Invalid pursuit corner sample");
   const c = Math.cos(heading), s = Math.sin(heading);
+  const sources = indexedSources(world);
   const rays = getVehicleMounts(player).ranges.flatMap(mount => {
     const fan = cornerBeams[mount.id];
     if (!fan) return [];
     const { x, z } = mountToWorld(player, mount.position);
-    const shapes = candidates(world, heading, { x, z });
+    const shapes = candidates(cornerArena, world, sources, heading, { x, z });
     return fan.map(beam => {
       const { rangeM, kind } = firstReturn(shapes, beam);
       return Object.freeze({ mount: mount.id, angleRad: beam.angleRad, rangeM, kind, originX: x, originZ: z,
@@ -324,28 +379,16 @@ export function samplePursuitCornerRays(world) {
 }
 
 function pedestrianReturns(shapes, rays) {
-  let samples;
-  for (let sIdx = 0; sIdx < shapes.length; sIdx++) {
-    const body = shapes[sIdx];
-    if (body.kind !== "pedestrian") continue;
-    samples ??= new Array(PED_RAYS).fill(undefined);
-    // The footprint schedules bins on a fixed grid, never an aim ray at
-    // the actor center. Both primary and finer bins must win first return.
-    const coverage = (body.radius + EPS) / Math.hypot(body.right, body.forward);
-    const bearing = Math.atan2(body.right, body.forward);
-    const half = Math.asin(Math.min(1, coverage));
-    const first = coverage >= 1 ? 0 : Math.ceil((bearing - half) / PED_RAY_STEP - EPS);
-    const last = coverage >= 1 ? PED_RAYS - 1 : Math.floor((bearing + half) / PED_RAY_STEP + EPS);
-    for (let bin = first; bin <= last; bin++) {
-      const i = (bin + PED_RAYS) % PED_RAYS;
-      if (samples[i] !== undefined) continue;
-      const hit = i % PED_RAYS_PER_PRIMARY
-        ? firstReturn(shapes, pedBeams[i])
-        : rays[i / PED_RAYS_PER_PRIMARY];
-      samples[i] = hit.kind === "pedestrian" ? hit : null;
+  const { pedHits, pedRays } = shapes;
+  for (let i = 0; i < PED_RAYS; i++) {
+    if (!pedRays[i]) {
+      pedHits[i] = undefined;
+      continue;
     }
+    const hit = i % PED_RAYS_PER_PRIMARY ? firstReturn(shapes, pedBeams[i]) : rays[i / PED_RAYS_PER_PRIMARY];
+    pedHits[i] = hit.kind === "pedestrian" ? hit : null;
   }
-  return samples ?? [];
+  return pedHits;
 }
 
 // Associate contiguous surface returns, not colliders. Each representative is
@@ -382,15 +425,15 @@ function offer(best, index, distance) {
   } else if (distance < best.second) best.second = distance;
 }
 
-function correspond(current, previous, heading, flexible = false) {
+function correspond(current, previous, heading, ego, flexible = false) {
   const curLen = current.length, prevLen = previous.length;
   const from = options(curLen), to = options(prevLen);
   const aligned = new Array(prevLen);
+  const egoCos = Math.cos(heading), egoSin = Math.sin(heading);
   let cachedPointHeading = NaN, cachedCos = 1, cachedSin = 0;
   for (let j = 0; j < prevLen; j++) {
     const point = previous[j];
-    // Rotate the previous relative vector into the current axes before
-    // differencing; the relative displacement still includes ego translation.
+    // Association compensates full ego odometry; velocity retains relative motion.
     if (point.heading !== cachedPointHeading) {
       cachedPointHeading = point.heading;
       const angle = heading - cachedPointHeading;
@@ -400,6 +443,10 @@ function correspond(current, previous, heading, flexible = false) {
     aligned[j] = {
       rightM: point.rightM * cachedCos - point.forwardM * cachedSin,
       forwardM: point.rightM * cachedSin + point.forwardM * cachedCos,
+      associationRightM: ego ? (point.worldX - ego.x) * egoCos - (point.worldZ - ego.z) * egoSin
+        : point.rightM * cachedCos - point.forwardM * cachedSin,
+      associationForwardM: ego ? (point.worldX - ego.x) * egoSin + (point.worldZ - ego.z) * egoCos
+        : point.rightM * cachedSin + point.forwardM * cachedCos,
     };
   }
   const baseMaxD = 75 * STEP * PURSUIT_SCAN_TICKS;
@@ -416,8 +463,8 @@ function correspond(current, previous, heading, flexible = false) {
         : defaultMaxD;
       const coarseMaxD = flexible ? maxD + BOUND_EPS : defaultCoarseMaxD;
       const al = aligned[j];
-      const dr = point.rightM - al.rightM;
-      const df = point.forwardM - al.forwardM;
+      const dr = point.rightM - al.associationRightM;
+      const df = point.forwardM - al.associationForwardM;
       if (Math.abs(dr) > coarseMaxD || Math.abs(df) > coarseMaxD) continue;
       const d = Math.hypot(dr, df);
       // Allow rapid closure plus one beam of angular quantization, but do
@@ -439,8 +486,13 @@ const vehicleForecastMotion = new WeakMap();
 const SIN_HALF_PED_STEP = Math.sin(PED_RAY_STEP / 2);
 const SIN_HALF_RAY_STEP = Math.sin(RAY_STEP / 2);
 
-function track(point, tick, match, previous, flexible = false) {
-  const { kind, rightM, forwardM, rangeM } = point;
+function track(point, tick, match, previous, flexible = false, ego = null) {
+  const { kind } = point;
+  const c = ego ? Math.cos(ego.heading ?? 0) : 1;
+  const s = ego ? Math.sin(ego.heading ?? 0) : 0;
+  const rightM = ego ? (point.worldX - ego.x) * c - (point.worldZ - ego.z) * s : point.rightM;
+  const forwardM = ego ? (point.worldX - ego.x) * s + (point.worldZ - ego.z) * c : point.forwardM;
+  const rangeM = ego ? Math.hypot(rightM, forwardM) : point.rangeM;
   const matchedOld = match !== null ? previous[match.index] : null;
   const elapsedTicks = matchedOld ? point.tick - matchedOld.tick : 0;
   const motionKnown = match !== null && tick === point.tick && (flexible
@@ -460,7 +512,7 @@ function track(point, tick, match, previous, flexible = false) {
   const halfStepSin = kind === "pedestrian" ? SIN_HALF_PED_STEP : SIN_HALF_RAY_STEP;
   // Result is a measured surface point, not the object's center. This is a
   // quantization allowance; face changes and misassociation can exceed it.
-  const positionAllowanceM = Math.max(.1, rangeM * halfStepSin);
+  const positionAllowanceM = Math.max(.1, point.rangeM * halfStepSin);
   let estimatedXMps = old ? (point.worldX - old.worldX) / elapsedS : null;
   let estimatedZMps = old ? (point.worldZ - old.worldZ) / elapsedS : null;
   if (flexible && old && kind === "pedestrian") {
@@ -518,9 +570,11 @@ export class PursuitScanner {
   #frame;
   #history = [];
   #nextTrack = 0;
+  #arena = null;
 
   constructor(options = {}) {
     this.flexibleCadence = Boolean(options?.flexibleCadence);
+    this.egoCompensated = Boolean(options?.egoCompensated);
   }
 
   get last() {
@@ -542,14 +596,15 @@ export class PursuitScanner {
       throw new RangeError("Invalid pursuit sample pose");
 
     const flexible = this.flexibleCadence === true;
-    const shapes = candidates(world, heading);
+    const sources = indexedSources(world);
+    const shapes = candidates(this.#arena ??= new ShapeArena(), world, sources, heading);
     const rays = Object.freeze(beams.map(beam => Object.freeze(firstReturn(shapes, beam))));
     const current = surfaces(rays, beams, false, tick, heading)
       .concat(surfaces(pedestrianReturns(shapes, rays), pedBeams, true, tick, heading))
       .sort((a, b) => a.rangeM - b.rangeM);
     const ttlTicks = flexible ? Math.max(TRACK_TTL_TICKS, 3 * PURSUIT_SCAN_TICKS + 1) : TRACK_TTL_TICKS;
     const previous = this.#history.filter(point => tick - point.tick < ttlTicks);
-    const matches = correspond(current, previous, heading, flexible);
+    const matches = correspond(current, previous, heading, this.egoCompensated ? player : null, flexible);
     const c = Math.cos(heading), s = Math.sin(heading);
     current.forEach((point, i) => {
       point.trackId = matches[i] ? previous[matches[i].index].trackId : ++this.#nextTrack;
@@ -561,8 +616,9 @@ export class PursuitScanner {
       .sort((a, b) => b.tick - a.tick || a.rangeM - b.rangeM);
     const tracks = current.map((point, i) => track(point, tick, matches[i], previous, flexible));
     // Keep last measured coordinates as uncertain history, never extrapolate.
-    for (const point of stale) tracks.push(track(point, tick, null, previous, flexible));
-    const longRangeForward = sampleForwardLongRange(world, heading);
+    for (const point of stale)
+      tracks.push(track(point, tick, null, previous, flexible, this.egoCompensated ? player : null));
+    const longRangeForward = sampleForwardLongRange(shapes, world, sources, heading);
     this.#history = current.concat(stale);
     this.#frame = Object.freeze({ tick, rays, tracks: Object.freeze(tracks), longRangeForward });
     return this.#frame;

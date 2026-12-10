@@ -3,7 +3,7 @@ import { angleDelta, bodyOnRoad, distance, interpolate, overlaps, roadRect, swee
 import { createRoadGraph, planNavigation } from "./navigation.js";
 import { planDistrictRoute } from "./district-navigation.js";
 import { isPackPursuit, onRoadLimit, rushRoadLimit } from "./district-behavior.js";
-import { followPath, integrateVehicle } from "./vehicle.js";
+import { clearVehicleMotion, copyVehicleMotion, followPath, integrateVehicle } from "./vehicle.js";
 import { pursuitCommand, PURSUIT_STOP } from "./pursuit-controls.js";
 import { PACK_ACTIONS as PURSUIT_ACTIONS, packCommand } from "../reinforcement/pack-driving.js";
 import { Random } from "./random.js";
@@ -451,6 +451,18 @@ function packSweepsInto(before, next, other, separates, uncertainty = .12) {
   return false;
 }
 
+const rolloutDrafts = [{}, {}, {}];
+
+function nextRolloutDraft(pose, lastClear) {
+  let i = 0;
+  while (rolloutDrafts[i] === pose || rolloutDrafts[i] === lastClear) i++;
+  const draft = rolloutDrafts[i];
+  for (const key in draft) if (!Object.hasOwn(pose, key)) delete draft[key];
+  for (const key in pose) if (Object.hasOwn(pose, key)) draft[key] = pose[key];
+  clearVehicleMotion(draft);
+  return draft;
+}
+
 function rollout(observed, action, route, index, retreat, pack = null, probe = null) {
   const { ego, obstacles } = observed;
   const roads = pack?.roads ?? observed.roads;
@@ -491,7 +503,7 @@ function rollout(observed, action, route, index, retreat, pack = null, probe = n
         const limit = observed.rush ? rushRoadLimit(road) : road.limit;
         if (requested.targetSpeed > limit) requested.targetSpeed = limit;
       }
-      next = integrateVehicle(pose, requested, dt);
+      next = integrateVehicle(pose, requested, dt, nextRolloutDraft(pose, usablePose));
     }
     if (!(pack ? sweepSafe(pose, next, [], roads).safe : bodyOnRoad(next, roads, roadMargin))) {
       failure ??= "road-edge"; failureAtS = Math.min(failureAtS, timeS); hardFailure = true; break;
@@ -569,6 +581,8 @@ function rollout(observed, action, route, index, retreat, pack = null, probe = n
     score -= Math.max(0, 2 - clearance) * .95;
   }
   if (observed.unknown.length && Math.abs(pose.speed) > 3) score -= .8;
+  // Choices from different rollouts coexist; never expose an arena pose.
+  if (!pack && pose !== ego) pose = copyVehicleMotion(pose, { ...pose });
   return { index, action, score, failure, failureAtS, hardFailure, clearance, pose, backedM, forwardM };
 }
 

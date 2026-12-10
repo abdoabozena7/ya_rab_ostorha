@@ -1,12 +1,20 @@
 import { STEP, clamp } from "../core/config.js";
-import { GTA_AI_STATES, GTA_MAX_SPEED, GTA_PIN_SECONDS, GTA_UNIT_TYPES, gtaLocal,
+import {
+  AI_SURVIVE_MODE,
+  buildAiSurvivePursuitConfig,
+} from "../core/ai-survive.js";
+import { CITY_FLYOVER_PROFILE } from "../core/city-flyover.js";
+import { NATURAL_CROWD_PROFILE } from "../core/pedestrian.js";
+import { METRO_DENSE_CITY } from "../core/unified-city.js";
+import { GTA_AI_STATES, GTA_MAX_SPEED, GTA_PIN_SECONDS, GTA_UNIT_TYPES, HIGH_TEMPO_CHASE_PROFILE, gtaLocal,
   gtaVelocity, resolveGtaChaseConfig } from "../core/pursuit-gta.js";
-import { getVehicleMounts, PLAYER_VEHICLE } from "../core/vehicle-spec.js";
+import { getVehicleMounts, PLAYER_VEHICLE, SAFE_SPACE_PROFILE } from "../core/vehicle-spec.js";
 import { World } from "../core/world.js";
-import { bodyOnRoad, distance, overlaps } from "../core/geometry.js";
+import { bodyOnRoad, distance, overlaps, roadFrame } from "../core/geometry.js";
 import { updatePursuitResponse } from "../core/pursuit-response.js";
 import { SpatialIndex } from "../core/spatial-index.js";
 import { PURSUIT_STOP, validatePursuitAction } from "../core/pursuit-controls.js";
+import { isAiSurviveScenarioId } from "./ai-survive-scenarios.js";
 import { selectDispatchMovement, requireDispatchScan } from "./pursuit-shield.js";
 import { planDispatchEvasion } from "./pursuit-evasion.js";
 import { PAKO_EVASIVE_CONTROL, planPakoEvasiveAction } from "./pako-evasive-control.js";
@@ -220,6 +228,159 @@ function tickReward(world, moved, events) {
   return reward;
 }
 
+
+const SMOOTH_CLEARANCE_M = 1.8, SMOOTH_POLICE_PRESSURE_M = 12;
+const smoothRayDirections = Array.from({ length: PURSUIT_SCAN_RAYS }, (_, i) => {
+  const angle = i * 2 * Math.PI / PURSUIT_SCAN_RAYS;
+  return { right: Math.sin(angle), forward: Math.cos(angle) };
+});
+const smoothRoadFrames = new WeakMap();
+
+export function snapshotSmoothEscapeTick(world) {
+  const { x, z, health } = world.player;
+  return { x, z, health, contacts: world.pursuit.metrics.collisions };
+}
+
+export function getSmoothEscapeScanCues(world) {
+  const { player, pursuit, tick } = world;
+  const scan = pursuit.gta?.scan;
+  let minVehGapM = Infinity, minPoliceM = Infinity, minFrontClearM = PURSUIT_SCAN_RANGE_M;
+  let pedestrianClear = !player.nitroSuppressedByPedestrian;
+  let rear = false, left = false, right = false;
+  let nearestRearM = Infinity, nearestRearRate = 0, nearestFlankM = Infinity, nearestFlankRate = 0;
+  if (scan && tick >= scan.tick && tick - scan.tick < PURSUIT_SCAN_TICKS) {
+    const halfW = player.width / 2, halfL = player.length / 2;
+    const consider = (kind, lateral, forward, rangeM, track) => {
+      // Scanner points are first returns on the other body's surface, not its center.
+      const gap = Math.hypot(Math.max(0, Math.abs(lateral) - halfW), Math.max(0, Math.abs(forward) - halfL));
+      if (kind === "pedestrian") {
+        if (gap < 4.2 || (forward >= -halfL && forward < 34 && Math.abs(lateral) < halfW + 2.2))
+          pedestrianClear = false;
+        return;
+      }
+      minVehGapM = Math.min(minVehGapM, gap);
+      if (kind !== "police") return;
+      minPoliceM = Math.min(minPoliceM, rangeM);
+      if (rangeM > SMOOTH_POLICE_PRESSURE_M) return;
+      const fromRear = forward < -halfL / 2 && Math.abs(lateral) <= Math.max(halfW + 2, -forward * .6);
+      const radialRate = track?.motionKnown && rangeM > 0
+        ? (lateral * track.rightMps + forward * track.forwardMps) / rangeM : 0;
+      if (fromRear) {
+        rear = true;
+        if (track && rangeM < nearestRearM) {
+          nearestRearM = rangeM;
+          nearestRearRate = radialRate;
+        }
+      }
+      if (Math.abs(lateral) <= halfW) return;
+      if (lateral < 0) left = true;
+      else right = true;
+      if (track && rangeM < nearestFlankM) {
+        nearestFlankM = rangeM;
+        nearestFlankRate = radialRate;
+      }
+    };
+    for (const [i, ray] of scan.rays.entries()) {
+      const heading = smoothRayDirections[i];
+      if (ray.kind !== "none" && heading.forward >= .34) minFrontClearM = Math.min(minFrontClearM, ray.rangeM);
+      if (ray.kind === "civilian" || ray.kind === "police" || ray.kind === "pedestrian")
+        consider(ray.kind, ray.rangeM * heading.right, ray.rangeM * heading.forward, ray.rangeM, null);
+    }
+    for (const track of scan.tracks) {
+      if (track.ageS > 0 || !["civilian", "police", "pedestrian"].includes(track.kind)) continue;
+      const { rightM, forwardM } = track;
+      consider(track.kind, rightM, forwardM, Math.hypot(rightM, forwardM), track);
+    }
+  }
+  const encircled = left && right;
+  return { minVehGapM, minPoliceM, minFrontClearM, pedestrianClear, underPressure: rear || encircled,
+    opening: rear ? nearestRearRate > .15 : encircled && nearestFlankRate > .15 };
+}
+
+function smoothForwardRoadProgress(world, before) {
+  const { player, drivingRoads } = world;
+  const dx = player.x - before.x, dz = player.z - before.z;
+  const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
+  if (!drivingRoads || dx * sin + dz * cos <= 0) return 0;
+  let frames = smoothRoadFrames.get(drivingRoads);
+  if (!frames) {
+    frames = drivingRoads.filter(road => !road.parkingBay && !road.supportApron)
+      .map(road => ({ ...roadFrame(road), width: road.width }));
+    smoothRoadFrames.set(drivingRoads, frames);
+  }
+  let best = Infinity, progress = 0;
+  for (const { x1, z1, ux, uz, length, width } of frames) {
+    const rx = player.x - x1, rz = player.z - z1;
+    const along = rx * ux + rz * uz, lateral = Math.abs(rz * ux - rx * uz);
+    if (along < 0 || along > length || lateral > width / 2) continue;
+    const alignment = ux * sin + uz * cos;
+    const cost = (1 - Math.abs(alignment)) + lateral / width;
+    if (cost >= best) continue;
+    best = cost;
+    progress = Math.max(0, Math.sign(alignment) * (dx * ux + dz * uz));
+  }
+  return progress;
+}
+
+export function scoreSmoothEscapeTick(world, reward, state, before, beforeSteer, events = world.pursuit.stepEvents) {
+  const { player, pursuit } = world;
+  const damageHp = Math.max(0, before.health - player.health);
+  let policeHits = 0, pedestrianHits = 0, civilianHits = 0, touch = false;
+  reward.safety -= .55 * damageHp;
+  for (const event of events) {
+    if (event.type === "patrol_collision") {
+      touch = true;
+      policeHits += Number(event.fresh !== false);
+      reward.safety -= 3.8;
+    } else if (event.type === "static_or_civilian_hit") {
+      touch = true;
+      if (event.kind === "pedestrian" || event.actorType === "pedestrian") {
+        pedestrianHits += Number(event.fresh !== false);
+        reward.safety -= 18;
+      } else if (event.actorType === "vehicle" || ["vehicle", "civilian", "parked-vehicle"].includes(event.kind)) {
+        civilianHits += Number(event.fresh !== false);
+        reward.safety -= 18;
+      } else {
+        reward.safety -= 5.5;
+      }
+    } else if (event.type === "near_miss") {
+      reward.safety -= .20 * (1 - unit(event.minDist, .82));
+    } else if (event.type === "pinned_progress") {
+      reward.capture -= .25 * STEP * event.ratio;
+    }
+  }
+  touch ||= pursuit.metrics.collisions > before.contacts;
+  const clean = !touch && damageHp === 0;
+  const separation = Math.min(140, distance(player, pursuit.playerStart));
+  if (clean && pursuit.response.dispatch.escapeEligible)
+    reward.progress += .08 * Math.max(0, separation - state.furthestM);
+  state.furthestM = Math.max(state.furthestM, separation);
+  if (clean && player.speed > 1.2) reward.progress += .008 * Math.min(22, player.speed) * STEP;
+  const forwardRoadProgressM = clean && player.speed >= 8 ? smoothForwardRoadProgress(world, before) : 0;
+  reward.progress += .12 * forwardRoadProgressM;
+
+  const { minVehGapM, minPoliceM, minFrontClearM, pedestrianClear, underPressure, opening } = getSmoothEscapeScanCues(world);
+  const proximity = minVehGapM < SMOOTH_CLEARANCE_M;
+  if (proximity) reward.safety -= .35 * (SMOOTH_CLEARANCE_M - minVehGapM) / SMOOTH_CLEARANCE_M;
+  if (Number.isFinite(minPoliceM) && Number.isFinite(state.prevPoliceGapM))
+    reward.progress += .035 * clamp(minPoliceM - state.prevPoliceGapM, -1.5, 1.5);
+  state.prevPoliceGapM = Number.isFinite(minPoliceM) ? minPoliceM : null;
+  if (player.speed > 2 && minFrontClearM >= 6) reward.safety += .025 * STEP;
+  else if (minFrontClearM < 2.8) reward.safety -= .08 * STEP * (2.8 - minFrontClearM);
+
+  const nitroEscaping = clean && player.nitroActive === true && player.speed >= 12 && pedestrianClear && underPressure && opening;
+  if (nitroEscaping) reward.progress += .45;
+  const cmdSteer = pursuit.manualAction?.steer ?? 0;
+  reward.time -= .04 * STEP;
+  reward.instability -= .03 * Math.abs(player.steer - beforeSteer) +
+    (.08 / PURSUIT_SCAN_TICKS) * Math.abs(cmdSteer - state.prevCmdSteer) + .012 * STEP * Math.abs(player.gtaSlipMps ?? 0);
+  state.prevCmdSteer = cmdSteer;
+  if (pursuit.phase === "escaped" && pursuit.response.dispatch.escapeEligible && pursuit.metrics.collisions === 0)
+    reward.outcome += 15;
+  else if (pursuit.phase === "busted" || pursuit.phase === "wrecked") reward.outcome -= 12;
+  return { damageHp, touch, policeHits, pedestrianHits, civilianHits, proximity, nitroEscaping, forwardRoadProgressM };
+}
+
 function infoFor(world, requestedAction, events) {
   const { pursuit } = world;
   return {
@@ -227,6 +388,7 @@ function infoFor(world, requestedAction, events) {
     phase: pursuit.phase, wantedLevel: pursuit.wantedLevel, playerHealth: world.player.health,
     activePatrols: [...pursuit.patrols].filter(unit => unit.aiState !== "WRECKED").length,
     events, tick: world.tick,
+    ...(pursuit.survive ? { survive: { ...pursuit.survive } } : {}),
     ...(pursuit.gta.config.ruleset === "dispatch-v1" ? {
       observationVersion: DISPATCH_OBSERVATION_SCHEMA.version, sampleTick: pursuit.gta.scan?.tick ?? null,
     } : {}),
@@ -245,6 +407,10 @@ export class GtaPursuitEnv {
     if (![4, 5].includes(cityVersion))
       throw new RangeError("GtaPursuitEnv requires cityVersion 4 or 5");
     const options = resolveGtaChaseConfig(config);
+    const wantsAiSurvive = isAiSurviveScenarioId(scenario) || options.surviveMode === AI_SURVIVE_MODE;
+    if (wantsAiSurvive && (cityVersion !== 5 || options.ruleset !== "dispatch-v1" ||
+        options.wantedLevelStart < 3 || options.maxActivePatrols < 8))
+      throw new RangeError("AI Survive needs Metro v5 Dispatch at Level 3 or higher with at least eight units");
     const maxTraffic = cityVersion >= 5 ? 140 : 96;
     const maxPedestrians = cityVersion >= 5 ? 220 : 144;
     for (const [density, max, label] of [[traffic, maxTraffic, "traffic"], [pedestrians, maxPedestrians, "pedestrians"]])
@@ -273,16 +439,41 @@ export class GtaPursuitEnv {
     const schema = observation === undefined ? DISPATCH_OBSERVATION_SCHEMA : dispatchSchemas.get(observation);
     if (observation !== undefined && (options.ruleset !== "dispatch-v1" || !schema))
       throw new RangeError("Invalid observation for this pursuit ruleset");
-    const world = new World({ cityVersion, seed, ...(traffic === undefined ? {} : { traffic }),
-      ...(pedestrians === undefined ? {} : { pedestrians }) }, "metro");
-    const staged = scenario === undefined ? null : stagePursuitLabScenario(world, scenario);
+    const effectiveTraffic = wantsAiSurvive
+      ? Math.min(maxTraffic, Math.max(16, traffic ?? 20))
+      : traffic;
+    const effectivePedestrians = wantsAiSurvive
+      ? Math.min(maxPedestrians, Math.max(16, pedestrians ?? 20))
+      : pedestrians;
+    const usesLivePlant = wantsAiSurvive || options.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE;
+    const world = new World({ cityVersion, seed, ...(usesLivePlant ? {
+      densityProfile: METRO_DENSE_CITY, terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: "city-integrity-v1",
+      pedestrianRealism: NATURAL_CROWD_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE,
+    } : {}), ...(effectiveTraffic === undefined ? {} : { traffic: effectiveTraffic }),
+      ...(effectivePedestrians === undefined ? {} : { pedestrians: effectivePedestrians }) }, "metro");
+    let staged = scenario === undefined ? null : stagePursuitLabScenario(world, scenario);
     if (staged?.barrierId) world.staticIndex = new SpatialIndex(world.statics);
-    const runConfig = staged?.zones ? { ...options, surveillanceZones: staged.zones } : options;
+    const runConfig = wantsAiSurvive
+      ? { ...buildAiSurvivePursuitConfig({
+        seed: config?.surviveSeed ?? staged?.seed ?? world.config.seed, difficulty: options.wantedLevelStart,
+        maxActivePatrols: options.maxActivePatrols, episodeMaxSeconds: options.episodeMaxSeconds,
+      }), ...config }
+      : (staged?.zones ? { ...options, surveillanceZones: staged.zones } : options);
     if (staged?.patrolStart && options.maxActivePatrols > 1)
       throw new RangeError("A controlled tail approach supports at most one patrol");
     if (staged?.patrolStarts && options.maxActivePatrols !== staged.patrolStarts.length)
       throw new RangeError(`The lab approach fixture requires ${staged.patrolStarts.length} patrols`);
     world.command({ type: "street-pursuit-start", variant: "gta", level: options.wantedLevelStart, config: runConfig }, false);
+    if (usesLivePlant && shield) world.command({ type: "pursuit-driver-physics", active: true }, false);
+    if (world.pursuit.survive && staged) {
+      staged = Object.freeze({
+        ...staged,
+        seed: world.pursuit.survive.seed,
+        anchorRoadId: world.pursuit.survive.anchorRoadId,
+        archetype: world.pursuit.survive.archetype,
+        initialEncirclers: world.pursuit.survive.initialEncirclers,
+      });
+    }
     if (staged?.goal) world.pursuit.gta.publicRouteGoal = staged.goal;
     const starts = staged?.patrolStarts ?? (staged?.patrolStart ? [staged.patrolStart] : null);
     if (starts) {
@@ -309,6 +500,9 @@ export class GtaPursuitEnv {
     this.furthestM = 0;
     this.prevPoliceGapM = null;
     this.prevCmdSteer = 0;
+    this.surviveMode = world.pursuit.survive ? AI_SURVIVE_MODE : null;
+    this.survivePocketProgressM = 0;
+    this.surviveBrokenOutRewarded = false;
     this.shield = shield;
     this.evasion = evasion;
     this.evasiveControl = evasiveControl;
@@ -330,7 +524,8 @@ export class GtaPursuitEnv {
 
   step(action, actionRepeat = 6, decisionContext = null) {
     const { world } = this;
-    if (world?.pursuit.phase !== "running") throw new Error("Reset the GTA environment before stepping");
+    if (world?.pursuit.phase !== "running" || world.pursuit.survive?.brokenOut)
+      throw new Error("Reset the GTA environment before stepping");
     if (!Number.isSafeInteger(actionRepeat) || actionRepeat < 1)
       throw new RangeError("actionRepeat must be a positive integer");
     const requestedAction = { ...validateStepInputAction(action) }, events = [];
@@ -367,7 +562,7 @@ export class GtaPursuitEnv {
       }
     };
     let reward = 0;
-    for (let i = 0; i < actionRepeat && world.pursuit.phase === "running"; i++) {
+    for (let i = 0; i < actionRepeat && world.pursuit.phase === "running" && !world.pursuit.survive?.brokenOut; i++) {
       const movement = shieldPlan();
       if (trace && pending && (movement || world.tick - pending.tick >= PURSUIT_SCAN_TICKS)) {
         record();
@@ -388,9 +583,10 @@ export class GtaPursuitEnv {
       }
       const before = world.pursuit.metrics.distanceM;
       const beforeSteer = world.player.steer;
+      const smoothBefore = this.rewardProfile === SMOOTH_SMART_ESCAPE_REWARD ? snapshotSmoothEscapeTick(world) : null;
       world.step();
       const stepEvents = world.pursuit.stepEvents;
-      if (dispatch) this.scoreDispatchTick(rewardComponents, beforeSteer, stepEvents);
+      if (dispatch) this.scoreDispatchTick(rewardComponents, beforeSteer, stepEvents, smoothBefore);
       else reward += tickReward(world, world.pursuit.metrics.distanceM - before, stepEvents);
       for (const event of stepEvents) events.push({ ...event });
       if (pending) observePursuitDecision(world, pending);
@@ -408,89 +604,41 @@ export class GtaPursuitEnv {
       if (alternate) info.planner = planner;
     }
     return {
-      obs: this.getObservation(), reward, terminated: ["escaped", "wrecked", "busted"].includes(phase),
+      obs: this.getObservation(), reward,
+      terminated: ["escaped", "wrecked", "busted"].includes(phase) || info.survive?.brokenOut === true,
       truncated: phase === "timeout", info,
     };
   }
 
-  scoreDispatchTick(reward, beforeSteer, events) {
+  scoreAiSurviveBonus(reward) {
     const { player, pursuit } = this.world;
-    if (this.rewardProfile === SMOOTH_SMART_ESCAPE_REWARD) {
-      const separation = Math.min(140, distance(player, pursuit.playerStart));
-      if (pursuit.response.dispatch.escapeEligible) {
-        reward.progress += .08 * Math.max(0, separation - this.furthestM);
-      }
-      this.furthestM = Math.max(this.furthestM, separation);
-      if (player.speed > 1.2 && pursuit.metrics.collisions === 0) {
-        reward.progress += .008 * Math.min(22, player.speed) * STEP;
-      }
+    const sv = pursuit?.survive;
+    if (this.surviveMode !== AI_SURVIVE_MODE || !sv) return;
+    if ((pursuit.metrics.pedestrianCollisions ?? 0) > 0) return;
+    const disp = Math.hypot(player.x - sv.originX, player.z - sv.originZ);
+    const pocketRadius = sv.pocketRadiusM ?? 30;
+    const clampedPocket = Math.min(pocketRadius, disp);
+    const deltaPocket = Math.max(0, clampedPocket - (this.survivePocketProgressM ?? 0));
+    if (deltaPocket > 0) {
+      reward.progress += (pursuit.metrics.collisions === 0 ? 0.14 : 0.06) * deltaPocket;
+      this.survivePocketProgressM = clampedPocket;
+    }
+    if (sv.brokenOut && !this.surviveBrokenOutRewarded) {
+      this.surviveBrokenOutRewarded = true;
+      reward.outcome += pursuit.metrics.collisions === 0 ? 6.0 : 2.5;
+    }
+  }
 
-      const scan = pursuit.gta?.scan;
-      if (scan) {
-        let nearestPoliceM = Infinity;
-        let minFrontClearM = PURSUIT_SCAN_RANGE_M;
-        for (let i = 0; i < scan.rays.length; i++) {
-          const ray = scan.rays[i];
-          if (ray.kind === "police" && ray.rangeM < nearestPoliceM) nearestPoliceM = ray.rangeM;
-          if (ray.kind !== "none" && (i <= 14 || i >= 58) && ray.rangeM < minFrontClearM) {
-            minFrontClearM = ray.rangeM;
-          }
-        }
-        for (const tr of scan.tracks) {
-          if (tr.kind === "police" && tr.ageS === 0) {
-            const r = Math.hypot(tr.rightM, tr.forwardM);
-            if (r < nearestPoliceM) nearestPoliceM = r;
-          }
-        }
-        if (Number.isFinite(nearestPoliceM)) {
-          if (Number.isFinite(this.prevPoliceGapM)) {
-            reward.progress += .035 * clamp(nearestPoliceM - this.prevPoliceGapM, -1.5, 1.5);
-          }
-          this.prevPoliceGapM = nearestPoliceM;
-        } else {
-          this.prevPoliceGapM = null;
-        }
-        if (player.speed > 2.0 && minFrontClearM >= 6.0) {
-          reward.safety += .025 * STEP;
-        } else if (minFrontClearM < 2.8) {
-          reward.safety -= .08 * STEP * (2.8 - minFrontClearM);
-        }
-      }
-
-      const cmdSteer = pursuit.manualAction?.steer ?? 0;
-      reward.time -= .04 * STEP;
-      reward.instability -=
-        .03 * Math.abs(player.steer - beforeSteer) +
-        (.08 / PURSUIT_SCAN_TICKS) * Math.abs(cmdSteer - this.prevCmdSteer) +
-        .012 * STEP * Math.abs(player.gtaSlipMps ?? 0);
-      this.prevCmdSteer = cmdSteer;
-
-      for (const event of events) {
-        if (event.type === "patrol_collision")
-          reward.safety -= 2.5 + 6 * event.damageToPlayer / player.maxHealth;
-        else if (event.type === "static_or_civilian_hit")
-          reward.safety -= (event.kind === "pedestrian" ? 30 : 5.5) + 10 * event.damageToPlayer / player.maxHealth;
-        else if (event.type === "ambient_collision") {
-          const { first, second } = event;
-          const pedestrian = first.type === "pedestrian" || second.type === "pedestrian";
-          const civilianVehicle = (first.type === "vehicle" && !first.patrol) ||
-            (second.type === "vehicle" && !second.patrol);
-          if (pedestrian || civilianVehicle) reward.safety -= (pedestrian ? 28 : 4) + 8 * event.severity;
-        } else if (event.type === "near_miss")
-          reward.safety -= .20 * (1 - unit(event.minDist, .82));
-        else if (event.type === "pinned_progress")
-          reward.capture -= .25 * STEP * event.ratio;
-      }
-      if (pursuit.phase === "escaped") {
-        if (pursuit.response.dispatch.escapeEligible && pursuit.metrics.collisions === 0)
-          reward.outcome += 15;
-      } else if (pursuit.phase === "busted" || pursuit.phase === "wrecked") {
-        reward.outcome -= 10;
-      }
+  scoreDispatchTick(reward, beforeSteer, events, smoothBefore) {
+    const { player, pursuit } = this.world;
+    if (smoothBefore) {
+      this.scoreAiSurviveBonus(reward);
+      scoreSmoothEscapeTick(this.world, reward, this, smoothBefore, beforeSteer, events);
       return;
     }
 
     // Advance the watermark even before qualifying so earlier travel is never paid retroactively.
+    this.scoreAiSurviveBonus(reward);
     const separation = Math.min(100, distance(player, pursuit.playerStart));
     if (this.rewardProfile === PRACTICE_REWARD || pursuit.response.dispatch.escapeEligible)
       reward.progress += .06 * Math.max(0, separation - this.furthestM);

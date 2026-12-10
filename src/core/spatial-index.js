@@ -7,17 +7,21 @@ let _footprintStamp = 0;
 
 function addFootprint(cells, item, inv) {
   const { x, z, heading = 0 } = item;
-  const halfW = Math.abs(item.width ?? 0) / 2;
-  const halfL = Math.abs(item.length ?? 0) / 2;
-  const c = Math.abs(Math.cos(heading)), s = Math.abs(Math.sin(heading));
-  const radius = item.type === "pedestrian" ? Math.abs(item.radius ?? 0) : null;
-  const extentX = radius ?? c * halfW + s * halfL;
-  const extentZ = radius ?? s * halfW + c * halfL;
+  let extentX, extentZ;
+  if (item.type === "pedestrian") {
+    extentX = extentZ = Math.abs(item.radius ?? 0);
+  } else {
+    const halfW = Math.abs(item.width ?? 0) / 2, halfL = Math.abs(item.length ?? 0) / 2;
+    const c = Math.abs(Math.cos(heading)), s = Math.abs(Math.sin(heading));
+    extentX = c * halfW + s * halfL;
+    extentZ = s * halfW + c * halfL;
+  }
   const minX = x - extentX, maxX = x + extentX, minZ = z - extentZ, maxZ = z + extentZ;
-  if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) return;
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return;
   const entry = { item, minX, maxX, minZ, maxZ, stamp: 0 };
-  for (let cx = Math.floor(minX * inv); cx <= Math.floor(maxX * inv); cx++) {
-    for (let cz = Math.floor(minZ * inv); cz <= Math.floor(maxZ * inv); cz++) {
+  const right = Math.floor(maxX * inv), front = Math.floor(maxZ * inv), back = Math.floor(minZ * inv);
+  for (let cx = Math.floor(minX * inv); cx <= right; cx++) {
+    for (let cz = back; cz <= front; cz++) {
       const key = (cx << 16) ^ (cz & 0xffff);
       const cell = cells.get(key);
       if (cell) cell.push(entry);
@@ -28,59 +32,89 @@ function addFootprint(cells, item, inv) {
 
 const GRID_HALF = 64;
 const GRID_DIM = 128;
+const TRACK = Object.freeze({ trackSnapshot: true });
+const NO_SNAPSHOT = Object.freeze({ trackSnapshot: false });
+const EMPTY_ITEMS = Object.freeze([]);
 
 export class SpatialIndex {
-  constructor(items = [], size = 12) {
+  constructor(items = EMPTY_ITEMS, size = 12) {
     this.size = size;
     this.invSize = 1 / size;
     this.itemCount = 0;
     this.maxHalfDiag = 0;
-    this.cells = new Map();
-    this._usedCells = [];
+    this._buckets = new Map();
+    this._cells = null;
+    this._touchedBuckets = [];
+    this._touchedCount = 0;
     this._rebuilds = 0;
     this._queries = 0;
     this._grid = null;
     this._rowMasks = null;
-    this.rebuild(items, { trackSnapshot: Array.isArray(items) });
+    this.rebuild(items, Array.isArray(items) ? TRACK : NO_SNAPSHOT);
   }
-  _initFastGrid() {
-    const grid = new Array(GRID_DIM * GRID_DIM);
-    const masks = new Uint32Array(GRID_DIM * 4);
-    for (const [key, cell] of this.cells.entries()) {
-      const len = cell.length;
-      const cz = (key << 16) >> 16;
-      const cx = (key ^ (cz & 0xffff)) >> 16;
-      if (cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF) {
-        const gx = cx + GRID_HALF, gz = cz + GRID_HALF;
-        const cap = Math.max(8, len);
-        const xs = new Float64Array(cap);
-        const zs = new Float64Array(cap);
-        for (let i = 0; i < len; i++) {
-          const it = cell[i];
-          xs[i] = it.x;
-          zs[i] = it.z;
-        }
-        grid[(gx << 7) | gz] = { items: cell, xs, zs, cap };
-        if (len > 0) masks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
+  // The legacy Map view is only materialized by consumers that enumerate cells.
+  get cells() {
+    if (!this._cells) {
+      const cells = this._cells = new Map();
+      for (const bucket of this._buckets.values()) {
+        bucket.view = bucket.items.slice(0, bucket.count);
+        cells.set(bucket.key, bucket.view);
       }
     }
-    this._grid = grid;
-    this._rowMasks = masks;
+    return this._cells;
   }
-  rebuild(items = [], { trackSnapshot = true } = {}) {
+
+  _enableGrid() {
+    this._grid = new Array(GRID_DIM * GRID_DIM);
+    this._rowMasks = new Uint32Array(GRID_DIM * 4);
+  }
+
+  _growCoordinates(bucket, count) {
+    const cap = Math.max(8, count, (bucket.xs?.length ?? 0) * 2);
+    const xs = new Float64Array(cap), zs = new Float64Array(cap);
+    if (bucket.xs) {
+      xs.set(bucket.xs);
+      zs.set(bucket.zs);
+    }
+    bucket.xs = xs;
+    bucket.zs = zs;
+  }
+
+  _initFastGrid() {
+    this._enableGrid();
+    const { _grid: grid, _rowMasks: masks, _touchedBuckets: touched } = this;
+    for (let i = 0; i < this._touchedCount; i++) {
+      const bucket = touched[i], key = bucket.key;
+      const cz = (key << 16) >> 16;
+      const cx = (key ^ (cz & 0xffff)) >> 16;
+      if (cx < -GRID_HALF || cx >= GRID_HALF || cz < -GRID_HALF || cz >= GRID_HALF) continue;
+      const gx = cx + GRID_HALF, gz = cz + GRID_HALF;
+      this._growCoordinates(bucket, bucket.count);
+      for (let j = 0; j < bucket.count; j++) {
+        const it = bucket.items[j];
+        bucket.xs[j] = it.x;
+        bucket.zs[j] = it.z;
+      }
+      grid[(gx << 7) | gz] = bucket;
+      masks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
+    }
+  }
+
+  rebuild(items = EMPTY_ITEMS, options = TRACK) {
     this._rebuilds++;
-    const usedCells = this._usedCells;
-    for (let i = 0; i < usedCells.length; i++) {
-      usedCells[i].length = 0;
+    const touched = this._touchedBuckets;
+    for (let i = 0; i < this._touchedCount; i++) {
+      const bucket = touched[i];
+      // Dropping an Array length to zero also drops its backing storage in V8.
+      bucket.items.fill(undefined, 0, bucket.count);
+      bucket.count = 0;
+      if (bucket.view) bucket.view.length = 0;
     }
-    usedCells.length = 0;
-    if (this._grid === null && this._rebuilds >= 2) {
-      this._initFastGrid();
-    } else if (this._rowMasks !== null) {
-      this._rowMasks.fill(0);
-    }
-    const cells = this.cells;
-    if (FOOTPRINT_CELLS.has(this)) FOOTPRINT_CELLS.delete(this);
+    this._touchedCount = 0;
+    if (this._grid === null && this._rebuilds >= 2) this._enableGrid();
+    else if (this._rowMasks !== null) this._rowMasks.fill(0);
+    FOOTPRINT_CELLS.delete(this);
+    const { trackSnapshot = true } = options;
     const n = items.length;
     this.itemCount = 0;
     if (trackSnapshot && Array.isArray(items)) {
@@ -178,82 +212,9 @@ export class SpatialIndex {
         this.maxHalfDiag = 0;
       }
     }
-    const inv = this.invSize;
-    const grid = this._grid;
-    if (grid !== null) {
-      const masks = this._rowMasks;
-      for (let i = 0; i < n; i++) {
-        const item = items[i];
-        const ix = item.x, iz = item.z;
-        const cx = Math.floor(ix * inv), cz = Math.floor(iz * inv);
-        if (cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF) {
-          const gx = cx + GRID_HALF, gz = cz + GRID_HALF;
-          const gIdx = (gx << 7) | gz;
-          let bucket = grid[gIdx];
-          if (bucket !== undefined) {
-            const cell = bucket.items;
-            const idx = cell.length;
-            if (idx === 0) {
-              usedCells.push(cell);
-              masks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
-            } else if (idx >= bucket.cap) {
-              const newCap = bucket.cap * 2;
-              const nxs = new Float64Array(newCap);
-              const nzs = new Float64Array(newCap);
-              nxs.set(bucket.xs);
-              nzs.set(bucket.zs);
-              bucket.xs = nxs;
-              bucket.zs = nzs;
-              bucket.cap = newCap;
-            }
-            cell.push(item);
-            bucket.xs[idx] = ix;
-            bucket.zs[idx] = iz;
-          } else {
-            const key = (cx << 16) ^ (cz & 0xffff);
-            let cell = cells.get(key);
-            if (cell === undefined) {
-              cell = [item];
-              cells.set(key, cell);
-            } else {
-              cell.push(item);
-            }
-            usedCells.push(cell);
-            const xs = new Float64Array(8);
-            const zs = new Float64Array(8);
-            xs[0] = ix;
-            zs[0] = iz;
-            grid[gIdx] = { items: cell, xs, zs, cap: 8 };
-            masks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
-          }
-        } else {
-          const key = (cx << 16) ^ (cz & 0xffff);
-          let cell = cells.get(key);
-          if (cell !== undefined) {
-            if (cell.length === 0) usedCells.push(cell);
-            cell.push(item);
-          } else {
-            cell = [item];
-            cells.set(key, cell);
-            usedCells.push(cell);
-          }
-        }
-      }
-    } else {
-      for (let i = 0; i < n; i++) {
-        const item = items[i];
-        const cx = Math.floor(item.x * inv), cz = Math.floor(item.z * inv);
-        const key = (cx << 16) ^ (cz & 0xffff);
-        let cell = cells.get(key);
-        if (cell !== undefined) {
-          if (cell.length === 0) usedCells.push(cell);
-          cell.push(item);
-        } else {
-          cell = [item];
-          cells.set(key, cell);
-          usedCells.push(cell);
-        }
-      }
+    for (let i = 0; i < n; i++) {
+      const item = items[i];
+      this._insert(item);
     }
     this.itemCount = n;
     return this;
@@ -295,68 +256,44 @@ export class SpatialIndex {
     }
     return true;
   }
-  add(item) {
+  _insert(item) {
     const ix = item.x, iz = item.z;
-    const x = Math.floor(ix * this.invSize), z = Math.floor(iz * this.invSize);
+    const cx = Math.floor(ix * this.invSize), cz = Math.floor(iz * this.invSize);
     const grid = this._grid;
-    if (grid !== null && x >= -GRID_HALF && x < GRID_HALF && z >= -GRID_HALF && z < GRID_HALF) {
-      const gx = x + GRID_HALF, gz = z + GRID_HALF;
-      const gIdx = (gx << 7) | gz;
-      let bucket = grid[gIdx];
-      if (bucket !== undefined) {
-        const cell = bucket.items;
-        const idx = cell.length;
-        if (idx === 0) {
-          this._usedCells.push(cell);
-          this._rowMasks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
-        } else if (idx >= bucket.cap) {
-          const newCap = bucket.cap * 2;
-          const nxs = new Float64Array(newCap);
-          const nzs = new Float64Array(newCap);
-          nxs.set(bucket.xs);
-          nzs.set(bucket.zs);
-          bucket.xs = nxs;
-          bucket.zs = nzs;
-          bucket.cap = newCap;
-        }
-        cell.push(item);
-        bucket.xs[idx] = ix;
-        bucket.zs[idx] = iz;
-      } else {
-        const key = (x << 16) ^ (z & 0xffff);
-        let cell = this.cells.get(key);
-        if (cell === undefined) {
-          cell = [item];
-          this.cells.set(key, cell);
-        } else {
-          cell.push(item);
-        }
-        this._usedCells.push(cell);
-        const xs = new Float64Array(8);
-        const zs = new Float64Array(8);
-        xs[0] = ix;
-        zs[0] = iz;
-        grid[gIdx] = { items: cell, xs, zs, cap: 8 };
-        this._rowMasks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
+    const inGrid = grid !== null && cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF;
+    const gx = cx + GRID_HALF, gz = cz + GRID_HALF;
+    const gIdx = (gx << 7) | gz;
+    let bucket = inGrid ? grid[gIdx] : undefined;
+    if (!bucket) {
+      const key = (cx << 16) ^ (cz & 0xffff);
+      bucket = this._buckets.get(key);
+      if (!bucket) {
+        const view = this._cells ? [] : null;
+        bucket = { key, items: [], count: 0, xs: null, zs: null, view };
+        this._buckets.set(key, bucket);
+        if (view) this._cells.set(key, view);
       }
-    } else {
-      const key = (x << 16) ^ (z & 0xffff);
-      let cell = this.cells.get(key);
-      if (cell !== undefined) {
-        if (cell.length === 0) this._usedCells.push(cell);
-        cell.push(item);
-      } else {
-        cell = [item];
-        this.cells.set(key, cell);
-        this._usedCells.push(cell);
-      }
+      if (inGrid) grid[gIdx] = bucket;
     }
+    const slot = bucket.count++;
+    if (slot === 0) this._touchedBuckets[this._touchedCount++] = bucket;
+    bucket.items[slot] = item;
+    if (bucket.view) bucket.view[slot] = item;
+    if (inGrid) {
+      if (slot === 0) this._rowMasks[(gx << 2) + (gz >>> 5)] |= 1 << (gz & 31);
+      if (!bucket.xs || slot >= bucket.xs.length) this._growCoordinates(bucket, slot + 1);
+      bucket.xs[slot] = ix;
+      bucket.zs[slot] = iz;
+    }
+  }
+  add(item) {
+    this._insert(item);
     this.itemCount++;
     const footprints = FOOTPRINT_CELLS.get(this);
     if (footprints) addFootprint(footprints, item, this.invSize);
   }
   nearInto(point, radius, out) {
-    out.length = 0;
+    let count = 0;
     const px = point.x, pz = point.z, r2 = radius * radius + 1e-9;
     const rBound = Math.abs(radius) + 1e-4;
     const inv = this.invSize;
@@ -384,7 +321,7 @@ export class SpatialIndex {
             const bucket = grid[rowBase | gz];
             if (!bucket) continue;
             const bItems = bucket.items;
-            const len = bItems.length;
+            const len = bucket.count;
             if (len === 0) continue;
             const xs = bucket.xs, zs = bucket.zs;
             for (let i = 0; i < len; i++) {
@@ -392,10 +329,11 @@ export class SpatialIndex {
               if (dx > rBound || dx < -rBound) continue;
               const dz = zs[i] - pz;
               if (dz > rBound || dz < -rBound) continue;
-              if (dx * dx + dz * dz <= r2) out.push(bItems[i]);
+              if (dx * dx + dz * dz <= r2) out[count++] = bItems[i];
             }
           }
         }
+        out.length = count;
         return out;
       }
       const masks = this._rowMasks;
@@ -414,37 +352,39 @@ export class SpatialIndex {
             bits &= (bits - 1) | 0;
             const bucket = grid[rowBase + (w << 5) + tz];
             const bItems = bucket.items;
-            const len = bItems.length;
+            const len = bucket.count;
             const xs = bucket.xs, zs = bucket.zs;
             for (let i = 0; i < len; i++) {
               const dx = xs[i] - px;
               if (dx > rBound || dx < -rBound) continue;
               const dz = zs[i] - pz;
               if (dz > rBound || dz < -rBound) continue;
-              if (dx * dx + dz * dz <= r2) out.push(bItems[i]);
+              if (dx * dx + dz * dz <= r2) out[count++] = bItems[i];
             }
           }
         }
       }
+      out.length = count;
       return out;
     }
-    const cells = this.cells;
+    const cells = this._buckets;
     for (let x = left; x <= right; x++) {
       const hi = x << 16;
       for (let z = back; z <= front; z++) {
-        const cell = cells.get(hi ^ (z & 0xffff));
-        if (!cell) continue;
-        const len = cell.length;
+        const bucket = cells.get(hi ^ (z & 0xffff));
+        if (!bucket) continue;
+        const len = bucket.count;
         for (let i = 0; i < len; i++) {
-          const item = cell[i];
+          const item = bucket.items[i];
           const dx = item.x - px;
           if (dx > rBound || dx < -rBound) continue;
           const dz = item.z - pz;
           if (dz > rBound || dz < -rBound) continue;
-          if (dx * dx + dz * dz <= r2) out.push(item);
+          if (dx * dx + dz * dz <= r2) out[count++] = item;
         }
       }
     }
+    out.length = count;
     return out;
   }
   near(point, radius) {
@@ -452,17 +392,22 @@ export class SpatialIndex {
   }
 
   nearFootprints(point, radius) {
+    return this.nearFootprintsInto(point, radius, []);
+  }
+
+  nearFootprintsInto(point, radius, result) {
+    let count = 0;
     const px = point.x, pz = point.z, r2 = radius * radius + 1e-9;
     const inv = this.invSize;
     let cells = FOOTPRINT_CELLS.get(this);
     if (!cells) {
       // Only static collision queries need the extent grid; centre queries retain their original semantics.
       cells = new Map();
-      for (const cell of this.cells.values())
-        for (let i = 0; i < cell.length; i++) addFootprint(cells, cell[i], inv);
+      // Bucket creation order determines equal-range footprint candidates.
+      for (const bucket of this._buckets.values())
+        for (let i = 0; i < bucket.count; i++) addFootprint(cells, bucket.items[i], inv);
       FOOTPRINT_CELLS.set(this, cells);
     }
-    const result = [];
     const stamp = ++_footprintStamp;
     const left = Math.floor((px - radius) * inv), right = Math.floor((px + radius) * inv);
     const back = Math.floor((pz - radius) * inv), front = Math.floor((pz + radius) * inv);
@@ -477,10 +422,11 @@ export class SpatialIndex {
           entry.stamp = stamp;
           const dx = Math.max(0, entry.minX - px, px - entry.maxX);
           const dz = Math.max(0, entry.minZ - pz, pz - entry.maxZ);
-          if (dx * dx + dz * dz <= r2) result.push(entry.item);
+          if (dx * dx + dz * dz <= r2) result[count++] = entry.item;
         }
       }
     }
+    result.length = count;
     return result;
   }
 }
@@ -500,7 +446,7 @@ export function acquireWorldActorIndex(world, items) {
   ) {
     return idx;
   }
-  return idx.rebuild(items, { trackSnapshot: true });
+  return idx.rebuild(items, TRACK);
 }
 
 export function acquireWorldReservedIndex(world, items) {
@@ -509,5 +455,5 @@ export function acquireWorldReservedIndex(world, items) {
     idx = new SpatialIndex([], 12);
     WORLD_RESERVED_INDEX_POOL.set(world, idx);
   }
-  return idx.rebuild(items, { trackSnapshot: false });
+  return idx.rebuild(items, NO_SNAPSHOT);
 }

@@ -97,6 +97,28 @@ export function clearVehicleMotion(body) {
   deleteContactSlide(body);
 }
 
+export function seedVehicleMotion(body) {
+  if (!body || typeof body !== "object") return body;
+  deleteContactSlide(body);
+  const vx = Math.sin(body.heading ?? 0) * (body.speed ?? 0);
+  const vz = Math.cos(body.heading ?? 0) * (body.speed ?? 0);
+  setTranslationMotion(body, vx, vz, body.x, body.z, body.heading, body.speed);
+  return body;
+}
+
+export function stepProgressivePursuitSteer(currentSteer, targetSteer, speedMps, dt = STEP) {
+  const cur = Number.isFinite(currentSteer) ? clamp(currentSteer, -1, 1) : 0;
+  const rawTgt = Number.isFinite(targetSteer) ? clamp(targetSteer, -1, 1) : 0;
+  const absSpeed = Math.abs(speedMps ?? 0);
+  const speedCap = clamp(1.0 - 0.014 * Math.max(0, absSpeed - 12), 0.56, 1.0);
+  const tgt = clamp(rawTgt, -speedCap, speedCap);
+  const sameDirExpanding =
+    tgt !== 0 && Math.abs(tgt) > Math.abs(cur) && Math.sign(tgt) === Math.sign(cur || tgt);
+  const rate = sameDirExpanding ? 4.8 : 6.8;
+  const next = approach(cur, tgt, rate * dt);
+  return tgt === 0 && Math.abs(next) < 1e-4 ? 0 : clamp(next, -1, 1);
+}
+
 export function vehicleVelocity(body) {
   if (body.spec?.cityIntegrity === CITY_INTEGRITY) {
     const motion = getTranslationMotion(body);
@@ -184,6 +206,37 @@ function immutablePathGeometry(path) {
   fixedPathGeometry.set(path, geometry);
   return geometry;
 }
+// These private slots keep numeric writes separate from optional field presence.
+// Use this class only for probes that will not be spread or committed to actors.
+class VehicleProbeScratch {
+  x = NaN; z = NaN; heading = NaN; speed = NaN; steer = NaN; maxSpeed = NaN;
+  spec = undefined; type = "vehicle"; length = NaN; width = NaN; radius = undefined;
+  vehicleModel = undefined; realisticDynamics = undefined; wheelInteractionPhysics = undefined;
+  #arcade = NaN;
+  #chase = NaN;
+  #arcadeOther = undefined;
+  #chaseOther = undefined;
+  #arcadeNumeric = false;
+  #chaseNumeric = false;
+
+  get arcadeSlip() { return this.#arcadeNumeric ? this.#arcade : this.#arcadeOther; }
+  set arcadeSlip(value) {
+    this.#arcadeNumeric = typeof value === "number";
+    if (this.#arcadeNumeric) this.#arcade = value;
+    else this.#arcadeOther = value;
+  }
+  get chaseSlipRad() { return this.#chaseNumeric ? this.#chase : this.#chaseOther; }
+  set chaseSlipRad(value) {
+    this.#chaseNumeric = typeof value === "number";
+    if (this.#chaseNumeric) this.#chase = value;
+    else this.#chaseOther = value;
+  }
+}
+
+export function createVehicleProbeScratch() {
+  return new VehicleProbeScratch();
+}
+
 // A probe needs the plant inputs and footprint, not its actor's whole route
 // and history. A caller can advance this private pose in place.
 export function vehicleProbeInto(body, speed, out) {
@@ -437,8 +490,9 @@ export function integrateVehicle(body, command, dt, out = null) {
     }
   }
   const drift = command.arcadeDrift === true && average > 0;
+  const priorArcadeSlip = drift ? body.arcadeSlip : undefined;
   const slip = drift
-    ? (body.arcadeSlip ?? 0) + (clamp(-yawRate * speed * .036, -.32, .32) - (body.arcadeSlip ?? 0)) * (1 - Math.exp(-7 * dt))
+    ? (priorArcadeSlip ?? 0) + (clamp(-yawRate * speed * .036, -.32, .32) - (priorArcadeSlip ?? 0)) * (1 - Math.exp(-7 * dt))
     : 0;
   let nextChaseSlip = 0;
   if (realistic) {

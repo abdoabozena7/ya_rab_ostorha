@@ -4,8 +4,8 @@ import {
   integrateVehicle,
   followPathSteerInto,
   preparePathGeometry,
-  vehicleProbe,
   vehicleProbeInto,
+  createVehicleProbeScratch,
 } from "./vehicle.js";
 import { LIVE_MANUAL_DRIVE_PROFILE, SAFE_SPACE_PROFILE } from "./vehicle-spec.js";
 import { junctionLimit } from "./junctions.js";
@@ -22,24 +22,7 @@ let _nearReach = new Float64Array(_nearCap);
 let _nearMargin = new Float64Array(_nearCap);
 const _steerScratch = { steer: 0, cursor: 0 };
 const _probeCommand = { steer: 0, targetSpeed: 0, arcadeDrift: undefined };
-const _safeSpeedProbe = {
-  x: 0,
-  z: 0,
-  heading: 0,
-  speed: 0,
-  steer: 0,
-  maxSpeed: 0,
-  spec: undefined,
-  type: "vehicle",
-  length: 0,
-  width: 0,
-  radius: undefined,
-  vehicleModel: undefined,
-  arcadeSlip: undefined,
-  realisticDynamics: undefined,
-  wheelInteractionPhysics: undefined,
-  chaseSlipRad: undefined,
-};
+const _safeSpeedProbe = createVehicleProbeScratch();
 
 function growNearScratch(minCap) {
   const cap = Math.max(minCap, _nearCap * 2);
@@ -61,6 +44,41 @@ function growNearScratch(minCap) {
   _nearMargin = nm;
 }
 
+const reverseProbe = createVehicleProbeScratch();
+const backwards = { steer: 0, targetSpeed: 0 };
+const reverseActors = [], reverseStatics = [], reverseCandidates = [];
+
+function query(index, point, radius, out) {
+  return typeof index.nearInto === "function" ? index.nearInto(point, radius, out) : index.near(point, radius);
+}
+
+function isDanger(world, car, body, survival, manual, giant, liveManualPlayer) {
+  if (body === car || (survival && survivalGhostPair(world, car, body))) return false;
+  if (liveManualPlayer) return body.type === "pedestrian";
+  if ((manual || giant) && (body.pursuitWreck || world.pursuit.patrols.has(body))) return false;
+  return !manual || body.type !== "static";
+}
+
+function appendDangerSource(src, count, world, car, survival, manual, giant, liveManualPlayer, safeSpace, isPlayerCar, probeHalfSpan) {
+  const len = src.length;
+  if (count + len > _nearCap) growNearScratch(count + len);
+  for (let i = 0; i < len; i++) {
+    const a = src[i];
+    if (!isDanger(world, car, a, survival, manual, giant, liveManualPlayer)) continue;
+    const margin = !safeSpace ? 0.30 : a.type === "pedestrian" ? 0.85
+      : a.type === "vehicle" ? (isPlayerCar ? 0.55 : 0.40) : 0.30;
+    const aSpan = a.type === "pedestrian" ? Math.abs(a.radius) : (Math.abs(a.length) + Math.abs(a.width)) * 0.5;
+    const reach = probeHalfSpan + aSpan + margin + 1e-5;
+    _nearBodies[count] = a;
+    _nearX[count] = a.x;
+    _nearZ[count] = a.z;
+    _nearReach[count] = Number.isFinite(reach) ? reach : Infinity;
+    _nearMargin[count] = margin;
+    count++;
+  }
+  return count;
+}
+
 export function safeSpeed(world, car, command, usePlannedPath = true) {
   const district = world.environment === "egypt" || world.environment === "metro";
   const safeSpace = world.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
@@ -78,23 +96,37 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
   const survival = world.pursuit?.phase === "running" ? world.pursuit.survival : null;
   const manual = survival && car === world.player && world.mode === "manual" && speed >= 0;
   const giant = survival?.active?.kind === "giant" && car === world.player && speed >= 0;
-  function danger(body) {
-    if (body === car || (survival && survivalGhostPair(world, car, body))) return false;
-    if (liveManualPlayer) return body.type === "pedestrian";
-    if ((manual || giant) && (body.pursuitWreck || world.pursuit.patrols.has(body))) return false;
-    return !manual || body.type !== "static";
-  }
   if (speed < 0 && car === world.player && world.pursuit?.phase === "running" && isCityHunt(world.pursuit.variant)) {
-    const probe = vehicleProbe(car, -Math.max(1.2, -car.speed));
+    const probe = vehicleProbeInto(car, -Math.max(1.2, -car.speed), reverseProbe);
     const horizon = 1.1 + probe.speed ** 2 / (2 * VEHICLE.braking);
-    const bodies = world.actorIndex.near(car, horizon + 6).concat(world.staticIndex.near(car, horizon + 14)).filter(danger);
-    const backwards = { steer: command.steer, targetSpeed: probe.speed };
+    const actors = query(world.actorIndex, car, horizon + 6, reverseActors);
+    const statics = query(world.staticIndex, car, horizon + 14, reverseStatics);
+    const bodies = reverseCandidates;
+    let count = 0;
+    for (let i = 0; i < actors.length; i++) {
+      const body = actors[i];
+      if (isDanger(world, car, body, survival, manual, giant, liveManualPlayer)) bodies[count++] = body;
+    }
+    for (let i = 0; i < statics.length; i++) {
+      const body = statics[i];
+      if (isDanger(world, car, body, survival, manual, giant, liveManualPlayer)) bodies[count++] = body;
+    }
+    bodies.length = count;
+    backwards.steer = command.steer;
+    backwards.targetSpeed = probe.speed;
     for (let travel = 0; travel < horizon;) {
       const { x, z } = probe;
       integrateVehicle(probe, backwards, .10, probe);
       travel += Math.hypot(probe.x - x, probe.z - z);
-      const blocker = bodies.find(body => overlaps(probe, body, .12) && !overlaps(car, body) &&
-        Math.hypot(probe.x - body.x, probe.z - body.z) < Math.hypot(car.x - body.x, car.z - body.z));
+      let blocker;
+      for (let i = 0; i < bodies.length; i++) {
+        const body = bodies[i];
+        if (overlaps(probe, body, .12) && !overlaps(car, body) &&
+            Math.hypot(probe.x - body.x, probe.z - body.z) < Math.hypot(car.x - body.x, car.z - body.z)) {
+          blocker = body;
+          break;
+        }
+      }
       if (blocker) {
         return { ...command, targetSpeed: -Math.min(-speed, Math.sqrt(7 * Math.max(0, travel - .45))),
           reason: "yielding", blockedBy: blocker.id };
@@ -104,15 +136,21 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
   }
   if (speed < 0) {
     if (liveManualProfile && world.actorIndex) {
-      const probe = vehicleProbe(car, -Math.max(1.2, Math.abs(car.speed ?? 0)));
+      const probe = vehicleProbeInto(car, -Math.max(1.2, Math.abs(car.speed ?? 0)), reverseProbe);
       const brakingRate = car.spec?.braking ?? VEHICLE.braking;
       const reversePad = safeSpace ? 2.4 : 1.1;
       const horizon = Math.max(safeSpace ? 4.2 : 2.5, reversePad + probe.speed ** 2 / (2 * brakingRate) + Math.abs(car.speed ?? 0) * 0.35);
-      const peds = world.actorIndex
-        .near(car, horizon + 6)
-        .filter((body) => body !== car && body.type === "pedestrian");
-      if (peds.length > 0) {
-        const backwards = { steer: command.steer, targetSpeed: probe.speed };
+      const nearby = query(world.actorIndex, car, horizon + 6, reverseActors);
+      const peds = reverseCandidates;
+      let count = 0;
+      for (let i = 0; i < nearby.length; i++) {
+        const body = nearby[i];
+        if (body !== car && body.type === "pedestrian") peds[count++] = body;
+      }
+      peds.length = count;
+      if (count > 0) {
+        backwards.steer = command.steer;
+        backwards.targetSpeed = probe.speed;
         const pedRevMargin = safeSpace ? 0.85 : 0.3;
         const pedRevStandoff = safeSpace ? 1.85 : 0.5;
         let travel = 0;
@@ -120,12 +158,15 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
           const { x, z } = probe;
           integrateVehicle(probe, backwards, 0.10, probe);
           travel += Math.hypot(probe.x - x, probe.z - z);
-          const blocker = peds.find(
-            (ped) =>
-              overlaps(probe, ped, pedRevMargin) &&
-              (!overlaps(car, ped, 0.05) ||
-                Math.hypot(probe.x - ped.x, probe.z - ped.z) < Math.hypot(car.x - ped.x, car.z - ped.z)),
-          );
+          let blocker;
+          for (let j = 0; j < peds.length; j++) {
+            const ped = peds[j];
+            if (overlaps(probe, ped, pedRevMargin) && (!overlaps(car, ped, 0.05) ||
+                Math.hypot(probe.x - ped.x, probe.z - ped.z) < Math.hypot(car.x - ped.x, car.z - ped.z))) {
+              blocker = ped;
+              break;
+            }
+          }
           if (blocker) {
             const limit = Math.sqrt(Math.max(0, travel - pedRevStandoff) * 2 * 3.5);
             if (limit < -speed - 0.05) {
@@ -170,41 +211,13 @@ export function safeSpeed(world, car, command, usePlannedPath = true) {
   );
   const isPlayerCar = car === world.player;
   const probeHalfSpan = (Math.abs(car.length) + Math.abs(car.width)) * 0.5;
-  let nearCount = 0;
-  const pushDangerSource = (src) => {
-    const len = src.length;
-    if (nearCount + len > _nearCap) growNearScratch(nearCount + len);
-    for (let i = 0; i < len; i++) {
-      const a = src[i];
-      if (!danger(a)) continue;
-      const margin = !safeSpace
-        ? 0.3
-        : a.type === "pedestrian"
-          ? 0.85
-          : a.type === "vehicle"
-            ? (isPlayerCar ? 0.55 : 0.40)
-            : 0.30;
-      const aSpan = a.type === "pedestrian"
-        ? Math.abs(a.radius)
-        : (Math.abs(a.length) + Math.abs(a.width)) * 0.5;
-      const reach = probeHalfSpan + aSpan + margin + 1e-5;
-      _nearBodies[nearCount] = a;
-      _nearX[nearCount] = a.x;
-      _nearZ[nearCount] = a.z;
-      _nearReach[nearCount] = Number.isFinite(reach) ? reach : Infinity;
-      _nearMargin[nearCount] = margin;
-      nearCount++;
-    }
-  };
-  const nearActors = typeof world.actorIndex.nearInto === "function"
-    ? world.actorIndex.nearInto(car, horizon + 8, _rawNearScratch)
-    : world.actorIndex.near(car, horizon + 8);
-  pushDangerSource(nearActors);
+  const nearActors = query(world.actorIndex, car, horizon + 8, _rawNearScratch);
+  let nearCount = appendDangerSource(nearActors, 0, world, car, survival, manual, giant,
+    liveManualPlayer, safeSpace, isPlayerCar, probeHalfSpan);
   if (!liveManualPlayer) {
-    const nearStatics = typeof world.staticIndex.nearInto === "function"
-      ? world.staticIndex.nearInto(car, horizon + 10, _rawNearScratch)
-      : world.staticIndex.near(car, horizon + 10);
-    pushDangerSource(nearStatics);
+    const nearStatics = query(world.staticIndex, car, horizon + 10, _rawNearScratch);
+    nearCount = appendDangerSource(nearStatics, nearCount, world, car, survival, manual, giant,
+      liveManualPlayer, safeSpace, isPlayerCar, probeHalfSpan);
   }
   if (nearCount > 0) {
     const probe = vehicleProbeInto(car, Math.max(1.2, Math.abs(car.speed)), _safeSpeedProbe);

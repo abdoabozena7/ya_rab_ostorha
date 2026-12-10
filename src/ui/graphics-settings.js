@@ -4,7 +4,7 @@ const balanced = Object.freeze({
   renderScale: 100,
   reflections: "environment",
   detail: "fine",
-  color: "natural",
+  color: "cinematic",
   exposure: 100,
   lensEffects: false,
   edgeSmoothing: true,
@@ -44,7 +44,19 @@ export function decodeGraphicsSettings(raw, lowPower) {
   return { preset, renderScale, reflections, detail, color, exposure, lensEffects, edgeSmoothing };
 }
 
-export function mountGraphicsSettings(doc, { lowPower, supportsLiveReflections, onChange }) {
+export function describeGraphicsHardware({ gpuTier, graphicsAdapter, lowPower }) {
+  const adapter = (graphicsAdapter ?? "").replace(/^ANGLE \((?:[^,]+, )?/, "").replace(/ \(0x[0-9a-f]+\).*$/i, "")
+    .replace(/ Direct3D.*$/i, "").replace(/\)$/, "").trim();
+  if (gpuTier === "high-vram") return `GPU: ${adapter || "Discrete GPU"} · High-VRAM (6 GB+ profile)`;
+  if (gpuTier === "integrated" || lowPower) {
+    const radeon = /Radeon\(TM\) Graphics|Radeon Graphics/i.test(graphicsAdapter ?? "");
+    return `${adapter ? `GPU: ${adapter} · ` : ""}Integrated GPU · Power-Saver` +
+      (radeon ? ". Integrated Radeon is bound; on a hybrid laptop set the browser to High performance for the dedicated GPU." : "");
+  }
+  return `GPU: ${adapter || "Adapter not reported"} · Standard profile`;
+}
+
+export function mountGraphicsSettings(doc, { lowPower, supportsLiveReflections, gpuTier, graphicsAdapter, onChange }) {
   const byId = id => doc.getElementById(id);
   const root = byId("graphicsSettings");
   const quality = byId("graphicsPreset");
@@ -60,6 +72,15 @@ export function mountGraphicsSettings(doc, { lowPower, supportsLiveReflections, 
   const reflectionOption = reflections.querySelector('option[value="live"]');
   reflectionOption.disabled = !supportsLiveReflections;
   note.hidden = supportsLiveReflections;
+  if (gpuTier !== undefined && typeof doc.createElement === "function") {
+    const hardware = doc.createElement("p");
+    hardware.id = "graphicsHardware";
+    hardware.dataset.gpuTier = gpuTier;
+    hardware.textContent = describeGraphicsHardware({ gpuTier, graphicsAdapter, lowPower });
+    const summary = root.querySelector?.("summary");
+    if (summary) summary.after(hardware);
+    else root.prepend(hardware);
+  }
   let settings = graphicsPreset("auto", lowPower);
   let raw = null;
   let canSave = true;

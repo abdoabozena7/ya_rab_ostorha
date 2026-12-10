@@ -1,12 +1,17 @@
 import * as THREE from "three";
 import { KING_LONG_MICROBUS_ID, playerVehicleDimensions } from "../core/vehicle-spec.js";
+import { CEL_PALETTE, CEL_UI_TOKENS } from "./cel-art-direction.js";
 import { createKingLongModel } from "./king-long-model.js";
 import { createSuvModel } from "./suv-model.js";
+import { prepareCrashNormals, refreshCrashNormals } from "./unified-traffic-model.js";
 
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const vector = (p) => new THREE.Vector3(p.x, p.y, p.z);
 const point = (p) => ({ x: p.x, y: p.y, z: p.z });
+const copyPoint = (dst, src) => { dst.x = src.x; dst.y = src.y; dst.z = src.z; };
+const EMPTY = Object.freeze({});
+const PANEL_ORIGIN = [0, 0, 0];
 const UP = new THREE.Vector3(0, 1, 0);
 const _scratchVecA = new THREE.Vector3();
 const _scratchVecB = new THREE.Vector3();
@@ -14,6 +19,41 @@ const _scratchLinkTop = new THREE.Vector3();
 const _scratchLinkBottom = new THREE.Vector3();
 const _scratchInvRoot = new THREE.Matrix4();
 const lerpNum = (a, b, t) => t >= 1 ? b : t <= 0 ? a : a + (b - a) * t;
+
+const noRaycast = () => {};
+
+function createContactShadowTexture(textures) {
+  const width = 64;
+  const height = 128;
+  const data = new Uint8Array(width * height * 4);
+  const cornerR = 0.32;
+  for (let y = 0; y < height; y++) {
+    const v = ((y + 0.5) / height) * 2 - 1;
+    for (let x = 0; x < width; x++) {
+      const u = ((x + 0.5) / width) * 2 - 1;
+      const qx = Math.max(0, Math.abs(u) - (0.64 - cornerR));
+      const qy = Math.max(0, Math.abs(v) - (0.72 - cornerR));
+      const dist = Math.hypot(qx, qy) - cornerR;
+      const outer = 1 - clamp((dist + 0.26) / 0.56, 0, 1);
+      const smooth = outer * outer * (3 - 2 * outer);
+      const core = 0.72 + 0.28 * (1 - clamp(Math.hypot(u * 0.85, v * 0.78), 0, 1));
+      const alpha = Math.round(clamp(smooth * core, 0, 1) * 255);
+      const idx = (y * width + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
+  }
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  textures.add(texture);
+  return texture;
+}
 
 function createRoadPoolTexture(textures) {
   const size = 64;
@@ -24,7 +64,38 @@ function createRoadPoolTexture(textures) {
       const u = ((x + 0.5) / size) * 2 - 1;
       const falloff = Math.max(0, 1 - Math.hypot(u, v));
       const smooth = falloff * falloff * (3 - 2 * falloff);
-      const alpha = Math.round(smooth * falloff * 255);
+      const alpha = Math.round(smooth * falloff * falloff * 46);
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  textures.add(texture);
+  return texture;
+}
+
+function createDualTailPoolTexture(textures) {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = ((y + 0.5) / size) * 2 - 1;
+    for (let x = 0; x < size; x++) {
+      const u = ((x + 0.5) / size) * 2 - 1;
+      // Twin outer-lamp wet reflections aligned with left & right rear tail lamps (zero center hotspot)
+      const leftD = Math.hypot((u + 0.56) * 2.15, (v - 0.12) * 1.15);
+      const rightD = Math.hypot((u - 0.56) * 2.15, (v - 0.12) * 1.15);
+      const fL = Math.max(0, 1 - leftD);
+      const fR = Math.max(0, 1 - rightD);
+      const lobe = Math.max(fL * fL * (3 - 2 * fL), fR * fR * (3 - 2 * fR));
+      const alpha = Math.round(lobe * lobe * 26);
       const idx = (y * size + x) * 4;
       data[idx] = 255;
       data[idx + 1] = 255;
@@ -56,28 +127,59 @@ function dashboardPainter(model) {
   model.cockpit.displayMaterial.needsUpdate = true;
   let previous;
   return (speed, gear, brake) => {
-    const digits = String(Math.round(Math.abs(speed))).padStart(3, "0");
-    const signature = `${digits}:${gear}:${brake > 0.03}`;
+    const absSpeed = Math.round(Math.abs(speed));
+    const digits = String(absSpeed).padStart(3, "0");
+    const braking = brake > 0.03;
+    const signature = `${digits}:${gear}:${braking}`;
     if (signature === previous) return;
     previous = signature;
-    context.fillStyle = "#15231d";
+    // #DRIVE retro-automotive high-contrast digital cockpit cluster
+    context.fillStyle = CEL_UI_TOKENS.panelBg;
     context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = CEL_UI_TOKENS.panelBgElevated;
+    context.fillRect(14, 14, canvas.width - 28, canvas.height - 28);
+    context.strokeStyle = CEL_UI_TOKENS.panelBorderCyan;
+    context.lineWidth = 4;
+    context.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+
+    // Segmented rally speed bar along top header
+    const totalBars = 14;
+    const litBars = Math.min(totalBars, Math.ceil((absSpeed / 140) * totalBars));
+    for (let i = 0; i < totalBars; i++) {
+      context.fillStyle = i < litBars
+        ? (i >= 10 ? CEL_UI_TOKENS.panelBorderGold : CEL_UI_TOKENS.panelBorderCyan)
+        : (CEL_UI_TOKENS.gaugeTrackBg ?? "#332f2a");
+      context.fillRect(34 + i * 30, 28, 24, 12);
+    }
+
     context.textAlign = "left";
-    context.fillStyle = "#dfebd1";
-    context.font = "600 143px Tahoma,Arial,sans-serif";
-    context.fillText(digits, 35, 168);
-    context.font = "31px Tahoma,Arial,sans-serif";
-    context.fillStyle = "#c1cdb8";
-    context.fillText("km/h", 43, 217);
-    context.fillStyle = "#60765e";
-    context.fillRect(486, 33, 2, 188);
+    context.fillStyle = CEL_UI_TOKENS.textPrimary;
+    context.font = "800 138px 'Segoe UI', Tahoma, Arial, sans-serif";
+    context.fillText(digits, 34, 174);
+    context.font = "700 30px 'Segoe UI', Tahoma, Arial, sans-serif";
+    context.fillStyle = CEL_UI_TOKENS.panelBorderCyan;
+    context.fillText("KM/H", 40, 220);
+
+    // Divider slash accent
+    context.fillStyle = CEL_UI_TOKENS.panelBorderCyan;
+    context.fillRect(486, 30, 4, 196);
+
+    // Gear badge & status pill
+    context.fillStyle = CEL_UI_TOKENS.badgeBg ?? "#2e2a25";
+    context.fillRect(516, 34, 214, 128);
+    context.strokeStyle = CEL_UI_TOKENS.panelBorderGold;
+    context.lineWidth = 3;
+    context.strokeRect(516, 34, 214, 128);
     context.textAlign = "center";
-    context.fillStyle = "#edf1df";
-    context.font = "600 114px Tahoma,Arial,sans-serif";
-    context.fillText(String(gear), 617, 150);
-    context.fillStyle = brake > 0.03 ? "#f1bc8e" : "#c2d5b6";
-    context.font = "28px Tahoma,Arial,sans-serif";
-    context.fillText(brake > 0.03 ? "BRAKE" : "READY", 614, 211);
+    context.fillStyle = CEL_UI_TOKENS.panelBorderGold;
+    context.font = "800 112px 'Segoe UI', Tahoma, Arial, sans-serif";
+    context.fillText(String(gear), 623, 138);
+
+    context.fillStyle = braking ? CEL_UI_TOKENS.panelBorderCoral : CEL_UI_TOKENS.panelBorderMint;
+    context.fillRect(516, 176, 214, 48);
+    context.fillStyle = CEL_UI_TOKENS.panelBg;
+    context.font = "800 28px 'Segoe UI', Tahoma, Arial, sans-serif";
+    context.fillText(braking ? "BRAKE" : "DRIVE", 623, 210);
     texture.needsUpdate = true;
   };
 }
@@ -354,6 +456,56 @@ function hasAnyNonIntactPart(parts) {
   return false;
 }
 
+function preparePanel(panel, dimensions) {
+  const { part, pristine, mobility, origin = PANEL_ORIGIN } = panel;
+  const { geometry } = part;
+  const isHood = part.name === "suv-hood";
+  const bumper = part.name === "suv-front-bumper" ? 1 : part.name === "suv-rear-bumper" ? -1 : 0;
+  const kernel = new Float64Array(pristine.length / 3 * 10);
+  const xSlots = new Map();
+  const xIndex = new Uint32Array(pristine.length / 3);
+  let maxMobility = 1;
+  for (let i = 0, j = 0; i < xIndex.length; i++, j += 10) {
+    const x = pristine[i * 3] + origin[0], y = pristine[i * 3 + 1] + origin[1], z = pristine[i * 3 + 2] + origin[2];
+    const m = mobility?.[i] ?? 1;
+    maxMobility = Math.max(maxMobility, Math.abs(m));
+    if (!xSlots.has(x)) xSlots.set(x, xSlots.size);
+    xIndex[i] = xSlots.get(x);
+    const front = (z - dimensions.lengthM / 2) / 0.4, rear = (z + dimensions.lengthM / 2) / 0.4;
+    const left = (x + dimensions.widthM / 2) / 0.22, right = (x - dimensions.widthM / 2) / 0.22;
+    const endY = (y - 0.65) / 0.38, sideY = (y - 0.78) / 0.38;
+    const lateral = m * Math.exp(-(((z - 0.12) / 0.65) ** 2) * 1.6);
+    kernel[j] = m * Math.exp(-front * front * 1.5 - endY * endY);
+    kernel[j + 1] = m * Math.exp(-rear * rear * 1.5 - endY * endY);
+    kernel[j + 2] = lateral * Math.exp(-left * left * 1.5 - sideY * sideY);
+    kernel[j + 3] = lateral * Math.exp(-right * right * 1.5 - sideY * sideY);
+    kernel[j + 4] = 0.9 + 0.1 * Math.cos(x * 23 + y * 17 + z * 11);
+    kernel[j + 5] = 0.5 + 0.5 * Math.sin(x * 31 - y * 23 + z * 19);
+    kernel[j + 6] = isHood ? m * Math.exp(-(((z - 1.45) / 0.28) ** 2)) * 0.092 : 0;
+    kernel[j + 7] = isHood ? m * clamp((z - 0.88) / 1.16, 0, 1) * 0.075 : 0;
+    kernel[j + 8] = bumper && Math.abs(x) >= 0.48 ? m * clamp((Math.abs(x) - 0.46) / 0.38, 0, 1) : 0;
+    kernel[j + 9] = Math.sign(x);
+  }
+  const xs = Float64Array.from(xSlots.keys());
+  const baseAcross = xs.map((x) => Math.exp(-((x / 0.7) ** 2) * 1.6));
+  const biasedBase = xs.map((x) => 0.42 * Math.exp(-((x / 0.88) ** 2) * 1.15));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  const pad = new THREE.Vector3(0.225, 0.1, 0.32).multiplyScalar(maxMobility);
+  const restBox = geometry.boundingBox, restSphere = geometry.boundingSphere;
+  const damageBox = restBox.clone().expandByVector(pad), damageSphere = restSphere.clone();
+  damageSphere.radius += pad.length();
+  for (const key of ["position", "normal", "color"]) geometry.attributes[key]?.setUsage(THREE.DynamicDrawUsage);
+  return { ...panel, kernel, xIndex, xs, baseAcross, biasedBase, restBox, restSphere, damageBox, damageSphere,
+    acrossFront: baseAcross.slice(), acrossRear: baseAcross.slice(),
+    hoodAcross: isHood ? xs.map((x) => 0.72 + 0.28 * Math.cos(x * 2.1)) : null,
+    hoodBiased: isHood ? new Float64Array(xs.length) : null,
+    isHood, bumper, normalRest: prepareCrashNormals(geometry),
+    restColors: geometry.attributes.color.array.slice() };
+}
+
+const significantInfluence = (n) => n < 1e-6 ? 0 : n;
+
 export function createPlayerVehicle(_templateScene, initialActor = {}) {
   const microbus = initialActor.vehicleModel === KING_LONG_MICROBUS_ID;
   const scale = initialActor.giantScale;
@@ -368,27 +520,52 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   const dimensions = playerVehicleDimensions(modelBody);
   const model = microbus ? createKingLongModel(modelBody) : createSuvModel(modelBody);
   const { root, chassis, kit } = model;
+  const panels = model.bodyPanels.map((panel) => preparePanel(panel, dimensions));
   const drawDashboard = dashboardPainter(model);
   const poolTexture = createRoadPoolTexture(model.resources.textures);
+  const contactShadowTexture = createContactShadowTexture(model.resources.textures);
   const lightPools = new THREE.Group();
   lightPools.name = "suv-road-light-pools";
   lightPools.position.y = 0.022;
   lightPools.renderOrder = 2;
   root.add(lightPools);
-  const headlampPoolGeo = kit.ownGeometry(new THREE.PlaneGeometry(2.85, 11.6));
+
+  const contactShadowMat = kit.ownMaterial(new THREE.MeshBasicMaterial({
+    name: microbus ? "king-long-contact-shadow-mat" : "suv-contact-shadow-mat",
+    map: contactShadowTexture,
+    color: 0x181a1f,
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false,
+    toneMapped: false,
+  }), true);
+  const contactShadowPool = new THREE.Mesh(
+    kit.ownGeometry(new THREE.PlaneGeometry(microbus ? 1.82 : 1.92, microbus ? 4.88 : 4.24)),
+    contactShadowMat,
+  );
+  contactShadowPool.name = microbus ? "king-long-contact-pool" : "suv-contact-shadow-pool";
+  contactShadowPool.position.set(0, -0.016, microbus ? 0.02 : -0.02);
+  contactShadowPool.rotation.x = -Math.PI / 2;
+  contactShadowPool.renderOrder = 1;
+  contactShadowPool.castShadow = false;
+  contactShadowPool.receiveShadow = false;
+  contactShadowPool.raycast = noRaycast;
+  lightPools.add(contactShadowPool);
+
+  const headlampPoolGeo = kit.ownGeometry(new THREE.PlaneGeometry(3.35, 13.8));
   const makeHeadlampPool = (name, x) => {
     const mat = kit.ownMaterial(new THREE.MeshBasicMaterial({
       map: poolTexture,
-      color: 0xfff0d4,
+      color: CEL_PALETTE.sunKeyColor,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.08,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
-    }));
+    }), true);
     const pool = new THREE.Mesh(headlampPoolGeo, mat);
     pool.name = name;
-    pool.position.set(x, 0, microbus ? dimensions.lengthM / 2 + 5.3 : 7.4);
+    pool.position.set(x, 0, microbus ? dimensions.lengthM / 2 + 5.9 : 8.1);
     pool.rotation.x = -Math.PI / 2;
     pool.renderOrder = 2;
     pool.castShadow = false;
@@ -396,24 +573,25 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     lightPools.add(pool);
     return { mesh: pool, material: mat };
   };
-  const poolWidth = microbus ? 0.54 : 0.64;
+  const poolWidth = microbus ? 0.58 : 0.68;
   const leftHeadlampPool = makeHeadlampPool("suv-headlamp-pool-left", -poolWidth);
   const rightHeadlampPool = makeHeadlampPool("suv-headlamp-pool-right", poolWidth);
+  const tailPoolTexture = createDualTailPoolTexture(model.resources.textures);
   const tailPoolMat = kit.ownMaterial(new THREE.MeshBasicMaterial({
-    map: poolTexture,
+    map: tailPoolTexture,
     color: 0xff2a20,
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
-  }));
+  }), true);
   const tailPool = new THREE.Mesh(
-    kit.ownGeometry(new THREE.PlaneGeometry(2.5, 3.3)),
+    kit.ownGeometry(new THREE.PlaneGeometry(2.5, 2.7)),
     tailPoolMat,
   );
   tailPool.name = "suv-tail-pool";
-  tailPool.position.set(0, 0, microbus ? -dimensions.lengthM / 2 - 1.05 : -3.15);
+  tailPool.position.set(0, 0, microbus ? -dimensions.lengthM / 2 - 0.92 : -2.85);
   tailPool.rotation.x = -Math.PI / 2;
   tailPool.renderOrder = 2;
   tailPool.castShadow = false;
@@ -436,10 +614,11 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     if (zOffset !== 0) g.translate(0, 0, zOffset);
     return kit.ownGeometry(g);
   };
-  const nitroCoreGeo = makeJetConeGeo(0.036, 0.56, 0, 10);
-  const nitroMidGeo = makeJetConeGeo(0.058, 0.94, 0, 10);
-  const nitroDiamondGeo = makeJetConeGeo(0.048, 0.28, -0.18, 8);
-  const nitroOuterGeo = makeJetConeGeo(0.084, 1.26, 0, 10);
+  const nitroCoreGeo = makeJetConeGeo(0.038, 0.62, 0, 10);
+  const nitroGoldCoreGeo = makeJetConeGeo(0.050, 0.42, -0.05, 8);
+  const nitroMidGeo = makeJetConeGeo(0.064, 1.02, 0, 10);
+  const nitroDiamondGeo = makeJetConeGeo(0.054, 0.30, -0.20, 8);
+  const nitroOuterGeo = makeJetConeGeo(0.090, 1.34, 0, 10);
 
   const makeAdditiveJetMat = (name, color, opacity) =>
     kit.ownMaterial(new THREE.MeshBasicMaterial({
@@ -452,12 +631,13 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       side: THREE.DoubleSide,
       toneMapped: false,
       fog: false,
-    }));
+    }), true);
 
-  const nitroCoreMat = makeAdditiveJetMat("nitro-mach-core-mat", 0x8cfaff, 0.94);
-  const nitroMidMat = makeAdditiveJetMat("nitro-cyan-jet-mat", 0x1e96ff, 0.72);
-  const nitroDiamondMat = makeAdditiveJetMat("nitro-amber-diamond-mat", 0xffb347, 0.58);
-  const nitroOuterMat = makeAdditiveJetMat("nitro-violet-shock-mat", 0xb85cff, 0.44);
+  const nitroCoreMat = makeAdditiveJetMat("nitro-mach-core-mat", 0xfff6dd, 0.96);
+  const nitroGoldCoreMat = makeAdditiveJetMat("nitro-gold-core-mat", 0xffe28a, 0.88);
+  const nitroMidMat = makeAdditiveJetMat("nitro-amber-jet-mat", 0xff9e2c, 0.82);
+  const nitroDiamondMat = makeAdditiveJetMat("nitro-amber-diamond-mat", 0xffc857, 0.74);
+  const nitroOuterMat = makeAdditiveJetMat("nitro-outer-amber-mat", 0xff8420, 0.52);
 
   const makeExhaustPlume = (label, x) => {
     const plume = new THREE.Group();
@@ -465,6 +645,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     plume.position.set(x, 0, 0);
     const layers = [
       ["core", nitroCoreGeo, nitroCoreMat],
+      ["gold-core", nitroGoldCoreGeo, nitroGoldCoreMat],
       ["mid", nitroMidGeo, nitroMidMat],
       ["diamond", nitroDiamondGeo, nitroDiamondMat],
       ["outer", nitroOuterGeo, nitroOuterMat],
@@ -487,14 +668,14 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   const nitroGroundPoolMat = kit.ownMaterial(new THREE.MeshBasicMaterial({
     name: "nitro-ground-pool-mat",
     map: poolTexture,
-    color: 0x38b6ff,
+    color: CEL_PALETTE.nitroFlameCyan,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.38,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
     fog: false,
-  }));
+  }), true);
   const nitroGroundPool = new THREE.Mesh(
     kit.ownGeometry(new THREE.PlaneGeometry(1.95, 2.85)),
     nitroGroundPoolMat,
@@ -519,8 +700,9 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     );
     const material = kit.ownMaterial(
       new THREE.LineBasicMaterial({
-        color: 0xa5d8ba, transparent: true, opacity: 0.75, depthWrite: false,
+        color: CEL_PALETTE.routeRibbonMint, transparent: true, opacity: 0.82, depthWrite: false,
       }),
+      true,
     );
     const beam = new THREE.Line(geometry, material);
     beam.name = `sensor-ray-${record.id}`;
@@ -528,16 +710,16 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     beams.add(beam);
     const hit = kit.mesh(
       new THREE.OctahedronGeometry(0.032),
-      kit.ownMaterial(new THREE.MeshBasicMaterial({ color: 0xe9bb84 })),
+      kit.ownMaterial(new THREE.MeshBasicMaterial({ color: CEL_PALETTE.taxiGoldenYellow }), true),
       beams, `sensor-hit-${record.id}`,
     );
     hit.castShadow = false;
     Object.assign(record, { beam, hit });
   }
   const EXTERIOR_HULL_SHADOW_RE =
-    /^suv-(hood|faceted-roof|front-bumper|rear-bumper|front-fascia|rear-hatch|rear-spare|spare-cover|left-front-fender|right-front-fender|left-rear-quarter|right-rear-quarter|left-doors|right-doors|left-pillar|right-pillar|left-mirror|right-mirror)|^wheel-.*-(tire|rim)/;
+    /^suv-(hood|faceted-roof|underbody-tray|windshield$|rear-window$|left-.*-window$|right-.*-window$|left-wheelhouse|right-wheelhouse|left-sill|right-sill|front-bumper|rear-bumper|front-fascia|rear-hatch|rear-spare|spare-cover|left-front-fender|right-front-fender|left-rear-quarter|right-rear-quarter|left-doors|right-doors|left-pillar|right-pillar|left-mirror|right-mirror)|^wheel-.*-(tire|rim)/;
   const SEALED_EXTERIOR_OCCLUDED_RE =
-    /^cockpit-|^suv-(cabin$|seat|headrest|cabin-floor|cargo-floor|center-console|console-top|gear-selector|selector-grip|-?1-inner-door|-?1-armrest|subframe|differential|transverse-powerunit|powerunit|airbox|intake-join)|^suv-.*-(door-seam|headlamp-well|rear-lamp-well|roof-foot)|^chassis-center-spine|^wheel-.*-(wishbone|damper|spring|upright|halfshaft|brake-|strut-tower|disc|hub)|^range-(housing|ring|support)-|^sensor-range-|^front-camera-(foot|windscreen-support|header-foot)|^rear-camera-(foot|pedestal)|^roof-telemetry-(base|foot)/;
+    /^cockpit-|^suv-(cabin$|seat|headrest|cabin-floor|cargo-floor|center-console|console-top|gear-selector|selector-grip|-?1-inner-door|-?1-armrest|subframe|differential|transverse-powerunit|powerunit|airbox|intake-join)|^suv-.*-(door-seam|headlamp-well|rear-lamp-well|roof-foot)|^chassis-center-spine|^wheel-.*-(wishbone|damper|spring|upright|halfshaft|brake-|strut-tower|disc|hub)|^range-(housing|ring|support)-|^sensor-(range-|front-camera$|rear-camera$|roof-imu-gnss$)|^front-camera-(housing|foot|windscreen-support|header-foot)|^rear-camera-(housing|foot|pedestal)|^roof-telemetry-(enclosure|base|foot)/;
   const sealedInteriorParts = model.chaseHidden ?? [];
   const hoodPart = root.getObjectByName("suv-hood");
   if (!microbus) root.traverse((part) => {
@@ -598,7 +780,10 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     ...(microbus ? { vehicleModel: KING_LONG_MICROBUS_ID } : {}),
     ready: true, disposed: false, cutaway: false, sensorVisualization: false,
     coordinates: "+X right, +Y up, +Z forward; metres/radians",
-    wheels: {}, cockpit: {}, sensors: { ranges: [], auxiliary: [], cameras: [] },
+    wheels: {}, cockpit: { steeringWheelRad: 0, speedKmh: 0, gear: "N", brake: 0, leftHandDrive: true },
+    sensors: { ranges: [], auxiliary: [], cameras: [], camera: undefined, telemetry: null },
+    suspension: { pitchRad: 0, rollRad: 0, heaveM: 0, springLengthsM: {} },
+    nitro: { active: false, intensity: 0 },
     damage: {
       total: 0, impactCount: 0, lastImpact: null,
       deformedVertices: 0, maximumDisplacementM: 0,
@@ -606,9 +791,30 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       radiatorExposed: false, windshieldCracked: false,
     },
   };
+  const makeOpticRecord = ({ id, angleDeg = 0, position }) => ({
+    id, angleDeg, localPosition: point(position), worldPosition: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 },
+  });
+  const raySlots = model.sensors.ranges.map((sensor, i) => {
+    const record = { ...makeOpticRecord(sensor), rayOrigin: null, rayEnd: null, rangeM: dimensions.maxRangeM, hitId: null };
+    (i < 5 ? diagnostics.sensors.ranges : diagnostics.sensors.auxiliary).push(record);
+    return { sensor, record, origin: { x: 0, y: 0, z: 0 }, end: { x: 0, y: 0, z: 0 }, ray: null };
+  });
+  const rayById = new Map(raySlots.map((slot) => [slot.sensor.id, slot]));
+  diagnostics.sensors.cameras = model.sensors.cameras.map(makeOpticRecord);
+  diagnostics.sensors.camera = diagnostics.sensors.cameras[0];
+  if (model.sensors.telemetry) diagnostics.sensors.telemetry = { worldPosition: { x: 0, y: 0, z: 0 }, source: "simulated-vehicle-state" };
+  for (const { key, pivot } of model.wheels) {
+    diagnostics.wheels[key] = { center: point(pivot.position), radiusM: dimensions.wheelRadiusM,
+      steerRad: 0, spinRad: 0, caliperSpinRad: 0, spinAxis: { x: 1, y: 0, z: 0 } };
+  }
+  const dashboardReading = model.cockpit.dashboard.userData.reading = { speedKmh: 0, gear: "N", brake: 0 };
   let currentActor = initialActor;
-  let disposed = false, cutaway = false, cockpitMode = false, previousDamage = "";
+  let disposed = false, cutaway = false, cockpitMode = false, sensorGizmosExplicit = null, previousDamage = "";
   let prevDamageCutaway = false, prevPoolBrake = -1, prevPoolReverse = null;
+  const cutawayPartSet = new Set(model.cutawayParts);
+  const SENSOR_GIZMO_ROOT_RE =
+    /^(range-(mount|support)-|camera-mount-|front-camera-|rear-camera-|sensor-roof-imu-gnss$)/;
+  const sensorGizmoRoots = root.children.filter((obj) => SENSOR_GIZMO_ROOT_RE.test(obj.name));
   const frontCameraCockpitParts = [
     root.getObjectByName("camera-mount-front-camera"),
     root.getObjectByName("front-camera-support"),
@@ -616,8 +822,15 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     root.getObjectByName("front-camera-header-foot"),
   ].filter(Boolean);
   function syncFrontCameraCockpitVisibility() {
-    const vis = !cockpitMode && !cutaway;
+    const vis = !cockpitMode && !cutaway && sensorGizmosExplicit !== false;
     for (const part of frontCameraCockpitParts) part.visible = vis;
+  }
+  function syncSensorGizmoVisibility() {
+    const allowSensors = sensorGizmosExplicit !== false;
+    for (const obj of sensorGizmoRoots) {
+      obj.visible = allowSensors && (cutawayPartSet.has(obj) ? !cutaway : true);
+    }
+    syncFrontCameraCockpitVisibility();
   }
   function applySteeringWheelRotation(vehicle) {
     const raw = (cockpitMode ? -1 : 1) * finite(vehicle?.steeringWheelRad);
@@ -960,7 +1173,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
   }
 
   function damagePanels(vehicle, actor, brake, reverse = false) {
-    const damage = vehicle.damage ?? {};
+    const damage = vehicle.damage ?? EMPTY;
     if (
       previousDamage === PRISTINE_DAMAGE_SIG &&
       cutaway === prevDamageCutaway &&
@@ -1006,96 +1219,68 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     previousDamage = signature;
     let count = 0, maximum = 0;
     const anySide = sides.some(Boolean);
-    for (const { part, origin = [0, 0, 0], pristine, normals, mobility } of model.bodyPanels) {
-      const positions = part.geometry.attributes.position;
-      const colors = part.geometry.attributes.color;
+    const [front, rear, left, right] = sides;
+    const tent = clamp((front - 0.15) / 0.75, 0, 1);
+    for (const panel of panels) {
+      const { part, pristine, normalRest, restColors, kernel, xIndex, xs, baseAcross, biasedBase, hoodAcross, isHood, bumper } = panel;
+      const { geometry } = part;
+      const { position, color, normal } = geometry.attributes;
+      const p = position.array, c = color.array;
+      geometry.boundingBox = anySide ? panel.damageBox : panel.restBox;
+      geometry.boundingSphere = anySide ? panel.damageSphere : panel.restSphere;
       if (!anySide) {
-        positions.array.set(pristine);
-        colors.array.fill(1);
-        positions.needsUpdate = true;
-        colors.needsUpdate = true;
-        part.geometry.attributes.normal.array.set(normals);
-        part.geometry.attributes.normal.needsUpdate = true;
-        part.geometry.computeBoundingSphere();
+        p.set(pristine);
+        c.set(restColors);
+        normal.array.set(normalRest.normals);
+        normal.needsUpdate = position.needsUpdate = color.needsUpdate = true;
         continue;
       }
-      const isHood = part.name === "suv-hood";
-      const isFrontBumper = part.name === "suv-front-bumper";
-      const isRearBumper = part.name === "suv-rear-bumper";
-      for (let i = 0; i < positions.count; i++) {
-        const lx = pristine[i * 3], ly = pristine[i * 3 + 1], lz = pristine[i * 3 + 2];
-        const x = lx + origin[0], y = ly + origin[1], z = lz + origin[2];
-        const m = mobility ? mobility[i] : 1;
-        if (m === 0) {
-          positions.setXYZ(i, lx, ly, lz);
-          colors.setXYZ(i, 1, 1, 1);
-          continue;
+      const fAcross = frontBiasX ? panel.acrossFront : baseAcross;
+      const rAcross = rearBiasX ? panel.acrossRear : baseAcross;
+      if (frontBiasX) for (let i = 0; i < xs.length; i++)
+        fAcross[i] = biasedBase[i] + 0.86 * Math.exp(-(((xs[i] - frontBiasX) / 0.5) ** 2) * 1.8);
+      if (rearBiasX) for (let i = 0; i < xs.length; i++)
+        rAcross[i] = biasedBase[i] + 0.86 * Math.exp(-(((xs[i] - rearBiasX) / 0.5) ** 2) * 1.8);
+      const hoodWeight = isHood && frontBiasX ? panel.hoodBiased : hoodAcross;
+      if (isHood && tent && frontBiasX) for (let i = 0; i < xs.length; i++)
+        hoodWeight[i] = 0.62 + 0.38 * Math.exp(-(((xs[i] - frontBiasX * 0.55) / 0.65) ** 2));
+      const sag = bumper === 1 ? clamp((front - 0.25) / 0.65, 0, 1) :
+        bumper === -1 ? clamp((rear - 0.25) / 0.65, 0, 1) : 0;
+      const sagSign = Math.sign(bumper === 1 ? frontBiasX : rearBiasX);
+      for (let i = 0, j = 0, k = 0; i < xIndex.length; i++, j += 10, k += 3) {
+        const xi = xIndex[i];
+        const f = significantInfluence(front * fAcross[xi] * kernel[j]);
+        const r = significantInfluence(rear * rAcross[xi] * kernel[j + 1]);
+        const l = significantInfluence(left * kernel[j + 2]);
+        const h = significantInfluence(right * kernel[j + 3]);
+        const weight = Math.max(f, r, l, h);
+        const crease = kernel[j + 4];
+        let dx = (l - h) * 0.2 * crease;
+        let dz = (r - f) * 0.24 * crease;
+        let dy = -weight * 0.014;
+        if (isHood && tent) {
+          dy = tent * kernel[j + 6] * hoodWeight[xi];
+          dz -= tent * kernel[j + 7];
         }
-        let dx = 0, dy = 0, dz = 0, weight = 0;
-        for (let side = 0; side < 4; side++) {
-          if (!sides[side]) continue;
-          const end = side < 2;
-          const biasX = side === 0 ? frontBiasX : side === 1 ? rearBiasX : 0;
-          const acrossTerm = end
-            ? biasX !== 0
-              ? 0.42 * Math.exp(-((x / 0.88) ** 2) * 1.15) + 0.86 * Math.exp(-(((x - biasX) / 0.5) ** 2) * 1.8)
-              : Math.exp(-((x / 0.7) ** 2) * 1.6)
-            : Math.exp(-(((z - 0.12) / 0.65) ** 2) * 1.6);
-          const depth = end
-            ? (z - (side === 0 ? 1 : -1) * (dimensions.lengthM / 2)) / 0.4
-            : (x - (side === 2 ? -1 : 1) * (dimensions.widthM / 2)) / 0.22;
-          const vertical = (y - (end ? 0.65 : 0.78)) / 0.38;
-          const rawInfluence = m * sides[side] * acrossTerm * Math.exp(-depth * depth * 1.5 - vertical * vertical);
-          const influence = rawInfluence < 1e-6 ? 0 : rawInfluence;
-          if (!influence) continue;
-          const crease = 0.9 + 0.1 * Math.cos(x * 23 + y * 17 + z * 11);
-          if (end) dz += (side === 0 ? -1 : 1) * influence * 0.24 * crease;
-          else dx += (side === 2 ? 1 : -1) * influence * 0.2 * crease;
-          weight = Math.max(weight, influence);
+        if (sag && kernel[j + 8]) {
+          const corner = sag * kernel[j + 8], sign = kernel[j + 9];
+          const bias = sagSign ? 0.55 + 0.65 * Math.max(0, sign * sagSign) : 1;
+          dy -= corner * bias * (bumper === 1 ? 0.055 : 0.058);
+          dx += corner * sign * (bumper === 1 ? 0.024 : 0.022);
         }
-        if (isHood && sides[0] > 0.15) {
-          const tentFactor = clamp((sides[0] - 0.15) / 0.75, 0, 1);
-          const span = Math.exp(-(((z - 1.45) / 0.28) ** 2));
-          const acrossTent = frontBiasX
-            ? 0.62 + 0.38 * Math.exp(-(((x - frontBiasX * 0.55) / 0.65) ** 2))
-            : 0.72 + 0.28 * Math.cos(x * 2.1);
-          dy += m * tentFactor * span * acrossTent * 0.092;
-          dz -= m * tentFactor * clamp((z - 0.88) / 1.16, 0, 1) * 0.075;
-        } else {
-          dy -= weight * 0.014;
-        }
-        if (isFrontBumper && sides[0] > 0.25 && Math.abs(x) >= 0.48) {
-          const sagFactor = clamp((sides[0] - 0.25) / 0.65, 0, 1);
-          const corner = clamp((Math.abs(x) - 0.46) / 0.38, 0, 1);
-          const cornerBias = frontBiasX ? 0.55 + 0.65 * clamp(Math.sign(x) * Math.sign(frontBiasX), 0, 1) : 1;
-          dy -= m * sagFactor * corner * cornerBias * 0.055;
-          dx += m * Math.sign(x) * sagFactor * corner * 0.024;
-        }
-        if (isRearBumper && sides[1] > 0.25 && Math.abs(x) >= 0.48) {
-          const sagFactor = clamp((sides[1] - 0.25) / 0.65, 0, 1);
-          const corner = clamp((Math.abs(x) - 0.46) / 0.38, 0, 1);
-          const cornerBias = rearBiasX ? 0.55 + 0.65 * clamp(Math.sign(x) * Math.sign(rearBiasX), 0, 1) : 1;
-          dy -= m * sagFactor * corner * cornerBias * 0.058;
-          dx += m * Math.sign(x) * sagFactor * corner * 0.022;
-        }
-        positions.setXYZ(i, lx + dx, ly + dy, lz + dz);
-        const distance = Math.hypot(dx, dy, dz);
+        p[k] = pristine[k] + dx; p[k + 1] = pristine[k + 1] + dy; p[k + 2] = pristine[k + 2] + dz;
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (distance > 0.0001) count++;
         maximum = Math.max(maximum, distance);
         const strain = Math.max(weight, distance * 3.6);
         const scuff = clamp((strain - 0.03) * 3.1, 0, 0.88);
-        const primer = clamp((strain - 0.16) * 2.4, 0, 1) * (0.5 + 0.5 * Math.sin(x * 31 - y * 23 + z * 19));
-        colors.setXYZ(
-          i,
-          clamp(1 - scuff * 0.61 - primer * 0.12, 0.18, 1),
-          clamp(1 - scuff * 0.63 - primer * 0.1, 0.18, 1),
-          clamp(1 - scuff * 0.58 - primer * 0.06, 0.2, 1),
-        );
+        const primer = clamp((strain - 0.16) * 2.4, 0, 1) * kernel[j + 5];
+        c[k] = clamp(1 - scuff * 0.61 - primer * 0.12, 0.18, 1);
+        c[k + 1] = clamp(1 - scuff * 0.63 - primer * 0.1, 0.18, 1);
+        c[k + 2] = clamp(1 - scuff * 0.58 - primer * 0.06, 0.2, 1);
       }
-      positions.needsUpdate = true;
-      colors.needsUpdate = true;
-      part.geometry.computeVertexNormals();
-      part.geometry.computeBoundingSphere();
+      position.needsUpdate = color.needsUpdate = true;
+      refreshCrashNormals(part.geometry, pristine, normalRest);
     }
     const microbusFilter = (k) =>
       k !== "hood" &&
@@ -1135,7 +1320,8 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     );
     if (nitroIntensity <= 0.01 || cutaway) {
       nitroFlames.visible = false;
-      diagnostics.nitro = { active: false, intensity: 0 };
+      diagnostics.nitro.active = false;
+      diagnostics.nitro.intensity = 0;
       return;
     }
     nitroFlames.visible = true;
@@ -1153,12 +1339,14 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       nitroPlumeRight.rotation.z = -(phase * 2.1 + 0.6) % (Math.PI * 2);
     }
     const gain = clamp(nitroIntensity, 0, 1);
-    nitroCoreMat.opacity = 0.56 + 0.40 * gain;
-    nitroMidMat.opacity = 0.36 + 0.40 * gain;
-    nitroDiamondMat.opacity = 0.28 + 0.34 * gain * flickerL;
-    nitroOuterMat.opacity = 0.20 + 0.28 * gain * flickerR;
-    nitroGroundPoolMat.opacity = 0.14 + 0.24 * gain * ((flickerL + flickerR) * 0.5);
-    diagnostics.nitro = { active: true, intensity: nitroIntensity };
+    nitroCoreMat.opacity = 0.62 + 0.36 * gain;
+    nitroGoldCoreMat.opacity = 0.48 + 0.40 * gain * ((flickerL + flickerR) * 0.5);
+    nitroMidMat.opacity = 0.42 + 0.42 * gain;
+    nitroDiamondMat.opacity = 0.34 + 0.38 * gain * flickerL;
+    nitroOuterMat.opacity = 0.24 + 0.30 * gain * flickerR;
+    nitroGroundPoolMat.opacity = 0.16 + 0.26 * gain * ((flickerL + flickerR) * 0.5);
+    diagnostics.nitro.active = true;
+    diagnostics.nitro.intensity = nitroIntensity;
   }
 
   function update(actorOrState = currentActor, sensors, alpha = 1) {
@@ -1169,13 +1357,13 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       actorOrState.player &&
       typeof actorOrState.player === "object" &&
       actorOrState.id !== "player";
-    const actor = hasWrappedPlayer ? actorOrState.player : (actorOrState ?? currentActor ?? {});
+    const actor = hasWrappedPlayer ? actorOrState.player : (actorOrState ?? currentActor ?? EMPTY);
     currentActor = actor;
     const t = clamp(finite(alpha, 1), 0, 1);
-    const vehicle = actor.vehicle ?? {};
+    const vehicle = actor.vehicle ?? EMPTY;
     const prevVehicle = actor.previous?.vehicle ?? null;
     const prevSusp = prevVehicle?.suspension ?? null;
-    const currSusp = vehicle.suspension ?? {};
+    const currSusp = vehicle.suspension ?? EMPTY;
     const currHeave = finite(currSusp.heaveM);
     const currPitch = finite(currSusp.pitchRad);
     const currRoll = finite(currSusp.rollRad);
@@ -1210,11 +1398,11 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       const wheelSteerJudder = isScrapingWheel && wheel.axle > 0 ? scrapeFlutter : 0;
       wheel.pivot.rotation.set(0, interpSteer + wheelSteerJudder, wheelCamberJudder);
       wheel.spin.rotation.set(interpSpin, 0, 0);
-      diagnostics.wheels[wheel.key] = {
-        center: point(wheel.pivot.position), radiusM: dimensions.wheelRadiusM,
-        steerRad: wheel.pivot.rotation.y, spinRad: wheel.spin.rotation.x,
-        caliperSpinRad: wheel.caliper.rotation.x, spinAxis: { x: 1, y: 0, z: 0 },
-      };
+      const reading = diagnostics.wheels[wheel.key];
+      copyPoint(reading.center, wheel.pivot.position);
+      reading.steerRad = wheel.pivot.rotation.y;
+      reading.spinRad = wheel.spin.rotation.x;
+      reading.caliperSpinRad = wheel.caliper.rotation.x;
     }
     for (const link of model.links) {
       const top = _scratchLinkTop.copy(link.upper).applyMatrix4(chassis.matrix);
@@ -1229,6 +1417,7 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       if (link.spring) { top.lerp(bottom, 0.12); bottom.lerp(top, 0.12); }
       kit.between(link.part, top, bottom);
     }
+    for (const wheel of model.wheels) diagnostics.suspension.springLengthsM[wheel.key] = wheel.spring.scale.y;
     applySteeringWheelRotation(vehicle);
     const speed = finite(actor.speed) * 3.6;
     const gear = vehicle.controls?.gear ?? "N";
@@ -1237,21 +1426,24 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
       gear === "R" ||
       (Number.isFinite(actor.signedSpeed) ? actor.signedSpeed : finite(actor.speed)) < -0.15;
     drawDashboard?.(speed, gear, brake);
-    model.cockpit.dashboard.userData.reading = { speedKmh: speed, gear, brake };
-    diagnostics.cockpit = {
-      steeringWheelRad: model.cockpit.steering.rotation.z,
-      speedKmh: speed, gear, brake, leftHandDrive: true,
-    };
+    dashboardReading.speedKmh = diagnostics.cockpit.speedKmh = speed;
+    dashboardReading.gear = diagnostics.cockpit.gear = gear;
+    dashboardReading.brake = diagnostics.cockpit.brake = brake;
+    diagnostics.cockpit.steeringWheelRad = model.cockpit.steering.rotation.z;
     damagePanels(vehicle, actor, brake, reverse);
     syncNitroFlames(actor, hasWrappedPlayer ? actorOrState : null);
     root.updateWorldMatrix(true, true);
     const inverseRoot = _scratchInvRoot.copy(root.matrixWorld).invert();
-    const rays = new Map((sensors?.rays ?? []).map((ray) => [ray.id, ray]));
-    const records = model.sensors.ranges.map((record) => {
-      const ray = rays.get(record.id);
-      const origin = record.position;
+    for (const slot of raySlots) slot.ray = null;
+    if (sensors?.rays) for (const ray of sensors.rays) {
+      const slot = rayById.get(ray.id);
+      if (slot) slot.ray = ray;
+    }
+    for (const slot of raySlots) {
+      const { sensor, record, ray } = slot;
+      const origin = sensor.position;
       const end = ray?.end ? _scratchVecA.set(ray.end.x, ray.end.y, ray.end.z).applyMatrix4(inverseRoot) : origin;
-      const p = record.beam.geometry.attributes.position;
+      const p = sensor.beam.geometry.attributes.position;
       const arr = p.array;
       if (
         arr[0] !== origin.x ||
@@ -1265,40 +1457,35 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
         p.setXYZ(1, end.x, end.y, end.z);
         p.needsUpdate = true;
       }
-      record.beam.visible = Boolean(ray);
-      record.beam.material.color.setHex(ray?.hitId ? 0xe9bb84 : 0xa5d8ba);
-      record.hit.visible = Boolean(ray?.hitId);
-      record.hit.position.set(end.x, end.y, end.z);
-      record.beam.userData.hitId = ray?.hitId ?? null;
-      return {
-        id: record.id, angleDeg: record.angleDeg,
-        localPosition: { ...record.position },
-        worldPosition: point(record.lens.getWorldPosition(_scratchVecB)),
-        direction: point(record.lens.getWorldDirection(_scratchVecB)),
-        rayOrigin: ray?.origin ? { ...ray.origin } : null,
-        rayEnd: ray?.end ? { ...ray.end } : null,
-        rangeM: finite(ray?.rangeM, dimensions.maxRangeM),
-        hitId: ray?.hitId ?? null,
-      };
-    });
-    diagnostics.sensors.ranges = records.slice(0, 5);
-    diagnostics.sensors.auxiliary = records.slice(5);
-    diagnostics.sensors.cameras = model.sensors.cameras.map((camera) => ({
-      id: camera.id, angleDeg: camera.angleDeg ?? 0,
-      localPosition: { ...camera.position },
-      worldPosition: point(camera.lens.getWorldPosition(_scratchVecB)),
-      direction: point(camera.lens.getWorldDirection(_scratchVecB)),
-    }));
-    diagnostics.sensors.camera = diagnostics.sensors.cameras[0];
-    diagnostics.sensors.telemetry = model.sensors.telemetry ? {
-      worldPosition: point(model.sensors.telemetry.getWorldPosition(_scratchVecB)),
-      source: sensors?.imu?.source ?? "simulated-vehicle-state",
-    } : null;
-    diagnostics.suspension = {
-      pitchRad: chassis.rotation.x, rollRad: chassis.rotation.z,
-      heaveM: chassis.position.y,
-      springLengthsM: Object.fromEntries(model.wheels.map((wheel) => [wheel.key, wheel.spring.scale.y])),
-    };
+      sensor.beam.visible = Boolean(ray);
+      sensor.beam.material.color.setHex(ray?.hitId ? CEL_PALETTE.taxiGoldenYellow : CEL_PALETTE.routeRibbonMint);
+      sensor.hit.visible = Boolean(ray?.hitId);
+      sensor.hit.position.set(end.x, end.y, end.z);
+      sensor.beam.userData.hitId = ray?.hitId ?? null;
+      copyPoint(record.localPosition, origin);
+      copyPoint(record.worldPosition, sensor.lens.getWorldPosition(_scratchVecB));
+      copyPoint(record.direction, sensor.lens.getWorldDirection(_scratchVecB));
+      if (ray?.origin) copyPoint(slot.origin, ray.origin);
+      if (ray?.end) copyPoint(slot.end, ray.end);
+      record.rayOrigin = ray?.origin ? slot.origin : null;
+      record.rayEnd = ray?.end ? slot.end : null;
+      record.rangeM = finite(ray?.rangeM, dimensions.maxRangeM);
+      record.hitId = ray?.hitId ?? null;
+    }
+    for (let i = 0; i < model.sensors.cameras.length; i++) {
+      const camera = model.sensors.cameras[i], record = diagnostics.sensors.cameras[i];
+      copyPoint(record.localPosition, camera.position);
+      copyPoint(record.worldPosition, camera.lens.getWorldPosition(_scratchVecB));
+      copyPoint(record.direction, camera.lens.getWorldDirection(_scratchVecB));
+    }
+    if (model.sensors.telemetry) {
+      const telemetry = diagnostics.sensors.telemetry;
+      copyPoint(telemetry.worldPosition, model.sensors.telemetry.getWorldPosition(_scratchVecB));
+      telemetry.source = sensors?.imu?.source ?? "simulated-vehicle-state";
+    }
+    diagnostics.suspension.pitchRad = chassis.rotation.x;
+    diagnostics.suspension.rollRad = chassis.rotation.z;
+    diagnostics.suspension.heaveM = chassis.position.y;
     diagnostics.alpha = t;
   }
   function setInspection(options = {}) {
@@ -1306,12 +1493,16 @@ export function createPlayerVehicle(_templateScene, initialActor = {}) {
     if (typeof options.cutaway === "boolean") {
       cutaway = options.cutaway;
       for (const part of model.cutawayParts) part.visible = !cutaway;
-      syncFrontCameraCockpitVisibility();
+      syncSensorGizmoVisibility();
       lightPools.visible = !cutaway;
       syncPartVisibility();
       syncNitroFlames(currentActor);
     }
-    if (typeof options.sensors === "boolean") beams.visible = options.sensors;
+    if (typeof options.sensors === "boolean") {
+      sensorGizmosExplicit = options.sensors;
+      beams.visible = options.sensors;
+      syncSensorGizmoVisibility();
+    }
     diagnostics.cutaway = cutaway;
     diagnostics.sensorVisualization = beams.visible;
   }

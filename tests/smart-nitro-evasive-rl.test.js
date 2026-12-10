@@ -11,7 +11,7 @@ import { overlaps, roadPoseAt } from "../src/core/geometry.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
 import { METRO_CITY_CURBS, surveyMetroCurb } from "../src/core/pako-curb.js";
 import { validatePursuitAction } from "../src/core/pursuit-controls.js";
-import { initializeGtaPatrol } from "../src/core/pursuit-gta.js";
+import { DISPATCH_DAMAGE_FEEDBACK, HIGH_TEMPO_CHASE_PROFILE, initializeGtaPatrol } from "../src/core/pursuit-gta.js";
 import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
 import {
@@ -28,8 +28,9 @@ import {
   planPakoEvasiveAction,
 } from "../src/reinforcement/pako-evasive-control.js";
 import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
 import { freezePursuitPolicy } from "../src/reinforcement/pursuit-ppo.js";
-import { guardDispatchAction, selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
+import { guardDispatchAction, searchKinematicSafeAction, selectDispatchMovement } from "../src/reinforcement/pursuit-shield.js";
 import {
   PURSUIT_SCAN_RAYS,
   PURSUIT_SCAN_RANGE_M,
@@ -718,4 +719,156 @@ test("5. Retrained pako-chase-ppo.json loads cleanly via freezePursuitPolicy and
     config: { ruleset: "dispatch-v1", maxActivePatrols: 2 },
   });
   assert.equal(legacyReset.info.rewardProfile, CLEAN_ESCAPE_REWARD);
+});
+
+test("6. Kinematic safety-search shield assists PPO without replacing safe choices, recovers from curb-lip bumps, and fires Nitro against rear rammers", () => {
+  const rawCheckpoint = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "public/threejs/pako-chase-ppo.json"), "utf8"));
+  const policy = freezePursuitPolicy(rawCheckpoint);
+
+  const makeAvenueWorld = (seed, { traffic = 0, pedestrians = 0 } = {}) => {
+    const world = new World(
+      {
+        seed,
+        cityVersion: 5,
+        cityIntegrity: "city-integrity-v1",
+        traffic,
+        pedestrians,
+      },
+      "metro",
+    );
+    world.command({
+      type: "street-pursuit-start",
+      level: 3,
+      variant: "gta",
+      config: {
+        ruleset: "dispatch-v1",
+        damageFeedback: DISPATCH_DAMAGE_FEEDBACK,
+        maxActivePatrols: 1,
+        enableRoadblocks: false,
+        curbSupport: METRO_CITY_CURBS,
+        chasePresence: AGGRESSIVE_CHASE_PRESENCE,
+        tacticalPursuit: "gta-tactical-v1",
+        policeFairness: "city-fair-v1",
+        chaseWeavingProfile: "asphalt-weave-v1",
+        chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE,
+      },
+    });
+    world.pursuit.cityChase = true;
+    world.pursuit.pako = true;
+    world.command({ type: "pursuit-driver-physics", active: true });
+    const avenue =
+      world.drivingRoads.find((r) => (r.width ?? 0) >= 14 && Math.abs((r.max ?? 0) - (r.min ?? 0)) >= 320) ??
+      world.drivingRoads[0];
+    const mid = ((avenue.min ?? -200) + (avenue.max ?? 200)) * 0.5 - 70;
+    Object.assign(world.player, districtRoadPose(avenue, mid, 1), {
+      speed: 13.5,
+      steer: 0,
+      nitroCharge: 1.0,
+      nitroActive: false,
+    });
+    for (const pat of world.pursuit.patrols) {
+      Object.assign(pat, worldOffset(world.player, -140, 0), {
+        heading: world.player.heading,
+        speed: 0,
+      });
+    }
+    return { world, avenue };
+  };
+
+  // A) Model agency preserved when path is clear
+  {
+    const { world } = makeAvenueWorld("shield-agency-open");
+    const scanner = new PursuitScanner();
+    world.pursuit.gta.scan = scanner.sample(world);
+    const modelProposal = { steer: 0.09, throttle: 0.78, brake: 0, gear: 1 };
+    const res = searchKinematicSafeAction(world, modelProposal);
+    assert.equal(res.shieldAssisted, false);
+    assert.equal(res.reason, null);
+    assert.equal(res.action.steer, modelProposal.steer);
+    assert.equal(res.action.throttle, modelProposal.throttle);
+  }
+
+  // B) Adversarial action into a pedestrian & civilian car is kinematically steered/braked with 0 hits
+  {
+    const { world } = makeAvenueWorld("shield-adv-civ-ped", { traffic: 1, pedestrians: 1 });
+    const civ = world.actors.find((a) => a.type === "vehicle" && a !== world.player && !world.pursuit.patrols.has(a));
+    const ped = world.actors.find((a) => a.type === "pedestrian");
+    Object.assign(civ, worldOffset(world.player, 17.5, 0.0), { heading: world.player.heading, speed: 2.0 });
+    Object.assign(ped, worldOffset(world.player, 34.0, -0.4), { heading: world.player.heading + Math.PI * 0.5, speed: 0.2 });
+    world.actorIndex = new SpatialIndex(world.actors);
+    const scanner = new PursuitScanner();
+    let assisted = 0;
+    for (let t = 0; t < 160 && world.pursuit?.phase === "running"; t++) {
+      if (t % PURSUIT_SCAN_TICKS === 0) world.pursuit.gta.scan = scanner.sample(world);
+      const guarded = selectDispatchMovement(world, { steer: 0, throttle: 1, brake: 0, gear: 1, nitro: 1 }, null);
+      if (guarded.shieldAssisted || guarded.reason) assisted++;
+      const act = guarded.action?.nitro
+        ? validatePursuitAction(guarded.action)
+        : {
+            steer: guarded.action.steer,
+            throttle: guarded.action.throttle,
+            brake: guarded.action.brake,
+            gear: guarded.action.gear,
+          };
+      world.command({ type: "pursuit-drive", action: act }, false);
+      world.step();
+    }
+    assert.ok(assisted > 0);
+    assert.equal(world.pursuit.metrics.pedestrianCollisions ?? 0, 0);
+    assert.equal(world.pursuit.metrics.pedestrianImpacts ?? 0, 0);
+    assert.equal(world.pursuit.metrics.civilianVehicleContacts ?? 0, 0);
+  }
+
+  // C) Curb-lip impact recovery: vehicle nudged partially past curb support can steer inward back onto road
+  {
+    const { world, avenue } = makeAvenueWorld("shield-curb-lip-recovery");
+    const halfRoadW = (avenue.width ?? 14) * 0.5;
+    Object.assign(world.player, worldOffset(world.player, 0, halfRoadW + 1.15), {
+      speed: 0,
+      steer: 0,
+    });
+    const scanner = new PursuitScanner();
+    world.pursuit.gta.scan = scanner.sample(world);
+    const inwardVerdict = guardDispatchAction(
+      world,
+      { steer: -0.75, throttle: 0.85, brake: 0, gear: 1 },
+      { allowCurbLip: true },
+    );
+    assert.equal(inwardVerdict.reason, null, "inward recovery back onto road must not deadlock on road-boundary");
+  }
+
+  // D) Rear-bumper ramming / tailgater triggers tactical Nitro escape (and suppresses if pedestrian ahead)
+  {
+    const { world } = makeAvenueWorld("rear-tailgate-nitro-check", { traffic: 0, pedestrians: 1 });
+    const ped = world.actors.find((a) => a.type === "pedestrian");
+    Object.assign(ped, worldOffset(world.player, -90, 8), { speed: 0 });
+    const patrol = [...world.pursuit.patrols][0];
+    Object.assign(patrol, worldOffset(world.player, -7.2, 0), {
+      heading: world.player.heading,
+      speed: 19.5,
+    });
+    Object.assign(world.player, { speed: 14.5, nitroCharge: 1.0, nitroActive: false });
+    world.actorIndex = new SpatialIndex(world.actors);
+    const scanner = new PursuitScanner();
+    world.pursuit.gta.scan = scanner.sample(world);
+    world.pursuit.frozenDriver = {
+      status: "active",
+      policy,
+      observation: policy.observation,
+      recoverStale: true,
+      evasion: true,
+      evasiveControl: SMART_ESCAPE_CONTROL,
+    };
+    applyFrozenDispatchAction(world, world.pursuit.frozenDriver, null);
+    assert.equal(world.pursuit.frozenDriver.lastDecision?.submitted?.nitro, 1);
+
+    // Move pedestrian 24m ahead in lane -> Nitro must immediately suppress!
+    Object.assign(ped, worldOffset(world.player, 24.0, 0.2), { speed: 0.3 });
+    world.actorIndex = new SpatialIndex(world.actors);
+    world.step();
+    for (let k = 0; k < PURSUIT_SCAN_TICKS - 1; k++) world.step();
+    world.pursuit.gta.scan = scanner.sample(world);
+    applyFrozenDispatchAction(world, world.pursuit.frozenDriver, null);
+    assert.equal("nitro" in (world.pursuit.frozenDriver.lastDecision?.submitted ?? {}), false);
+  }
 });

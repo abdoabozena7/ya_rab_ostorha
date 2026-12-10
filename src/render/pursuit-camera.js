@@ -60,7 +60,10 @@ export function createPursuitCamera() {
   let followMix = 0, chasingMix = 0, cityChaseMix = 0, recoveryMix = 0;
   let smoothedVisibility = 1, aimScale = 1, smoothedLead = 0, smoothedSideLead = 0;
   let prevRawSpeed = 0, dampedAccel = 0, accelLagM = 0, lateralSwingM = 0;
+  let horizonPitchM = 0, lateralLeadM = 0;
   let rollRad = 0, shakePhase = 0, impactShake = 0, shakeAmpM = 0, speedNorm = 0;
+  let nitroMix = 0, nitroIgnitionKick = 0, prevNitroOn = false, nitroFovBoostDeg = 0;
+  let impactSettleM = 0, impactSettleVel = 0;
   let avoidedTrailing = false, lastCamera = null;
 
   function update(camera, {
@@ -69,6 +72,7 @@ export function createPursuitCamera() {
     trailingVehicles = null, terrainElevationAt = null,
     cameraStyle = "auto", showChasePack = false, showRecovery = false,
     cinematicMotion = false, accelMps2, slipRad = 0, surfaceRoughness = 0.2, impactPulse = 0,
+    nitroActive = false, nitroIntensity = 0,
   }) {
     lastCamera = camera;
     avoidedTrailing = false;
@@ -79,7 +83,7 @@ export function createPursuitCamera() {
     const isChasing = !pack && cameraStyle === "chasing";
     const isCityChase = !pack && !isFollow && !isChasing && Boolean(cityChase);
     const dt = MathUtils.clamp(deltaS || 0, 0, 0.1);
-    const styleEase = reset ? 1 : 1 - Math.exp(-6 * dt);
+    const styleEase = reset ? 1 : 1 - Math.exp(-5.4 * dt);
     followMix = MathUtils.lerp(followMix, isFollow ? 1 : 0, styleEase);
     chasingMix = MathUtils.lerp(chasingMix, isChasing ? 1 : 0, styleEase);
     cityChaseMix = MathUtils.lerp(cityChaseMix, isCityChase ? 1 : 0, styleEase);
@@ -121,43 +125,107 @@ export function createPursuitCamera() {
     }
     prevRawSpeed = rawSpeed;
 
+    const rawNitro = MathUtils.clamp(
+      Number.isFinite(nitroIntensity) && nitroIntensity > 0
+        ? nitroIntensity
+        : (nitroActive ? 1 : 0),
+      0,
+      1,
+    );
+    const nitroOn = rawNitro > 0.05;
+    if (reset) {
+      nitroMix = rawNitro;
+      nitroIgnitionKick = 0;
+    } else {
+      if (nitroOn && !prevNitroOn) {
+        nitroIgnitionKick = 1.0;
+      }
+      const nitroRate = rawNitro > nitroMix ? 11.5 : 7.5;
+      nitroMix = MathUtils.lerp(nitroMix, rawNitro, 1 - Math.exp(-nitroRate * dt));
+      nitroIgnitionKick *= Math.exp(-6.5 * dt);
+      if (nitroIgnitionKick < 1e-4) nitroIgnitionKick = 0;
+      if (nitroMix < 1e-4 && rawNitro === 0) nitroMix = 0;
+    }
+    prevNitroOn = nitroOn;
+
     if (cinematicActive) {
+      const nitroPullback = reduceMotion ? 0 : (0.36 * nitroMix + 0.14 * nitroIgnitionKick);
       const targetAccelLag = reduceMotion
         ? 0
-        : MathUtils.clamp(dampedAccel * 0.14, -0.95, 1.25) * (1 - reviewMix);
-      accelLagM = reset ? targetAccelLag : MathUtils.damp(accelLagM, targetAccelLag, 6.5, dt);
+        : (MathUtils.clamp(dampedAccel * 0.128, -0.86, 1.08) + nitroPullback) * (1 - reviewMix);
+      accelLagM = reset ? targetAccelLag : MathUtils.damp(accelLagM, targetAccelLag, 7.6, dt);
 
       const slipClamped = MathUtils.clamp(Number.isFinite(slipRad) ? slipRad : 0, -0.65, 0.65);
       const swingRoom = MathUtils.smoothstep(width, 5.2, 12.5);
       const targetLateralSwing = reduceMotion
         ? 0
-        : (turnRate * (0.28 + 0.42 * speedNorm) - slipClamped * 0.95) * swingRoom * (1 - reviewMix);
+        : MathUtils.clamp(turnRate * (0.25 + 0.36 * speedNorm) - slipClamped * 0.80, -1.15, 1.15) * swingRoom * (1 - reviewMix);
       lateralSwingM = swingRoom === 0
         ? 0
-        : (reset ? targetLateralSwing : MathUtils.damp(lateralSwingM, targetLateralSwing, 7.5, dt));
+        : (reset ? targetLateralSwing : MathUtils.damp(lateralSwingM, targetLateralSwing, 7.2, dt));
+
+      const targetLateralLead = reduceMotion || swingRoom === 0
+        ? 0
+        : MathUtils.clamp(turnRate * (0.48 + 0.72 * speedNorm) - slipClamped * 1.05, -1.85, 1.85) * swingRoom * (1 - reviewMix);
+      lateralLeadM = swingRoom === 0
+        ? 0
+        : (reset ? targetLateralLead : MathUtils.damp(lateralLeadM, targetLateralLead, 6.2, dt));
+
+      // Subtle #DRIVE road-movie horizon pitch: opens vanishing-point sky/avenue at speed & G-surge while 0 at rest
+      const movePitchGate = MathUtils.smoothstep(smoothedSpeed, 1.8, 15.5);
+      const gPitchDelta = 0.055 * MathUtils.clamp(dampedAccel / 6.5, 0, 1)
+        - 0.068 * MathUtils.clamp(-dampedAccel / 8.0, 0, 1)
+        + 0.045 * nitroMix;
+      const targetHorizonPitch = reduceMotion
+        ? 0
+        : ((0.06 + 0.14 * open) * movePitchGate + gPitchDelta * movePitchGate) * (1 - reviewMix);
+      horizonPitchM = reset ? targetHorizonPitch : MathUtils.damp(horizonPitchM, targetHorizonPitch, 6.6, dt);
 
       const targetRoll = reduceMotion
         ? 0
-        : MathUtils.clamp(-(turnRate * smoothedSpeed * 0.0036 + slipClamped * 0.075), -0.052, 0.052) * (1 - reviewMix);
-      rollRad = reset ? targetRoll : MathUtils.damp(rollRad, targetRoll, 8.5, dt);
+        : MathUtils.clamp(-(turnRate * smoothedSpeed * 0.0032 + slipClamped * 0.062), -0.038, 0.038) * (1 - reviewMix);
+      rollRad = reset ? targetRoll : MathUtils.damp(rollRad, targetRoll, 8.2, dt);
 
-      shakePhase += dt * (18 + 26 * speedNorm);
+      shakePhase += dt * (14 + 18 * speedNorm);
       if (shakePhase > 1e6) shakePhase -= 1e6;
       const pulseClamped = Number.isFinite(impactPulse) ? MathUtils.clamp(impactPulse, 0, 1) : 0;
       const peakImpact = Math.max(reset ? 0 : impactShake, pulseClamped);
-      impactShake = dt > 0 && !reset ? MathUtils.damp(peakImpact, 0, 9, dt) : peakImpact;
+      impactShake = dt > 0 && !reset ? MathUtils.damp(peakImpact, 0, 10.5, dt) : peakImpact;
       const roughnessFactor = MathUtils.clamp(
         Number.isFinite(surfaceRoughness) ? surfaceRoughness : 0.2, 0.08, 1.0,
       );
       shakeAmpM = reduceMotion
         ? 0
-        : (0.004 + 0.018 * roughnessFactor) * MathUtils.smoothstep(smoothedSpeed, 2.0, 16.0) + 0.065 * impactShake;
+        : (0.0032 + 0.0155 * roughnessFactor) * MathUtils.smoothstep(smoothedSpeed, 2.5, 16.5) + 0.058 * impactShake;
+
+      // Composed Panavision car-mount impact settle (heavily damped aim rebound without wall penetration)
+      if (reset || reduceMotion) {
+        impactSettleM = 0;
+        impactSettleVel = 0;
+      } else {
+        if (pulseClamped > 0.2) {
+          impactSettleVel = Math.min(impactSettleVel, -pulseClamped * 1.15);
+        }
+        if (dt > 0) {
+          const settleAcc = -280 * impactSettleM - 26.0 * impactSettleVel;
+          impactSettleVel += settleAcc * dt;
+          impactSettleM = MathUtils.clamp(impactSettleM + impactSettleVel * dt, -0.085, 0.055);
+          if (Math.abs(impactSettleM) < 1e-4 && Math.abs(impactSettleVel) < 1e-3) {
+            impactSettleM = 0;
+            impactSettleVel = 0;
+          }
+        }
+      }
     } else {
       accelLagM = 0;
       lateralSwingM = 0;
+      lateralLeadM = 0;
+      horizonPitchM = 0;
       rollRad = 0;
       impactShake = 0;
       shakeAmpM = 0;
+      impactSettleM = 0;
+      impactSettleVel = 0;
     }
 
     const followBack = 8.4 + 2.4 * stretch;
@@ -362,14 +430,18 @@ export function createPursuitCamera() {
         chasingFovActive = true;
       }
       const fovCurve = MathUtils.smoothstep(smoothedSpeed, 0.8, 18.5);
-      const followGain = -2.0 + 7.2 * fovCurve;
-      const pursuitGain = -1.5 + 8.8 * fovCurve;
+      const followGain = -1.8 + 6.5 * fovCurve;
+      const pursuitGain = -1.4 + 7.5 * fovCurve;
       const styleGain = MathUtils.lerp(pursuitGain, followGain, followMix);
-      const gForceDelta = 1.35 * MathUtils.clamp(dampedAccel / 6.5, 0, 1)
-        - 1.75 * MathUtils.clamp(-dampedAccel / 8.0, 0, 1);
-      const dynamicDelta = (styleGain + gForceDelta) * (reduceMotion ? 0.3 : 1) * (1 - reviewMix);
+      const gForceDelta = 1.32 * MathUtils.clamp(dampedAccel / 6.5, 0, 1)
+        - 1.62 * MathUtils.clamp(-dampedAccel / 8.0, 0, 1);
+      nitroFovBoostDeg = (2.8 * nitroMix + 0.85 * nitroIgnitionKick) * (reduceMotion ? 0.3 : 1) * (1 - reviewMix);
+      const impactFovDip = impactSettleM * 3.2 * (1 - reviewMix);
+      const dynamicDelta = (styleGain + gForceDelta + impactFovDip) * (reduceMotion ? 0.3 : 1) * (1 - reviewMix)
+        + nitroFovBoostDeg;
       const targetFov = baseFov + dynamicDelta + 8 * packFrame;
-      const nextFov = reset ? targetFov : MathUtils.damp(camera.fov, targetFov, 6.5, dt);
+      const fovEase = reset ? 1 : 1 - Math.exp(-7.0 * dt);
+      const nextFov = MathUtils.lerp(camera.fov, targetFov, fovEase);
       if (Math.abs(camera.fov - nextFov) > 1e-4) {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();
@@ -380,13 +452,16 @@ export function createPursuitCamera() {
         chasingFovActive = true;
       }
       const fovPace = MathUtils.smoothstep(smoothedSpeed, 1.5, 12.0);
-      const targetFov = 62 + 6 * fovPace;
-      const nextFov = reset ? targetFov : MathUtils.damp(camera.fov, targetFov, 6.5, dt);
+      nitroFovBoostDeg = (2.5 * nitroMix + 0.75 * nitroIgnitionKick) * (reduceMotion ? 0.3 : 1);
+      const targetFov = 62 + 6 * fovPace + nitroFovBoostDeg;
+      const fovEase = reset ? 1 : 1 - Math.exp(-6.5 * dt);
+      const nextFov = MathUtils.lerp(camera.fov, targetFov, fovEase);
       if (Math.abs(camera.fov - nextFov) > 1e-4) {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
     } else if (chasingFovActive && camera.isPerspectiveCamera) {
+      nitroFovBoostDeg = 0;
       const nextFov = reset ? baseFov : MathUtils.damp(camera.fov, baseFov, 8, dt);
       if (Math.abs(nextFov - baseFov) < 0.01) {
         camera.fov = baseFov;
@@ -396,6 +471,8 @@ export function createPursuitCamera() {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
+    } else {
+      nitroFovBoostDeg = 0;
     }
     lastFov = camera.fov || 62;
 
@@ -412,13 +489,17 @@ export function createPursuitCamera() {
     smoothedVisibility = reset ? rawVisibility : MathUtils.damp(smoothedVisibility, rawVisibility, 9, dt);
     const desiredLead = (MathUtils.lerp(wideLead, 1.25, reviewMix) - 2.6 * recoveryFrame) * smoothedVisibility;
     const cinematicApexLead = cinematicActive
-      ? lateralSwingM * (1.15 * followMix + 1.45 * (chasingMix + cityChaseMix + autoMix)) * smoothedVisibility
+      ? lateralLeadM * (0.90 * followMix + 1.15 * (chasingMix + cityChaseMix + autoMix)) * smoothedVisibility
       : 0;
     const desiredSideLead = labFraming ? -3.2 * (1 - reviewMix) * smoothedVisibility
       : yawLead * 4.0 * chasingMix * (1 - reviewMix) * smoothedVisibility + cinematicApexLead;
     smoothedLead = reset ? desiredLead : MathUtils.damp(smoothedLead, desiredLead, 9, dt);
     smoothedSideLead = reset ? desiredSideLead : MathUtils.damp(smoothedSideLead, desiredSideLead, 9, dt);
-    aim.set(position.x, smoothedY + MathUtils.lerp(1.12, 0.65, reviewMix), position.z);
+    aim.set(
+      position.x,
+      smoothedY + MathUtils.lerp(1.12, 0.65, reviewMix) + (cinematicActive ? horizonPitchM * smoothedVisibility : 0),
+      position.z,
+    );
     forwardAim.set(
       aim.x + smoothedLead * sin + smoothedSideLead * cos,
       aim.y,
@@ -444,10 +525,10 @@ export function createPursuitCamera() {
     if (aimScale < 1) {
       forwardAim.lerp(aim, 1 - aimScale);
     }
-    if (shakeAmpM > 0) {
+    if (shakeAmpM > 0 || impactSettleM !== 0) {
       const shakeLat = Math.cos(shakePhase * 1.13) * shakeAmpM * 0.65;
       forwardAim.x += shakeLat * cos;
-      forwardAim.y += Math.sin(shakePhase * 1.7) * shakeAmpM;
+      forwardAim.y += Math.sin(shakePhase * 1.7) * shakeAmpM + impactSettleM;
       forwardAim.z -= shakeLat * sin;
     }
     if (cinematicActive && !reduceMotion && Math.abs(rollRad) > 1e-5) {
@@ -467,9 +548,12 @@ export function createPursuitCamera() {
       rollRad,
       accelLagM,
       lateralSwingM,
+      horizonPitchM,
       shakeAmpM,
       speedNorm,
       turnNorm: MathUtils.clamp(turnRate / 1.8, -1, 1),
+      nitroFovBoostDeg,
+      impactSettleM,
     };
   }
 

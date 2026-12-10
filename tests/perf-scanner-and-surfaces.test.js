@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { STEP } from "../src/core/config.js";
+import { DirectorTimeline } from "../src/core/director-timeline.js";
 import {
   createCityTerrain,
   hashPuddleId,
@@ -689,25 +690,25 @@ test("1. PursuitScanner.sample and samplePursuitCornerRays preserve 100% bit-exa
   assert.ok(runtimeBarrierHits > 0, "expected unindexed runtime statics to be detected");
   assert.ok(pedTrackCount > 0, "expected pedestrian tracks across 25 scans");
 
-  // Explicitly verify staticIndex.near() and actorIndex.near() spatial queries are invoked on a live World.step() state
+  // Explicitly verify staticIndex.nearInto() and actorIndex.nearInto() spatial queries are invoked on a live World.step() state
   world.step();
   let staticNearCalls = 0;
   let actorNearCalls = 0;
-  const origStaticNear = world.staticIndex.near.bind(world.staticIndex);
-  const origActorNear = world.actorIndex.near.bind(world.actorIndex);
-  world.staticIndex.near = (...args) => {
+  const origStaticNear = world.staticIndex.nearInto.bind(world.staticIndex);
+  const origActorNear = world.actorIndex.nearInto.bind(world.actorIndex);
+  world.staticIndex.nearInto = (...args) => {
     staticNearCalls++;
     return origStaticNear(...args);
   };
-  world.actorIndex.near = (...args) => {
+  world.actorIndex.nearInto = (...args) => {
     actorNearCalls++;
     return origActorNear(...args);
   };
   new PursuitScanner().sample(world);
-  assert.ok(staticNearCalls >= 1, `expected staticIndex.near to be invoked by PursuitScanner, got ${staticNearCalls}`);
-  assert.ok(actorNearCalls >= 1, `expected actorIndex.near to be invoked by PursuitScanner, got ${actorNearCalls}`);
-  world.staticIndex.near = origStaticNear;
-  world.actorIndex.near = origActorNear;
+  assert.ok(staticNearCalls >= 1, `expected staticIndex.nearInto to be invoked by PursuitScanner, got ${staticNearCalls}`);
+  assert.ok(actorNearCalls >= 1, `expected actorIndex.nearInto to be invoked by PursuitScanner, got ${actorNearCalls}`);
+  world.staticIndex.nearInto = origStaticNear;
+  world.actorIndex.nearInto = origActorNear;
 
   // Regression A: same-length middle replacement in world.statics without rebuilding staticIndex
   const savedStatics = world.statics.slice();
@@ -1178,7 +1179,35 @@ test("2. querySurfaceKindFast and pointInWaterPuddle match reference geometry 10
   assert.equal(querySurfaceKindFast(plainTerrain, 0, Infinity), "asphalt");
 });
 
-test("3. Performance benchmark: 60 PursuitScanner.sample calls average < 0.85 ms (210 peds + 68 traffic + 14 patrols) and 10,000 querySurfaceKindFast calls finish in < 8 ms", () => {
+test("Angular sectors keep wraparound, tangent and origin-inside ray hits exact", () => {
+  const player = { type: "vehicle", x: 0, z: 0, heading: 0 };
+  const actors = [player,
+    { type: "pedestrian", x: -0.04, z: 12, radius: 0.3 },
+    { type: "pedestrian", x: 0.3, z: -12, radius: 0.3 },
+    { type: "vehicle", x: 10, z: .2, heading: .61, width: 1.8, length: 4.5 },
+  ];
+  const world = { tick: 0, player, actors, statics: [] };
+  const scanner = new PursuitScanner(), oracle = new ReferencePursuitScanner();
+  const first = scanner.sample(world);
+  const expected = oracle.sample(world);
+  assert.deepEqual(first.rays, expected.rays);
+  assert.deepEqual(first.tracks, expected.tracks);
+  assert.equal(first.rays[0].kind, "pedestrian");
+  assert.equal(first.rays[36].rangeM, 12);
+
+  world.tick += PURSUIT_SCAN_TICKS;
+  world.statics.push({ type: "static", x: .05, z: -.05, heading: .4, width: 0.4, length: 0.4 });
+  const second = scanner.sample(world);
+  assert.deepEqual(second.rays, oracle.sample(world).rays);
+  assert.ok(second.rays.every(ray => ray.kind === "static" && ray.rangeM === 0));
+});
+
+function elapsedCpuMs(start) {
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
+}
+
+test("3. Performance benchmark: 180 PursuitScanner.sample calls average < 0.55 CPU ms (210 peds + 68 traffic + 14 patrols) and 10,000 querySurfaceKindFast calls finish in < 8 ms", () => {
   const world = new World(
     { seed: "bench-ultra-smooth-20261125", cityVersion: 5, traffic: 68, pedestrians: 210 },
     "metro",
@@ -1209,34 +1238,36 @@ test("3. Performance benchmark: 60 PursuitScanner.sample calls average < 0.85 ms
 
   const scanner = new PursuitScanner();
   // Warm up V8 JIT
-  for (let w = 0; w < 12; w++) {
+  for (let w = 0; w < 120; w++) {
     world.tick += PURSUIT_SCAN_TICKS;
+    world.player.heading += 0.035;
     scanner.sample(world);
   }
 
   let rayChecksum = 0;
   let avgScanMs = Infinity;
   for (let trial = 0; trial < 3; trial++) {
-    const tScan0 = performance.now();
-    for (let i = 0; i < 60; i++) {
+    // Use process CPU time so the concurrently running simulation tests do not inflate scan work.
+    const tScan0 = process.cpuUsage();
+    for (let i = 0; i < 180; i++) {
       world.tick += PURSUIT_SCAN_TICKS;
       world.player.heading = (world.player.heading ?? 0) + 0.035;
       const frame = scanner.sample(world);
       rayChecksum += frame.rays[0].rangeM + frame.longRangeForward.minCorridorM + frame.tracks.length;
     }
-    avgScanMs = Math.min(avgScanMs, (performance.now() - tScan0) / 60);
+    avgScanMs = Math.min(avgScanMs, elapsedCpuMs(tScan0) / 180);
   }
 
   assert.ok(Number.isFinite(rayChecksum) && rayChecksum > 0);
   assert.ok(
-    avgScanMs < 0.85,
-    `expected avg PursuitScanner.sample < 0.85 ms across 60 scans, got ${avgScanMs.toFixed(4)} ms`,
+    avgScanMs < 0.55,
+    `expected avg PursuitScanner.sample < 0.55 CPU ms across 180 scans, got ${avgScanMs.toFixed(4)} ms`,
   );
 
   // Warm up querySurfaceKindFast
   const terrain = world.terrain;
-  for (let w = 0; w < 300; w++) {
-    querySurfaceKindFast(terrain, -220 + w * 1.5, -112 + (w % 17) * 3);
+  for (let w = 0; w < 3000; w++) {
+    querySurfaceKindFast(terrain, -500 + ((w * 37) % 920), -410 + ((w * 53) % 760));
   }
 
   let nonAsphaltCount = 0;
@@ -1258,4 +1289,47 @@ test("3. Performance benchmark: 60 PursuitScanner.sample calls average < 0.85 ms
     surf10kMs < 8,
     `expected 10,000 querySurfaceKindFast calls < 8 ms, got ${surf10kMs.toFixed(4)} ms`,
   );
+});
+
+
+test("Director ring records 4,200 ticks, interpolates across wrap and restores the exact live snapshot", () => {
+  const world = new World({ seed: "bench-ultra-smooth-20261125", cityVersion: 5, traffic: 68, pedestrians: 210 }, "metro");
+  world.step();
+  world.tick = 0;
+  const director = new DirectorTimeline();
+  const originalX = world.player.x;
+  const recordTick = (tick) => {
+    world.tick = tick;
+    world.player.x = originalX + tick / 1024;
+    return director.record(world);
+  };
+  for (let tick = 0; tick < 120; tick++) recordTick(tick);
+
+  let bestMean = Infinity;
+  for (let trial = 0; trial < 3; trial++) {
+    director.reset();
+    let overwritten;
+    const start = process.cpuUsage();
+    const first = recordTick(0);
+    const firstBuffer = first.actorBuf;
+    for (let tick = 1; tick < 4200; tick++) {
+      const frame = recordTick(tick);
+      if (tick === 3600) overwritten = frame;
+    }
+    bestMean = Math.min(bestMean, elapsedCpuMs(start) / 4200);
+    assert.equal(overwritten, first, "wrapping reuses the original frame slot");
+    assert.equal(overwritten.actorBuf, firstBuffer, "wrapping reuses pose storage");
+  }
+  assert.ok(bestMean < .10, `DirectorTimeline averaged ${bestMean.toFixed(4)} CPU ms per tick in its fastest trial`);
+  assert.equal(director.frameCount, 3600);
+  assert.equal(director.diagnostics().minTick, 600);
+  assert.equal(director.diagnostics().maxTick, 4199);
+  const live = world.snapshot();
+  director.scrubToTick(3599.5, world);
+  assert.equal(director.diagnostics().tick, 3599.5);
+  assert.equal(world.player.x, originalX + 3599.5 / 1024);
+  director.stepFrames(-1, world);
+  assert.equal(director.diagnostics().tick, 3599);
+  director.goLive(world);
+  assert.deepEqual(world.snapshot(), live);
 });

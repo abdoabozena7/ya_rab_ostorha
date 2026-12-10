@@ -35,14 +35,14 @@ export function createPerceptionOverlay({ canvas, status }) {
     status.textContent = `${result.model?.id ?? "Camera CV"} · ${result.detections.length} observed objects · ${result.latencyMs.toFixed(1)} ms`;
     for (const detection of result.detections) {
       const [x1, y1, x2, y2] = detection.box;
-      const color = detection.label === "person" ? "#f4a65c" : "#a6edbc";
+      const color = detection.label === "person" ? "#f0a830" : "#38b29a";
       context.strokeStyle = color;
-      context.lineWidth = 2;
+      context.lineWidth = 2.25;
       context.strokeRect(x1, y1, x2 - x1, y2 - y1);
       const label = `${detection.label} ${Math.round(detection.confidence * 100)}%`;
-      context.font = "13px Tahoma, Arial, sans-serif";
+      context.font = '700 12px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
       const width = context.measureText(label).width + 10;
-      context.fillStyle = "#18241de8";
+      context.fillStyle = "rgba(24, 21, 18, 0.90)";
       context.fillRect(x1, Math.max(0, y1 - 20), width, 20);
       context.fillStyle = color;
       context.fillText(label, x1 + 5, Math.max(15, y1 - 5));

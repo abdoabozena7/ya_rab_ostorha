@@ -184,8 +184,9 @@ export function createPursuitSession(options, { manifest, stage, curriculumSha25
         current.trajectory.push(pose);
       if (result) {
         const { phase, ticks, reward, rewardProfile, collisions, distanceM } = result.metrics;
-        const { pursuitQualified, pedestrianImpacts, ambientPedestrianImpacts } = result.metrics;
-        if (phase === "escaped" && pursuitQualified) outcomes[collisions ? "escapedWithContact" : "cleanEscapes"]++;
+        const { pursuitQualified, pedestrianImpacts, ambientPedestrianImpacts, breakout } = result.metrics;
+        if (breakout ? breakout.brokenOut : phase === "escaped" && pursuitQualified)
+          outcomes[collisions ? "escapedWithContact" : "cleanEscapes"]++;
         if (phase === "busted") outcomes.captured++;
         if (phase === "wrecked") outcomes.crashed++;
         if (phase === "timeout") outcomes.timeout++;
@@ -195,6 +196,7 @@ export function createPursuitSession(options, { manifest, stage, curriculumSha25
         lastEpisode = { ...current.label, phase, ticks, reward, rewardProfile, collisions, distanceM,
           pursuitQualified, pedestrianImpacts, ambientPedestrianImpacts,
           traceSource: "actual", trajectory: current.trajectory,
+          ...(breakout ? { breakout } : {}),
           ...(current.collisionMarkers.length && { collisionMarkers: current.collisionMarkers }) };
         actorRecording = current.recorder?.recording;
         episodes++;

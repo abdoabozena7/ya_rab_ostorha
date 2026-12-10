@@ -2,6 +2,7 @@ import curriculum from "../../config/pursuit-rl-development.json";
 import routeCurriculum from "../../config/pursuit-rl-route-development.json";
 import cityRouteCurriculum from "../../config/pursuit-rl-city-route-development.json";
 import chaseCurriculum from "../../config/pursuit-rl-city-escape-focus.json";
+import surviveCurriculum from "../../config/pursuit-rl-ai-survive.json";
 import { CLEAN_ESCAPE_REWARD } from "./gta-pursuit-env.js";
 import { PursuitPpo } from "./pursuit-ppo.js";
 import { collectPursuitRollout } from "./pursuit-rollouts.js";
@@ -14,7 +15,7 @@ let commissioned = false;
 let active = null;
 
 async function workloadFor(stageId, checkpoint) {
-  const matches = [curriculum, routeCurriculum, cityRouteCurriculum, smartChaseCurriculum, chaseCurriculum]
+  const matches = [curriculum, routeCurriculum, cityRouteCurriculum, smartChaseCurriculum, chaseCurriculum, surviveCurriculum]
     .filter(group => group.stages.some(row => row.id === stageId));
   const hashes = await Promise.all(matches.map(async manifest => {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256",
@@ -30,13 +31,17 @@ async function workloadFor(stageId, checkpoint) {
   if (!stage) throw new RangeError("Choose a Lab workload.");
   // Absence on a saved checkpoint means the original scoring, not the new default.
   const focused = manifest === chaseCurriculum || manifest === smartChaseCurriculum;
-  const rewardProfile = checkpoint == null && focused ? CLEAN_ESCAPE_REWARD : checkpoint?.development?.rewardProfile;
-  if (rewardProfile !== undefined && (!focused || rewardProfile !== CLEAN_ESCAPE_REWARD))
+  const survive = manifest === surviveCurriculum;
+  const rewardProfile = checkpoint == null
+    ? (focused ? CLEAN_ESCAPE_REWARD : stage.rewardProfile)
+    : checkpoint.development?.rewardProfile;
+  if (survive ? rewardProfile !== stage.rewardProfile
+    : rewardProfile !== undefined && (!focused || rewardProfile !== CLEAN_ESCAPE_REWARD))
     throw new RangeError("Checkpoint reward profile is not supported for this Lab workload.");
   const bytes = new TextEncoder().encode(JSON.stringify(manifest));
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const curriculumSha256 = [...hash].map(n => n.toString(16).padStart(2, "0")).join("");
-  return { manifest, stage: rewardProfile ? { ...stage, rewardProfile } : stage, curriculumSha256, recordActorMotion: focused };
+  return { manifest, stage: rewardProfile ? { ...stage, rewardProfile } : stage, curriculumSha256, recordActorMotion: focused || survive };
 }
 
 async function runLegacyUpdate(data) {

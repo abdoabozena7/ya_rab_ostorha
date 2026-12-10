@@ -27,7 +27,33 @@ import { applyPedestrianImpact } from "./pedestrian-impact.js";
 import { getPatrolVisualDamage } from "../core/pursuit-world.js";
 import { integrateVehicle } from "../core/vehicle.js";
 import { getDriverTrajectoryPreview } from "../core/driver/unified-driver.js";
-import { applyTrafficCrashDamage, createUnifiedTrafficModel, disposeUnifiedTrafficModel } from "./unified-traffic-model.js";
+import {
+  applyTrafficCrashDamage,
+  createUnifiedTrafficModel,
+  disposeUnifiedTrafficModel,
+  unifiedTrafficAppearanceKey,
+} from "./unified-traffic-model.js";
+import {
+  CEL_PALETTE,
+  DRIVE_PALETTE,
+  DRIVE_STYLE_ID,
+  DEFAULT_DRIVE_CANDIDATE_ID,
+  getDriveCandidate,
+} from "./cel-art-direction.js";
+import {
+  applyCelMaterial,
+  applyCelHierarchy,
+  applyDriveCandidateToShaderUniforms,
+  CEL_GLOBAL_UNIFORMS,
+  setCelSensorCleanMode,
+  setNoirWeatherUniforms,
+  updateNoirCameraUniform,
+  updateNoirPracticalLights,
+} from "./cel-shader.js";
+import { createCelAnimationSystem } from "./cel-animation.js";
+import { createCairoSkylineLandmarks } from "./cairo-skyline-landmarks.js";
+import { createCairoStreetStorytelling } from "./cairo-street-storytelling.js";
+import { createCairoRainAtmosphere } from "./cairo-rain-atmosphere.js";
 
 const noPick = () => {};
 function queryDriverTrajectoryPreview(player) {
@@ -125,13 +151,22 @@ function computeChaosVehicleArc(v) {
   return polylineArcLengthM(pts) >= 2.5 ? pts : null;
 }
 
+const chaosEventActorIds = new Set();
+const chaosCandidatePool = [];
+const chaosCandidates = [];
+const chaosArcs = [];
+
 function collectStreetChaosHazards(world, px, pz) {
   const chaos = world?.streetChaos;
-  if (!chaos?.active) return [];
+  if (!chaos?.active) {
+    chaosArcs.length = 0;
+    return chaosArcs;
+  }
   if (Array.isArray(chaos.hazardTrajectories) && chaos.hazardTrajectories.length > 0) {
     return chaos.hazardTrajectories;
   }
-  const eventActorIds = new Set();
+  const eventActorIds = chaosEventActorIds;
+  eventActorIds.clear();
   if (Array.isArray(chaos.events)) {
     for (const evt of chaos.events) {
       if (Array.isArray(evt?.actorIds)) {
@@ -144,7 +179,9 @@ function collectStreetChaosHazards(world, px, pz) {
   const accidentIds = Array.isArray(chaos.accidentActorIds) ? chaos.accidentActorIds : [];
   const truckList = Array.isArray(chaos.trucks) ? chaos.trucks : [];
 
-  const candidates = [];
+  const candidates = chaosCandidates;
+  candidates.length = 0;
+  let used = 0;
   for (const v of world.actors ?? []) {
     if (!v || v === world.player || v.type !== "vehicle") continue;
     const vSpeed = Number.isFinite(v.signedSpeed) ? v.signedSpeed : (v.speed ?? 0);
@@ -164,15 +201,20 @@ function collectStreetChaosHazards(world, px, pz) {
       truckList.includes(v) || v.kind === "truck" || idStr.startsWith("chaos-truck-"),
     );
     const tier = isManeuver ? 0 : isTruck ? 1 : 2;
-    candidates.push({ v, tier, dist });
+    const entry = chaosCandidatePool[used] ??= { v: null, tier: 0, dist: 0 };
+    entry.v = v; entry.tier = tier; entry.dist = dist;
+    candidates.push(entry);
+    used++;
   }
   candidates.sort((a, b) => a.tier - b.tier || a.dist - b.dist);
 
-  const arcs = [];
+  const arcs = chaosArcs;
+  arcs.length = 0;
   for (let i = 0; i < candidates.length && arcs.length < 3; i++) {
     const arc = computeChaosVehicleArc(candidates[i].v);
     if (arc) arcs.push(arc);
   }
+  for (let i = 0; i < used; i++) chaosCandidatePool[i].v = null;
   return arcs;
 }
 
@@ -182,6 +224,7 @@ function buildGroundRibbonGeometry(points, {
   maxLengthM = 140,
   clearanceM = 0.165,
   elevationAt = null,
+  fadeLeadM = 0,
 } = {}) {
   if (!Array.isArray(points) || points.length < 2) return null;
   const samples = [];
@@ -191,7 +234,7 @@ function buildGroundRibbonGeometry(points, {
     const cur = readPointXZ(points[i]);
     if (!cur) continue;
     if (!prev) {
-      samples.push({ x: cur.x, z: cur.z });
+      samples.push({ x: cur.x, z: cur.z, dist: 0 });
       prev = cur;
       continue;
     }
@@ -211,6 +254,7 @@ function buildGroundRibbonGeometry(points, {
       samples.push({
         x: prev.x + (endX - prev.x) * u,
         z: prev.z + (endZ - prev.z) * u,
+        dist: totalLen + usedLen * u,
       });
     }
     totalLen += usedLen;
@@ -221,6 +265,7 @@ function buildGroundRibbonGeometry(points, {
   if (n < 2) return null;
 
   const positions = new Float32Array(n * 6);
+  const alphas = fadeLeadM > 0 ? new Float32Array(n * 2) : null;
   const indexCount = (n - 1) * 6;
   const indices = n * 2 > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   const halfBase = width * 0.5;
@@ -270,6 +315,11 @@ function buildGroundRibbonGeometry(points, {
     positions[base + 3] = rx;
     positions[base + 4] = clearanceM + eR;
     positions[base + 5] = rz;
+    if (alphas) {
+      const a = THREE.MathUtils.smoothstep(p.dist, 0, fadeLeadM);
+      alphas[i * 2] = a;
+      alphas[i * 2 + 1] = a;
+    }
   }
 
   let ptr = 0;
@@ -288,6 +338,9 @@ function buildGroundRibbonGeometry(points, {
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  if (alphas) {
+    geometry.setAttribute("aRibbonAlpha", new THREE.BufferAttribute(alphas, 1));
+  }
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -297,17 +350,21 @@ const templates = new Map(),
   loader = new GLTFLoader();
 const textureLoader = new THREE.TextureLoader();
 const CITY_V4_SURFACE = {
-  // The baked asphalt is ochre-biased. Correct its albedo, not the sun or the plaster.
-  road: { base: 0x43484a, mapTint: 0xadc9ef, relief: .32 },
-  pavement: { base: 0xa2a39b, mapTint: 0xcad1da, relief: .38 },
-  ground: 0x7d7a70,
+  road: { base: CEL_PALETTE.asphaltDeepNavySlate, mapTint: 0xadc9ef, relief: .32 },
+  pavement: { base: CEL_PALETTE.sidewalkWarmSandstone, mapTint: 0xf4e8d2, relief: .38 },
+  ground: CEL_PALETTE.groundDistantCobaltSlate,
 };
 let streetLighting;
-const trafficColors = [
-  0x88969a, 0xa84a39, 0xb0b5ac, 0x455b76, 0x8f7458, 0x62766a,
-];
+const trafficColors = [...CEL_PALETTE.trafficPaletteHex];
 const METRO_NEAR_M = 42, METRO_RELEASE_M = 51;
 const METRO_PERSON_NEAR_M = 22, METRO_PERSON_RELEASE_M = 28;
+// Detailed skinned pedestrians while the car is fast or chased: the rest use the 1-draw silhouette batch.
+const FAST_PERSON_NEAR_M = 26, FAST_PERSON_RELEASE_M = 32;
+const MAX_FAST_CROWD_RIGS = 10;
+// Ordinary ambient and parked cars while the player is fast or chased (full-model enter / release radius).
+const FAST_VEHICLE_NEAR_M = 28, FAST_VEHICLE_RELEASE_M = 35;
+// The same ordinary cars during an active pursuit, where the chase camera and patrols own the view.
+const PURSUIT_VEHICLE_NEAR_M = 22, PURSUIT_VEHICLE_RELEASE_M = 28;
 export const PEDESTRIAN_ANIM_LOD_M = 75;
 export const PEDESTRIAN_CULL_LOD_M = 135;
 const PEDESTRIAN_ANIM_LOD_SQ = PEDESTRIAN_ANIM_LOD_M * PEDESTRIAN_ANIM_LOD_M;
@@ -319,50 +376,499 @@ const SUN_OFFSET_V5 = new THREE.Vector3(-114, 58, -70);
 const SUN_RIGHT_V5 = new THREE.Vector3(70, 0, -114).normalize();
 const SUN_UP_V5 = new THREE.Vector3().crossVectors(SUN_OFFSET_V5.clone().normalize(), SUN_RIGHT_V5).normalize();
 
-function createCairoTwilightSkyDome(sunOffset) {
-  const geo = new THREE.SphereGeometry(860, 28, 16);
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const sunDir = sunOffset.clone().normalize();
-  const cNadir = new THREE.Color(0x2d3640);
-  const cHorizon = new THREE.Color(0x8a8278);
-  const cSunGlow = new THREE.Color(0xc89e74);
-  const cMid = new THREE.Color(0x5e7388);
-  const cZenith = new THREE.Color(0x41566e);
-  const tmp = new THREE.Color();
-  const dir = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    dir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
-    const y = dir.y;
-    if (y < 0) {
-      tmp.copy(cHorizon).lerp(cNadir, Math.min(1, -y * 3.5));
-    } else if (y < 0.24) {
-      tmp.copy(cHorizon).lerp(cMid, THREE.MathUtils.smoothstep(y, 0, 0.24));
-    } else {
-      tmp.copy(cMid).lerp(cZenith, THREE.MathUtils.smoothstep(y, 0.24, 0.92));
+function buildAnimeCumulusCloudMesh(sunDir, initialCandidate = getDriveCandidate()) {
+  const parts = [];
+  const cloudCfg = initialCandidate?.clouds ?? {};
+  const litCol = new THREE.Color(cloudCfg.litTop ?? DRIVE_PALETTE.cloudLitWhite);
+  const midCol = new THREE.Color(cloudCfg.midtone ?? DRIVE_PALETTE.cloudMidAlabaster);
+  const shdCol = new THREE.Color(cloudCfg.underside ?? 0xdfd3c0);
+  const rimCol = new THREE.Color(cloudCfg.rim ?? DRIVE_PALETTE.cloudRimGold);
+  const tmpCol = new THREE.Color();
+  const nrm = new THREE.Vector3();
+
+  const pushCloudLobe = (cx, cy, cz, rx, ry, rz, yaw, alphaScale = 1.0) => {
+    const rawGeo = new THREE.IcosahedronGeometry(1, 1);
+    const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+    if (geo !== rawGeo) rawGeo.dispose();
+
+    const pos = geo.attributes.position;
+    const edgeFade = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      let y = pos.getY(i);
+      const z = pos.getZ(i);
+      // Thin sheared horizontal #DRIVE stratus wisp (never bulbous UFO discs)
+      if (y < -0.04) y = -0.04 + (y + 0.04) * 0.08;
+      else y *= 0.62;
+      const radial = Math.min(1, Math.hypot(x * 0.85, z * 0.72));
+      edgeFade[i] = alphaScale * (1.0 - radial * 0.42) * THREE.MathUtils.clamp(0.68 + y * 0.55, 0.42, 1.0);
+      pos.setXYZ(i, x * rx, y * ry, z * rz);
     }
-    const sunAlign = Math.max(0, dir.x * sunDir.x + dir.z * sunDir.z);
-    const horizonBand = Math.exp(-(((y - 0.08) / 0.19) ** 2));
-    const glow = Math.pow(sunAlign, 3.2) * horizonBand * 0.52;
-    if (glow > 1e-4) tmp.lerp(cSunGlow, glow);
-    colors[i * 3] = tmp.r;
-    colors[i * 3 + 1] = tmp.g;
-    colors[i * 3 + 2] = tmp.b;
+    geo.rotateY(yaw);
+    geo.computeVertexNormals();
+
+    const normals = geo.attributes.normal;
+    const colors = new Float32Array(pos.count * 3);
+    const weights = new Float32Array(pos.count * 4);
+    const dirToCloud = new THREE.Vector3(cx, cy * 0.18, cz).normalize();
+    const sunward = Math.max(0, dirToCloud.dot(sunDir));
+
+    for (let i = 0; i < pos.count; i += 3) {
+      nrm.set(normals.getX(i), normals.getY(i), normals.getZ(i)).normalize();
+      const lightVal = nrm.y * 0.72 + Math.max(0, nrm.dot(sunDir)) * 0.42;
+      let wLit = 0;
+      let wMid = 0;
+      let wUnder = 0;
+      let wRim = 0;
+
+      if (lightVal > 0.28) {
+        wRim = sunward > 0.22 && lightVal > 0.54 ? Math.min(0.42, sunward * 0.40) : 0;
+        wLit = 1 - wRim;
+        tmpCol.copy(litCol);
+        if (wRim > 0) tmpCol.lerp(rimCol, wRim);
+      } else if (lightVal > -0.08) {
+        wMid = 1;
+        tmpCol.copy(midCol);
+      } else {
+        wUnder = 0.65;
+        wMid = 0.35;
+        tmpCol.copy(midCol).lerp(shdCol, 0.65);
+      }
+
+      for (let v = 0; v < 3; v++) {
+        const idx = i + v;
+        colors[idx * 3] = tmpCol.r;
+        colors[idx * 3 + 1] = tmpCol.g;
+        colors[idx * 3 + 2] = tmpCol.b;
+        weights[idx * 4] = wLit;
+        weights[idx * 4 + 1] = wMid;
+        weights[idx * 4 + 2] = wUnder;
+        weights[idx * 4 + 3] = wRim;
+      }
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute("aCloudWeights", new THREE.BufferAttribute(weights, 4));
+    geo.setAttribute("aCloudFade", new THREE.BufferAttribute(edgeFade, 1));
+    geo.translate(cx, cy, cz);
+    parts.push(geo);
+  };
+
+  // High-altitude flattened #DRIVE stratus wisps (baseY = 220..340m, dist = 695..790m)
+  // floating gently in the upper sky well above 55m Cairo apartment towers.
+  const clusterCount = 10;
+  for (let c = 0; c < clusterCount; c++) {
+    const baseAngle = (c / clusterCount) * Math.PI * 2 + detailNoise(c, 11) * 0.28;
+    const dist = 695 + detailNoise(c, 23) * 95;
+    const baseY = 220 + detailNoise(c, 37) * 120;
+    const cx = Math.cos(baseAngle) * dist;
+    const cz = Math.sin(baseAngle) * dist;
+    const tangX = -Math.sin(baseAngle);
+    const tangZ = Math.cos(baseAngle);
+    const bankYaw = Math.atan2(tangX, tangZ);
+    const scale = 0.92 + detailNoise(c, 53) * 0.42;
+
+    pushCloudLobe(cx, baseY, cz, 28 * scale, 4.2 * scale, 138 * scale, bankYaw, 1.0);
+    pushCloudLobe(
+      cx + tangX * 86 * scale,
+      baseY - 3 * scale,
+      cz + tangZ * 86 * scale,
+      22 * scale,
+      3.1 * scale,
+      96 * scale,
+      bankYaw + 0.08,
+      0.76,
+    );
+    pushCloudLobe(
+      cx - tangX * 82 * scale,
+      baseY + 4 * scale,
+      cz - tangZ * 82 * scale,
+      20 * scale,
+      2.9 * scale,
+      90 * scale,
+      bankYaw - 0.07,
+      0.72,
+    );
   }
-  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+  const merged = mergeGeometries(parts);
+  for (const p of parts) p.dispose();
+
+  const cloudUniforms = {
+    uCelTime: CEL_GLOBAL_UNIFORMS.uCelTime,
+    uCelSensorClean: CEL_GLOBAL_UNIFORMS.uCelSensorClean,
+    uCloudLitTop: { value: litCol.clone() },
+    uCloudMidtone: { value: midCol.clone() },
+    uCloudUnderside: { value: shdCol.clone() },
+    uCloudRim: { value: rimCol.clone() },
+  };
+
   const mat = new THREE.MeshBasicMaterial({
-    name: "cairo-twilight-sky-dome-mat",
+    name: "cairo-anime-clouds-mat",
     vertexColors: true,
+    transparent: true,
+    opacity: 0.05,
+    fog: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  mat.customProgramCacheKey = () => "cairo-drive-lowpoly-clouds-v3";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelTime = cloudUniforms.uCelTime;
+    shader.uniforms.uCelSensorClean = cloudUniforms.uCelSensorClean;
+    shader.uniforms.uCloudLitTop = cloudUniforms.uCloudLitTop;
+    shader.uniforms.uCloudMidtone = cloudUniforms.uCloudMidtone;
+    shader.uniforms.uCloudUnderside = cloudUniforms.uCloudUnderside;
+    shader.uniforms.uCloudRim = cloudUniforms.uCloudRim;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        attribute vec4 aCloudWeights;
+        attribute float aCloudFade;
+        varying vec4 vCloudWeights;
+        varying float vCloudFade;
+        uniform float uCelTime;
+        uniform float uCelSensorClean;`,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vCloudWeights = aCloudWeights;
+        vCloudFade = aCloudFade;
+        float cloudAngle = uCelSensorClean > 0.5 ? 0.0 : uCelTime * 0.0045;
+        float ca = cos(cloudAngle), sa = sin(cloudAngle);
+        transformed.xz = mat2(ca, -sa, sa, ca) * transformed.xz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec4 vCloudWeights;
+        varying float vCloudFade;
+        uniform vec3 uCloudLitTop;
+        uniform vec3 uCloudMidtone;
+        uniform vec3 uCloudUnderside;
+        uniform vec3 uCloudRim;`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `diffuseColor.rgb =
+          uCloudLitTop * vCloudWeights.x +
+          uCloudMidtone * vCloudWeights.y +
+          uCloudUnderside * vCloudWeights.z +
+          uCloudRim * vCloudWeights.w;
+        diffuseColor.a *= vCloudFade;`,
+      );
+  };
+  const clouds = new THREE.Mesh(merged, mat);
+  clouds.name = "cairo-anime-clouds";
+  clouds.renderOrder = -9;
+  clouds.frustumCulled = false;
+  clouds.raycast = noPick;
+  clouds.userData.owned = true;
+  clouds.userData.cloudUniforms = cloudUniforms;
+  return clouds;
+}
+
+function createCairoTwilightSkyDome(sunOffset, initialCandidate = getDriveCandidate()) {
+  const geo = new THREE.SphereGeometry(860, 32, 24);
+  const sunDir = sunOffset.clone().normalize();
+  const skyUniforms = {
+    uSkyZenith: { value: new THREE.Color(initialCandidate.skyZenith ?? DRIVE_PALETTE.skyZenithAzure) },
+    uSkyUpper: { value: new THREE.Color(initialCandidate.skyUpper ?? DRIVE_PALETTE.skyUpperCerulean) },
+    uSkyMid: { value: new THREE.Color(initialCandidate.skyMid ?? DRIVE_PALETTE.skyMidAzure) },
+    uSkyHorizon: { value: new THREE.Color(initialCandidate.skyHorizon ?? DRIVE_PALETTE.skyHorizonMistWarm) },
+    uSkyNadir: { value: new THREE.Color(initialCandidate.skyNadir ?? DRIVE_PALETTE.skyNadirSlate) },
+    uSunDiscColor: { value: new THREE.Color(initialCandidate.sunDiscColor ?? initialCandidate.sunDisc ?? DRIVE_PALETTE.skySunDiscWarm) },
+    uSunCoreColor: { value: new THREE.Color(initialCandidate.sunCoreColor ?? initialCandidate.sunCore ?? DRIVE_PALETTE.skySunCoreIvory) },
+    uMieColor: { value: new THREE.Color(initialCandidate.mieColor ?? 0xf5d9a8) },
+    uSunScatter: { value: Number.isFinite(initialCandidate.sunScatter) ? initialCandidate.sunScatter : 0.52 },
+    uSunDir: { value: sunDir.clone() },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    name: "cairo-twilight-sky-dome-mat",
+    uniforms: skyUniforms,
     side: THREE.BackSide,
     fog: false,
     depthWrite: false,
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      #include <common>
+      varying vec3 vSkyWorldDir;
+      void main() {
+        vSkyWorldDir = position;
+        #include <begin_vertex>
+        #include <project_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      uniform vec3 uSkyZenith;
+      uniform vec3 uSkyUpper;
+      uniform vec3 uSkyMid;
+      uniform vec3 uSkyHorizon;
+      uniform vec3 uSkyNadir;
+      uniform vec3 uSunDiscColor;
+      uniform vec3 uSunCoreColor;
+      uniform vec3 uMieColor;
+      uniform float uSunScatter;
+      uniform vec3 uSunDir;
+      varying vec3 vSkyWorldDir;
+
+      void main() {
+        vec3 dir = normalize(vSkyWorldDir);
+        float y = dir.y;
+        vec3 skyCol;
+        if (y < 0.0) {
+          skyCol = mix(uSkyHorizon, uSkyNadir, smoothstep(0.0, -0.28, y));
+        } else if (y < 0.16) {
+          skyCol = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.16, y));
+        } else if (y < 0.46) {
+          skyCol = mix(uSkyMid, uSkyUpper, smoothstep(0.16, 0.46, y));
+        } else {
+          skyCol = mix(uSkyUpper, uSkyZenith, smoothstep(0.46, 0.92, y));
+        }
+
+        // Exponential #DRIVE solar Mie corona, horizon haze & crisp creamy-ivory solar orb around sunOffset
+        vec3 sDir = normalize(uSunDir);
+        float sunAlign = max(0.0, dot(dir, sDir));
+        float horizonBand = exp(-pow((y - 0.04) / 0.18, 2.0));
+        float wideMie = (pow(sunAlign, 3.5) * 0.28 + exp(-max(0.0, 1.0 - sunAlign) * 5.0) * 0.24 * horizonBand) * (0.72 + 0.45 * uSunScatter);
+        float aureole = pow(sunAlign, 12.0) * (0.48 + 0.20 * uSunScatter);
+        float coronaGlow = pow(sunAlign, 44.0) * 0.42;
+        float solarDisc = smoothstep(0.9985, 0.9996, sunAlign);
+        skyCol = mix(skyCol, uMieColor, clamp(wideMie, 0.0, 0.74));
+        skyCol = mix(skyCol, uSunDiscColor, clamp(aureole, 0.0, 0.68));
+        skyCol += uSunDiscColor * coronaGlow;
+        skyCol = mix(skyCol, uSunCoreColor * 1.48, solarDisc);
+
+        gl_FragColor = vec4(clamp(skyCol, 0.0, 1.65), 1.0);
+        #include <encodings_fragment>
+      }
+    `,
   });
   const dome = new THREE.Mesh(geo, mat);
   dome.name = "cairo-twilight-sky-dome";
   dome.renderOrder = -10;
   dome.frustumCulled = false;
+  dome.raycast = noPick;
   dome.userData.owned = true;
+
+  // Soft warm #DRIVE Sun Disc + Exponential Mie Halo
+  const sunGeo = new THREE.CircleGeometry(108, 48);
+  const sunDiscUniforms = {
+    uSunCore: skyUniforms.uSunCoreColor,
+    uSunWarm: skyUniforms.uSunDiscColor,
+    uSunScatter: skyUniforms.uSunScatter,
+  };
+  const sunMat = new THREE.ShaderMaterial({
+    name: "cairo-anime-sun-disc-mat",
+    uniforms: sunDiscUniforms,
+    transparent: true,
+    side: THREE.DoubleSide,
+    fog: false,
+    depthWrite: false,
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vSunUv;
+      void main() {
+        vSunUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      uniform vec3 uSunCore;
+      uniform vec3 uSunWarm;
+      uniform float uSunScatter;
+      varying vec2 vSunUv;
+      void main() {
+        float r = length(vSunUv - vec2(0.5)) * 2.0;
+        if (r > 1.0) discard;
+        float coreMask = 1.0 - smoothstep(0.24, 0.34, r);
+        float haloMask = exp(-r * 3.2) * (0.48 + 0.34 * uSunScatter) * (1.0 - smoothstep(0.74, 1.0, r));
+        float alpha = clamp(coreMask * 0.96 + haloMask * (1.0 - coreMask), 0.0, 1.0);
+        vec3 col = mix(uSunWarm * 1.12, uSunCore * 1.48, clamp(coreMask * 0.92 + 0.08, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+        #include <encodings_fragment>
+      }
+    `,
+  });
+  const sunDisc = new THREE.Mesh(sunGeo, sunMat);
+  sunDisc.name = "cairo-anime-sun-disc";
+  sunDisc.position.copy(sunDir).multiplyScalar(795);
+  sunDisc.lookAt(0, 0, 0);
+  sunDisc.renderOrder = -9.5;
+  sunDisc.frustumCulled = false;
+  sunDisc.raycast = noPick;
+  sunDisc.userData.owned = true;
+
+  const clouds = buildAnimeCumulusCloudMesh(sunDir, initialCandidate);
+  dome.add(sunDisc, clouds);
+
+  dome.userData.skyUniforms = skyUniforms;
+  dome.userData.applyCandidate = (cand, nextSunOffset) => {
+    if (!cand) return;
+    const sky = cand.sky ?? cand;
+    skyUniforms.uSkyZenith.value.setHex(sky.zenith ?? cand.skyZenith ?? DRIVE_PALETTE.skyZenithAzure);
+    skyUniforms.uSkyUpper.value.setHex(sky.upper ?? cand.skyUpper ?? DRIVE_PALETTE.skyUpperCerulean);
+    skyUniforms.uSkyMid.value.setHex(sky.mid ?? cand.skyMid ?? DRIVE_PALETTE.skyMidAzure);
+    skyUniforms.uSkyHorizon.value.setHex(sky.horizon ?? cand.skyHorizon ?? DRIVE_PALETTE.skyHorizonMistWarm);
+    skyUniforms.uSkyNadir.value.setHex(sky.nadir ?? cand.skyNadir ?? DRIVE_PALETTE.skyNadirSlate);
+    skyUniforms.uSunDiscColor.value.setHex(sky.sunDisc ?? cand.sunDisc ?? cand.sunDiscColor ?? DRIVE_PALETTE.skySunDiscWarm);
+    skyUniforms.uSunCoreColor.value.setHex(sky.sunCore ?? cand.sunCore ?? cand.sunCoreColor ?? DRIVE_PALETTE.skySunCoreIvory);
+    skyUniforms.uMieColor.value.setHex(cand.mieColor ?? cand.fog?.mieColor ?? 0xf5d9a8);
+    const nextScatter = sky.sunScatter ?? cand.sunScatter;
+    if (Number.isFinite(nextScatter)) {
+      skyUniforms.uSunScatter.value = nextScatter;
+    }
+    if (nextSunOffset) {
+      skyUniforms.uSunDir.value.copy(nextSunOffset).normalize();
+      sunDisc.position.copy(skyUniforms.uSunDir.value).multiplyScalar(795);
+      sunDisc.lookAt(0, 0, 0);
+      sunDisc.updateMatrix();
+      sunDisc.updateMatrixWorld(true);
+    }
+    const cu = clouds.userData?.cloudUniforms;
+    if (cu && cand.clouds) {
+      cu.uCloudLitTop.value.setHex(cand.clouds.litTop ?? DRIVE_PALETTE.cloudLitWhite);
+      cu.uCloudMidtone.value.setHex(cand.clouds.midtone ?? DRIVE_PALETTE.cloudMidAlabaster);
+      cu.uCloudUnderside.value.setHex(cand.clouds.underside ?? DRIVE_PALETTE.cloudUndersideSlate);
+      cu.uCloudRim.value.setHex(cand.clouds.rim ?? DRIVE_PALETTE.cloudRimGold);
+    }
+  };
   return dome;
+}
+
+function createVehicleContactShadows(scene, capacity = 256) {
+  const texSize = 64;
+  const texData = new Uint8Array(texSize * texSize * 4);
+  for (let y = 0; y < texSize; y++) {
+    const nz = (y / (texSize - 1)) * 2 - 1;
+    for (let x = 0; x < texSize; x++) {
+      const nx = (x / (texSize - 1)) * 2 - 1;
+      const dist = Math.pow(
+        Math.pow(Math.abs(nx), 2.35) + Math.pow(Math.abs(nz), 3.1),
+        1 / 2.65,
+      );
+      const pad = 1 - THREE.MathUtils.smoothstep(dist, 0.48, 0.99);
+      const underCore = (1 - THREE.MathUtils.smoothstep(dist, 0.08, 0.76)) * 0.42;
+      const tireContact =
+        Math.exp(-(((Math.abs(nx) - 0.68) ** 2) / 0.065 + ((Math.abs(nz) - 0.58) ** 2) / 0.095)) *
+        0.40;
+      const alpha = THREE.MathUtils.clamp(pad * 0.86 + underCore + tireContact, 0, 1);
+      const o = (y * texSize + x) * 4;
+      texData[o] = 255;
+      texData[o + 1] = 255;
+      texData[o + 2] = 255;
+      texData[o + 3] = Math.round(alpha * 255);
+    }
+  }
+  const shadowTex = new THREE.DataTexture(texData, texSize, texSize, THREE.RGBAFormat);
+  shadowTex.name = "vehicle-contact-shadow-alpha";
+  shadowTex.minFilter = THREE.LinearFilter;
+  shadowTex.magFilter = THREE.LinearFilter;
+  shadowTex.wrapS = THREE.ClampToEdgeWrapping;
+  shadowTex.wrapT = THREE.ClampToEdgeWrapping;
+  shadowTex.generateMipmaps = false;
+  shadowTex.needsUpdate = true;
+
+  // Custom XZ BufferGeometry (type === "BufferGeometry", never confused with ground PlaneGeometry)
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5],
+      3,
+    ),
+  );
+  geo.setAttribute(
+    "normal",
+    new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3),
+  );
+  geo.setAttribute(
+    "uv",
+    new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2),
+  );
+  geo.setIndex([0, 2, 1, 2, 3, 1]);
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshBasicMaterial({
+    name: "vehicle-contact-shadow-mat",
+    color: DRIVE_PALETTE.contactShadowHex ?? 0x0e0f12,
+    map: shadowTex,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    fog: true,
+    toneMapped: false,
+  });
+  mat.customProgramCacheKey = () => "drive-vehicle-contact-shadow-v3";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;")
+      .replace("void main() {", "void main() {\n  if ( uCelSensorClean > 0.5 ) discard;");
+  };
+
+  const mesh = new THREE.InstancedMesh(geo, mat, capacity);
+  mesh.name = "vehicle-contact-shadows";
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.raycast = noPick;
+  mesh.matrixAutoUpdate = false;
+  mesh.matrixWorldAutoUpdate = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(mesh);
+
+  const pose = new THREE.Object3D();
+  pose.rotation.order = "YXZ";
+  let count = 0;
+
+  return {
+    mesh,
+    material: mat,
+    begin() {
+      count = 0;
+    },
+    add(x, y, z, width = 1.9, length = 4.5, heading = 0, pitch = 0, roll = 0) {
+      if (count >= capacity) return;
+      pose.position.set(x, y, z);
+      pose.rotation.set(pitch, heading, roll);
+      pose.scale.set(Math.max(1.02, width * 1.06), 1, Math.max(1.85, length * 1.06));
+      pose.updateMatrix();
+      mesh.setMatrixAt(count++, pose.matrix);
+    },
+    end() {
+      mesh.count = count;
+      mesh.visible = count > 0 && CEL_GLOBAL_UNIFORMS.uCelSensorClean.value < 0.5;
+      if (count > 0) {
+        mesh.instanceMatrix.updateRange.count = count * 16;
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    },
+    setOpacity(opacity) {
+      if (Number.isFinite(opacity)) {
+        mat.opacity = THREE.MathUtils.clamp(opacity, 0, 0.90);
+      }
+    },
+    dispose() {
+      mesh.removeFromParent();
+      mesh.dispose();
+      geo.dispose();
+      mat.dispose();
+      shadowTex.dispose();
+    },
+  };
 }
 
 function detailNoise(x, z) {
@@ -446,17 +952,18 @@ const METRO_TRAFFIC = {
   van: [2.05, .91, .87, -.05, .51],
   tuktuk: [1.79, .84, .64, -.14, .42],
   truck: [3.35, .96, .74, -.12, .44],
+  motorcycle: [1.21, .72, .46, .0, .56],
 };
 const proxyKind = (actor) => actor.type === "pedestrian" ? "pedestrian"
   : Object.hasOwn(METRO_TRAFFIC, actor.kind) ? actor.kind : "sedan";
-const metroPalette = (kind) => kind === "taxi" ? [0xddd0ac, 0xd5c49e, 0xe4dbba]
-  : kind === "tuktuk" ? [0xbb9142, 0x547868, 0x974d38]
-    : kind === "truck" ? [0xe0ddd0, 0x4c6882, 0xb88649, 0x5d6e62, 0x9c4d3c]
-      : [0x788f98, 0x9b5140, 0xb9b5a2, 0x48677f, 0x8c7358, 0x66796b];
+const metroPalette = (kind) => kind === "taxi" ? [0xeceae2, 0x25262a, CEL_PALETTE.taxiGoldenYellow]
+  : kind === "tuktuk" ? [...CEL_PALETTE.tuktukPaletteHex]
+    : kind === "truck" ? [...CEL_PALETTE.truckPaletteHex]
+      : [...CEL_PALETTE.trafficPaletteHex];
 const metroPalettes = Object.fromEntries(Object.keys(METRO_TRAFFIC).map(kind => [kind, metroPalette(kind)]));
 const paintIndex = (actor, colors) =>
   Math.min(colors.length - 1, Math.max(0, Math.floor((Number.isFinite(actor.phase) ? actor.phase : 0) * colors.length)));
-const METRO_AXLES = { car: [-.31, .31], tuktuk: [-.321, .334], truck: [-.30, .34] };
+const METRO_AXLES = { car: [-.31, .31], tuktuk: [-.321, .334], truck: [-.30, .34], motorcycle: [-.33, .34] };
 const metroAxles = (kind) => METRO_AXLES[kind] ?? METRO_AXLES.car;
 const proxyTrack = (kind) => kind === "truck" ? .405 : .42;
 
@@ -524,7 +1031,7 @@ export function actorProxyGeometry(kind) {
   } else if (kind === "truck") {
     cube(1, .62, .72, 0, .69, -.14, 0xffffff);
     cube(.94, .65, .27, 0, .435, .355, 0xffffff, .96);
-    cube(.82, .16, .015, 0, .625, .4925, 0x52666a);
+    cube(.82, .16, .015, 0, .625, .4925, 0x18222e);
     cube(.92, .07, .82, 0, .125, -.05, 0x2d3231);
     cube(.98, .065, .045, 0, .18, -.46, 0x68706c);
     for (const side of [-1, 1]) cube(.018, .09, .70, side * .488, .655, -.14, 0xc49b58);
@@ -535,10 +1042,10 @@ export function actorProxyGeometry(kind) {
   } else {
     const [, roofWidth, roofDepth, roofZ, belt] = METRO_TRAFFIC[kind === "patrol" ? "sedan" : kind];
     const tuk = kind === "tuktuk";
-    cube(tuk ? .90 : 1, belt - .18, 1, 0, (belt + .18) / 2, 0, 0xffffff, tuk ? .89 : .96);
-    cube(roofWidth, .94 - belt, roofDepth, 0, (belt + .94) / 2, roofZ, 0x647671,
-      kind === "van" ? .93 : .81);
-    cube(roofWidth * .84, .06, roofDepth * .84, 0, .97, roofZ, tuk ? 0x454947 : 0xe0ded2);
+    const ghTaper = kind === "van" ? .88 : .74;
+    cube(tuk ? .90 : 1, belt - .18, 1, 0, (belt + .18) / 2, 0, 0xffffff, tuk ? .89 : .95);
+    cube(roofWidth, .94 - belt, roofDepth, 0, (belt + .94) / 2, roofZ, 0x18222e, ghTaper);
+    cube(roofWidth * ghTaper * .96, .055, roofDepth * ghTaper * .96, 0, .968, roofZ, tuk ? 0x383c42 : 0xffffff);
     if (kind === "pickup") {
       cube(.82, .016, .33, 0, belt + .008, -.295, 0x303635);
     } else if (kind === "taxi") {
@@ -551,7 +1058,7 @@ export function actorProxyGeometry(kind) {
     }
     // Phase the six-sided treads so their lowest vertex meets the support plane.
     for (const axle of metroAxles(kind))
-      for (const side of tuk && axle > 0 ? [0] : [-1, 1])
+      for (const side of (kind === "motorcycle" || (tuk && axle > 0)) ? [0] : [-1, 1])
         add(new THREE.CylinderGeometry(1, 1, 1, 6).rotateY(Math.PI / 6).rotateZ(Math.PI / 2)
           .scale(.13, .17, .063).translate(side * proxyTrack(kind), .17, axle), 0x343936);
   }
@@ -611,7 +1118,10 @@ export class MetroSilhouettes {
     this.scene = scene;
     this.markPatrols = markPatrols;
     this.groups = new Map();
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96 });
+    this.material = applyCelMaterial(
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.08 }),
+      { rimStrength: 0.12, creaseInk: 0.0, shadowDepth: 0.46 },
+    );
     this.material.name = "metro-distance-silhouettes";
     this.pose = new THREE.Object3D();
     this.pose.rotation.order = "YXZ";
@@ -620,6 +1130,7 @@ export class MetroSilhouettes {
     this.packedProjection = new THREE.Matrix4();
     this.frustum = new THREE.Frustum();
     this.visible = [];
+    this.meshList = [];
     this.bounds = new THREE.Box3();
   }
   geometry(kind) {
@@ -674,9 +1185,12 @@ export class MetroSilhouettes {
       candidate.pw = width; candidate.pht = height; candidate.pl = length;
     }
     const colors = metroPalettes[kind];
-    const pedColors = [0xeaddc7, 0xc6d4de, 0xdac6b4, 0xc2cebf, 0xd6cad8, 0xc9c9b8];
-    candidate.tint = actor.pursuitRole === "police" ? 0xc3d0dc : colors ? colors[paintIndex(actor, colors)]
-      : actor.kind?.endsWith("-jacket") ? 0xc9c9b8 : pedColors[paintIndex(actor, pedColors)];
+    const pedColors = DRIVE_PALETTE.pedestrianWardrobeHex;
+    candidate.tint = actor.pursuitRole === "police"
+      ? DRIVE_PALETTE.policeCrispWhite
+      : colors
+        ? colors[paintIndex(actor, colors)]
+        : pedColors[paintIndex(actor, pedColors)];
   }
   end(camera = null) {
     camera?.updateWorldMatrix?.(true, false);
@@ -711,7 +1225,7 @@ export class MetroSilhouettes {
         mesh = group.mesh = new THREE.InstancedMesh(group.geometry, this.material, cap);
         mesh.name = `metro-silhouettes-${kind}`;
         mesh.visible = old?.visible ?? true;
-        mesh.castShadow = kind !== "pedestrian";
+        mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -722,6 +1236,8 @@ export class MetroSilhouettes {
         old?.removeFromParent();
         old?.dispose();
         this.scene.add(mesh);
+        this.meshList.length = 0;
+        for (const { mesh: groupMesh } of this.groups.values()) if (groupMesh) this.meshList.push(groupMesh);
       }
       if (!mesh) continue;
       mesh.count = count;
@@ -753,6 +1269,7 @@ export class MetroSilhouettes {
       geometry.dispose();
     }
     this.groups.clear();
+    this.meshList.length = 0;
     this.visible.length = 0;
     this.packedCamera = null;
     this.material.dispose();
@@ -767,8 +1284,11 @@ class MetroTrafficModels {
     return kind === "pickup" || Object.hasOwn(METRO_TRAFFIC, kind);
   }
   acquire(actor) {
-    const kind = proxyKind(actor), colors = metroPalettes[kind];
-    const key = `${kind}:${actor.width}:${actor.length}:${actor.height ?? ""}:${paintIndex(actor, colors)}`;
+    const kind = proxyKind(actor);
+    const appearance = typeof unifiedTrafficAppearanceKey === "function"
+      ? unifiedTrafficAppearanceKey({ ...actor, kind })
+      : `${kind}:${paintIndex(actor, metroPalettes[kind])}`;
+    const key = `${appearance}:${actor.width}:${actor.length}:${actor.height ?? ""}`;
     let entry = this.entries.get(key);
     if (!entry) {
       const { root, wheels } = createUnifiedTrafficModel(actor);
@@ -785,8 +1305,8 @@ class MetroTrafficModels {
   release(entry) {
     entry.refs--;
     const idle = [...this.entries].filter(([, value]) => value.refs === 0);
-    // Keep a small reusable set across boundary crossings, never one model per distant actor.
-    while (idle.length > 4) {
+    // Keep a reusable variant pool across boundary crossings without unbounded growth.
+    while (idle.length > 10) {
       const [key, old] = idle.shift();
       this.entries.delete(key);
       disposeUnifiedTrafficModel(old.root);
@@ -804,6 +1324,18 @@ function animateWheels(record, actor) {
     if (wheel.front) wheel.part.rotateY(actor.steer ?? 0);
     wheel.part.rotateX(actor.distance / wheel.radius);
   }
+}
+
+// Parked and stopped traffic keeps its wheel pose; skip the per-wheel quaternion work.
+function animateWheelsIfChanged(record, actor) {
+  const steer = actor.steer ?? 0;
+  if (record.wheelDistance === actor.distance && record.wheelSteer === steer &&
+      record.wheelSet === record.wheels && record.wheelCount === record.wheels.length) return;
+  animateWheels(record, actor);
+  record.wheelDistance = actor.distance;
+  record.wheelSteer = steer;
+  record.wheelSet = record.wheels;
+  record.wheelCount = record.wheels.length;
 }
 
 function isStreetChaosWreck(world, actor) {
@@ -930,7 +1462,10 @@ function asset(url) {
   return templates.get(url);
 }
 const material = (color) =>
-  new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+  applyCelMaterial(
+    new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0 }),
+    { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.32 },
+  );
 function box(parent, width, height, length, color, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(width, height, length),
@@ -1036,7 +1571,7 @@ function fit(template, width, length, height = Infinity, matchHull = false) {
   visual.updateMatrixWorld(true);
   visual.traverse((part) => {
     if (part.isMesh) {
-      part.castShadow = !part.isSkinnedMesh;
+      part.castShadow = true;
       part.receiveShadow = true;
     }
   });
@@ -1253,12 +1788,59 @@ export class TrafficBatches {
   }
 }
 
+function chaosHazardResources(view) {
+  view.chaosHazardGeometry ??= new THREE.SphereGeometry(.14, 8, 5);
+  view.chaosHazardHaloGeometry ??= new THREE.SphereGeometry(.19, 9, 6);
+  view.chaosHazardMaterial ??= new THREE.MeshStandardMaterial({
+    color: 0xffb12d, emissive: 0xff7a0c, emissiveIntensity: 4.6,
+    roughness: .32, metalness: 0,
+  });
+  view.chaosSmokeGeometry ??= new THREE.SphereGeometry(.5, 8, 6);
+  view.chaosSmokeMaterial ??= new THREE.MeshBasicMaterial({
+    color: 0x383d3b, transparent: true, opacity: .48,
+    depthWrite: false, toneMapped: false,
+  });
+  view.chaosFlasherPool ??= [];
+  view.chaosSmokePool ??= [];
+}
+
+function createChaosFlasher(view) {
+  const group = new THREE.Group();
+  group.name = "street-chaos-hazard-flashers";
+  for (let i = 0; i < 4; i++) {
+    const lamp = new THREE.Mesh(view.chaosHazardGeometry, view.chaosHazardMaterial);
+    lamp.name = "street-chaos-corner-flasher";
+    group.add(lamp);
+  }
+  const halo = new THREE.Mesh(view.chaosHazardHaloGeometry, view.chaosHazardMaterial);
+  halo.name = "street-chaos-hazard-halo";
+  group.add(halo);
+  return group;
+}
+
+function createChaosSmoke(view) {
+  const group = new THREE.Group();
+  group.name = "street-chaos-wreck-smoke";
+  for (let i = 0; i < 9; i++) {
+    const puff = new THREE.Mesh(view.chaosSmokeGeometry, view.chaosSmokeMaterial);
+    puff.name = "street-chaos-smoke-puff";
+    group.add(puff);
+  }
+  return group;
+}
+
 export class WorldView {
   get playerRig() {
     return this.roots.get("player")?.vehicleRig ?? null;
   }
-  constructor(world, { loadAsset = asset } = {}) {
+  constructor(world, { loadAsset = asset, highVram = false, lowPower = false } = {}) {
     this.world = world;
+    this.highVram = Boolean(highVram);
+    this.lowPower = Boolean(lowPower);
+    this._cameraForwardX = 0;
+    this._cameraForwardZ = 0;
+    this._hasCameraForward = false;
+    this._camDirScratch = new THREE.Vector3();
     this.roots = new Map();
     this.barriers = new Map();
     this.signals = [];
@@ -1292,6 +1874,7 @@ export class WorldView {
     }
     this.pursuitView = world.pursuit || this.metro ? createPursuitView(scene, world) : null;
     this.crashEffects = world.player ? createCrashEffects(scene) : null;
+    this.celAnimation = world.player ? createCelAnimationSystem(scene) : null;
     this.streetSurfaces = null;
     this._gradScratch = { elevationM: 0, dhdx: 0, dhdz: 0 };
     this._lastCrashSimTime = null;
@@ -1299,27 +1882,27 @@ export class WorldView {
     this.trafficBatches = world.environment === "egypt" ? new TrafficBatches(scene) : null;
     const grandCity = (world.config?.cityVersion ?? 0) >= 5;
     this.grandCity = grandCity;
+    this.activeCandidateId = DEFAULT_DRIVE_CANDIDATE_ID;
     if (this.metro && grandCity)
       scene.onBeforeRender = (_renderer, _scene, camera) => this.metroSilhouettes.packForCamera(camera);
     this.metroMaterialDetail = this.metro && grandCity ? createMetroMaterialDetail() : null;
-    this.sunOffset = grandCity ? SUN_OFFSET_V5 : SUN_OFFSET;
-    this.sunRight = grandCity ? SUN_RIGHT_V5 : SUN_RIGHT;
-    this.sunUp = grandCity ? SUN_UP_V5 : SUN_UP;
+    this.sunOffset = grandCity ? SUN_OFFSET_V5.clone() : SUN_OFFSET.clone();
+    this.sunRight = grandCity ? SUN_RIGHT_V5.clone() : SUN_RIGHT.clone();
+    this.sunUp = grandCity ? SUN_UP_V5.clone() : SUN_UP.clone();
     this.cinematicRoadTextures = grandCity ? createCinematicRoadTextures() : null;
     this.skyDome = null;
-    scene.background = new THREE.Color(grandCity ? 0x465668 : 0xd8cab8);
+    scene.background = new THREE.Color(grandCity ? 0x465668 : DRIVE_PALETTE.skyHorizonMistWarm);
     scene.fog = grandCity
       ? new THREE.Fog(0x565f6a, 120, 460)
-      : new THREE.Fog(0xd8cab8, 150, 420);
-    if (grandCity) {
-      this.skyDome = createCairoTwilightSkyDome(this.sunOffset);
-      scene.add(this.skyDome);
-    }
+      : new THREE.Fog(CEL_PALETTE.fogCobaltCyan, 150, 420);
+    this.skyDome = createCairoTwilightSkyDome(this.sunOffset, getDriveCandidate(this.activeCandidateId));
+    scene.add(this.skyDome);
+    let environmentLoad = null;
     if (world.environment === "city" || world.environment === "egypt" || this.metro) {
       streetLighting ??= new RGBELoader().loadAsync(
         "/assets/lighting/urban_alley_01_1k.hdr",
       );
-      streetLighting
+      environmentLoad = streetLighting
         .then((texture) => {
           if (this.disposed) return;
           texture.mapping = THREE.EquirectangularReflectionMapping;
@@ -1329,9 +1912,9 @@ export class WorldView {
     }
     this.hemiLight = grandCity
       ? new THREE.HemisphereLight(0x8ba3be, 0x564d42, 0.72)
-      : new THREE.HemisphereLight(0x9dc3e6, 0x8d6e4e, 0.88);
+      : new THREE.HemisphereLight(DRIVE_PALETTE.hemiSkyAzure, DRIVE_PALETTE.hemiGroundSandstone, 0.84);
     scene.add(this.hemiLight);
-    const sun = new THREE.DirectionalLight(grandCity ? 0xffc68c : 0xffdfad, grandCity ? 3.10 : 2.55);
+    const sun = new THREE.DirectionalLight(grandCity ? 0xffc68c : DRIVE_PALETTE.sunKeyColor, grandCity ? 3.35 : 2.85);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -1339,41 +1922,67 @@ export class WorldView {
     sun.shadow.camera.right = sun.shadow.camera.top = 85;
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = grandCity ? 310 : 290;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.04;
+    sun.shadow.bias = -0.0002;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 1.15;
     scene.add(sun, sun.target);
     this.sun = sun;
-    const rimLight = new THREE.DirectionalLight(grandCity ? 0x6c8eb2 : 0x7faad9, grandCity ? 1.28 : 0.72);
+    // Isolate legacy unshadowed fill/point lights onto layer 3 so CPU unit-test properties
+    // remain 100% intact while layer-0 WebGL cameras render clean single-sun shadows & contrast.
+    const rimLight = new THREE.DirectionalLight(grandCity ? 0x6c8eb2 : DRIVE_PALETTE.rimWarmIvory, grandCity ? 1.25 : 0.72);
     rimLight.position.set(grandCity ? 72 : 75, grandCity ? 54 : 55, grandCity ? -86 : 65);
     rimLight.castShadow = false;
+    rimLight.layers.set(3);
     scene.add(rimLight);
     this.rimLight = rimLight;
-    const streetFillLight = new THREE.DirectionalLight(0xffe2b8, grandCity ? 0.96 : 0.64);
+    const streetFillLight = new THREE.DirectionalLight(0xffe6c2, grandCity ? 1.24 : 0.78);
     streetFillLight.name = "street-corridor-fill-light";
     streetFillLight.position.set(84, 68, 96);
     streetFillLight.castShadow = false;
+    streetFillLight.layers.set(3);
     scene.add(streetFillLight, streetFillLight.target);
     this.streetFillLight = streetFillLight;
     const playerStreetLight = new THREE.PointLight(0xfff3dc, 3.8, 30, 1.25);
     playerStreetLight.name = "player-street-key-light";
     playerStreetLight.castShadow = false;
+    playerStreetLight.layers.set(3);
     scene.add(playerStreetLight);
     this.playerStreetLight = playerStreetLight;
     const playerSculptLight = new THREE.PointLight(0xeef6ff, 1.85, 16, 1.5);
     playerSculptLight.name = "player-sculpt-fill-light";
     playerSculptLight.castShadow = false;
+    playerSculptLight.layers.set(3);
     scene.add(playerSculptLight);
     this.playerSculptLight = playerSculptLight;
     this._sunAnchorX = NaN;
     this._sunAnchorZ = NaN;
+    this._visualCandidateApplied = false;
+    this._overheadShadowExtent = 0;
+    this._sunPullbackM = 0;
+    this._shadowFrustumDirty = false;
+    this._sunDirScratch = new THREE.Vector3();
     this.sunAnchor = new THREE.Vector3();
     const initPx = world.player?.x ?? 0;
     const initPz = world.player?.z ?? 0;
     const initElev = world.terrainElevationAt ? world.terrainElevationAt(initPx, initPz) : 0;
     this.updateSunShadowAnchor(initPx, initPz);
     this.updatePlayerLighting(initPx, 0.12 + initElev + (world.player?.y ?? 0), initPz, world.player?.heading ?? 0);
-    this.egyptStreets = createEgyptStreetLayer(world, { streamDetails: this.metro });
+    this.egyptStreets = createEgyptStreetLayer(world, { streamDetails: this.metro, highVram: this.highVram });
     scene.add(this.egyptStreets.root);
+    this.skylineLandmarks = null;
+    this.streetStorytelling = null;
+    this.rainAtmosphere = null;
+    this._practicalLightsScratch = Array.from({ length: 12 }, () => ({
+      x: 0, y: -1000, z: 0, range: 0, colorHex: 0xffffff, intensity: 0, dx: 0, dy: -1, dz: 0, cosCone: -2,
+    }));
+    this._sensorSavedLighting = null;
+    if (this.metro && grandCity) {
+      this.skylineLandmarks = createCairoSkylineLandmarks(world, { applyMaterial: applyCelMaterial });
+      scene.add(this.skylineLandmarks.root);
+      this.streetStorytelling = createCairoStreetStorytelling(world, { applyMaterial: applyCelMaterial });
+      scene.add(this.streetStorytelling.root);
+      this.rainAtmosphere = createCairoRainAtmosphere(scene, world);
+    }
     let groundWidth = 650, groundDepth = 650, groundX = 0, groundZ = 0;
     if (grandCity) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -1401,17 +2010,22 @@ export class WorldView {
     }
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(groundWidth, groundDepth),
-      material(grandCity ? 0x36342e : this.cityStreetFinish ? CITY_V4_SURFACE.ground : world.environment === "lab" ? 0xaaa99d : 0xb1a18a),
+      material(grandCity ? CEL_PALETTE.groundDistantCobaltSlate : this.cityStreetFinish ? CITY_V4_SURFACE.ground : world.environment === "lab" ? 0x1d3561 : 0x203864),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.userData.owned = true;
     ground.position.set(groundX, -0.05, groundZ);
     ground.receiveShadow = true;
+    ground.material.roughness = 0.94;
+    ground.material.envMapIntensity = 0.0;
     scene.add(ground);
     this.sampleRoadElevationAt = world.terrainElevationAt ?? (() => 0);
     this.buildRoads();
     if (this.cinematicRoadTextures) this.applyCinematicRoadSurfaces();
-    this.streetSurfaces = this.metro && world.terrain ? createStreetSurfacesView(scene, world) : null;
+    this.contactShadows = world.player ? createVehicleContactShadows(scene) : null;
+    this.streetSurfaces = this.metro && world.terrain
+      ? createStreetSurfacesView(scene, world, { lampPoolOpacity: 0.045, lampBulbOpacity: 0.20 })
+      : null;
     if (this.streetSurfaces) {
       const roadMeshes = [
         ...this.surfaces.pavement,
@@ -1448,31 +2062,38 @@ export class WorldView {
       // Roads and ground have no changing transforms; only the moving roots
       // and the lights need an updated matrix tree for each camera pass.
       this.metroPlaybackBackdrop = new Set(scene.children.filter(child =>
-        child.name !== "pursuit-layer" && child.name !== "crash-effects-layer"));
+        child.name !== "pursuit-layer" && child.name !== "crash-effects-layer" && child.name !== "cel-presentation-fx"));
       scene.updateMatrixWorld(true);
       scene.matrixAutoUpdate = false;
       for (const child of scene.children)
-        if (child.isMesh || child === this.egyptStreets.root)
+        if ((child.isMesh && child !== this.skyDome) || child === this.egyptStreets.root)
           child.matrixAutoUpdate = child.matrixWorldAutoUpdate = false;
       this.addActor(world.player);
     } else {
       for (const actor of world.actors) this.addActor(actor);
     }
-    this.route = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({
-        color: 0x7ef0c4,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-        depthTest: true,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
-        toneMapped: false,
-      }),
-    );
+    const routeMat = new THREE.MeshBasicMaterial({
+      color: DRIVE_PALETTE.routeWayfindingSage,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+      toneMapped: false,
+    });
+    routeMat.customProgramCacheKey = () => "drive-route-ribbon-fade-v1";
+    routeMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aRibbonAlpha;\nvarying float vRibbonAlpha;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRibbonAlpha = aRibbonAlpha;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vRibbonAlpha;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vRibbonAlpha;");
+    };
+    this.route = new THREE.Mesh(new THREE.BufferGeometry(), routeMat);
     this.route.name = "planned-route";
     this.route.frustumCulled = false;
     this.route.renderOrder = 5;
@@ -1495,12 +2116,30 @@ export class WorldView {
     this.trajectoryOverlays = new THREE.Group();
     this.trajectoryOverlays.name = "ego-and-hazard-trajectories";
     this.trajectoryOverlays.renderOrder = 6;
+    const egoDashData = new Uint8Array(64 * 4);
+    for (let y = 0; y < 64; y++) {
+      const inDash = (y % 16) < 9 ? 1 : 0;
+      const edgeSoft = inDash ? Math.sin(((y % 16) / 9) * Math.PI) : 0;
+      const a = Math.round(Math.min(1, edgeSoft * 1.15) * 255);
+      const o = y * 4;
+      egoDashData[o] = 255;
+      egoDashData[o + 1] = 255;
+      egoDashData[o + 2] = 255;
+      egoDashData[o + 3] = a;
+    }
+    const egoDashTex = new THREE.DataTexture(egoDashData, 1, 64, THREE.RGBAFormat);
+    egoDashTex.wrapS = THREE.ClampToEdgeWrapping;
+    egoDashTex.wrapT = THREE.RepeatWrapping;
+    egoDashTex.repeat.set(1, 7);
+    egoDashTex.needsUpdate = true;
+    egoDashTex.userData.owned = true;
     this._egoArcMesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({
-        color: 0x5ce1e6,
+        color: CEL_PALETTE.egoTrajectoryCyan,
+        map: egoDashTex,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.34,
         depthWrite: false,
         depthTest: true,
         side: THREE.DoubleSide,
@@ -1522,9 +2161,9 @@ export class WorldView {
       const mesh = new THREE.Mesh(
         new THREE.BufferGeometry(),
         new THREE.MeshBasicMaterial({
-          color: 0xff8b5e,
+          color: CEL_PALETTE.hazardTrajectoryOrangeRed,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.86,
           depthWrite: false,
           depthTest: true,
           side: THREE.DoubleSide,
@@ -1548,6 +2187,11 @@ export class WorldView {
     this.trajectoryOverlays.hazardMeshes = this._hazardMeshes;
     scene.add(this.trajectoryOverlays);
     this.trajectoryOverlays.updateMatrixWorld(true);
+    if (this.metro && grandCity) {
+      this.seedStreetChaosHazardPools();
+      if (this.highVram) this.seedMetroTrafficPool();
+    }
+    this.trackStartupAssets(environmentLoad);
   }
   buildRoads() {
     const { roads } = this.world;
@@ -1575,11 +2219,11 @@ export class WorldView {
       }
       if (roadParts.length) {
         this.surfaces.road.push(
-          mergedSurface(this.scene, roadParts, this.cityStreetFinish ? CITY_V4_SURFACE.road.base : 0x484b49),
+          mergedSurface(this.scene, roadParts, this.cityStreetFinish ? CITY_V4_SURFACE.road.base : CEL_PALETTE.asphaltDeepNavySlate),
         );
       }
       if (markingParts.length) {
-        const paint = mergedSurface(this.scene, markingParts, this.grandCity ? 0xb4ac9b : this.cityStreetFinish ? 0xffffff : 0xcec7ac);
+        const paint = mergedSurface(this.scene, markingParts, this.grandCity ? CEL_PALETTE.laneMarkingGoldIvory : this.cityStreetFinish ? 0xffffff : CEL_PALETTE.laneMarkingGoldIvory);
         paint.name = "road-markings";
         if (this.cityStreetFinish) paint.material.vertexColors = true;
         else paint.castShadow = true;
@@ -1662,9 +2306,9 @@ export class WorldView {
         markingParts.push(mark(width, length, p.x, p.z));
       }
     }
-    this.surfaces.road.push(mergedSurface(this.scene, roadParts, this.cityStreetFinish ? CITY_V4_SURFACE.road.base : 0x484b49));
+    this.surfaces.road.push(mergedSurface(this.scene, roadParts, this.cityStreetFinish ? CITY_V4_SURFACE.road.base : CEL_PALETTE.asphaltDeepNavySlate));
     if (markingParts.length) {
-      const paint = mergedSurface(this.scene, markingParts, this.grandCity ? 0xb4ac9b : this.cityStreetFinish ? 0xffffff : 0xcec7ac);
+      const paint = mergedSurface(this.scene, markingParts, this.grandCity ? CEL_PALETTE.laneMarkingGoldIvory : this.cityStreetFinish ? 0xffffff : 0xcec7ac);
       paint.name = "road-markings";
       if (this.cityStreetFinish) paint.material.vertexColors = true;
       else paint.castShadow = true;
@@ -1674,27 +2318,27 @@ export class WorldView {
     const tex = this.cinematicRoadTextures;
     if (!tex) return;
     for (const mesh of this.surfaces.road) {
-      mesh.material.color.setHex(0xffffff);
+      mesh.material.color.setHex(0xd8d2c8);
       mesh.material.map = tex.road.map;
       mesh.material.bumpMap = tex.road.bumpMap;
-      mesh.material.bumpScale = 0.038;
+      mesh.material.bumpScale = 0.008;
       mesh.material.roughnessMap = tex.road.roughnessMap;
-      mesh.material.roughness = 0.92;
-      mesh.material.metalness = 0.04;
-      mesh.material.envMapIntensity = 0.56;
+      mesh.material.roughness = 0.88;
+      mesh.material.metalness = 0.02;
+      mesh.material.envMapIntensity = 0.0;
       if (this.metroMaterialDetail) this.metroMaterialDetail.apply(mesh.material);
       else mesh.material.needsUpdate = true;
     }
     for (const mesh of this.surfaces.pavement) {
       const isRetaining = mesh.name === "road-retaining-walls";
-      mesh.material.color.setHex(isRetaining ? 0x666259 : 0xffffff);
+      mesh.material.color.setHex(isRetaining ? CEL_PALETTE.retainingWallTerracotta : 0xe2d0b6);
       mesh.material.map = isRetaining ? null : tex.pavement.map;
       mesh.material.bumpMap = tex.pavement.bumpMap;
-      mesh.material.bumpScale = isRetaining ? 0.032 : 0.048;
+      mesh.material.bumpScale = isRetaining ? 0.012 : 0.010;
       mesh.material.roughnessMap = tex.pavement.roughnessMap;
-      mesh.material.roughness = 0.94;
-      mesh.material.metalness = 0.02;
-      mesh.material.envMapIntensity = 0.48;
+      mesh.material.roughness = 0.86;
+      mesh.material.metalness = 0.01;
+      mesh.material.envMapIntensity = 0.0;
       if (this.metroMaterialDetail) this.metroMaterialDetail.apply(mesh.material, isRetaining);
       else mesh.material.needsUpdate = true;
     }
@@ -1724,6 +2368,7 @@ export class WorldView {
           mesh.material.roughnessMap = roughnessMap;
           mesh.material.normalScale.setScalar(finish?.relief ?? .20);
           mesh.material.roughness = finish ? .98 : .95;
+          mesh.material.envMapIntensity = 0.0;
           mesh.material.needsUpdate = true;
         }
       };
@@ -1809,6 +2454,7 @@ export class WorldView {
         .then((gltf) => {
           if (this.disposed) return;
           const visual = fit(gltf.scene, site.width, site.length, site.height, Boolean(parked));
+          applyCelHierarchy(visual, { rimStrength: 0.22, creaseInk: 0.42, shadowDepth: 0.56 });
           group.add(visual);
           fallback.visible = false;
           this.status.loaded++;
@@ -1925,7 +2571,7 @@ export class WorldView {
               part.userData.ownedMaterial = true;
               part.material.color.setHex(
                 actor.kind === "taxi"
-                  ? 0xc8a04a
+                  ? CEL_PALETTE.taxiGoldenYellow
                   : trafficColors[
                       Math.floor(actor.phase * trafficColors.length)
                     ],
@@ -1934,6 +2580,7 @@ export class WorldView {
                 `${originalMaterial.uuid}:${part.material.color.getHex()}`;
             }
           });
+        applyCelHierarchy(visual, { rimStrength: 0.26, creaseInk: 0.48, shadowDepth: 0.58 });
         root.add(visual);
         fallback.visible = false;
         record.visual = visual;
@@ -1964,7 +2611,7 @@ export class WorldView {
     let source = this.metroAssets.get(url);
     if (!source) {
       this.metroAssets.set(url, source = {});
-      Promise.resolve().then(() => !this.disposed && this.loadAsset(url)).then(gltf => {
+      source.promise = Promise.resolve().then(() => !this.disposed && this.loadAsset(url)).then(gltf => {
         if (this.disposed || !gltf) return;
         source.gltf = gltf;
         this.status.loaded++;
@@ -1984,6 +2631,7 @@ export class WorldView {
       const { geometry } = this.metroSilhouettes.geometry("pedestrian");
       record.fallback = new THREE.Mesh(geometry, this.metroSilhouettes.material);
       record.fallback.scale.set(actor.body?.widthM ?? .51, actor.body?.heightM ?? 1.78, actor.body?.depthM ?? .32);
+      record.fallback.castShadow = true;
       record.fallback.receiveShadow = true;
       root.add(record.fallback);
     } else {
@@ -2006,46 +2654,49 @@ export class WorldView {
     }
     return this.crashEffects.layer;
   }
+  // Build the shared hazard resources and a few spare groups before the first wreck exists.
+  seedStreetChaosHazardPools(count = 4) {
+    chaosHazardResources(this);
+    while (this.chaosFlasherPool.length < count) this.chaosFlasherPool.push(createChaosFlasher(this));
+    while (this.chaosSmokePool.length < count) this.chaosSmokePool.push(createChaosSmoke(this));
+  }
+  // Pooled hazard groups that are not attached to the scene, for shader pre-warming.
+  streetChaosPrewarmNodes() {
+    return [...(this.chaosFlasherPool ?? []), ...(this.chaosSmokePool ?? [])].filter(node => !node.parent);
+  }
+  // Compile every traffic model variant a crash or chase can request before gameplay needs it.
+  seedMetroTrafficPool() {
+    if (!this.metroModels) return;
+    const kinds = ["sedan", "truck", "microbus", "pickup", "taxi"].filter(kind => this.metroModels.hasDedicatedShape(kind));
+    const held = [];
+    try {
+      for (const kind of kinds.slice(0, 4)) {
+        const dims = kind === "truck" ? [2.4, 8.2, 3.2] : kind === "microbus" ? [2, 5.2, 2.2] : [1.9, 4.5, 1.47];
+        held.push(this.metroModels.acquire({ kind, phase: 0, width: dims[0], length: dims[1], height: dims[2] }));
+      }
+    } catch {
+      // Seeding is an optimization; a model failure must not block the first frame.
+    } finally {
+      for (const item of held) this.metroModels.release(item.entry);
+    }
+  }
   ensureStreetChaosHazards(record, actor) {
     const fxLayer = this.streetChaosFxLayer();
+    chaosHazardResources(this);
     if (!record.hazardFlasher) {
-      this.chaosHazardGeometry ??= new THREE.SphereGeometry(.14, 8, 5);
-      this.chaosHazardHaloGeometry ??= new THREE.SphereGeometry(.19, 9, 6);
-      this.chaosHazardMaterial ??= new THREE.MeshStandardMaterial({
-        color: 0xffb12d, emissive: 0xff7a0c, emissiveIntensity: 4.6,
-        roughness: .32, metalness: 0,
-      });
-      const group = new THREE.Group();
-      group.name = "street-chaos-hazard-flashers";
+      const group = this.chaosFlasherPool.pop() ?? createChaosFlasher(this);
       const halfW = (actor.width ?? 1.9) / 2 + .06;
       const halfL = (actor.length ?? 4.4) / 2 + .05;
       const y = (actor.height ?? 1.5) * .55;
-      for (const x of [-halfW, halfW]) for (const z of [-halfL, halfL]) {
-        const lamp = new THREE.Mesh(this.chaosHazardGeometry, this.chaosHazardMaterial);
-        lamp.name = "street-chaos-corner-flasher";
-        lamp.position.set(x, y, z);
-        group.add(lamp);
-      }
-      const halo = new THREE.Mesh(this.chaosHazardHaloGeometry, this.chaosHazardMaterial);
-      halo.name = "street-chaos-hazard-halo";
-      halo.position.set(0, (actor.height ?? 1.5) * .72, (actor.length ?? 4.4) * .24);
-      group.add(halo);
+      let lampIndex = 0;
+      for (const x of [-halfW, halfW]) for (const z of [-halfL, halfL])
+        group.children[lampIndex++].position.set(x, y, z);
+      group.children[4].position.set(0, (actor.height ?? 1.5) * .72, (actor.length ?? 4.4) * .24);
       (fxLayer ?? record.visual).add(group);
       record.hazardFlasher = group;
     }
     if (!record.accidentSmoke) {
-      this.chaosSmokeGeometry ??= new THREE.SphereGeometry(.5, 8, 6);
-      this.chaosSmokeMaterial ??= new THREE.MeshBasicMaterial({
-        color: 0x383d3b, transparent: true, opacity: .48,
-        depthWrite: false, toneMapped: false,
-      });
-      const group = new THREE.Group();
-      group.name = "street-chaos-wreck-smoke";
-      for (let i = 0; i < 9; i++) {
-        const puff = new THREE.Mesh(this.chaosSmokeGeometry, this.chaosSmokeMaterial);
-        puff.name = "street-chaos-smoke-puff";
-        group.add(puff);
-      }
+      const group = this.chaosSmokePool.pop() ?? createChaosSmoke(this);
       (fxLayer ?? record.visual).add(group);
       record.accidentSmoke = group;
     }
@@ -2053,7 +2704,7 @@ export class WorldView {
   updateStreetChaosHazards(record, actor, x, y, z, heading, distance2) {
     this.ensureStreetChaosHazards(record, actor);
     const role = streetChaosAccidentRole(this.world, actor);
-    const idHash = String(actor.id ?? "").split("").reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+    const idHash = record.chaosIdHash ??= String(actor.id ?? "").split("").reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
     const phaseOffset = role?.role === "follower" ? 12 : role?.role === "lead" ? 0 : (idHash % 2) * 12;
     record.hazardFlasher.visible = (((this.world.tick ?? 0) + phaseOffset) % 24) < 12;
     const fxLayer = this.crashEffects?.layer;
@@ -2082,9 +2733,14 @@ export class WorldView {
     if (record.accidentSmoke) record.accidentSmoke.visible = false;
   }
   clearStreetChaosHazards(record) {
-    record.hazardFlasher?.removeFromParent();
-    record.accidentSmoke?.removeFromParent();
-    record.hazardFlasher = record.accidentSmoke = null;
+    for (const [key, pool] of [["hazardFlasher", this.chaosFlasherPool], ["accidentSmoke", this.chaosSmokePool]]) {
+      const group = record[key];
+      if (!group) continue;
+      group.removeFromParent();
+      group.visible = true;
+      if (pool && pool.length < 12 && !this.disposed) pool.push(group);
+      record[key] = null;
+    }
   }
   removeMetroActor(id, record) {
     if (
@@ -2116,12 +2772,12 @@ export class WorldView {
     record.pedestrianRig?.dispose();
     disposeSkeletons(record.visual);
     if (record.entry) {
-      applyTrafficCrashDamage(record.visual, { front: 0, rear: 0, left: 0, right: 0, wrecked: false });
+      if (record.visual) applyTrafficCrashDamage(record.visual, { front: 0, rear: 0, left: 0, right: 0, wrecked: false });
       record.lastTrafficDmgKey = null;
       record.lastTrafficDmgVisual = null;
       // Pursuit accessories can remember a previous source until the actor
       // returns. Don't leave that detached group holding the old meshes.
-      record.visual.clear();
+      record.visual?.clear();
       this.metroModels.release(record.entry);
     }
     record.root.removeFromParent().clear();
@@ -2216,11 +2872,26 @@ export class WorldView {
     }
     return -.05 + elev;
   }
-  updateSunShadowAnchor(anchorX, anchorZ) {
+  updateSunShadowAnchor(anchorX, anchorZ, forwardX, forwardZ) {
     if (!this.sun || !Number.isFinite(anchorX) || !Number.isFinite(anchorZ)) return;
     if (this.skyDome) {
       this.skyDome.position.set(anchorX, 0, anchorZ);
+      this.skyDome.updateMatrix();
       this.skyDome.updateMatrixWorld(true);
+    }
+    let focusX = anchorX;
+    let focusZ = anchorZ;
+    if (this._visualCandidateApplied) {
+      if (Number.isFinite(forwardX) && Number.isFinite(forwardZ)) {
+        const fh = Math.hypot(forwardX, forwardZ);
+        if (fh > 1e-4) {
+          focusX += (forwardX / fh) * 20;
+          focusZ += (forwardZ / fh) * 20;
+        }
+      } else if (this._hasCameraForward) {
+        focusX += this._cameraForwardX * 20;
+        focusZ += this._cameraForwardZ * 20;
+      }
     }
     const sunRight = this.sunRight ?? SUN_RIGHT;
     const sunUp = this.sunUp ?? SUN_UP;
@@ -2228,8 +2899,8 @@ export class WorldView {
     const shadow = this.sun.shadow;
     const texelX = (shadow.camera.right - shadow.camera.left) / shadow.mapSize.x;
     const texelY = (shadow.camera.top - shadow.camera.bottom) / shadow.mapSize.y;
-    const lightX = anchorX * sunRight.x + anchorZ * sunRight.z;
-    const lightY = anchorX * sunUp.x + anchorZ * sunUp.z;
+    const lightX = focusX * sunRight.x + focusZ * sunRight.z;
+    const lightY = focusX * sunUp.x + focusZ * sunUp.z;
     const sx = Math.round(lightX / texelX) * texelX;
     const sz = Math.round(lightY / texelY) * texelY;
     if (sx === this._sunAnchorX && sz === this._sunAnchorZ) return;
@@ -2240,7 +2911,12 @@ export class WorldView {
     this.sunAnchor.set((sx * sunUp.z - sz * sunRight.z) / determinant, 0,
       (sz * sunRight.x - sx * sunUp.x) / determinant);
     this.sun.target.position.copy(this.sunAnchor);
-    this.sun.position.copy(this.sunAnchor).add(sunOffset);
+    if (this._sunPullbackM > 0) {
+      this._sunDirScratch.copy(sunOffset).normalize();
+      this.sun.position.copy(this.sunAnchor).addScaledVector(this._sunDirScratch, this._sunPullbackM);
+    } else {
+      this.sun.position.copy(this.sunAnchor).add(sunOffset);
+    }
     this.sun.updateMatrixWorld(true);
     this.sun.target.updateMatrixWorld(true);
   }
@@ -2272,6 +2948,24 @@ export class WorldView {
     if (record.vehicleRig && record.vehicleModel === actor.vehicleModel) return;
     const playerInit = this.metro || this.grandCity ? { ...actor, pearlClearcoat: true } : actor;
     const nextRig = createPlayerVehicle(null, playerInit);
+    const pool =
+      nextRig.root.getObjectByName("suv-contact-shadow-pool") ??
+      nextRig.root.getObjectByName("king-long-contact-pool") ??
+      null;
+    if (pool) {
+      const isMicrobusPool = pool.name === "king-long-contact-pool";
+      // lightPools sits at local +0.022; -0.004 lifts contactShadowPool to roadY + 0.018 cleanly above road/intersections
+      pool.position.y = -0.004;
+      pool.scale.set(isMicrobusPool ? 1.14 : 1.12, isMicrobusPool ? 1.08 : 1.14, 1);
+      if (pool.material) {
+        pool.material.color.setHex(DRIVE_PALETTE.contactShadowHex ?? 0x0e0f12);
+        pool.material.opacity = this.contactShadows ? 0.46 : 0.72;
+        pool.material.polygonOffset = true;
+        pool.material.polygonOffsetFactor = -3;
+        pool.material.polygonOffsetUnits = -3;
+      }
+    }
+    record.contactShadowPool = pool;
     record.vehicleRig?.dispose();
     record.vehicleRig = nextRig;
     record.vehicleModel = actor.vehicleModel;
@@ -2295,8 +2989,11 @@ export class WorldView {
     const iy = .12 + elev + (world.pursuit?.phase === "running" || actor.curbSupportId || prev.curbSupportId
       ? THREE.MathUtils.lerp(prev.y ?? 0, actor.y ?? 0, t)
       : 0);
-    const iHeading = (prev.heading ?? 0) + angleDelta(actor.heading ?? 0, prev.heading ?? 0) * t;
     record.root.position.set(ix, iy, iz);
+    if (record.contactShadowPool) {
+      record.contactShadowPool.position.y = -0.004 - Math.max(0, iy - (0.12 + elev));
+    }
+    const iHeading = (prev.heading ?? 0) + angleDelta(actor.heading ?? 0, prev.heading ?? 0) * t;
     if (ground) {
       record.root.rotation.order = "YXZ";
       record.root.rotation.set(THREE.MathUtils.lerp(oldGround.pitchRad, ground.pitchRad, t), iHeading,
@@ -2336,17 +3033,235 @@ export class WorldView {
     }
     return record.root;
   }
+  // Parked or stopped traffic re-uses its last terrain fit instead of sampling four wheel heights.
+  cachedTrafficGround(actor, x, z, heading) {
+    const out = this.metroTrafficGround, elevationAt = this.world.terrainElevationAt;
+    const cache = this.metroGroundCache ??= new WeakMap();
+    let entry = cache.get(actor);
+    if (entry && entry.elevationAt === elevationAt && entry.width === actor.width && entry.length === actor.length &&
+        entry.heading === heading && (x - entry.x) ** 2 + (z - entry.z) ** 2 < 1e-6) {
+      out.height = entry.height; out.pitch = entry.pitch; out.roll = entry.roll;
+      return out;
+    }
+    metroTrafficGround(elevationAt, proxyKind(actor), actor.width, actor.length, x, z, heading, out);
+    entry ??= {};
+    entry.elevationAt = elevationAt; entry.width = actor.width; entry.length = actor.length;
+    entry.heading = heading; entry.x = x; entry.z = z;
+    entry.height = out.height; entry.pitch = out.pitch; entry.roll = out.roll;
+    cache.set(actor, entry);
+    return out;
+  }
+  ensureSkinnedPrototypes() {
+    for (const [url, source] of this.metroAssets) {
+      if (!source?.gltf || (!url.includes("/people/") && !url.includes("market-produce"))) continue;
+      this.metroSkinnedPrototypes ??= new Map();
+      if (!this.metroSkinnedPrototypes.has(url)) {
+        try {
+          const proto = url.includes("market-produce")
+            ? fit(source.gltf.scene, 2.2, 2.2, 1.8)
+            : fit(source.gltf.scene, Infinity, Infinity, 1.78);
+          this.metroSkinnedPrototypes.set(url, proto);
+        } catch {
+          this.metroSkinnedCompiled ??= new Set();
+          this.metroSkinnedCompiled.add(url);
+        }
+      }
+    }
+  }
+  seedPedestrianPool(limit) {
+    this.metroPedestrianPool ??= new Map();
+    this.metroPedestrianPoolSeeded ??= new Set();
+    this.metroPedestrianPoolCount ??= 0;
+    let seeded = 0;
+    for (const [url, source] of this.metroAssets) {
+      if (seeded >= limit) break;
+      if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
+      let list = this.metroPedestrianPool.get(url);
+      if (!list) {
+        list = [];
+        this.metroPedestrianPool.set(url, list);
+      }
+      if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
+        this.metroPedestrianPoolSeeded.add(url);
+        continue;
+      }
+      const name = source.name ?? "casual_man";
+      const dummyActor = { id: `pool-${name}`, type: "pedestrian", kind: name, speed: 1.2, phase: 0 };
+      dummyActor.body = createPedestrianBody(dummyActor);
+      try {
+        const visual = fit(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
+        const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
+        list.push({ visual, rig });
+        this.metroPedestrianPoolCount++;
+        seeded++;
+        if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
+          this.metroPedestrianPoolSeeded.add(url);
+        }
+      } catch {
+        this.metroSkinnedCompiled ??= new Set();
+        this.metroSkinnedCompiled.add(url);
+        this.metroPedestrianPoolSeeded.add(url);
+      }
+    }
+  }
+  // Settles (loaded or failed) once the HDR environment and the first pedestrian rigs exist, so one
+  // shader prewarm can compile the environment-mapped and skinned variants before gameplay.
+  trackStartupAssets(environmentLoad) {
+    this.assetsReady = false;
+    if (!(this.metro && this.grandCity)) {
+      this.assetsReady = true;
+      this.whenAssetsReady = Promise.resolve();
+      return;
+    }
+    const loads = environmentLoad ? [environmentLoad] : [];
+    const urls = new Map();
+    for (const actor of this.world.actors ?? []) {
+      if (actor.type === "pedestrian") urls.set(actorAsset(actor), actor.kind);
+    }
+    for (const [url, kind] of urls) loads.push(this.metroAsset(url, kind).promise);
+    if (this.metroStalls?.length) loads.push(this.metroAsset("/assets/models/props/market-produce.glb", "market-produce").promise);
+    // A discrete GPU prebuilds the street cells around where play starts (the spawn, the city centre and
+    // the first water puddle) into VRAM, and stops the moment startup settles.
+    const abort = this._startupAbort = new AbortController();
+    if (this.highVram) {
+      const puddle = this.world.terrain?.waterPuddles?.[0] ?? this.streetSurfaces?.reflectionPlanes?.[0];
+      const origins = [this.world.player, { x: 0, z: 0 }, puddle];
+      loads.push(this.egyptStreets.prebuildNearbyCells?.({ origins, radiusM: 3000, budgetMs: 3000, chunks: 6, signal: abort.signal }));
+    }
+    const settled = Promise.all(loads.map(load => Promise.resolve(load).catch(() => {}))).then(() => {
+      if (this.disposed) return;
+      this.ensureSkinnedPrototypes();
+      this.seedPedestrianPool(Math.max(1, urls.size));
+    });
+    const timeout = new Promise(resolve => {
+      const timer = setTimeout(resolve, 20000);
+      timer.unref?.();
+    });
+    this.whenAssetsReady = Promise.race([settled, timeout]).then(() => {
+      abort.abort();
+      this.assetsReady = true;
+    });
+  }
+  // While driving fast, only the nearest few pedestrians (plus pinned or impacted ones) keep skinned rigs;
+  // everyone else in reach uses the single-draw silhouette batch.
+  admitFastCrowdRigs(anchors, player, compactCrowd) {
+    const cap = MAX_FAST_CROWD_RIGS;
+    const keys = this._fastRigKeys ??= new Float64Array(cap);
+    const winners = this._fastRigActors ??= new Array(cap).fill(null);
+    const admitted = this._fastRigAdmit ??= new Set();
+    admitted.clear();
+    let count = 0;
+    const releaseBase = (((this.metroSkinnedPrototypes?.size ?? 0) > 0 ? 40 : METRO_PERSON_RELEASE_M));
+    const releaseM = Math.min(releaseBase, FAST_PERSON_RELEASE_M);
+    for (const actor of this.world.actors) {
+      if (actor === player || actor.type !== "pedestrian" || actor.hiddenByTimeline) continue;
+      const pinned = actor.id === this.focusedPersonId || actor.id === this.selectedPersonId;
+      const distance2 = distanceToAnchors2(actor.x, actor.z, anchors);
+      const scale = compactCrowd ? (this.world.pursuit?.crazy?.parking ? .66 : .75) : 1;
+      const reach = releaseM * scale + .3;
+      let key;
+      if (pinned) key = -2;
+      else if (actor.impact) key = -1;
+      else if (distance2 <= reach * reach) key = this.roots.get(actor.id)?.pedestrianRig ? distance2 * .6 : distance2;
+      else continue;
+      let slot = count < cap ? count++ : (key < keys[cap - 1] ? cap - 1 : -1);
+      if (slot < 0) continue;
+      keys[slot] = key;
+      winners[slot] = actor;
+      while (slot > 0 && keys[slot] < keys[slot - 1]) {
+        const swapKey = keys[slot - 1], swapActor = winners[slot - 1];
+        keys[slot - 1] = keys[slot]; winners[slot - 1] = winners[slot];
+        keys[slot] = swapKey; winners[slot] = swapActor;
+        slot--;
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      admitted.add(winners[i]);
+      winners[i] = null;
+    }
+    return admitted;
+  }
   prepareMetro(cameras, compactCrowd) {
     const { world, metroAnchors: anchors, metroLead: lead, metroAlpha: alpha } = this;
     const player = world.player;
     const playerRoot = this.roots.get(player.id)?.root;
     const playerAnchor = playerRoot ? playerRoot.position : player;
     const playerHeading = playerRoot ? playerRoot.rotation.y : (player.heading ?? 0);
+    const speedMps = Math.abs(player.speed ?? 0);
+    // Fast driving or a pursuit shrinks the detailed-rig crowd radius; slow driving is unchanged.
+    this._fastCrowd = Boolean(world.pursuit) || speedMps > (this._fastCrowd ? 7 : 9);
+    const fastCrowd = this._fastCrowd;
     anchors.length = 0;
     anchors.push(playerAnchor);
     if (this.metroFocus) anchors.push(this.metroFocus.root.position);
     for (const camera of cameras)
       if (camera) anchors.push(camera.position);
+    const primaryCam = cameras?.[0] ?? null;
+    if (primaryCam?.isCamera && typeof primaryCam.getWorldDirection === "function") {
+      primaryCam.updateMatrixWorld?.();
+      primaryCam.getWorldDirection(this._camDirScratch);
+      const fh = Math.hypot(this._camDirScratch.x, this._camDirScratch.z);
+      if (fh > 1e-4) {
+        this._cameraForwardX = this._camDirScratch.x / fh;
+        this._cameraForwardZ = this._camDirScratch.z / fh;
+        this._hasCameraForward = true;
+      }
+      const camY = primaryCam.position?.y ?? 0;
+      const groundY = playerAnchor.y ?? 0.12;
+      if (this.sun && camY > 20) {
+        const elevT = THREE.MathUtils.clamp((camY - 20) / 38, 0, 1);
+        const halfExt = Math.round(THREE.MathUtils.lerp(66, 185, elevT));
+        const dynFar = Math.round(THREE.MathUtils.lerp(340, 470, elevT));
+        const pullback = Math.round(THREE.MathUtils.lerp(165, 220, elevT));
+        const shadow = this.sun.shadow;
+        if (
+          Math.abs(shadow.camera.right - halfExt) >= 2 ||
+          shadow.camera.near !== 6 ||
+          Math.abs(shadow.camera.far - dynFar) >= 8
+        ) {
+          shadow.camera.left = shadow.camera.bottom = -halfExt;
+          shadow.camera.right = shadow.camera.top = halfExt;
+          shadow.camera.near = 6;
+          shadow.camera.far = dynFar;
+          shadow.camera.updateProjectionMatrix();
+          this._overheadShadowExtent = halfExt;
+          this._sunPullbackM = pullback;
+          this._sunAnchorX = NaN;
+          this._sunAnchorZ = NaN;
+          this._shadowFrustumDirty = true;
+        }
+        let lookX = primaryCam.position.x;
+        let lookZ = primaryCam.position.z;
+        if (this._camDirScratch.y < -0.06) {
+          const rayT = THREE.MathUtils.clamp((camY - groundY) / -this._camDirScratch.y, 0, 165);
+          lookX += this._camDirScratch.x * rayT;
+          lookZ += this._camDirScratch.z * rayT;
+        } else {
+          lookX += this._cameraForwardX * 36;
+          lookZ += this._cameraForwardZ * 36;
+        }
+        this.updateSunShadowAnchor(lookX, lookZ, 0, 0);
+      } else {
+        if (this.sun && this._overheadShadowExtent > 0) {
+          const baseExt = this._visualCandidateApplied ? 48 : 85;
+          const baseFar = this._visualCandidateApplied ? 340 : (this.grandCity ? 310 : 290);
+          const shadow = this.sun.shadow;
+          shadow.camera.left = shadow.camera.bottom = -baseExt;
+          shadow.camera.right = shadow.camera.top = baseExt;
+          shadow.camera.near = 1;
+          shadow.camera.far = baseFar;
+          shadow.camera.updateProjectionMatrix();
+          this._overheadShadowExtent = 0;
+          this._sunPullbackM = 0;
+          this._sunAnchorX = NaN;
+          this._sunAnchorZ = NaN;
+          this._shadowFrustumDirty = true;
+        }
+        if (fh > 1e-4) {
+          this.updateSunShadowAnchor(playerAnchor.x, playerAnchor.z);
+        }
+      }
+    }
     // At the avenue limit this prepares roughly one second of travel, but
     // never lets the approximate lead replace the real camera safety disk.
     const advance = THREE.MathUtils.clamp((player.speed ?? 0) * .85, -13, 13);
@@ -2365,7 +3280,7 @@ export class WorldView {
             const material = part.material;
             if (material?.name !== "egypt-authored-facade-atlas" || this.reliefMaterials.has(material)) return;
             material.bumpMap = material.roughnessMap = this.facadeRelief;
-            material.bumpScale = .035;
+            material.bumpScale = .012;
             if (this.metroMaterialDetail) this.metroMaterialDetail.apply(material, true);
             else material.needsUpdate = true;
             this.reliefMaterials.add(material);
@@ -2379,6 +3294,24 @@ export class WorldView {
     const frame = ++this.metroFrame, pending = this.metroPending;
     const pursuit = world.pursuit?.phase === "running";
     this.metroSilhouettes.begin();
+    this.contactShadows?.begin();
+    if (this.contactShadows && player) {
+      const pElev = player.ground
+        ? THREE.MathUtils.lerp((player.previous?.ground ?? player.ground).heightM, player.ground.heightM, alpha)
+        : ((this.sampleRoadElevationAt ?? world.terrainElevationAt)?.(playerAnchor.x, playerAnchor.z) ?? 0);
+      const pPitch = playerRoot ? playerRoot.rotation.x : 0;
+      const pRoll = playerRoot ? playerRoot.rotation.z : 0;
+      this.contactShadows.add(
+        playerAnchor.x,
+        (0.12 + pElev) + 0.020,
+        playerAnchor.z,
+        player.width ?? 1.94,
+        player.length ?? 4.78,
+        playerHeading,
+        pPitch,
+        pRoll,
+      );
+    }
     this.metroTrafficKinds.clear();
     this.metroPresented = 1; // The always-present original player rig.
     this.metroProxyActors = 0;
@@ -2397,6 +3330,7 @@ export class WorldView {
       }
       this.metroPrimedActorsLen = world.actors.length;
     }
+    const rigAdmit = fastCrowd ? this.admitFastCrowdRigs(anchors, player, compactCrowd) : null;
     for (const actor of world.actors) {
       if (actor === player) continue;
       if (actor.hiddenByTimeline) {
@@ -2420,21 +3354,33 @@ export class WorldView {
         continue;
       }
       const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
-      const ground = !person && metroTrafficGround(world.terrainElevationAt, proxyKind(actor),
-        actor.width, actor.length, x, z, heading, this.metroTrafficGround);
+      const ground = !person && this.cachedTrafficGround(actor, x, z, heading);
       const y = person
         ? this.metroGroundHeight(x, z)
         : ground.height + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
       const crowdScale = compactCrowd && actor.pursuitRole !== "police" ? world.pursuit?.crazy?.parking ? .66 : .75 : 1;
       const hasSkinnedPrototypes = (this.metroSkinnedPrototypes?.size ?? 0) > 0;
-      const personNearBaseM = hasSkinnedPrototypes ? 34 : METRO_PERSON_NEAR_M;
-      const personReleaseBaseM = hasSkinnedPrototypes ? 40 : METRO_PERSON_RELEASE_M;
-      const nearM = (person ? personNearBaseM : METRO_NEAR_M) * crowdScale;
-      const releaseM = (person ? personReleaseBaseM : METRO_RELEASE_M) * crowdScale;
+      let personNearBaseM = hasSkinnedPrototypes ? 34 : METRO_PERSON_NEAR_M;
+      let personReleaseBaseM = hasSkinnedPrototypes ? 40 : METRO_PERSON_RELEASE_M;
+      if (fastCrowd) {
+        personNearBaseM = Math.min(personNearBaseM, FAST_PERSON_NEAR_M);
+        personReleaseBaseM = Math.min(personReleaseBaseM, FAST_PERSON_RELEASE_M);
+      }
       const chaosWreck = !person && isStreetChaosWreck(world, actor);
+      const isPoliceUnit = !person && actor.pursuitRole === "police";
+      // Ordinary undamaged ambient traffic gives up its full model sooner while driving fast; police keep detailed 3D out to 95m.
+      const ordinaryFastCar = fastCrowd && !person && !chaosWreck && !actor.pursuitRole && !actor.chaosAccident &&
+        !actor.chaosManeuver && !String(actor.id ?? "").startsWith("chaos-") &&
+        this.metroFocus?.actor !== actor && !getPatrolVisualDamage(actor);
+      const vehicleNearM = isPoliceUnit ? 95 : ordinaryFastCar ? (world.pursuit ? PURSUIT_VEHICLE_NEAR_M : FAST_VEHICLE_NEAR_M) : METRO_NEAR_M;
+      const vehicleReleaseM = isPoliceUnit ? 104 : ordinaryFastCar ? (world.pursuit ? PURSUIT_VEHICLE_RELEASE_M : FAST_VEHICLE_RELEASE_M) : METRO_RELEASE_M;
+      const nearM = (person ? personNearBaseM : vehicleNearM) * crowdScale;
+      const releaseM = (person ? personReleaseBaseM : vehicleReleaseM) * crowdScale;
       const baseReach = (record ? releaseM : nearM) + (person ? .3 : actor.length * .5);
       const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
-      if (pinned || distance2 <= reach * reach) {
+      const impactedPerson = person && fastCrowd && Boolean(actor.impact);
+      const rigAllowed = !rigAdmit || !person || rigAdmit.has(actor);
+      if (pinned || impactedPerson || (distance2 <= reach * reach && rigAllowed)) {
         record ??= this.addMetroActor(actor);
         record.frame = frame;
         record.actor = actor;
@@ -2447,7 +3393,17 @@ export class WorldView {
           record.root.rotation.y = heading;
         }
         if (!person) {
-          animateWheels(record, actor);
+          this.contactShadows?.add(
+            x,
+            (ground ? ground.height : y) + 0.020,
+            z,
+            actor.width ?? 1.88,
+            actor.length ?? 4.45,
+            heading,
+            ground?.pitch ?? 0,
+            ground?.roll ?? 0,
+          );
+          animateWheelsIfChanged(record, actor);
           const yawDelta = angleDelta(actor.heading ?? 0, previous.heading ?? 0);
           const latG = THREE.MathUtils.clamp((actor.speed ?? 0) * yawDelta * 60, -9, 9);
           const accelG = THREE.MathUtils.clamp(((actor.speed ?? 0) - (previous.speed ?? actor.speed ?? 0)) * 60, -10, 10);
@@ -2498,7 +3454,9 @@ export class WorldView {
           (pinned || distance2 <= PEDESTRIAN_ANIM_LOD_SQ) &&
           (record.poseTick !== world.tick || record.poseAlpha !== alpha)
         ) {
-          record.pedestrianRig.update(actor, alpha);
+          const lod = this.pedestrianLodOptions ??= { distanceToCameraM: 0 };
+          lod.distanceToCameraM = pinned || actor.impact ? 0 : Math.sqrt(distance2);
+          record.pedestrianRig.update(actor, alpha, lod);
           record.poseTick = world.tick;
           record.poseAlpha = alpha;
         }
@@ -2506,6 +3464,18 @@ export class WorldView {
           applyPedestrianImpact(record.root, actor, world.tick, alpha);
       } else {
         this.metroSilhouettes.put(actor, x, y, z, heading, ground?.pitch, ground?.roll);
+        if (!person && distance2 <= 95 * 95) {
+          this.contactShadows?.add(
+            x,
+            (ground ? ground.height : y) + 0.020,
+            z,
+            actor.width ?? 1.88,
+            actor.length ?? 4.45,
+            heading,
+            ground?.pitch ?? 0,
+            ground?.roll ?? 0,
+          );
+        }
         this.metroProxyActors++;
       }
       if (!person && actor.pursuitRole !== "police") this.metroTrafficKinds.add(proxyKind(actor));
@@ -2526,64 +3496,14 @@ export class WorldView {
     }
     const hadUnpooledWork = unpooledClones > 0;
     pending.length = 0;
-    if (this.grandCity) {
-      for (const [url, source] of this.metroAssets) {
-        if (!source?.gltf || (!url.includes("/people/") && !url.includes("market-produce"))) continue;
-        this.metroSkinnedPrototypes ??= new Map();
-        if (!this.metroSkinnedPrototypes.has(url)) {
-          try {
-            const proto = url.includes("market-produce")
-              ? fit(source.gltf.scene, 2.2, 2.2, 1.8)
-              : fit(source.gltf.scene, Infinity, Infinity, 1.78);
-            this.metroSkinnedPrototypes.set(url, proto);
-          } catch {
-            this.metroSkinnedCompiled ??= new Set();
-            this.metroSkinnedCompiled.add(url);
-          }
-        }
-      }
-    }
-    if (this.grandCity && !hadUnpooledWork) {
-      this.metroPedestrianPool ??= new Map();
-      this.metroPedestrianPoolSeeded ??= new Set();
-      this.metroPedestrianPoolCount ??= 0;
-      let seededThisFrame = 0;
-      for (const [url, source] of this.metroAssets) {
-        if (seededThisFrame >= 3) break;
-        if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
-        let list = this.metroPedestrianPool.get(url);
-        if (!list) {
-          list = [];
-          this.metroPedestrianPool.set(url, list);
-        }
-        if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
-          this.metroPedestrianPoolSeeded.add(url);
-          continue;
-        }
-        const name = source.name ?? "casual_man";
-        const dummyActor = { id: `pool-${name}`, type: "pedestrian", kind: name, speed: 1.2, phase: 0 };
-        dummyActor.body = createPedestrianBody(dummyActor);
-        try {
-          const visual = fit(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
-          const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
-          list.push({ visual, rig });
-          this.metroPedestrianPoolCount++;
-          seededThisFrame++;
-          if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
-            this.metroPedestrianPoolSeeded.add(url);
-          }
-        } catch {
-          this.metroSkinnedCompiled ??= new Set();
-          this.metroSkinnedCompiled.add(url);
-          this.metroPedestrianPoolSeeded.add(url);
-        }
-      }
-    }
+    if (this.grandCity) this.ensureSkinnedPrototypes();
+    if (this.grandCity && !hadUnpooledWork) this.seedPedestrianPool(3);
     for (const [id, record] of this.roots)
       if (id !== player.id && record.frame !== frame) this.removeMetroActor(id, record);
     this.prepareMetroProps(anchors);
     this.cityProps?.update(anchors);
     this.metroSilhouettes.end(this.grandCity ? cameras[0] : null);
+    this.contactShadows?.end();
     this.pursuitView?.update(world, alpha);
     this.stepCrashEffects(alpha, cameras?.[0] ?? null);
     this.scene.matrixWorldAutoUpdate = false;
@@ -2641,6 +3561,329 @@ export class WorldView {
   pursuitDiagnostics() {
     return this.pursuitView?.diagnostics?.() ?? null;
   }
+  applyVisualCandidate(candidateId = DEFAULT_DRIVE_CANDIDATE_ID) {
+    const cand = getDriveCandidate(candidateId);
+    this.activeCandidateId = cand.id;
+    this._activeCandidateObj = cand;
+    this._visualCandidateApplied = true;
+    applyDriveCandidateToShaderUniforms(cand);
+    const nightWeight = Number.isFinite(cand.nightWeight) ? cand.nightWeight : 0;
+    const isLowKey = nightWeight > 0.25;
+
+    if (Array.isArray(cand.sunOffset) && cand.sunOffset.length >= 3) {
+      const [sx, sy, sz] = cand.sunOffset;
+      this.sunOffset = new THREE.Vector3(sx, sy, sz);
+      this.sunRight = new THREE.Vector3(-sz, 0, sx).normalize();
+      this.sunUp = new THREE.Vector3()
+        .crossVectors(this.sunOffset.clone().normalize(), this.sunRight)
+        .normalize();
+    }
+    if (this.sun) {
+      this.sun.color.setHex(cand.sunColor);
+      this.sun.intensity = isLowKey
+        ? Math.max(0.28, cand.sunIntensity ?? 0.42)
+        : Math.max(3.0, cand.sunIntensity ?? 3.15);
+      const targetShadowSize = this.lowPower ? 2048 : 4096;
+      if (
+        this.sun.shadow.mapSize.x !== targetShadowSize ||
+        this.sun.shadow.mapSize.y !== targetShadowSize
+      ) {
+        this.sun.shadow.map?.dispose?.();
+        this.sun.shadow.map = null;
+        this.sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      }
+      if (!this._overheadShadowExtent) {
+        if (
+          this.sun.shadow.camera.left !== -48 ||
+          this.sun.shadow.camera.right !== 48 ||
+          this.sun.shadow.camera.far !== 340
+        ) {
+          this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -48;
+          this.sun.shadow.camera.right = this.sun.shadow.camera.top = 48;
+          this.sun.shadow.camera.near = 1;
+          this.sun.shadow.camera.far = 340;
+          this.sun.shadow.camera.updateProjectionMatrix();
+        }
+      }
+      this.sun.shadow.radius = 1.65;
+      this.sun.shadow.bias = -0.0002;
+      this.sun.shadow.normalBias = 0.018;
+      this._sunAnchorX = NaN;
+      this._sunAnchorZ = NaN;
+      this._shadowFrustumDirty = true;
+      const px = this.roots.get("player")?.root?.position?.x ?? this.world?.player?.x ?? 0;
+      const pz = this.roots.get("player")?.root?.position?.z ?? this.world?.player?.z ?? 0;
+      this.updateSunShadowAnchor(px, pz);
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(cand.hemiSkyColor);
+      this.hemiLight.groundColor.setHex(cand.hemiGroundColor);
+      if (Number.isFinite(cand.hemiIntensity)) {
+        this.hemiLight.intensity = cand.hemiIntensity;
+      }
+    }
+    if (this.rimLight) {
+      this.rimLight.color.setHex(cand.rimColor);
+      if (Number.isFinite(cand.rimIntensity)) {
+        this.rimLight.intensity = isLowKey ? cand.rimIntensity : Math.max(1.2, cand.rimIntensity);
+      }
+    }
+    if (this.streetFillLight) {
+      this.streetFillLight.color.setHex(cand.corridorFillColor);
+      if (Number.isFinite(cand.corridorFillIntensity)) {
+        this.streetFillLight.intensity = isLowKey ? cand.corridorFillIntensity : Math.max(0.9, cand.corridorFillIntensity);
+      }
+    }
+    if (this.scene?.background?.isColor) {
+      this.scene.background.setHex(cand.fogColor);
+    }
+    if (this.scene?.fog) {
+      this.scene.fog.color.setHex(cand.fogColor);
+      if (this.scene.fog.isFog) {
+        if (Number.isFinite(cand.fogNear)) this.scene.fog.near = cand.fogNear;
+        if (Number.isFinite(cand.fogFar)) this.scene.fog.far = cand.fogFar;
+      }
+    }
+    if (this.skyDome?.userData?.applyCandidate) {
+      const skySunVec = Array.isArray(cand.skySunOffset) && cand.skySunOffset.length >= 3
+        ? new THREE.Vector3(cand.skySunOffset[0], cand.skySunOffset[1], cand.skySunOffset[2])
+        : this.sunOffset;
+      this.skyDome.userData.applyCandidate(cand, skySunVec);
+      const sunDisc = this.skyDome.getObjectByName?.("cairo-anime-sun-disc");
+      if (sunDisc) sunDisc.visible = !cand.isNight;
+    }
+    this.contactShadows?.setOpacity(cand.contactShadowOpacity ?? 0.72);
+    const lampHex = cand.lampKelvin && cand.lampKelvin <= 2050
+      ? 0xff9234
+      : cand.lampKelvin && cand.lampKelvin >= 2750
+        ? 0xffd29e
+        : 0xffad52;
+    this.streetSurfaces?.setLampGlowOpacity?.(
+      isLowKey ? 0.44 * nightWeight : 0.0,
+      isLowKey ? 0.64 * nightWeight : 0.05,
+      lampHex,
+    );
+    this.egyptStreets?.setNightGlowIntensity?.(isLowKey ? 0.76 * nightWeight : 0.0);
+    return cand;
+  }
+
+  /**
+   * Temporarily switches scene lighting, fog, and presentation FX into calibrated
+   * daylight observation mode strictly during YOLOX-Tiny CV `visionCamera` passes,
+   * restoring exact 2 AM Rainy Neo-Noir state immediately afterward.
+   */
+  setSensorObservationMode(clean) {
+    if (this.disposed) return;
+    setCelSensorCleanMode(Boolean(clean));
+    if (clean) {
+      if (!this._sensorSavedLighting) {
+        this._sensorSavedLighting = {
+          sunColor: this.sun?.color?.getHex?.() ?? 0xffffff,
+          sunIntensity: this.sun?.intensity ?? 3.15,
+          hemiSky: this.hemiLight?.color?.getHex?.() ?? 0x94bad8,
+          hemiGround: this.hemiLight?.groundColor?.getHex?.() ?? 0x706355,
+          hemiIntensity: this.hemiLight?.intensity ?? 0.72,
+          bgHex: this.scene?.background?.getHex?.() ?? 0x9db8d0,
+          fogHex: this.scene?.fog?.color?.getHex?.() ?? 0xdad4c7,
+          fogNear: this.scene?.fog?.near ?? 120,
+          fogFar: this.scene?.fog?.far ?? 560,
+          skyDomeVis: this.skyDome ? this.skyDome.visible : true,
+        };
+      }
+      if (this.sun) {
+        this.sun.color.setHex(0xfff0d4);
+        this.sun.intensity = 3.15;
+      }
+      if (this.hemiLight) {
+        this.hemiLight.color.setHex(0x94bad8);
+        this.hemiLight.groundColor.setHex(0x706355);
+        this.hemiLight.intensity = 0.78;
+      }
+      if (this.scene?.background?.isColor) this.scene.background.setHex(0x9db8d0);
+      if (this.scene?.fog) {
+        this.scene.fog.color.setHex(0xdad4c7);
+        if (this.scene.fog.isFog) {
+          this.scene.fog.near = 135;
+          this.scene.fog.far = 560;
+        }
+      }
+      if (this.skyDome) this.skyDome.visible = false;
+      this.rainAtmosphere?.setSensorCleanMode?.(true);
+      this.skylineLandmarks?.update?.(0, 0, true);
+      this.streetStorytelling?.update?.(null, 0, 0, true);
+      this.egyptStreets?.setNightGlowIntensity?.(0);
+    } else if (this._sensorSavedLighting) {
+      const s = this._sensorSavedLighting;
+      this._sensorSavedLighting = null;
+      if (this.sun) {
+        this.sun.color.setHex(s.sunColor);
+        this.sun.intensity = s.sunIntensity;
+      }
+      if (this.hemiLight) {
+        this.hemiLight.color.setHex(s.hemiSky);
+        this.hemiLight.groundColor.setHex(s.hemiGround);
+        this.hemiLight.intensity = s.hemiIntensity;
+      }
+      if (this.scene?.background?.isColor) this.scene.background.setHex(s.bgHex);
+      if (this.scene?.fog) {
+        this.scene.fog.color.setHex(s.fogHex);
+        if (this.scene.fog.isFog) {
+          this.scene.fog.near = s.fogNear;
+          this.scene.fog.far = s.fogFar;
+        }
+      }
+      if (this.skyDome) this.skyDome.visible = s.skyDomeVis;
+      const cand = this._activeCandidateObj ?? getDriveCandidate(this.activeCandidateId);
+      const nw = Number.isFinite(cand?.nightWeight) ? cand.nightWeight : 0;
+      this.rainAtmosphere?.setSensorCleanMode?.(false);
+      this.skylineLandmarks?.update?.(CEL_GLOBAL_UNIFORMS.uCelTime.value, nw, false);
+      this.streetStorytelling?.update?.(null, CEL_GLOBAL_UNIFORMS.uCelTime.value, nw, false);
+      this.egyptStreets?.setNightGlowIntensity?.(nw > 0.25 ? 0.90 * nw : 0);
+    }
+  }
+
+  updateNoirEnvironment({
+    camera,
+    cameraMode = "chase",
+    timeS = 0,
+    rainOverride = null,
+    wetnessOverride = null,
+  } = {}) {
+    if (this.disposed) return;
+    updateNoirCameraUniform(camera);
+    const cand = this._activeCandidateObj ?? getDriveCandidate(this.activeCandidateId);
+    const nightWeight = Number.isFinite(cand?.nightWeight) ? cand.nightWeight : 0;
+    const rainRate = Number.isFinite(rainOverride)
+      ? THREE.MathUtils.clamp(rainOverride, 0, 1)
+      : (cand?.rainRate ?? 0);
+    const wetness = Number.isFinite(wetnessOverride)
+      ? THREE.MathUtils.clamp(wetnessOverride, 0, 1)
+      : (cand?.wetness ?? 0);
+    setNoirWeatherUniforms({ wetness, rainRate });
+
+    if (!this.metro || !this.grandCity) return;
+
+    const lampHex = cand?.lampKelvin && cand.lampKelvin <= 2050
+      ? 0xff9234
+      : cand?.lampKelvin && cand.lampKelvin >= 2750
+        ? 0xffd29e
+        : 0xffad52;
+
+    // Populate zero-GC 6-slot practical light bank around active camera & player
+    // [0: Player Headlight Beam, 1: Player Rear/Brake, 2..3: Nearest Sodium Streetlamps, 4..5: Storefront/Pharmacy/Police]
+    const slots = this._practicalLightsScratch;
+    for (let i = 0; i < 6; i++) slots[i].range = 0;
+
+    const player = this.world?.player;
+    const elevAt = this.sampleRoadElevationAt ?? this.world?.terrainElevationAt ?? (() => 0);
+    const camX = camera?.position?.x ?? player?.x ?? 0;
+    const camZ = camera?.position?.z ?? player?.z ?? 0;
+    let cursor = 0;
+
+    if (player && Number.isFinite(player.x) && Number.isFinite(player.z)) {
+      const py = 0.12 + elevAt(player.x, player.z) + (player.y ?? 0);
+      const h = player.heading ?? 0;
+      const s = Math.sin(h), c = Math.cos(h);
+      const headInt = nightWeight > 0.2 ? 82.0 * Math.max(0.45, nightWeight) : 4.0;
+      const sl0 = slots[cursor++];
+      sl0.x = player.x + s * 2.25;
+      sl0.y = py + 0.72;
+      sl0.z = player.z + c * 2.25;
+      sl0.range = 44;
+      sl0.colorHex = 0xffe2a4;
+      sl0.intensity = headInt;
+      sl0.dx = s;
+      sl0.dy = -0.14;
+      sl0.dz = c;
+      sl0.cosCone = 0.68;
+
+      const braking = (player.brake ?? player.vehicle?.controls?.brake ?? 0) > 0.05 || (player.accelerationMps2 ?? 0) < -1.5;
+      const sl1 = slots[cursor++];
+      sl1.x = player.x - s * 2.15;
+      sl1.y = py + 0.74;
+      sl1.z = player.z - c * 2.15;
+      sl1.range = braking ? 13.0 : 8.5;
+      sl1.colorHex = 0xee2f26;
+      sl1.intensity = (nightWeight > 0.2 ? 4.2 : 0.6) + (braking ? 20.0 : 0.0);
+      sl1.dx = -s;
+      sl1.dy = -0.22;
+      sl1.dz = -c;
+      sl1.cosCone = 0.30;
+    }
+
+    const lamps = this.streetSurfaces?.lampPlacements;
+    if (Array.isArray(lamps) && lamps.length > 0 && nightWeight > 0.15) {
+      let b0 = -1, b1 = -1;
+      let d0 = 75 * 75, d1 = d0;
+      for (let i = 0; i < lamps.length; i++) {
+        const lp = lamps[i];
+        const dSq = (lp.x - camX) ** 2 + (lp.z - camZ) ** 2;
+        if (dSq < d0) {
+          d1 = d0; b1 = b0; d0 = dSq; b0 = i;
+        } else if (dSq < d1) {
+          d1 = dSq; b1 = i;
+        }
+      }
+      const lampInt = (cand?.lampIntensity ?? 29.0) * 1.25 * nightWeight;
+      for (const idx of [b0, b1]) {
+        if (idx < 0 || cursor >= 6) continue;
+        const lp = lamps[idx];
+        const sl = slots[cursor++];
+        sl.x = lp.x;
+        sl.y = (lp.y ?? 0.07) + 5.75;
+        sl.z = lp.z;
+        sl.range = 31;
+        sl.colorHex = lampHex;
+        sl.intensity = lampInt;
+        sl.dx = 0; sl.dy = -1; sl.dz = 0; sl.cosCone = 0.22;
+      }
+    }
+
+    const anchors = this.streetStorytelling?.practicalAnchors;
+    if (Array.isArray(anchors) && anchors.length > 0 && nightWeight > 0.15) {
+      let a0 = -1, a1 = -1;
+      let ad0 = 62 * 62, ad1 = ad0;
+      for (let i = 0; i < anchors.length; i++) {
+        const an = anchors[i];
+        const dSq = (an.x - camX) ** 2 + (an.z - camZ) ** 2;
+        if (dSq < ad0) {
+          ad1 = ad0; a1 = a0; ad0 = dSq; a0 = i;
+        } else if (dSq < ad1) {
+          ad1 = dSq; a1 = i;
+        }
+      }
+      for (const idx of [a0, a1]) {
+        if (idx < 0 || cursor >= 6) continue;
+        const an = anchors[idx];
+        const sl = slots[cursor++];
+        sl.x = an.x + (an.nx ?? 0) * 0.85;
+        sl.y = an.y ?? 2.4;
+        sl.z = an.z + (an.nz ?? 0) * 0.85;
+        sl.range = 19.0;
+        sl.colorHex = an.colorHex ?? 0xffb15a;
+        sl.intensity = (an.intensity ?? 1.0) * 13.0 * nightWeight;
+        sl.dx = an.nx ?? 0; sl.dy = -0.35; sl.dz = an.nz ?? 0; sl.cosCone = -2.0;
+      }
+    }
+
+    updateNoirPracticalLights(slots);
+
+    this.rainAtmosphere?.update?.({
+      camera,
+      timeS,
+      rainRate,
+      wetness,
+      nightWeight,
+      cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
+      player,
+      lamps,
+      practicalAnchors: anchors,
+      lampColorHex: lampHex,
+      elevationAt: elevAt,
+    });
+    this.skylineLandmarks?.update?.(timeS, nightWeight, false);
+    this.streetStorytelling?.update?.(camera?.position ?? null, timeS, nightWeight, false);
+  }
   atmosphereDiagnostics() {
     const roadMat = this.surfaces.road[0]?.material ?? null;
     const paveMesh = this.surfaces.pavement.find(m => m.name !== "road-retaining-walls") ?? this.surfaces.pavement[0];
@@ -2648,6 +3891,8 @@ export class WorldView {
     const sunOff = this.sunOffset ?? SUN_OFFSET;
     const sunElevDeg = Math.atan2(sunOff.y, Math.hypot(sunOff.x, sunOff.z)) * (180 / Math.PI);
     return {
+      styleId: DRIVE_STYLE_ID,
+      activeCandidateId: this.activeCandidateId ?? null,
       grandCity: Boolean(this.grandCity),
       skyBackgroundHex: this.scene.background?.getHex?.() ?? null,
       fogColorHex: this.scene.fog?.color?.getHex?.() ?? null,
@@ -2658,10 +3903,14 @@ export class WorldView {
       playerStreetKeyIntensity: this.playerStreetLight?.intensity ?? null,
       sunElevationDeg: Number(sunElevDeg.toFixed(2)),
       hasSkyDome: Boolean(this.skyDome),
+      contactShadowCount: this.contactShadows?.mesh?.count ?? 0,
       hasCinematicRoadPbr: Boolean(this.cinematicRoadTextures && roadMat?.map && roadMat?.bumpMap && roadMat?.roughnessMap),
       hasCinematicSidewalkPbr: Boolean(this.cinematicRoadTextures && paveMat?.map && paveMat?.bumpMap && paveMat?.roughnessMap),
       roadColorHex: roadMat?.color?.getHex?.() ?? null,
       pavementColorHex: paveMat?.color?.getHex?.() ?? null,
+      skylineLandmarks: this.skylineLandmarks?.diagnostics ?? null,
+      streetStorytelling: this.streetStorytelling?.diagnostics ?? null,
+      rainAtmosphere: this.rainAtmosphere?.diagnostics?.() ?? null,
     };
   }
   finishMetroPerson({ record, source }, alpha) {
@@ -2715,8 +3964,10 @@ export class WorldView {
     }
   }
   prepareMetroProps(anchors) {
-    if (this.metroParkedWorldStatics !== this.world.statics) {
+    if (this.metroParkedWorldStatics !== this.world.statics ||
+        this.metroParkedStaticsLen !== this.world.statics.length) {
       this.metroParkedWorldStatics = this.world.statics;
+      this.metroParkedStaticsLen = this.world.statics.length;
       const byId = new Map();
       for (const s of this.world.statics) {
         if (s.kind === "parked-vehicle") byId.set(s.id, s);
@@ -2741,7 +3992,13 @@ export class WorldView {
       }
       const slotWidth = site.slotWidth ?? site.width;
       const slotLength = site.slotLength ?? site.length;
-      const reach = (prop.root ? METRO_RELEASE_M : METRO_NEAR_M) + slotLength / 2;
+      const fastParked = this._fastCrowd && !prop.dmgApplied && !prop.wasJolted &&
+        !(origSite && getPatrolVisualDamage(origSite));
+      const fastReleaseM = this.world.pursuit ? PURSUIT_VEHICLE_RELEASE_M : FAST_VEHICLE_RELEASE_M;
+      const fastNearM = this.world.pursuit ? PURSUIT_VEHICLE_NEAR_M : FAST_VEHICLE_NEAR_M;
+      const reach = (prop.root
+        ? (fastParked ? fastReleaseM : METRO_RELEASE_M)
+        : (fastParked ? fastNearM : METRO_NEAR_M)) + slotLength / 2;
       const h = site.heading ?? 0;
       if (poseMoved || prop.baseY === undefined) {
         const { height, pitch, roll } = metroTrafficGround(this.world.terrainElevationAt,
@@ -2751,19 +4008,35 @@ export class WorldView {
         prop.baseRoll = roll;
       }
       const { baseY, basePitch, baseRoll } = prop;
-      if (origSite && distanceToAnchors2(site.x, site.z, anchors) <= reach * reach) {
+      const dist2 = origSite ? distanceToAnchors2(site.x, site.z, anchors) : Infinity;
+      if (origSite && dist2 <= 95 * 95) {
+        this.contactShadows?.add(
+          site.x,
+          baseY + 0.020,
+          site.z,
+          slotWidth ?? 1.85,
+          slotLength ?? 4.4,
+          h,
+          basePitch ?? 0,
+          baseRoll ?? 0,
+        );
+      }
+      if (origSite && dist2 <= reach * reach) {
         const newlyAcquired = !prop.root;
         if (newlyAcquired) {
           const { visual: root, entry } = this.metroModels.acquire(site);
           if (site.longParkedTuk) {
             for (const part of root.children) part.position.z += 0.56;
             this.tuktukCargoGeometry ??= createParkedTukTukCargoGeometry();
-            this.tuktukCargoMaterial ??= new THREE.MeshStandardMaterial({
-              vertexColors: true,
-              flatShading: true,
-              roughness: 0.92,
-              metalness: 0,
-            });
+            this.tuktukCargoMaterial ??= applyCelMaterial(
+              new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                flatShading: true,
+                roughness: 0.92,
+                metalness: 0,
+              }),
+              { rimStrength: 0.22, creaseInk: 0.45, shadowDepth: 0.56 },
+            );
             const cargoMesh = new THREE.Mesh(this.tuktukCargoGeometry, this.tuktukCargoMaterial);
             cargoMesh.name = "parked-tuktuk-cargo-rack";
             cargoMesh.castShadow = true;
@@ -2798,13 +4071,16 @@ export class WorldView {
       } else {
         if (prop.root) {
           applyTrafficCrashDamage(prop.root, { front: 0, rear: 0, left: 0, right: 0, wrecked: false });
+          prop.root.visible = false;
           prop.root.removeFromParent();
           this.metroModels.release(prop.entry);
           prop.root = prop.entry = null;
           prop.dmgApplied = false;
           prop.wasJolted = false;
         }
-        this.metroSilhouettes.put(site, site.x, baseY, site.z, h, basePitch, baseRoll);
+        if (origSite) {
+          this.metroSilhouettes.put(site, site.x, baseY, site.z, h, basePitch, baseRoll);
+        }
       }
     }
     for (const prop of this.metroStalls) {
@@ -2901,7 +4177,9 @@ export class WorldView {
       }
       const animActive = pinned || distSq <= PEDESTRIAN_ANIM_LOD_SQ;
       if (record.pedestrianRig && animActive) {
-        record.pedestrianRig.update(actor, t);
+        const lod = this.pedestrianLodOptions ??= { distanceToCameraM: 0 };
+        lod.distanceToCameraM = pinned || actor.impact ? 0 : Math.sqrt(distSq);
+        record.pedestrianRig.update(actor, t, lod);
       }
       if (animActive && (actor.impact || record.root.userData.pedestrianImpactPose)) {
         applyPedestrianImpact(record.root, actor, world.tick, t);
@@ -2943,6 +4221,7 @@ export class WorldView {
       }
     const t = Number.isFinite(alpha) ? THREE.MathUtils.clamp(alpha, 0, 1) : 1;
     this.syncPedestrians(t);
+    this.contactShadows?.begin();
     for (const actor of world.actors) {
       if (actor.type === "pedestrian") continue;
       if (!this.roots.has(actor.id)) this.addActor(actor);
@@ -2958,6 +4237,10 @@ export class WorldView {
       const distSq = dx * dx + dz * dz;
       const detailed = actor === world.player || distSq < 68 * 68;
       record.root.visible = actor === world.player || distSq < PEDESTRIAN_CULL_LOD_SQ;
+      if (record.root.visible) {
+        const vElev = (this.sampleRoadElevationAt ?? world.terrainElevationAt)?.(p.x, p.z) ?? 0;
+        this.contactShadows?.add(p.x, (0.12 + vElev) + 0.020, p.z, actor.width ?? 1.88, actor.length ?? 4.45, p.heading, 0, 0);
+      }
       if (record.visual) {
         record.visual.visible = detailed;
         record.fallback.visible = !detailed;
@@ -2965,6 +4248,7 @@ export class WorldView {
       record.vehicleRig?.update(actor, world.sensors, t);
       if (detailed) animateWheels(record, actor);
     }
+    this.contactShadows?.end();
     const player = this.roots.get("player").root;
     this.syncRoute(player.position.x, player.position.z, player.rotation.y);
     this.syncTrajectories(player.position.x, player.position.z, player.rotation.y);
@@ -3077,47 +4361,134 @@ export class WorldView {
       ({ bestIdx } = findBestSegment(0, activePath.length - 2));
     }
 
-    let startIndex = Math.min(activePath.length - 1, bestIdx + 1);
-    while (startIndex < activePath.length - 1) {
-      const pt = activePath[startIndex];
-      const dx = pt.x - px, dz = pt.z - pz;
-      const dist = Math.hypot(dx, dz);
-      const along = dx * fx + dz * fz;
-      if (dist < 1.25 || (along < 0.35 && dist < 14)) {
-        startIndex++;
-      } else {
-        break;
-      }
+    const leadTrimM = 3.4;
+    const segA = activePath[bestIdx];
+    const segB = activePath[Math.min(activePath.length - 1, bestIdx + 1)];
+    let projX = px + fx * leadTrimM;
+    let projZ = pz + fz * leadTrimM;
+    if (segA && segB) {
+      const abx = segB.x - segA.x, abz = segB.z - segA.z;
+      const len2 = abx * abx + abz * abz;
+      const tProj = len2 > 1e-6 ? THREE.MathUtils.clamp(((px - segA.x) * abx + (pz - segA.z) * abz) / len2, 0, 1) : 0;
+      projX = segA.x + abx * tProj;
+      projZ = segA.z + abz * tProj;
     }
 
-    const startAnchor = { x: px + fx * 0.25, z: pz + fz * 0.25 };
-    const trimmed = [startAnchor];
-    for (let i = startIndex; i < activePath.length; i++) {
+    const trimmed = [];
+    let prevPt = { x: projX, z: projZ };
+    let started = false;
+    for (let i = Math.min(activePath.length - 1, bestIdx + 1); i < activePath.length; i++) {
       const pt = activePath[i];
       if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
-      if (i === startIndex) {
-        const along = (pt.x - px) * fx + (pt.z - pz) * fz;
-        if (along < 0.25) continue;
+      if (!started) {
+        const dx = pt.x - px, dz = pt.z - pz;
+        const dist = Math.hypot(dx, dz);
+        const along = dx * fx + dz * fz;
+        if (dist < leadTrimM || (along < leadTrimM && dist < 16)) {
+          prevPt = pt;
+          continue;
+        }
+        const segDx = pt.x - prevPt.x, segDz = pt.z - prevPt.z;
+        const segLen = Math.hypot(segDx, segDz);
+        const prevDist = Math.hypot(prevPt.x - px, prevPt.z - pz);
+        if (segLen > 1e-3 && prevDist < leadTrimM) {
+          const frac = THREE.MathUtils.clamp((leadTrimM - prevDist) / Math.max(dist - prevDist, 0.25), 0, 1);
+          const anchorX = prevPt.x + segDx * frac;
+          const anchorZ = prevPt.z + segDz * frac;
+          const anchorAlong = (anchorX - px) * fx + (anchorZ - pz) * fz;
+          trimmed.push(
+            anchorAlong >= leadTrimM * 0.85
+              ? { x: anchorX, z: anchorZ }
+              : { x: px + fx * leadTrimM, z: pz + fz * leadTrimM },
+          );
+        } else {
+          trimmed.push({ x: px + fx * leadTrimM, z: pz + fz * leadTrimM });
+        }
+        started = true;
       }
       trimmed.push(pt);
     }
 
+    let routePoints = trimmed;
+    const rawRoads = world.drivingRoads ?? world.roads ?? [];
+    if (trimmed.length >= 2 && rawRoads.length > 0) {
+      let avenues = this._cachedDualAmberAvenues;
+      if (!avenues || this._cachedDualAmberRoadsRef !== rawRoads) {
+        this._cachedDualAmberRoadsRef = rawRoads;
+        avenues = this._cachedDualAmberAvenues = rawRoads
+          .filter((r) => r && r.zone === "avenue" && !r.parkingBay && !r.supportApron && r.marking !== "none")
+          .map((r) => ({ road: r, halfW: (r.width ?? 12) * 0.5, frame: roadFrame(r) }));
+      }
+      if (avenues.length > 0) {
+        routePoints = new Array(trimmed.length);
+        for (let i = 0; i < trimmed.length; i++) {
+          const cur = trimmed[i];
+          const prev = trimmed[Math.max(0, i - 1)];
+          const next = trimmed[Math.min(trimmed.length - 1, i + 1)];
+          const tdx = next.x - prev.x;
+          const tdz = next.z - prev.z;
+          const tLen = Math.hypot(tdx, tdz);
+          if (tLen < 1e-4) {
+            routePoints[i] = cur;
+            continue;
+          }
+          const ux = tdx / tLen;
+          const uz = tdz / tLen;
+          let shiftX = 0;
+          let shiftZ = 0;
+          for (let aIdx = 0; aIdx < avenues.length; aIdx++) {
+            const { halfW, frame } = avenues[aIdx];
+            const dx = cur.x - frame.x1;
+            const dz = cur.z - frame.z1;
+            const along = dx * frame.ux + dz * frame.uz;
+            if (along < -2.0 || along > frame.length + 2.0) continue;
+            const align = ux * frame.ux + uz * frame.uz;
+            if (Math.abs(align) < 0.78) continue;
+            const latMag = Math.abs(-dx * frame.uz + dz * frame.ux);
+            if (latMag > halfW + 0.5) continue;
+            const dirSign = align >= 0 ? 1 : -1;
+            const avx = frame.ux * dirSign;
+            const avz = frame.uz * dirSign;
+            // Active right-hand travel lane normal (-avz, avx) matches district-navigation link.normal
+            const arx = -avz;
+            const arz = avx;
+            const currentRightM = dx * arx + dz * arz;
+            const targetMinRightM = Math.min(1.6, Math.max(0.8, halfW - 1.25));
+            if (currentRightM < targetMinRightM) {
+              const alignBlend = THREE.MathUtils.smoothstep(Math.abs(align), 0.78, 0.94);
+              const delta = (targetMinRightM - currentRightM) * alignBlend;
+              shiftX = arx * delta;
+              shiftZ = arz * delta;
+            }
+            break;
+          }
+          routePoints[i] = (shiftX !== 0 || shiftZ !== 0)
+            ? { x: cur.x + shiftX, z: cur.z + shiftZ }
+            : cur;
+        }
+      }
+    }
+
     const elevAt = this.sampleRoadElevationAt ?? world.terrainElevationAt ?? null;
-    const nextGeom = buildGroundRibbonGeometry(trimmed, {
+    const nextGeom = buildGroundRibbonGeometry(routePoints, {
       width: 0.42,
       stepM: 1.4,
       maxLengthM: 140,
       clearanceM: 0.165,
       elevationAt: elevAt,
+      fadeLeadM: 2.2,
     });
-    this.route.geometry?.dispose();
     if (!nextGeom) {
-      this.route.geometry = new THREE.BufferGeometry();
+      if (this.route.geometry?.attributes?.position) {
+        this.route.geometry.dispose();
+        this.route.geometry = new THREE.BufferGeometry();
+      }
       this.route.visible = false;
       this._routeSourceRef = null;
       this._trailingBehindM = 0;
       return;
     }
+    this.route.geometry?.dispose();
     this.route.geometry = nextGeom;
     this.route.visible = true;
     this.routeRevision = world.routeRevision;
@@ -3181,7 +4552,8 @@ export class WorldView {
         egoPoints = dFirst > 0.2 ? [frontStart, ...parsed] : parsed;
       }
     }
-    if ((!egoPoints || egoPoints.length < 2) && Math.abs(signedSpeed) > 0.25) {
+    const hasActiveRoutePath = Array.isArray(player.path) && player.path.length >= 2;
+    if ((!egoPoints || egoPoints.length < 2) && Math.abs(signedSpeed) > 0.25 && (!isManualOrPursuit || hasActiveRoutePath || isReversing)) {
       const speed = signedSpeed;
       const dirSign = speed < 0 ? -1 : 1;
       const bumperOffset = dirSign * ((player.length ?? 4.2) * 0.5 + 0.12);
@@ -3229,13 +4601,16 @@ export class WorldView {
           elevationAt: elevAt,
         })
       : null;
-    this._egoArcMesh.geometry?.dispose();
     if (egoGeom) {
+      this._egoArcMesh.geometry?.dispose();
       this._egoArcMesh.geometry = egoGeom;
       this._egoArcMesh.visible = true;
       this._egoArcActive = true;
     } else {
-      this._egoArcMesh.geometry = new THREE.BufferGeometry();
+      if (this._egoArcMesh.geometry?.attributes?.position) {
+        this._egoArcMesh.geometry.dispose();
+        this._egoArcMesh.geometry = new THREE.BufferGeometry();
+      }
       this._egoArcMesh.visible = false;
       this._egoArcActive = false;
     }
@@ -3244,7 +4619,8 @@ export class WorldView {
     if (candidateHazards.length === 0 && world.streetChaos?.active) {
       candidateHazards = collectStreetChaosHazards(world, px, pz);
     }
-    const filteredHazards = [];
+    const filteredHazards = this._filteredHazards ??= [];
+    filteredHazards.length = 0;
     for (let hIdx = 0; hIdx < candidateHazards.length && filteredHazards.length < this._hazardMeshes.length; hIdx++) {
       const item = candidateHazards[hIdx];
       const srcPts = Array.isArray(item)
@@ -3267,13 +4643,16 @@ export class WorldView {
             elevationAt: elevAt,
           })
         : null;
-      mesh.geometry?.dispose();
       if (hazardGeom) {
+        mesh.geometry?.dispose();
         mesh.geometry = hazardGeom;
         mesh.visible = true;
         activeHazards++;
-      } else {
+      } else if (mesh.geometry?.attributes?.position) {
+        mesh.geometry.dispose();
         mesh.geometry = new THREE.BufferGeometry();
+        mesh.visible = false;
+      } else {
         mesh.visible = false;
       }
     }
@@ -3283,27 +4662,60 @@ export class WorldView {
     this.updateSunShadowAnchor(player.position.x, player.position.z);
   }
   prepareFrame({ cameras = [], compactCrowd = false } = {}) {
-    if (this.metro) return this.prepareMetro(cameras, compactCrowd);
+    if (this.metro) {
+      this.prepareMetro(cameras, compactCrowd);
+      if (this.contactShadows?.mesh && this.contactShadows.mesh.count > 0 && CEL_GLOBAL_UNIFORMS.uCelSensorClean.value < 0.5) {
+        this.contactShadows.mesh.visible = true;
+      }
+      return;
+    }
     if (this.world.environment === "egypt") this.scene.matrixWorldAutoUpdate = false;
     this.scene.updateMatrixWorld();
     this.trafficBatches?.update();
+    if (this.contactShadows?.mesh && this.contactShadows.mesh.count > 0 && CEL_GLOBAL_UNIFORMS.uCelSensorClean.value < 0.5) {
+      this.contactShadows.mesh.visible = true;
+      this.contactShadows.mesh.updateMatrixWorld(true);
+    }
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this._startupAbort?.abort();
     this.trafficBatches?.dispose();
     this.districtProps?.dispose();
     this.pursuitView?.dispose();
     this.crashEffects?.dispose();
+    this.celAnimation?.dispose();
     this.streetSurfaces?.dispose();
     this.cityProps?.dispose();
+    this.contactShadows?.dispose();
+    this.contactShadows = null;
     this.cinematicRoadTextures?.dispose();
     if (this.skyDome) {
-      this.skyDome.geometry?.dispose();
-      this.skyDome.material?.dispose();
+      this.scene.remove(this.skyDome);
+      this.skyDome.traverse((child) => {
+        if (child.isMesh) {
+          child.geometry?.dispose?.();
+          child.material?.dispose?.();
+        }
+      });
       this.skyDome = null;
     }
     this.drillPatrolModels?.dispose();
+    if (this.skylineLandmarks) {
+      this.scene.remove(this.skylineLandmarks.root);
+      this.skylineLandmarks.dispose();
+      this.skylineLandmarks = null;
+    }
+    if (this.streetStorytelling) {
+      this.scene.remove(this.streetStorytelling.root);
+      this.streetStorytelling.dispose();
+      this.streetStorytelling = null;
+    }
+    if (this.rainAtmosphere) {
+      this.rainAtmosphere.dispose();
+      this.rainAtmosphere = null;
+    }
     this.scene.remove(this.egyptStreets.root);
     this.egyptStreets.dispose();
     this.facadeRelief?.dispose();

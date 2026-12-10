@@ -9,8 +9,10 @@ import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
 import { CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
+import { NATURAL_CROWD_PROFILE } from "../src/core/pedestrian.js";
 import { OBSERVED_CORRIDOR_RETREAT, PURSUIT_STOP } from "../src/core/pursuit-controls.js";
-import { DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
+import { DISPATCH_DAMAGE_FEEDBACK, HIGH_TEMPO_CHASE_PROFILE, PATROL_TRAFFIC_PREVIEW,
+  RELENTLESS_RAM_PURSUIT } from "../src/core/pursuit-gta.js";
 import { GRAND_CITY_DENSE_DEFAULTS, METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
 import { World } from "../src/core/world.js";
@@ -30,12 +32,15 @@ const protocolBytes = await readFile(join(root, protocolPath));
 const protocol = JSON.parse(protocolBytes);
 const chaseCurriculumPath = "config/pursuit-rl-city-escape-focus.json";
 const chaseCurriculum = JSON.parse(await readFile(join(root, chaseCurriculumPath), "utf8"));
-const knownSeeds = new Set([curriculum, routeCurriculum, cityRouteCurriculum, chaseCurriculum]
+const surviveCurriculumPath = "config/pursuit-rl-ai-survive.json";
+const surviveCurriculum = JSON.parse(await readFile(join(root, surviveCurriculumPath), "utf8"));
+const knownSeeds = new Set([curriculum, routeCurriculum, cityRouteCurriculum, chaseCurriculum, surviveCurriculum]
   .flatMap(manifest => [...manifest.trainingSeeds, ...manifest.validationSeeds]));
+for (const seed of surviveCurriculum.fineTuneComparisonSeeds) knownSeeds.add(seed);
 const fingerprint = bytes => createHash("sha256").update(bytes).digest("hex");
 const protocolSha256 = fingerprint(protocolBytes);
 const benchmarkInputs = [
-  protocolPath, allowlistPath, chaseCurriculumPath, "config/pursuit-rl-development.json",
+  protocolPath, allowlistPath, chaseCurriculumPath, surviveCurriculumPath, "config/pursuit-rl-development.json",
   "config/pursuit-rl-route-development.json", "config/pursuit-rl-city-route-development.json",
   "package.json", "package-lock.json", "tools/evaluate-metro-pursuit.mjs", "tools/train-pako-city-chase.mjs",
   "tools/train-metro-pursuit.mjs", "tools/metro-route-demonstrations.mjs",
@@ -214,29 +219,39 @@ export async function publicMetroReleaseProfile() {
     main.includes('const CITY_INTEGRITY = "city-integrity-v1"') &&
     main.includes('LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1"') &&
     main.includes("SAFE_SPACE_PROFILE");
-  if ((boot !== base && !integrity && !liveManual && !safeSpaceBoot) ||
+  const highTempoBoot = (boot === `${base},cityIntegrity:CITY_INTEGRITY,pedestrianRealism:NATURAL_CROWD_PROFILE,manualDriveProfile:LIVE_MANUAL_DRIVE_PROFILE,safeSpaceProfile:SAFE_SPACE_PROFILE` ||
+    boot === `${base},cityIntegrity:CITY_INTEGRITY,pedestrianRealism:NATURAL_CROWD_PROFILE,manualDriveProfile:LIVE_MANUAL_DRIVE_PROFILE,safeSpaceProfile:SAFE_SPACE_PROFILE,decisionCoPilot:SEQUENTIAL_COPILOT_PROFILE`) &&
+    main.includes('const CITY_INTEGRITY = "city-integrity-v1"') &&
+    main.includes('LIVE_MANUAL_DRIVE_PROFILE = "live-manual-v1"') &&
+    main.includes("chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE") &&
+    main.includes("pursuitAggression: RELENTLESS_RAM_PURSUIT") &&
+    main.includes('chaseWeavingProfile: "asphalt-weave-v1"');
+  if ((boot !== base && !integrity && !liveManual && !safeSpaceBoot && !highTempoBoot) ||
       !main.includes('worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID })'))
     throw new Error("Public Metro boot profile changed; review the release adapter before scoring.");
   return {
     environment: "metro", cityVersion: 5, densityProfile: METRO_DENSE_CITY,
     terrainProfile: CITY_FLYOVER_PROFILE, cityPropProfile: CITY_PROP_PROFILE,
-    ...(integrity || liveManual || safeSpaceBoot ? { cityIntegrity: "city-integrity-v1" } : {}),
-    ...(liveManual || safeSpaceBoot ? { manualDriveProfile: "live-manual-v1" } : {}),
-    ...(safeSpaceBoot ? { safeSpaceProfile: "safe-space-v1" } : {}),
+    ...(integrity || liveManual || safeSpaceBoot || highTempoBoot ? { cityIntegrity: "city-integrity-v1" } : {}),
+    ...(liveManual || safeSpaceBoot || highTempoBoot ? { manualDriveProfile: "live-manual-v1" } : {}),
+    ...(safeSpaceBoot || highTempoBoot ? { safeSpaceProfile: "safe-space-v1" } : {}),
+    ...(highTempoBoot ? { pedestrianRealism: NATURAL_CROWD_PROFILE } : {}),
     vehicle: KING_LONG_MICROBUS_ID, vehicleDynamics: "city-realism-v1",
     population: GRAND_CITY_DENSE_DEFAULTS, episodeSeconds: protocol.episodeSeconds,
     chase: "standard", actuator: SMART_ESCAPE_CONTROL, evasionProfile: "bounded-recovery-v1",
-    chaseRules: Object.fromEntries(protocol.levels.map(({ level }) => [level, publicChaseConfig(level)])),
+    chaseRules: Object.fromEntries(protocol.levels.map(({ level }) => [level, publicChaseConfig(level, highTempoBoot)])),
     plannerOnly: "guarded-smart-route-no-ppo",
     populationAllocation: "immutable seed strata; each arm uses current public boot population",
   };
 }
 
-function publicChaseConfig(level) {
+function publicChaseConfig(level, highTempoBoot) {
   return {
     ruleset: "dispatch-v1", damageFeedback: DISPATCH_DAMAGE_FEEDBACK, wantedLevelMax: 5,
     maxActivePatrols: 14, curbSupport: METRO_CITY_CURBS, chasePresence: AGGRESSIVE_CHASE_PRESENCE,
     tacticalPursuit: TACTICAL_PURSUIT_MODE, policeFairness: "city-fair-v1",
+    ...(highTempoBoot ? { chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE, chaseWeavingProfile: "asphalt-weave-v1",
+      ...(level >= 4 ? { pursuitAggression: RELENTLESS_RAM_PURSUIT } : {}) } : {}),
     ...(level >= 3 ? { cityPackPressure: CITY_SUSTAINED_PACK } : {}),
     ...(level >= 4 ? { routeMemory: OBSERVED_CORRIDOR_RETREAT } : {}),
     patrolTrafficPreview: PATROL_TRAFFIC_PREVIEW, patrolChainYield: PATROL_LATERAL_YIELD,
@@ -250,8 +265,10 @@ function pose(actor) {
 // DOM-free execution of the public standard Chase world and frozen driver, not the legacy training environment.
 export function runPublicMetroChase(entry, profile, policy, seconds = profile.episodeSeconds) {
   const { seed, level } = entry;
-  const { cityVersion, densityProfile, terrainProfile, cityIntegrity } = profile;
-  const world = new World({ seed, cityVersion, densityProfile, terrainProfile, cityIntegrity }, "metro");
+  const { cityVersion, densityProfile, terrainProfile, cityIntegrity, pedestrianRealism,
+    manualDriveProfile, safeSpaceProfile } = profile;
+  const world = new World({ seed, cityVersion, densityProfile, terrainProfile, cityIntegrity,
+    pedestrianRealism, manualDriveProfile, safeSpaceProfile }, "metro");
   const selected = world.command({ type: "player-vehicle", model: profile.vehicle });
   if (!selected.ok || world.player.vehicleModel !== profile.vehicle || world.config.cityIntegrity !== cityIntegrity ||
       world.config.cityPropProfile !== profile.cityPropProfile || world.config.vehicleDynamics !== profile.vehicleDynamics)

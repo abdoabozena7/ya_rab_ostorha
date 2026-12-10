@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#181614" />
     <link rel="icon" href="data:," />
     <title>Ya Rab Ostorha — Camera-First Driving Prototype</title>
     <link rel="stylesheet" href="/public/threejs/game.styles.css" />
@@ -10,7 +11,18 @@
   <body>
     <header class="topbar">
       <div class="brand">
-        YA RAB OSTORHA <small id="environmentLabel">City simulation</small>
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <polygon points="3,19 10,5 15,5 8,19" fill="#eba438" />
+          <polygon points="11,19 18,5 21,5 14,19" fill="#e05528" />
+        </svg>
+        <div class="brand-copy">
+          <span class="brand-title-row">YA RAB OSTORHA <span class="brand-ar" dir="rtl" lang="ar">يا رب استرها</span></span>
+          <small id="environmentLabel">Greater Cairo · 2 AM Rain</small>
+        </div>
+      </div>
+      <div id="districtHudBadge" class="district-hud-badge" role="status" aria-live="polite">
+        <span id="districtHudAr" class="district-hud-ar" dir="rtl" lang="ar">ميدان التحرير · شارع التحرير</span>
+        <span id="districtHudEn" class="district-hud-en">Tahrir Downtown</span>
       </div>
       <div id="tripLabel" role="status">Choose a destination on the phone</div>
       <nav aria-label="Simulation tools">
@@ -37,6 +49,8 @@
             <button id="settingsBtn" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
           </div>
         </details>
+        <button id="labAiSurviveBtn" type="button" hidden>Preview AI Survive</button>
+        <button id="labAiSurviveNextSeedBtn" type="button" hidden>Next seed</button>
       </nav>
     </header>
     <section id="chaseBar" class="chase-bar" role="region" aria-label="Active chase HUD" hidden>
@@ -87,6 +101,18 @@
       </div>
       <button id="stopChaosBtn" class="chaos-bar__stop" type="button">End mode</button>
     </section>
+    <div id="surviveIntroBanner" class="survive-intro-banner" hidden aria-live="polite">
+      <div class="survive-intro-banner__body">
+        <div class="survive-intro-banner__meta">
+          <span id="surviveIntroTag" class="survive-intro-banner__tag">CAN AI SURVIVE? · LIVE SIEGE</span>
+          <strong id="surviveIntroTitle" class="survive-intro-banner__title">MULTI-LAYER SIEGE — AERIAL SIEGE SCAN</strong>
+        </div>
+        <button id="surviveIntroSkipBtn" class="survive-intro-banner__skip" type="button">Skip intro · Space</button>
+      </div>
+      <div class="survive-intro-banner__progress" aria-hidden="true">
+        <div id="surviveIntroProgressFill" class="survive-intro-banner__progress-fill" style="width: 0%"></div>
+      </div>
+    </div>
     <div id="loadingStatus" role="status">Loading scene…</div>
     <aside id="pursuitPanelHost" hidden></aside>
     <aside id="neuralNetPanel" hidden aria-label="Live neural network visualizer"></aside>
@@ -94,7 +120,9 @@
     <aside id="driveSense" aria-labelledby="driveSenseTitle" hidden>
       <header>
         <h2 id="driveSenseTitle">What the car sees</h2>
-        <button id="driveSenseClose" type="button" aria-label="Close car's view">×</button>
+        <button id="driveSenseClose" type="button" aria-label="Close car's view">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+        </button>
       </header>
       <div class="drive-sense-views">
         <figure>
@@ -123,11 +151,11 @@
       <div class="phone-head">Destination <span>YA RAB OSTORHA</span></div>
       <p>Where should the car go?</p>
       <form id="destinationForm">
-        <label for="destinationInput">Destination or request</label
+        <label for="destinationInput">Destination or request · المشوار</label
         ><input
           id="destinationInput"
           maxlength="600"
-          placeholder="e.g. Take me to buy groceries"
+          placeholder="اكتب مشوارك · e.g. Cairo Tower, Tahrir, الفرن"
           required
           autocomplete="off"
         />
@@ -138,7 +166,7 @@
           </button>
         </div>
       </form>
-      <div class="caption">Available places</div>
+      <div class="caption">Available places · وجهات القاهرة</div>
       <div id="phonePlaces"></div>
       <div id="phoneStatus" role="status">
         Type or speak a destination, or choose a place.
@@ -156,7 +184,9 @@
     >
       <div class="drawer-head">
         <h2 id="settingsTitle">Simulation settings</h2>
-        <button id="closeSettings" aria-label="Close settings">×</button>
+        <button id="closeSettings" type="button" aria-label="Close settings">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+        </button>
       </div>
       <details id="graphicsSettings" class="graphics-settings">
         <summary><span>Graphics</span><span id="graphicsSummaryValue">Auto</span></summary>
@@ -215,6 +245,59 @@
         </div>
         <button id="graphicsReset" type="button">Reset to Auto</button>
         <p id="graphicsStatus" role="status"></p>
+      </details>
+      <details id="atmosphereSettings" class="graphics-settings" open>
+        <summary><span>Atmosphere &amp; Weather</span><span id="atmosphereSummaryValue">Cairo 2 AM Rain</span></summary>
+        <p>Switch between 2 AM rainy neo-noir profiles, damp twilight, and sunlit Cairo daylight without altering AI sensors.</p>
+        <label for="atmosphereProfileSelect">Cinematic profile</label>
+        <select id="atmosphereProfileSelect">
+          <option value="cairo-noir-rain-2am" selected>Cairo 2 AM Rain · Neo-Noir (Hero)</option>
+          <option value="giza-sodium-downpour">Giza Downpour · 1950K Street Racing</option>
+          <option value="downtown-wet-cinema">Downtown Cinema · 2900K Crime Thriller</option>
+          <option value="giza-dusk-damp">Giza Twilight · Damp Dusk</option>
+          <option value="cairo-golden-drive">Cairo Golden Daylight</option>
+          <option value="zamalek-crisp-morning">Zamalek Crisp Morning</option>
+          <option value="mokattam-sunset-contra">Mokattam Sunset Contra-Jour</option>
+        </select>
+        <div class="graphics-slider">
+          <label for="atmosphereRainRange">Rainfall intensity</label>
+          <output id="atmosphereRainValue" for="atmosphereRainRange">55%</output>
+          <input id="atmosphereRainRange" type="range" min="0" max="100" value="55" />
+        </div>
+        <div class="graphics-slider">
+          <label for="atmosphereWetnessRange">Road wetness</label>
+          <output id="atmosphereWetnessValue" for="atmosphereWetnessRange">68%</output>
+          <input id="atmosphereWetnessRange" type="range" min="0" max="100" value="68" />
+        </div>
+      </details>
+      <details id="audioMixerSettings" class="graphics-settings">
+        <summary><span>Egyptian Soundscape Mixer</span><span id="audioSummaryValue">80%</span></summary>
+        <p>Spatial rain, wet tire spray, diesel &amp; tuk-tuk engines, polite street horns, and pursuit sirens.</p>
+        <div class="graphics-slider">
+          <label for="audioMasterRange">Master volume</label>
+          <output id="audioMasterValue" for="audioMasterRange">80%</output>
+          <input id="audioMasterRange" type="range" min="0" max="100" value="80" />
+        </div>
+        <div class="graphics-slider">
+          <label for="audioAmbienceRange">Rain &amp; street ambience</label>
+          <output id="audioAmbienceValue" for="audioAmbienceRange">68%</output>
+          <input id="audioAmbienceRange" type="range" min="0" max="100" value="68" />
+        </div>
+        <div class="graphics-slider">
+          <label for="audioEnginesRange">Engines &amp; wet tires</label>
+          <output id="audioEnginesValue" for="audioEnginesRange">74%</output>
+          <input id="audioEnginesRange" type="range" min="0" max="100" value="74" />
+        </div>
+        <div class="graphics-slider">
+          <label for="audioTrafficRange">Traffic &amp; horns</label>
+          <output id="audioTrafficValue" for="audioTrafficRange">55%</output>
+          <input id="audioTrafficRange" type="range" min="0" max="100" value="55" />
+        </div>
+        <div class="graphics-slider">
+          <label for="audioPursuitRange">Pursuit sirens &amp; tension</label>
+          <output id="audioPursuitValue" for="audioPursuitRange">58%</output>
+          <input id="audioPursuitRange" type="range" min="0" max="100" value="58" />
+        </div>
       </details>
       <p>
         The same seed and commands reproduce the same simulation. Starting
@@ -301,6 +384,33 @@
       </div>
       <div id="replayProgress" role="status"></div>
       <section id="labScenarios" hidden>
+        <div id="labSurviveArena" class="lab-survive-arena">
+          <h3>AI Survive · Multi-Seed Crisis Arena</h3>
+          <p>Drop into randomized mid-pursuit 8–10 car encirclements with narrow gaps &amp; walking crowds</p>
+          <label for="labSurviveScenarioSelect">Hard scenario</label>
+          <select id="labSurviveScenarioSelect">
+            <option value="">Auto Mix · All 6 Hard Scenarios</option>
+            <option value="pincer-crossfire">Pincer Crossfire · 4-Way Intersection</option>
+            <option value="rolling-box-trap">Rolling Box Trap · High-Speed Box-In</option>
+            <option value="cul-de-sac-trap">Sealed Cul-de-Sac · Dead-End J-Turn</option>
+            <option value="crosswalk-split-hazard">Crosswalk Split · Pedestrians vs Pack</option>
+            <option value="alley-chicane-ambush">Alley Chicane · Staggered Double-Gate</option>
+            <option value="relentless-gauntlet">Relentless Gauntlet · Multi-Wave Crazy</option>
+          </select>
+          <label for="labTimeScaleSelect">Physics speed</label>
+          <select id="labTimeScaleSelect">
+            <option value="1">1× Real-time</option>
+            <option value="0.5">0.5× Slow-Mo</option>
+            <option value="0.25">0.25× Micro-Inspect</option>
+          </select>
+          <div class="actions">
+            <button id="labSurviveScenarioBtn" type="button" class="primary">Launch AI Survive Ambush</button>
+            <button id="labSurviveNextBtn" type="button">Next Random Seed</button>
+            <button id="labStepTickBtn" type="button">Step +1 Tick</button>
+            <button id="labResetSeedBtn" type="button">Replay Same Seed</button>
+            <button id="labSurviveTrainPresetBtn" type="button">Train PPO on AI Survive</button>
+          </div>
+        </div>
         <h3>Test scenarios</h3>
         <div class="actions">
           <button data-scenario="crossing">Pedestrian crossing</button
@@ -321,6 +431,7 @@
               <option value="chase-level-3">City chase · Level 3</option>
               <option value="chase-level-4">City chase · Level 4</option>
               <option value="chase-level-5">Dense City chase · Level 5</option>
+              <option value="ai-survive">AI Survive · Moving encirclement</option>
             </optgroup>
             <option value="maneuver" selected>Basic maneuvering</option>
             <option value="left-crossing">L09 · Pedestrian from the left</option>
@@ -442,7 +553,9 @@
     >
       <div class="drawer-head">
         <h2>Decision lab</h2>
-        <button id="closeInspector" aria-label="Close decision lab">×</button>
+        <button id="closeInspector" type="button" aria-label="Close decision lab">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+        </button>
       </div>
       <p class="inspector-note">
         Live measurements from this run. Front-camera detections and observed
@@ -450,6 +563,26 @@
         guard remains active; unavailable vision is not a guaranteed clear road.
       </p>
       <div id="decisionGraph" class="decision-graph"></div>
+      <section id="decisionCounterfactualLab" class="decision-cf-lab" aria-label="Live environment recognition and counterfactual decision trace">
+        <div class="decision-cf-head">
+          <h3 class="sensor-title">Recognized Environment &amp; Rules</h3>
+          <span id="decisionArchetypeBadge" class="decision-cf-badge">CLEAR_CRUISE</span>
+        </div>
+        <div id="decisionSpecialistLine" class="decision-cf-sub">Specialist: cruise-cutin · Legal ego scan</div>
+        <div id="decisionSequentialPlan" class="decision-seq-strip" aria-label="3-stage sequential decision plan">1: Cruise · 2: Stabilize · 3: Hold</div>
+        <div id="decisionCorridorBars" class="decision-corridor-bars" aria-label="7 forward driving corridors"></div>
+        <div id="decisionRuleBadges" class="decision-rule-badges" aria-label="Explicit safety rules H1 to H5"></div>
+        <div class="decision-cf-head">
+          <h3 class="sensor-title">3-Stage Counterfactuals (12)</h3>
+          <span id="decisionRegretBadge" class="decision-cf-regret">Regret 0.00</span>
+        </div>
+        <div id="decisionCandidateList" class="decision-candidate-list"></div>
+        <div class="decision-audit-box">
+          <button id="stageHighwayWeaveBtn" type="button" class="decision-audit-btn">Stage Highway Weave Rescue (Live City)</button>
+          <button id="runDecisionAuditBtn" type="button" class="decision-audit-btn">Run 40-Seed Sequential Audit</button>
+          <div id="decisionAuditOutput" class="decision-audit-output" role="status">Ready · 10 randomized families (3-stage rollouts)</div>
+        </div>
+      </section>
       <h3 class="sensor-title">Virtual proximity sensors · filtered metres</h3>
       <div id="sensorReadout" class="sensor-readout"></div>
       <div id="inspectorMetrics" class="inspector-metrics"></div>

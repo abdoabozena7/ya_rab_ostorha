@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { isDiagonalRoad, pointOnRoad, roadFrame } from "../core/geometry.js";
+import { isDiagonalRoad, overlaps, pointOnRoad, roadFrame } from "../core/geometry.js";
 import { avenueCrossings } from "../core/district-behavior.js";
 import { addFlyoverHeight, FLYOVER_WALL, flyoverWallHeightAt } from "../core/city-flyover.js";
 import { PLAYER_VEHICLE } from "../core/vehicle-spec.js";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { applyCelMaterial } from "./cel-shader.js";
 
 export const ROAD_TOP_OFFSET_M = 0.115;
 export const ROAD_BOTTOM_OFFSET_M = 0.055;
@@ -16,9 +18,9 @@ export const ROAD_TILE_METRES = 2.5;
 export const PAVEMENT_TILE_METRES = 1.8;
 
 const CITY_V4_SURFACE_BASE = Object.freeze({
-  road: 0x43484a,
-  pavement: 0xa2a39b,
-  retaining: 0x9c9a90,
+  road: 0xe8e4dc,
+  pavement: CEL_PALETTE.sidewalkWarmSandstone,
+  retaining: CEL_PALETTE.retainingWallTerracotta,
 });
 
 function evalCompiledHills(hills, x, z) {
@@ -380,6 +382,7 @@ function buildRibbonSlabGeometry({
   bottomFn,
   elev,
   tileMetres,
+  roadLocalWidth = 0,
 }) {
   const nS = sValues.length;
   const nT = tValues.length;
@@ -418,8 +421,11 @@ function buildRibbonSlabGeometry({
   };
 
   // 1. Top surface grid (isolated from vertical skirts so top normals stay pure)
+  const useLocalRoadUv = roadLocalWidth > 0;
+  const invRoadSpan = useLocalRoadUv ? 1 / Math.max(6, roadLocalWidth) : 0;
   for (let i = 0; i < nS; i++) {
     const s = sValues[i];
+    const vLocal = s / 16.0;
     for (let j = 0; j < nT; j++) {
       const t = tValues[j];
       const idx = i * nT + j;
@@ -431,7 +437,9 @@ function buildRibbonSlabGeometry({
       wzGrid[idx] = wz;
       eGrid[idx] = e;
       yTopGrid[idx] = yTop;
-      writeVertex(wx, yTop, wz, wx / tileMetres, wz / tileMetres);
+      const uTop = useLocalRoadUv ? 0.5 + t * invRoadSpan : wx / tileMetres;
+      const vTop = useLocalRoadUv ? vLocal : wz / tileMetres;
+      writeVertex(wx, yTop, wz, uTop, vTop);
     }
   }
 
@@ -610,6 +618,9 @@ function evaluateRoadSurfaceMeshElev(surface, x, z) {
   return e00 + u * (e11 - e01) + v * (e01 - e00);
 }
 
+const DRIVE_DOUBLE_AMBER_HEX = 0xddd8cb;
+const DRIVE_SHOULDER_IVORY_HEX = 0xe4dfd2;
+
 function buildConformedMarking({
   roadSurface,
   allRoadSurfaces,
@@ -619,14 +630,15 @@ function buildConformedMarking({
   markLength,
   elev,
   cityStreetFinish,
+  colorHex = null,
 }) {
-  const { basis, sValues } = roadSurface;
+  const { basis, sValues, tValues } = roadSurface;
   const sStart = sCenter - markLength / 2;
   const sEnd = sCenter + markLength / 2;
   const halfW = markWidth / 2;
 
   const sSet = [sStart, sEnd];
-  const subSegments = 4;
+  const subSegments = Math.max(4, Math.ceil(markLength / 2.2));
   for (let k = 1; k < subSegments; k++) {
     sSet.push(sStart + (markLength * k) / subSegments);
   }
@@ -640,6 +652,26 @@ function buildConformedMarking({
     if (sSet[i] - markS[markS.length - 1] > 0.03) markS.push(sSet[i]);
   }
   markS[markS.length - 1] = sEnd;
+
+  const tStart = tCenter - halfW;
+  const tEnd = tCenter + halfW;
+  const tSet = [tStart, tEnd];
+  if (markWidth > 0.75) {
+    const tSub = Math.max(2, Math.ceil(markWidth / 1.15));
+    for (let k = 1; k < tSub; k++) {
+      tSet.push(tStart + (markWidth * k) / tSub);
+    }
+    for (let j = 0; j < tValues.length; j++) {
+      const tv = tValues[j];
+      if (tv > tStart + 0.03 && tv < tEnd - 0.03) tSet.push(tv);
+    }
+    tSet.sort((a, b) => a - b);
+  }
+  const markT = [tSet[0]];
+  for (let j = 1; j < tSet.length; j++) {
+    if (tSet[j] - markT[markT.length - 1] > 0.025) markT.push(tSet[j]);
+  }
+  markT[markT.length - 1] = tEnd;
 
   const surfaceElevAt = (wx, wz) => {
     let best = elev(wx, wz);
@@ -664,11 +696,10 @@ function buildConformedMarking({
   };
 
   if (!cityStreetFinish) {
-    const markT = Float64Array.from([tCenter - halfW, tCenter + halfW]);
     const { geometry } = buildRibbonSlabGeometry({
       basis,
       sValues: Float64Array.from(markS),
-      tValues: markT,
+      tValues: Float64Array.from(markT),
       topOffset: MARKING_TOP_OFFSET_M + 0.0025,
       bottomFn: (e) => MARKING_TOP_OFFSET_M - 0.0025 + e,
       elev: surfaceElevAt,
@@ -680,68 +711,70 @@ function buildConformedMarking({
   const cx = basis.x1 + basis.ux * sCenter + basis.vx * tCenter;
   const cz = basis.z1 + basis.uz * sCenter + basis.vz * tCenter;
   const wear = (Math.abs(Math.floor(cx * 13 + cz * 17)) % 9) / 8;
-  const notch = 0.09 + wear * 0.16;
-  const tint = new THREE.Color(0xd0c8b6).multiplyScalar(0.69 + wear * 0.31);
+  const isCrosswalkStripe = markWidth >= 0.3;
+  const isAvenueCenter = !isCrosswalkStripe && roadSurface.road?.zone === "avenue";
+  const baseMarkingHex =
+    colorHex ??
+    (isCrosswalkStripe
+      ? DRIVE_SHOULDER_IVORY_HEX
+      : isAvenueCenter
+        ? DRIVE_DOUBLE_AMBER_HEX
+        : CEL_PALETTE.laneMarkingGoldIvory);
+  const baseColor = new THREE.Color(baseMarkingHex);
 
   const nRows = markS.length;
-  const vertCount = nRows * 2;
+  const nCols = markT.length;
+  const vertCount = nRows * nCols;
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const indices = new Uint16Array((nRows - 1) * 6);
+  const indices = new Uint16Array((nRows - 1) * (nCols - 1) * 6);
 
   for (let i = 0; i < nRows; i++) {
-    const sBase = markS[i];
-    const isFirst = i === 0;
-    const isLast = i === nRows - 1;
-    const tLeft =
-      tCenter - halfW + (isFirst ? markWidth * notch * 0.45 : 0);
-    const tRight =
-      tCenter + halfW - (isLast ? markWidth * notch * 0.45 : 0);
-    const sLeft = sBase + (isFirst ? markLength * 0.025 : 0);
-    const sRight = sBase - (isLast ? markLength * 0.025 : 0);
-
-    const lx = basis.x1 + basis.ux * sLeft + basis.vx * tLeft;
-    const lz = basis.z1 + basis.uz * sLeft + basis.vz * tLeft;
-    const ly = MARKING_TOP_OFFSET_M + surfaceElevAt(lx, lz);
-
-    const rx = basis.x1 + basis.ux * sRight + basis.vx * tRight;
-    const rz = basis.z1 + basis.uz * sRight + basis.vz * tRight;
-    const ry = MARKING_TOP_OFFSET_M + surfaceElevAt(rx, rz);
-
-    const vL = i * 2;
-    const vR = vL + 1;
-    positions[vL * 3] = lx;
-    positions[vL * 3 + 1] = ly;
-    positions[vL * 3 + 2] = lz;
-    uvs[vL * 2] = lx;
-    uvs[vL * 2 + 1] = lz;
-    colors[vL * 3] = tint.r;
-    colors[vL * 3 + 1] = tint.g;
-    colors[vL * 3 + 2] = tint.b;
-
-    positions[vR * 3] = rx;
-    positions[vR * 3 + 1] = ry;
-    positions[vR * 3 + 2] = rz;
-    uvs[vR * 2] = rx;
-    uvs[vR * 2 + 1] = rz;
-    colors[vR * 3] = tint.r;
-    colors[vR * 3 + 1] = tint.g;
-    colors[vR * 3 + 2] = tint.b;
+    const sVal = markS[i];
+    for (let j = 0; j < nCols; j++) {
+      const tVal = markT[j];
+      const wx = basis.x1 + basis.ux * sVal + basis.vx * tVal;
+      const wz = basis.z1 + basis.uz * sVal + basis.vz * tVal;
+      const wy = MARKING_TOP_OFFSET_M + surfaceElevAt(wx, wz);
+      // Subtle 0.80..0.96 longitudinal #DRIVE paint wear & wheel-track scuffing
+      const waveA = 0.5 + 0.5 * Math.sin(wx * 0.21 + wz * 0.17 + wear * 3.7);
+      const waveB = 0.5 + 0.5 * Math.cos(wx * 0.59 - wz * 0.51 + sVal * 0.33);
+      const tireScuff = isCrosswalkStripe
+        ? 0.34 *
+          (Math.exp(-(((Math.abs(tVal) - 1.65) / 0.68) ** 2)) +
+            Math.exp(-(((Math.abs(tVal) - 4.05) / 0.78) ** 2)))
+        : 0;
+      const wearMod =
+        0.80 + 0.16 * Math.max(0, Math.min(1, 0.56 * waveA + 0.44 * waveB - tireScuff));
+      const vIdx = i * nCols + j;
+      positions[vIdx * 3] = wx;
+      positions[vIdx * 3 + 1] = wy;
+      positions[vIdx * 3 + 2] = wz;
+      uvs[vIdx * 2] = wx;
+      uvs[vIdx * 2 + 1] = wz;
+      colors[vIdx * 3] = baseColor.r * wearMod;
+      colors[vIdx * 3 + 1] = baseColor.g * wearMod;
+      colors[vIdx * 3 + 2] = baseColor.b * wearMod;
+    }
   }
 
   let idx = 0;
   for (let i = 0; i < nRows - 1; i++) {
-    const v00 = i * 2;
-    const v01 = v00 + 1;
-    const v10 = v00 + 2;
-    const v11 = v00 + 3;
-    indices[idx++] = v00;
-    indices[idx++] = v10;
-    indices[idx++] = v11;
-    indices[idx++] = v00;
-    indices[idx++] = v11;
-    indices[idx++] = v01;
+    const r0 = i * nCols;
+    const r1 = (i + 1) * nCols;
+    for (let j = 0; j < nCols - 1; j++) {
+      const v00 = r0 + j;
+      const v01 = r0 + j + 1;
+      const v10 = r1 + j;
+      const v11 = r1 + j + 1;
+      indices[idx++] = v00;
+      indices[idx++] = v10;
+      indices[idx++] = v11;
+      indices[idx++] = v00;
+      indices[idx++] = v11;
+      indices[idx++] = v01;
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -751,6 +784,66 @@ function buildConformedMarking({
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function collectClearRoadMarkingSpans({
+  basis,
+  tProbe = 0,
+  crossingsLocal,
+  blockerRoads,
+  endPadM = 3.2,
+  crossPadM = 2.8,
+  roadMarginM = -2.0,
+  maxChunkM = 12.0,
+}) {
+  const sLo = endPadM;
+  const sHi = basis.length - endPadM;
+  if (sHi - sLo < 2.2) return [];
+
+  const step = 0.5;
+  const count = Math.max(2, Math.ceil((sHi - sLo) / step));
+  const rawSpans = [];
+  let openS = null;
+  const pt = { x: 0, z: 0 };
+
+  for (let k = 0; k <= count; k++) {
+    const s = k === count ? sHi : sLo + ((sHi - sLo) * k) / count;
+    let blocked = false;
+    for (let c = 0; c < crossingsLocal.length; c++) {
+      if (Math.abs(crossingsLocal[c] - s) < crossPadM) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked && blockerRoads.length > 0) {
+      pt.x = basis.x1 + basis.ux * s + basis.vx * tProbe;
+      pt.z = basis.z1 + basis.uz * s + basis.vz * tProbe;
+      if (pointOnAnyRoad(pt, blockerRoads, roadMarginM)) blocked = true;
+    }
+    if (!blocked) {
+      if (openS === null) openS = s;
+    } else if (openS !== null) {
+      const prevS = k > 0 ? sLo + ((sHi - sLo) * (k - 1)) / count : openS;
+      if (prevS - openS >= 2.2) rawSpans.push([openS, prevS]);
+      openS = null;
+    }
+  }
+  if (openS !== null && sHi - openS >= 2.2) {
+    rawSpans.push([openS, sHi]);
+  }
+
+  const chunks = [];
+  for (let i = 0; i < rawSpans.length; i++) {
+    const [a, b] = rawSpans[i];
+    const spanLen = b - a;
+    const nChunks = Math.max(1, Math.ceil(spanLen / maxChunkM));
+    for (let c = 0; c < nChunks; c++) {
+      const c0 = a + (spanLen * c) / nChunks;
+      const c1 = a + (spanLen * (c + 1)) / nChunks;
+      if (c1 - c0 >= 1.6) chunks.push([c0, c1]);
+    }
+  }
+  return chunks;
 }
 
 function buildRetainingSpanGeometry({
@@ -952,6 +1045,22 @@ export function buildTerrainRoadParts(
   let elevationAt = elevationAtInput;
   let options = optionsInput ?? {};
 
+  const rawOpts =
+    !Array.isArray(roadsInput) && roadsInput && typeof roadsInput === "object"
+      ? drivingRoadsInput && typeof drivingRoadsInput === "object" && !Array.isArray(drivingRoadsInput)
+        ? drivingRoadsInput
+        : optionsInput
+      : typeof drivingRoadsInput === "function"
+        ? elevationAtInput && typeof elevationAtInput === "object"
+          ? elevationAtInput
+          : optionsInput
+        : optionsInput;
+  const useRoadLocalUv =
+    rawOpts?.roadLocalUv ??
+    (!Array.isArray(roadsInput) ||
+      "flyover" in (rawOpts ?? {}) ||
+      "environment" in (rawOpts ?? {}));
+
   if (!Array.isArray(roads) && roads && typeof roads === "object") {
     const world = roads;
     options =
@@ -1150,6 +1259,7 @@ export function buildTerrainRoadParts(
       bottomFn: (e) => ROAD_BOTTOM_OFFSET_M + e,
       elev: roadElev,
       tileMetres: ROAD_TILE_METRES,
+      roadLocalWidth: useRoadLocalUv ? road.width : 0,
     });
     roadParts.push(roadSlab.geometry);
     roadSegments += grid.sValues.length - 1;
@@ -1169,48 +1279,256 @@ export function buildTerrainRoadParts(
     });
   }
 
-  // 3. Build slope-conformed lane markings & zebra crosswalks (0.1205 + elev)
-  for (let rIdx = 0; rIdx < roadSurfaces.length; rIdx++) {
+  // 3. Build slope-conformed #DRIVE lane markings, double-amber centerlines, ivory shoulders, stop bars & crosswalks
+  // Process orthogonal avenues first by width, then diagonal avenues, then collectors so primary junction throats
+  // claim clean crosswalk clearance and acute/multi-way intersecting roads never overlap into zebra checkerboards.
+  const markingOrder = roadSurfaces
+    .map((_, idx) => idx)
+    .sort((ia, ib) => {
+      const a = roadSurfaces[ia].road;
+      const b = roadSurfaces[ib].road;
+      const rankA = (a.zone === "avenue" ? 0 : 2) + (isDiagonalRoad(a) ? 1 : 0);
+      const rankB = (b.zone === "avenue" ? 0 : 2) + (isDiagonalRoad(b) ? 1 : 0);
+      if (rankA !== rankB) return rankA - rankB;
+      return (b.width ?? 0) - (a.width ?? 0) || ia - ib;
+    });
+  const placedCrosswalks = [];
+  const placedStopBars = [];
+  const probePt = { x: 0, z: 0 };
+
+  for (let orderIdx = 0; orderIdx < markingOrder.length; orderIdx++) {
+    const rIdx = markingOrder[orderIdx];
     const roadSurface = roadSurfaces[rIdx];
     const { road, basis } = roadSurface;
     const markElev = roadSurface.isFlyoverRoad ? elev : groundElev;
+    if (road.parkingBay || road.supportApron) continue;
 
-    if (isDiagonalRoad(road)) {
-      const crossings = metro
+    const isDiag = isDiagonalRoad(road);
+    const rawCrossings = metro
+      ? isDiag
         ? diagAvenueCrossings(road, drivingRoads, roads)
-        : [];
-      for (const along of crossings) {
-        for (
-          let offset = -road.width / 2 + 0.75;
-          offset < road.width / 2 - 0.3;
-          offset += 0.95
-        ) {
+        : avenueCrossings(road, drivingRoads)
+      : [];
+    const candidateCrossingsLocal = (
+      isDiag ? rawCrossings : rawCrossings.map((along) => along - basis.sOrigin)
+    )
+      .slice()
+      .sort((a, b) => a - b);
+
+    const otherDrivingBlockers = drivingRoads.filter(
+      (other) =>
+        other !== road &&
+        !other.parkingBay &&
+        !other.supportApron &&
+        Boolean(isFlyoverRoad(other)) === roadSurface.isFlyoverRoad,
+    );
+    const otherCenterBlockers = roads.filter(
+      (other) =>
+        other !== road &&
+        (!other.parkingBay || other.supportApron) &&
+        (isDiag || other.axis !== road.axis),
+    );
+    const otherShoulderBlockers = roads.filter((other) => other !== road);
+
+    const halfRoadW = road.width / 2;
+    const crosswalkLateralSamples = [
+      -halfRoadW + 0.65,
+      -halfRoadW * 0.5,
+      0,
+      halfRoadW * 0.5,
+      halfRoadW - 0.65,
+    ];
+    const isCrosswalkClearAt = (sCand, acceptedSameRoad) => {
+      if (sCand <= 6.2 || sCand >= basis.length - 6.2) return false;
+      for (let i = 0; i < acceptedSameRoad.length; i++) {
+        if (Math.abs(acceptedSameRoad[i] - sCand) < 9.0) return false;
+      }
+      for (const ds of [-1.2, 0, 1.2]) {
+        const sSample = sCand + ds;
+        for (let k = 0; k < crosswalkLateralSamples.length; k++) {
+          const tSample = crosswalkLateralSamples[k];
+          probePt.x = basis.x1 + basis.ux * sSample + basis.vx * tSample;
+          probePt.z = basis.z1 + basis.uz * sSample + basis.vz * tSample;
+          if (pointOnAnyRoad(probePt, otherDrivingBlockers, -0.45)) return false;
+        }
+      }
+      const candBox = {
+        x: basis.x1 + basis.ux * sCand,
+        z: basis.z1 + basis.uz * sCand,
+        width: road.width + 0.8,
+        length: 3.6,
+        heading: basis.heading,
+      };
+      for (let i = 0; i < placedCrosswalks.length; i++) {
+        const prev = placedCrosswalks[i];
+        if (prev.flyover !== roadSurface.isFlyoverRoad) continue;
+        if (overlaps(candBox, prev, 0.9)) return false;
+      }
+      return true;
+    };
+
+    const crossingsLocal = [];
+    const throatCrossingsLocal = [...candidateCrossingsLocal];
+    for (let cIdx = 0; cIdx < candidateCrossingsLocal.length; cIdx++) {
+      const sRaw = candidateCrossingsLocal[cIdx];
+      let chosenS = null;
+      if (isCrosswalkClearAt(sRaw, crossingsLocal)) {
+        chosenS = sRaw;
+      } else {
+        // At skewed/diagonal junctions, nudge the crosswalk back from the intersection throat if clear
+        probePt.x = basis.x1 + basis.ux * (sRaw + 4.5);
+        probePt.z = basis.z1 + basis.uz * (sRaw + 4.5);
+        const plusBlocked = pointOnAnyRoad(probePt, otherDrivingBlockers, -1.5);
+        probePt.x = basis.x1 + basis.ux * (sRaw - 4.5);
+        probePt.z = basis.z1 + basis.uz * (sRaw - 4.5);
+        const minusBlocked = pointOnAnyRoad(probePt, otherDrivingBlockers, -1.5);
+        const awaySign = plusBlocked && !minusBlocked ? -1 : !plusBlocked && minusBlocked ? 1 : 0;
+        const dirs = awaySign !== 0 ? [awaySign] : [-1, 1];
+        for (let d = 0; d < dirs.length && chosenS === null; d++) {
+          for (const stepBack of [2.6, 5.2, 7.8]) {
+            const sNudged = sRaw + dirs[d] * stepBack;
+            if (isCrosswalkClearAt(sNudged, crossingsLocal)) {
+              chosenS = sNudged;
+              break;
+            }
+          }
+        }
+      }
+      if (chosenS !== null) {
+        crossingsLocal.push(chosenS);
+        if (Math.abs(chosenS - sRaw) > 0.5) {
+          throatCrossingsLocal.push(chosenS, 0.5 * (chosenS + sRaw));
+        }
+        placedCrosswalks.push({
+          x: basis.x1 + basis.ux * chosenS,
+          z: basis.z1 + basis.uz * chosenS,
+          width: road.width + 0.8,
+          length: 3.6,
+          heading: basis.heading,
+          flyover: roadSurface.isFlyoverRoad,
+        });
+      }
+    }
+    crossingsLocal.sort((a, b) => a - b);
+
+    // 3A. Deduplicated Zebra crosswalks + crisp #DRIVE transverse approach stop bars
+    const vertical = road.axis === "z";
+    for (const sCross of crossingsLocal) {
+      for (
+        let offset = -road.width / 2 + 0.75;
+        offset < road.width / 2 - 0.3;
+        offset += 0.95
+      ) {
+        const tCross = isDiag || vertical ? offset : -offset;
+        markingParts.push(
+          buildConformedMarking({
+            roadSurface,
+            allRoadSurfaces: roadSurfaces,
+            sCenter: sCross,
+            tCenter: tCross,
+            markWidth: 0.46,
+            markLength: 2.2,
+            elev: markElev,
+            cityStreetFinish,
+            colorHex: DRIVE_SHOULDER_IVORY_HEX,
+          }),
+        );
+      }
+
+      if (cityStreetFinish && road.width >= 8.0) {
+        const innerStopT = 0.32;
+        const outerStopT = Math.max(innerStopT + 0.6, road.width / 2 - 0.78);
+        const stopSpanW = outerStopT - innerStopT;
+        const stopMidT = 0.5 * (innerStopT + outerStopT);
+        for (const [sSign, tSign] of [
+          [-1, 1],
+          [1, -1],
+        ]) {
+          const sStop = sCross + sSign * 2.05;
+          if (sStop <= 3.2 || sStop >= basis.length - 3.2) continue;
+          // Only emit on the genuine approach side (facing away from the junction), never inside the junction throat!
+          probePt.x = basis.x1 + basis.ux * (sCross - sSign * 4.8);
+          probePt.z = basis.z1 + basis.uz * (sCross - sSign * 4.8);
+          const oppNearJunction = pointOnAnyRoad(probePt, otherDrivingBlockers, -4.8);
+          probePt.x = basis.x1 + basis.ux * (sCross + sSign * 4.8);
+          probePt.z = basis.z1 + basis.uz * (sCross + sSign * 4.8);
+          const sameNearJunction = pointOnAnyRoad(probePt, otherDrivingBlockers, -4.8);
+          if (sameNearJunction && !oppNearJunction) continue;
+
+          let stopBlocked = false;
+          for (const tCheck of [innerStopT, stopMidT, outerStopT]) {
+            probePt.x = basis.x1 + basis.ux * sStop + basis.vx * (tSign * tCheck);
+            probePt.z = basis.z1 + basis.uz * sStop + basis.vz * (tSign * tCheck);
+            if (
+              pointOnAnyRoad(probePt, otherCenterBlockers, -1.6) ||
+              pointOnAnyRoad(probePt, otherDrivingBlockers, -1.8)
+            ) {
+              stopBlocked = true;
+              break;
+            }
+          }
+          if (stopBlocked) continue;
+          if (
+            crossingsLocal.some(
+              (otherS) => otherS !== sCross && Math.abs(otherS - sStop) < 3.2,
+            )
+          ) {
+            continue;
+          }
+          const stopBox = {
+            x: basis.x1 + basis.ux * sStop + basis.vx * (tSign * stopMidT),
+            z: basis.z1 + basis.uz * sStop + basis.vz * (tSign * stopMidT),
+            width: stopSpanW,
+            length: 0.44,
+            heading: basis.heading,
+            flyover: roadSurface.isFlyoverRoad,
+          };
+          if (
+            placedCrosswalks.some(
+              (cw) =>
+                cw.flyover === stopBox.flyover &&
+                cw.heading !== stopBox.heading &&
+                overlaps(stopBox, cw, 0.5),
+            ) ||
+            placedStopBars.some(
+              (sb) => sb.flyover === stopBox.flyover && overlaps(stopBox, sb, 0.5),
+            )
+          ) {
+            continue;
+          }
+          placedStopBars.push(stopBox);
           markingParts.push(
             buildConformedMarking({
               roadSurface,
               allRoadSurfaces: roadSurfaces,
-              sCenter: along,
-              tCenter: offset,
-              markWidth: 0.48,
-              markLength: 2.2,
+              sCenter: sStop,
+              tCenter: tSign * stopMidT,
+              markWidth: stopSpanW,
+              markLength: 0.36,
               elev: markElev,
               cityStreetFinish,
+              colorHex: DRIVE_SHOULDER_IVORY_HEX,
             }),
           );
         }
       }
-      if (road.marking === "center" && !road.sideStreet && !road.parkingBay) {
-        const otherRoads = roads.filter(
-          (other) => other !== road && (!other.parkingBay || other.supportApron),
-        );
-        for (let n = 4; n < basis.length - 4; n += 9) {
+    }
+
+    // Legacy 3D solid-box marking fallback when !cityStreetFinish
+    if (!cityStreetFinish) {
+      if (
+        !road.sideStreet &&
+        road.marking !== "none" &&
+        !((environment === "egypt" || metro) && road.marking !== "center")
+      ) {
+        for (let s = 4; s < basis.length - 4; s += 9) {
           const p = {
-            x: basis.x1 + basis.ux * n,
-            z: basis.z1 + basis.uz * n,
+            x: basis.x1 + basis.ux * s,
+            z: basis.z1 + basis.uz * s,
           };
           if (
-            pointOnAnyRoad(p, otherRoads, -2) ||
-            crossings.some((along) => Math.abs(along - n) < 3.5)
+            pointOnAnyRoad(p, otherCenterBlockers, -2) ||
+            crossingsLocal.some((sc) => Math.abs(sc - s) < 3.5)
           ) {
             continue;
           }
@@ -1218,12 +1536,12 @@ export function buildTerrainRoadParts(
             buildConformedMarking({
               roadSurface,
               allRoadSurfaces: roadSurfaces,
-              sCenter: n,
+              sCenter: s,
               tCenter: 0,
-              markWidth: 0.12,
+              markWidth: isDiag ? 0.12 : 0.11,
               markLength: 2.8,
               elev: markElev,
-              cityStreetFinish,
+              cityStreetFinish: false,
             }),
           );
         }
@@ -1231,58 +1549,144 @@ export function buildTerrainRoadParts(
       continue;
     }
 
-    const crossings = metro ? avenueCrossings(road, drivingRoads) : [];
-    const vertical = road.axis === "z";
-    for (const along of crossings) {
-      const sCenter = along - basis.sOrigin;
-      for (
-        let offset = -road.width / 2 + 0.75;
-        offset < road.width / 2 - 0.3;
-        offset += 0.95
-      ) {
-        const tCenter = vertical ? offset : -offset;
+    // 3B. Continuous parallel double-amber centerlines on avenues (or amber center dashes on narrow collectors)
+    const hasCenterMark =
+      !road.sideStreet &&
+      road.marking !== "none" &&
+      !((environment === "egypt" || metro) && road.marking !== "center");
+    const isAvenueRoad = road.zone === "avenue" || (hasCenterMark && road.width >= 10.0);
+
+    if (hasCenterMark && isAvenueRoad) {
+      const centerSpans = collectClearRoadMarkingSpans({
+        basis,
+        tProbe: 0,
+        crossingsLocal: throatCrossingsLocal,
+        blockerRoads: otherCenterBlockers,
+        endPadM: 3.4,
+        crossPadM: 2.8,
+        roadMarginM: -2.0,
+        maxChunkM: 12.0,
+      });
+      for (let i = 0; i < centerSpans.length; i++) {
+        const [s0, s1] = centerSpans[i];
+        if (roadSurface.isFlyoverRoad) {
+          const sMid = 0.5 * (s0 + s1);
+          markingParts.push(
+            buildConformedMarking({
+              roadSurface,
+              allRoadSurfaces: roadSurfaces,
+              sCenter: sMid,
+              tCenter: 0,
+              markWidth: 0.13,
+              markLength: s1 - s0,
+              elev: markElev,
+              cityStreetFinish: true,
+              colorHex: DRIVE_DOUBLE_AMBER_HEX,
+            }),
+          );
+        } else {
+          for (let sd = s0 + 2.0; sd <= s1 - 1.8; sd += 8.4) {
+            markingParts.push(
+              buildConformedMarking({
+                roadSurface,
+                allRoadSurfaces: roadSurfaces,
+                sCenter: sd,
+                tCenter: 0,
+                markWidth: 0.12,
+                markLength: 3.1,
+                elev: markElev,
+                cityStreetFinish: true,
+                colorHex: DRIVE_DOUBLE_AMBER_HEX,
+              }),
+            );
+          }
+        }
+      }
+
+      // 3C. Dashed warm-ivory lane dividers on wide multi-lane avenues
+      if (road.width >= 12.0) {
+        const laneDivT = 0.5 * (0.20 + (road.width / 2 - 0.68));
+        for (let i = 0; i < centerSpans.length; i++) {
+          const [s0, s1] = centerSpans[i];
+          for (let sd = s0 + 2.2; sd <= s1 - 2.0; sd += 8.2) {
+            for (const sideSign of [-1, 1]) {
+              markingParts.push(
+                buildConformedMarking({
+                  roadSurface,
+                  allRoadSurfaces: roadSurfaces,
+                  sCenter: sd,
+                  tCenter: sideSign * laneDivT,
+                  markWidth: 0.10,
+                  markLength: 2.6,
+                  elev: markElev,
+                  cityStreetFinish: true,
+                  colorHex: DRIVE_SHOULDER_IVORY_HEX,
+                }),
+              );
+            }
+          }
+        }
+      }
+    } else if (hasCenterMark) {
+      for (let s = 4; s < basis.length - 4; s += 8.5) {
+        const p = {
+          x: basis.x1 + basis.ux * s,
+          z: basis.z1 + basis.uz * s,
+        };
+        if (
+          pointOnAnyRoad(p, otherCenterBlockers, -2) ||
+          crossingsLocal.some((sc) => Math.abs(sc - s) < 3.2)
+        ) {
+          continue;
+        }
         markingParts.push(
           buildConformedMarking({
             roadSurface,
             allRoadSurfaces: roadSurfaces,
-            sCenter,
-            tCenter,
-            markWidth: 0.48,
-            markLength: 2.2,
+            sCenter: s,
+            tCenter: 0,
+            markWidth: 0.11,
+            markLength: 2.8,
             elev: markElev,
-            cityStreetFinish,
+            cityStreetFinish: true,
+            colorHex: DRIVE_DOUBLE_AMBER_HEX,
           }),
         );
       }
     }
 
-    for (let n = road.min + 4; !road.parkingBay && n < road.max; n += 9) {
-      const p = vertical ? { x: road.fixed, z: n } : { x: n, z: road.fixed };
-      const crossing = roads.some(
-        (other) => other.axis !== road.axis && pointOnAnyRoad(p, [other], -2),
-      );
-      if (
-        crossing ||
-        crossings.some((along) => Math.abs(along - n) < 3) ||
-        road.sideStreet ||
-        road.parkingBay ||
-        road.marking === "none" ||
-        ((environment === "egypt" || metro) && road.marking !== "center")
-      ) {
-        continue;
+    // 3D. Crisp #DRIVE warm-ivory shoulder edge lines near curbs
+    if (!road.sideStreet && road.width >= 9.0) {
+      const shoulderAbsT = road.width / 2 - 0.68;
+      for (const sideSign of [-1, 1]) {
+        const tShoulder = sideSign * shoulderAbsT;
+        const shoulderSpans = collectClearRoadMarkingSpans({
+          basis,
+          tProbe: tShoulder,
+          crossingsLocal: throatCrossingsLocal,
+          blockerRoads: otherShoulderBlockers,
+          endPadM: 3.6,
+          crossPadM: 2.8,
+          roadMarginM: -1.4,
+          maxChunkM: 12.0,
+        });
+        for (let i = 0; i < shoulderSpans.length; i++) {
+          const [s0, s1] = shoulderSpans[i];
+          markingParts.push(
+            buildConformedMarking({
+              roadSurface,
+              allRoadSurfaces: roadSurfaces,
+              sCenter: 0.5 * (s0 + s1),
+              tCenter: tShoulder,
+              markWidth: 0.11,
+              markLength: s1 - s0,
+              elev: markElev,
+              cityStreetFinish: true,
+              colorHex: DRIVE_SHOULDER_IVORY_HEX,
+            }),
+          );
+        }
       }
-      markingParts.push(
-        buildConformedMarking({
-          roadSurface,
-          allRoadSurfaces: roadSurfaces,
-          sCenter: n - basis.sOrigin,
-          tCenter: 0,
-          markWidth: 0.11,
-          markLength: 2.8,
-          elev: markElev,
-          cityStreetFinish,
-        }),
-      );
     }
   }
 
@@ -1318,16 +1722,24 @@ export function buildTerrainRoadParts(
   };
 }
 
-function assembleMergedMesh(parts, color, { vertexColors = false, castShadow = false, name = "" } = {}) {
+function assembleMergedMesh(
+  parts,
+  color,
+  { vertexColors = false, castShadow = false, roughness = 0.88, metalness = 0.01, name = "", celSpec } = {},
+) {
   if (!parts.length) return null;
   const merged = mergeGeometries(parts);
   for (const part of parts) part.dispose();
   if (!merged) throw new Error(`Unable to assemble merged surface${name ? ` (${name})` : ""}`);
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.9,
-    vertexColors,
-  });
+  const mat = applyCelMaterial(
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
+      vertexColors,
+    }),
+    celSpec ?? { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.32 },
+  );
   const mesh = new THREE.Mesh(merged, mat);
   if (name) mesh.name = name;
   mesh.userData.owned = true;
@@ -1357,26 +1769,45 @@ export function buildElevatedRoadMeshes(world, options = {}) {
 
   const pavementMesh = assembleMergedMesh(
     built.pavementParts,
-    cityStreetFinish ? CITY_V4_SURFACE_BASE.pavement : 0xc1b9a5,
-    { name: "road-pavement" },
+    cityStreetFinish ? CITY_V4_SURFACE_BASE.pavement : CEL_PALETTE.sidewalkWarmSandstone,
+    {
+      name: "road-pavement",
+      roughness: 0.85,
+      metalness: 0.01,
+      celSpec: { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.34 },
+    },
   );
   const retainingMesh = assembleMergedMesh(
     built.retainingParts,
-    cityStreetFinish ? CITY_V4_SURFACE_BASE.retaining : 0xb5ae9c,
-    { castShadow: true, name: "road-retaining-walls" },
+    cityStreetFinish ? CITY_V4_SURFACE_BASE.retaining : 0xc99672,
+    {
+      castShadow: true,
+      name: "road-retaining-walls",
+      roughness: 0.84,
+      metalness: 0.01,
+      celSpec: { broadSurface: true, rimStrength: 0.02, creaseInk: 0.0, shadowDepth: 0.38 },
+    },
   );
   const roadMesh = assembleMergedMesh(
     built.roadParts,
-    cityStreetFinish ? CITY_V4_SURFACE_BASE.road : 0x484b49,
-    { name: "road-asphalt" },
+    cityStreetFinish ? CITY_V4_SURFACE_BASE.road : CEL_PALETTE.asphaltDeepNavySlate,
+    {
+      name: "road-asphalt",
+      roughness: 0.88,
+      metalness: 0.02,
+      celSpec: { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.30 },
+    },
   );
   const markingsMesh = assembleMergedMesh(
     built.markingParts,
-    cityStreetFinish ? 0xffffff : 0xcec7ac,
+    cityStreetFinish ? 0xffffff : CEL_PALETTE.laneMarkingGoldIvory,
     {
       vertexColors: cityStreetFinish,
       castShadow: !cityStreetFinish,
       name: "road-markings",
+      roughness: 0.82,
+      metalness: 0.0,
+      celSpec: { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.22 },
     },
   );
 

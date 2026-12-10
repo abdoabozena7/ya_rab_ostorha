@@ -220,12 +220,25 @@ function pointSegmentDistance(p, a, b, best, bestSq) {
   return Math.hypot(ex, ez);
 }
 
+let circleHeading = 0, circleCos = 1, circleSin = 0;
+
+function circleRadius(circle) {
+  return Number.isFinite(circle.radius) ? circle.radius : Math.max(circle.width ?? 0.6, circle.length ?? 0.6) * 0.5;
+}
+
 function boxToCircleGap(rect, circle) {
+  return circleGapAt(rect, circle.x, circle.z, circleRadius(circle));
+}
+
+function circleGapAt(rect, x, z, radius) {
   const h = rect.heading ?? 0;
-  const dx = circle.x - rect.x;
-  const dz = circle.z - rect.z;
-  const c = h === 0 ? 1 : Math.cos(h);
-  const s = h === 0 ? 0 : Math.sin(h);
+  if (h !== circleHeading) {
+    circleHeading = h;
+    circleCos = h === 0 ? 1 : Math.cos(h);
+    circleSin = h === 0 ? 0 : Math.sin(h);
+  }
+  const dx = x - rect.x, dz = z - rect.z;
+  const c = circleCos, s = circleSin;
   const halfW = (rect.width ?? VEHICLE.width) * 0.5;
   const halfL = (rect.length ?? VEHICLE.length) * 0.5;
   const localRight = Math.abs(dx * c - dz * s) - halfW;
@@ -240,10 +253,35 @@ function boxToCircleGap(rect, circle) {
   } else {
     boxDist = Math.hypot(localRight, localForward);
   }
-  const radius = Number.isFinite(circle.radius)
-    ? circle.radius
-    : Math.max(circle.width ?? 0.6, circle.length ?? 0.6) * 0.5;
   return boxDist - radius;
+}
+
+function circleWithinGap(rect, x, z, radius, limit) {
+  // An L1 half-span bounds every rotated box. Keep exact gap arithmetic at the boundary.
+  const dx = x - rect.x, dz = z - rect.z;
+  const reach = (Math.abs(rect.width ?? VEHICLE.width) + Math.abs(rect.length ?? VEHICLE.length)) * 0.5 +
+    Math.max(0, radius + limit);
+  const padded = reach + reach * 1e-12 + 1e-7;
+  if (Number.isFinite(rect.heading ?? 0) && (Math.abs(dx) > padded || Math.abs(dz) > padded ||
+      dx * dx + dz * dz > padded * padded)) return false;
+  return circleGapAt(rect, x, z, radius) < limit;
+}
+
+let walkHeading = 0, walkSin = 0, walkCos = 1;
+function pedestrianConflict(rect, ped, elapsed) {
+  const radius = circleRadius(ped);
+  if (circleWithinGap(rect, ped.x, ped.z, radius, 1.45)) return true;
+  const h = ped.heading ?? 0, speed = ped.speed;
+  if (h !== walkHeading || Object.is(h, -0) !== Object.is(walkHeading, -0)) {
+    walkHeading = h;
+    walkSin = Math.sin(h);
+    walkCos = Math.cos(h);
+  }
+  const moving = Number.isFinite(speed) && speed !== 0;
+  const vx = Number.isFinite(ped.vx) ? ped.vx : moving ? walkSin * speed : 0;
+  const vz = Number.isFinite(ped.vz) ? ped.vz : moving ? walkCos * speed : 0;
+  if (vx === 0 && vz === 0) return false;
+  return circleWithinGap(rect, ped.x + vx * elapsed, ped.z + vz * elapsed, radius, 1.45);
 }
 
 function gapBetween(probe, other) {
@@ -469,6 +507,10 @@ export function tacticalPatrolSpec(unitType, wantedLevel = 3, npcSpeedMultiplier
 export function tacticalPatrolPace(pursuit, car, reportSpeed = 0, range = 30) {
   const level = clamp(pursuit?.wantedLevel ?? 3, 1, 5);
   const top = car?.maxSpeed ?? (33.5 + 0.45 * level);
+  if ((pursuit?.gta?.config ?? pursuit)?.pursuitAggression === "relentless-ram-v1" &&
+      (pursuit?.response?.unitsInContact ?? 0) > 0) {
+    return top;
+  }
   const spd = Number.isFinite(reportSpeed) ? Math.abs(reportSpeed) : 0;
 
   if (range > 26) return top;
@@ -482,6 +524,10 @@ export function tacticalPatrolPace(pursuit, car, reportSpeed = 0, range = 30) {
 }
 
 export function tacticalSurgePace(pursuit, car, reportSpeed = 0, range = 30, headingError = 0) {
+  if ((pursuit?.gta?.config ?? pursuit)?.pursuitAggression === "relentless-ram-v1" &&
+      (pursuit?.response?.unitsInContact ?? 0) > 0) {
+    return car?.maxSpeed ?? tacticalPatrolPace(pursuit, car, reportSpeed, range);
+  }
   const base = tacticalPatrolPace(pursuit, car, reportSpeed, range);
   const top = car?.maxSpeed ?? base;
   const straightAligned = Math.abs(headingError) < 0.14 && Math.abs(car?.steer ?? 0) < 0.10;
@@ -553,6 +599,82 @@ export function planTacticalInterceptAim(world, car, report, slotIndex = 0) {
   const rx = Math.cos(heading), rz = -Math.sin(heading);
   const reportSpeed = Math.max(velMag, Math.abs(rawSpeed), 9.5);
   const range = car && Number.isFinite(car.x) && Number.isFinite(car.z) ? distance(car, report) : 24;
+  const relentless = (world?.pursuit?.gta?.config ?? world?.pursuit)?.pursuitAggression === "relentless-ram-v1";
+
+  if (relentless) {
+    if (slot === 0) {
+      const forwardM = clamp((velMag > 0.2 ? velMag : Math.max(0, rawSpeed)) * 0.08, 0, 1.5);
+      const rawAim = {
+        x: report.x + fx * forwardM,
+        z: report.z + fz * forwardM,
+        heading,
+        width: car?.width,
+        length: car?.length,
+      };
+      const horizonS = forwardM / reportSpeed;
+      if (isTacticalPatrolPoseSupported(world, rawAim)) {
+        return {
+          x: rawAim.x,
+          z: rawAim.z,
+          heading,
+          role: "LEAD",
+          horizonS,
+          junctionIntercept: false,
+        };
+      }
+      const resolved = resolveTacticalRoadAim(world, car, rawAim, {
+        vx: fx * reportSpeed,
+        vz: fz * reportSpeed,
+      });
+      return {
+        x: resolved.x,
+        z: resolved.z,
+        heading: resolved.heading ?? heading,
+        role: "LEAD",
+        horizonS,
+        junctionIntercept: false,
+      };
+    }
+    if (slot === 1 || slot === 2) {
+      const side = slot === 1 ? -1 : 1;
+      const lateralM = side * 2.2;
+      const forwardM = clamp(2.0 + Math.min(velMag, 28) * 0.34 + (slot - 1) * 2.2, 2.0, 16);
+      const fairCity = isFairCityPolice(world?.pursuit);
+      const role = fairCity
+        ? (slot === 1 ? "PINCER_LEFT" : "PINCER_RIGHT")
+        : (slot === 1 ? "FLANK" : "CUTOFF");
+      const horizonS = clamp(forwardM / reportSpeed, 0.2, 1.4);
+      const rawAim = {
+        x: report.x + fx * forwardM + rx * lateralM,
+        z: report.z + fz * forwardM + rz * lateralM,
+        heading: heading - side * 0.24,
+        width: car?.width,
+        length: car?.length,
+      };
+      if (isTacticalPatrolPoseSupported(world, rawAim)) {
+        return {
+          x: rawAim.x,
+          z: rawAim.z,
+          heading: rawAim.heading,
+          role,
+          horizonS,
+          junctionIntercept: false,
+        };
+      }
+      const resolved = resolveTacticalRoadAim(world, car, rawAim, {
+        vx: fx * reportSpeed,
+        vz: fz * reportSpeed,
+      });
+      return {
+        x: resolved.x,
+        z: resolved.z,
+        heading: resolved.heading ?? heading,
+        role,
+        horizonS,
+        junctionIntercept: false,
+      };
+    }
+  }
 
   if ((world?.pursuit?.wantedLevel ?? 1) < 3) {
     if (slot === 0) {
@@ -1250,25 +1372,23 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   const pedestrians = _ovPeds;
   const vehicles = _ovVehs;
   const forwardBlockers = _ovFwdBlockers;
-  pedestrians.length = 0;
-  vehicles.length = 0;
-  forwardBlockers.length = 0;
+  let pedestrianCount = 0, vehicleCount = 0, blockerCount = 0;
 
   for (let i = 0; i < nearbyActors.length; i++) {
     const actor = nearbyActors[i];
     if (!actor || actor === car) continue;
     if (isPedestrian(actor)) {
-      pedestrians.push(actor);
+      pedestrians[pedestrianCount++] = actor;
       continue;
     }
     if (actor === world.player || actor.wrecked) continue;
-    vehicles.push(actor);
+    vehicles[vehicleCount++] = actor;
     const dx = actor.x - car.x;
     const dz = actor.z - car.z;
     const fwd = dx * sin0 + dz * cos0;
     const lat = Math.abs(dx * cos0 - dz * sin0);
     if (fwd > -1.0 && fwd <= forwardRange + 4 && lat <= 11) {
-      forwardBlockers.push(actor);
+      forwardBlockers[blockerCount++] = actor;
     }
   }
 
@@ -1287,11 +1407,14 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
       const fwd = dx * sin0 + dz * cos0;
       const lat = Math.abs(dx * cos0 - dz * sin0);
       if (fwd > -1.0 && fwd <= forwardRange + 4 && lat <= 11) {
-        forwardBlockers.push(st);
+        forwardBlockers[blockerCount++] = st;
       }
     }
   }
 
+  pedestrians.length = pedestrianCount;
+  vehicles.length = vehicleCount;
+  forwardBlockers.length = blockerCount;
   const nearbyStatics = queryNearbyStaticsInto(world, car, searchRadius, _ovNearStatics);
   const candidateStatics = _ovCandStatics;
   const cornerHazardStatics = _ovCornerStatics;
@@ -1348,7 +1471,7 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   for (let p = 0; p < pedestrians.length; p++) {
     const ped = pedestrians[p];
     const fwd = (ped.x - car.x) * sin0 + (ped.z - car.z) * cos0;
-    if (fwd > -1.0 && gapBetween(startBox, ped) < 1.45) return null;
+    if (fwd > -1.0 && circleWithinGap(startBox, ped.x, ped.z, circleRadius(ped), 1.45)) return null;
   }
 
   // Simulate forward path along baseSteer with 1:1 integrateVehicle physics across 30m+ lookahead.
@@ -1367,7 +1490,7 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
     for (let p = 0; p < pedestrians.length; p++) {
       const ped = pedestrians[p];
-      if (gapBetween(baseProbe, ped) < 1.45 || gapBetween(baseProbe, advanceActorPose(ped, elapsed)) < 1.45) {
+      if (pedestrianConflict(baseProbe, ped, elapsed)) {
         return null;
       }
     }
@@ -1398,29 +1521,37 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
   if (!blockerFound) return saveOvertake(null);
 
   const candidateSteers = _ovSteers;
-  candidateSteers.length = 0;
-  const pushSteer = (val) => {
+  let steerCount = 0;
+  for (let i = 0; i <= OVERTAKE_STEER_OFFSETS.length; i++) {
+    const val = i === OVERTAKE_STEER_OFFSETS.length ? 0 : base + OVERTAKE_STEER_OFFSETS[i];
     const clamped = clamp(val, -maxSteer, maxSteer);
-    if (Math.abs(clamped - base) < 0.03) return;
-    for (let k = 0; k < candidateSteers.length; k++) {
-      if (Math.abs(candidateSteers[k] - clamped) < 1e-4) return;
+    if (Math.abs(clamped - base) < 0.03) continue;
+    let duplicate = false;
+    for (let k = 0; k < steerCount; k++) {
+      if (Math.abs(candidateSteers[k] - clamped) < 1e-4) { duplicate = true; break; }
     }
-    candidateSteers.push(clamped);
-  };
-  for (let i = 0; i < OVERTAKE_STEER_OFFSETS.length; i++) {
-    pushSteer(base + OVERTAKE_STEER_OFFSETS[i]);
+    if (!duplicate) candidateSteers[steerCount++] = clamped;
   }
-  pushSteer(0);
-  candidateSteers.sort((a, b) => Math.abs(a - base) - Math.abs(b - base));
+  candidateSteers.length = steerCount;
+  for (let i = 1; i < steerCount; i++) {
+    const steer = candidateSteers[i], delta = Math.abs(steer - base);
+    let j = i;
+    while (j > 0 && Math.abs(candidateSteers[j - 1] - base) > delta) {
+      candidateSteers[j] = candidateSteers[j - 1];
+      j--;
+    }
+    candidateSteers[j] = steer;
+  }
 
   const candidateSpeeds = _ovSpeeds;
-  candidateSpeeds.length = 0;
   const s0 = desiredSpeed;
   const s1 = Math.max(14, desiredSpeed * 0.78);
   const s2 = Math.max(10, desiredSpeed * 0.58);
-  candidateSpeeds.push(s0);
-  if (Math.abs(s1 - s0) >= 1e-3) candidateSpeeds.push(s1);
-  if (Math.abs(s2 - s0) >= 1e-3 && Math.abs(s2 - s1) >= 1e-3) candidateSpeeds.push(s2);
+  let speedCount = 1;
+  candidateSpeeds[0] = s0;
+  if (Math.abs(s1 - s0) >= 1e-3) candidateSpeeds[speedCount++] = s1;
+  if (Math.abs(s2 - s0) >= 1e-3 && Math.abs(s2 - s1) >= 1e-3) candidateSpeeds[speedCount++] = s2;
+  candidateSpeeds.length = speedCount;
 
   const localDrivingRoads = filterNearbyRoads(world.drivingRoads ?? world.roads ?? [], car, forwardRange + 16);
   const localAllRoads =
@@ -1501,10 +1632,7 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
         for (let p = 0; p < pedestrians.length; p++) {
           const ped = pedestrians[p];
-          if (
-            gapBetween(probe, ped) < 1.45 ||
-            gapBetween(probe, advanceActorPose(ped, elapsed)) < 1.45
-          ) {
+          if (pedestrianConflict(probe, ped, elapsed)) {
             clear = false;
             break;
           }

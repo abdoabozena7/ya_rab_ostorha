@@ -3,7 +3,7 @@ import { STEP } from "../core/config.js";
 import { PERSPECTIVE_GHOST_CAP } from "../render/pako-perspective.js";
 import { createActorPlayback } from "../reinforcement/pursuit-actor-recording.js";
 
-const palette = { escaped: "#76d0a6", wrecked: "#ff8d78", busted: "#e8ae70", timeout: "#a5bdde" };
+const palette = { escaped: "#38b29a", wrecked: "#dc3c32", busted: "#f0a830", timeout: "#bcae98" };
 const outcomeLabel = { escaped: "escaped", wrecked: "crashed", busted: "captured", timeout: "timed out" };
 const bounds = (low, high) => ({ minX: low[0], maxX: high[0], minZ: low[1], maxZ: high[1] });
 function sampledPose(trajectory, value) {
@@ -49,16 +49,16 @@ export function mountForecastComparison(doc) {
     const scale = Math.min((width - 52) / (maxX - minX), (height - 48) / (maxZ - minZ));
     const x = metres => width / 2 + (metres - (minX + maxX) / 2) * scale;
     const y = metres => height / 2 - (metres - (minZ + maxZ) / 2) * scale;
-    ctx.fillStyle = "#122126";
+    ctx.fillStyle = "#181614";
     ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = "#40565a";
+    ctx.strokeStyle = "#3d3832";
     ctx.beginPath();
     ctx.moveTo(x(0), 15); ctx.lineTo(x(0), height - 15);
     ctx.moveTo(15, y(0)); ctx.lineTo(width - 15, y(0));
     ctx.stroke();
     function path(points, ink, dash) {
       ctx.strokeStyle = ctx.fillStyle = ink;
-      ctx.lineWidth = 2.25;
+      ctx.lineWidth = 2.4;
       ctx.setLineDash(dash);
       ctx.beginPath();
       points.forEach((point, i) => i ? ctx.lineTo(x(point[1]), y(point[2])) : ctx.moveTo(x(point[1]), y(point[2])));
@@ -66,14 +66,14 @@ export function mountForecastComparison(doc) {
       ctx.setLineDash([]);
       for (const [, a, b] of points) {
         ctx.beginPath();
-        ctx.arc(x(a), y(b), 3.1, 0, Math.PI * 2);
+        ctx.arc(x(a), y(b), 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    path(actual, "#ece8d8", []);
-    path(predicted, "#75d9de", [7, 5]);
-    ctx.fillStyle = "#adc3c6";
-    ctx.font = "15px system-ui";
+    path(actual, "#f6efe2", []);
+    path(predicted, "#38b29a", [7, 5]);
+    ctx.fillStyle = "#c4b69e";
+    ctx.font = '600 13.5px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
     ctx.fillText("Ego reference", Math.min(width - 120, x(0) + 5), Math.max(20, y(0) - 6));
     const mean = actual.reduce((sum, point, i) => sum +
       Math.hypot(point[1] - predicted[i][1], point[2] - predicted[i][2]), 0) / actual.length;
@@ -131,17 +131,23 @@ export function mountRolloutPlayback(doc, roads) {
   function draw(value = tick) {
     if (!ctx || !box.open) return;
     const { width, height } = canvas;
-    ctx.fillStyle = "#122126";
+    ctx.fillStyle = "#181614";
     ctx.fillRect(0, 0, width, height);
     const scale = Math.min((width - 28) / (viewport.maxX - viewport.minX),
       (height - 28) / (viewport.maxZ - viewport.minZ));
     const x = a => width / 2 + (a - (viewport.minX + viewport.maxX) / 2) * scale;
     const z = a => height / 2 + (a - (viewport.minZ + viewport.maxZ) / 2) * scale;
-    ctx.fillStyle = "#273a40";
-    ctx.strokeStyle = "#273a40";
+    ctx.fillStyle = "#3b3834";
     for (const r of roadAreas) {
       if (r.road.axis === "diag") {
+        ctx.strokeStyle = "#273a40";
         ctx.lineWidth = r.road.width * scale;
+        ctx.beginPath();
+        ctx.moveTo(x(r.road.x1), z(r.road.z1));
+        ctx.lineTo(x(r.road.x2), z(r.road.z2));
+        ctx.stroke();
+        ctx.strokeStyle = "#3b3834";
+        ctx.lineWidth = Math.max(1, r.road.width * scale - 2);
         ctx.beginPath();
         ctx.moveTo(x(r.road.x1), z(r.road.z1));
         ctx.lineTo(x(r.road.x2), z(r.road.z2));
@@ -150,7 +156,7 @@ export function mountRolloutPlayback(doc, roads) {
         ctx.fillRect(x(r.minX), z(r.minZ), (r.maxX - r.minX) * scale, (r.maxZ - r.minZ) * scale);
       }
     }
-    ctx.strokeStyle = "#6a8081";
+    ctx.strokeStyle = "#9c8f7b";
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 8]);
     ctx.beginPath();
@@ -168,10 +174,10 @@ export function mountRolloutPlayback(doc, roads) {
     ctx.setLineDash([]);
     const choices = shown(), carWidth = Math.max(3.4, 1.85 * scale), carLength = Math.max(7, 4.5 * scale);
     for (const { trajectory, phase } of choices) {
-      const color = palette[phase] ?? "#c6d0d1";
+      const color = palette[phase] ?? "#d8cab2";
       ctx.strokeStyle = ctx.fillStyle = color;
-      ctx.globalAlpha = focus.value ? .9 : .46;
-      ctx.lineWidth = focus.value ? 2 : 1.25;
+      ctx.globalAlpha = focus.value ? .92 : .5;
+      ctx.lineWidth = focus.value ? 2.1 : 1.3;
       ctx.beginPath();
       ctx.moveTo(x(trajectory[0][1]), z(trajectory[0][2]));
       for (let i = 1; i < trajectory.length; i++) ctx.lineTo(x(trajectory[i][1]), z(trajectory[i][2]));
@@ -180,11 +186,11 @@ export function mountRolloutPlayback(doc, roads) {
       ctx.save();
       ctx.translate(x(a), z(b));
       ctx.rotate(-heading);
-      ctx.globalAlpha = focus.value ? 1 : .64;
+      ctx.globalAlpha = focus.value ? 1 : .68;
       ctx.beginPath();
       ctx.roundRect(-carWidth / 2, -carLength / 2, carWidth, carLength, Math.min(2.4, carWidth * .16));
       ctx.fill();
-      ctx.fillStyle = "#122126";
+      ctx.fillStyle = "#141210";
       const wheelH = carLength * .17, wheelW = Math.max(1, carWidth * .14);
       for (const side of [-1, 1]) for (const axle of [-1, 1])
         ctx.fillRect(side * carWidth * .48 - wheelW / 2, axle * carLength * .31 - wheelH / 2, wheelW, wheelH);
@@ -196,9 +202,9 @@ export function mountRolloutPlayback(doc, roads) {
       const last = trajectory.at(-1), px = x(last[1]), py = z(last[2]);
       const offset = focus.value ? Math.max(10, carLength / 2 + 5) : 0;
       const r = focus.value ? 5 : 2.5;
-      ctx.globalAlpha = focus.value ? 1 : .65;
-      ctx.strokeStyle = palette[phase] ?? "#c6d0d1";
-      ctx.lineWidth = focus.value ? 1.8 : 1;
+      ctx.globalAlpha = focus.value ? 1 : .68;
+      ctx.strokeStyle = palette[phase] ?? "#d8cab2";
+      ctx.lineWidth = focus.value ? 1.8 : 1.1;
       ctx.beginPath();
       if (offset) {
         ctx.moveTo(px, py);
@@ -215,9 +221,9 @@ export function mountRolloutPlayback(doc, roads) {
       }
       ctx.stroke();
     }
-    ctx.strokeStyle = "#ff9d85";
-    ctx.lineWidth = 1.7;
-    ctx.globalAlpha = focus.value ? 1 : .72;
+    ctx.strokeStyle = "#e85d2a";
+    ctx.lineWidth = 1.8;
+    ctx.globalAlpha = focus.value ? 1 : .76;
     for (const entry of choices) for (const marker of entry.collisionMarkers ?? []) {
       const px = x(marker.x), py = z(marker.z), r = focus.value ? 5 : 3;
       ctx.beginPath();
@@ -226,8 +232,8 @@ export function mountRolloutPlayback(doc, roads) {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    ctx.font = "600 15px system-ui";
-    ctx.fillStyle = "#cddddd";
+    ctx.font = '600 13.5px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = "#f6efe2";
     if (streetLabel) ctx.fillText(streetLabel, 15, 25);
     const metres = scale > 8 ? 5 : scale > 2 ? 10 : 40;
     const scaleX = width - 15 - metres * scale;

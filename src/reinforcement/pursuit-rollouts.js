@@ -25,7 +25,8 @@ export function resetPursuitEpisode(stage, seed) {
 }
 
 export function beginPursuitEpisode(stage, seed, select, { collect = false, observeStep, observeWorld } = {}) {
-  const { env, initial } = resetPursuitEpisode(stage, seed);
+  const { env, initial } = resetPursuitEpisode(collect && stage.trainWithSearch === false
+    ? { ...stage, evasiveControl: undefined } : stage, seed);
   let { obs } = initial, reward = 0, firstAction, interventions = 0, ambientPedestrianImpacts = 0;
   const rollout = [], events = {}, rewardComponents = {};
   let ended = false;
@@ -62,7 +63,8 @@ export function beginPursuitEpisode(stage, seed, select, { collect = false, obse
     if (!result.terminated && !result.truncated) return null;
     ended = true;
     const { pursuit } = env.world, { metrics } = pursuit;
-    return { rollout, last: result, metrics: { seed, phase: pursuit.phase, ticks: env.world.tick,
+    return { rollout, last: result, metrics: { seed, phase: pursuit.survive?.brokenOut ? "escaped" : pursuit.phase,
+      ...(pursuit.survive ? { breakout: { ...pursuit.survive } } : {}), ticks: env.world.tick,
       ...(initial.info.scenario ? { scenario: initial.info.scenario } : {}),
       reward, rewardComponents, rewardProfile: initial.info.rewardProfile,
       distanceM: metrics.distanceM, firstAction, collisions: metrics.collisions, interventions,

@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
 
-const CAPTURE_INTERVAL_MS = 84;
-const MAX_CAPTURE_EDGE = 640;
-const MAX_PUDDLE_DISTANCE_M = 64;
+const CAPTURE_INTERVAL_MS = 140;
+const MAX_CAPTURE_EDGE = 512; // Rippled puddle Fresnel distortion hides the lower fill: 36% fewer reflection pixels.
+const MAX_PUDDLE_DISTANCE_M = 45; // Small puddles farther than this keep the environment reflection.
+const MAX_LARGE_PUDDLE_DISTANCE_M = 64;
+const LARGE_PUDDLE_RADIUS_M = 15;
+const MIN_PUDDLE_SCORE = 0.0012; // Solid-angle floor: a distant sliver is not worth a scene pass.
 const PLANE_SWITCH_SCORE_RATIO = 1.15;
 const MAX_CAPTURE_SCALE_DRIFT = 0.10;
 
@@ -15,9 +18,11 @@ export function pickReflectionPlane(planes, eye, frustum, sphere, incumbent = nu
     sphere.center.set(plane.x, plane.y, plane.z);
     sphere.radius = plane.radius;
     const distanceSq = eye.distanceToSquared(sphere.center);
-    if (distanceSq > (MAX_PUDDLE_DISTANCE_M + plane.radius) ** 2 ||
+    const maxDistance = plane.radius > LARGE_PUDDLE_RADIUS_M ? MAX_LARGE_PUDDLE_DISTANCE_M : MAX_PUDDLE_DISTANCE_M;
+    if (distanceSq > (maxDistance + plane.radius) ** 2 ||
         !frustum.intersectsSphere(sphere)) continue;
     const score = plane.area * Math.min(height / Math.sqrt(distanceSq), 1) / Math.max(distanceSq, 1);
+    if (score < MIN_PUDDLE_SCORE) continue;
     if (plane === incumbent) incumbentScore = score;
     if (score <= bestScore) continue;
     best = plane;
@@ -37,6 +42,7 @@ export function createMetroPlanarReflections(renderer) {
   const captureHeading = new THREE.Quaternion();
   const viewport = new THREE.Vector4();
   const scissor = new THREE.Vector4();
+  const hidden = [];
   const sample = {
     texture: null, matrix: new THREE.Matrix4(), texelSize: new THREE.Vector2(),
     planeY: 0,
@@ -77,7 +83,8 @@ export function createMetroPlanarReflections(renderer) {
     if (resized) target.setSize(width, height);
     reflector.position.y = plane.y;
     reflector.updateMatrixWorld();
-    const hidden = excluded.filter(object => object?.visible);
+    hidden.length = 0;
+    for (const object of excluded) if (object?.visible) hidden.push(object);
     const previous = {
       target: renderer.getRenderTarget(),
       cubeFace: renderer.getActiveCubeFace(),
@@ -93,6 +100,7 @@ export function createMetroPlanarReflections(renderer) {
     renderer.getScissor(scissor);
     for (const object of hidden) object.visible = false;
     renderer.shadowMap.needsUpdate = false;
+    renderer.toneMapping = THREE.NoToneMapping;
     try {
       reflector.onBeforeRender(renderer, scene, camera);
     } finally {
@@ -130,6 +138,7 @@ export function createMetroPlanarReflections(renderer) {
   return {
     capture,
     clear,
+    captureCount: () => captures,
     diagnostics() {
       const target = reflector?.getRenderTarget();
       return { captures, puddle: lastPlane?.id ?? null, width: target?.width ?? 0, height: target?.height ?? 0 };

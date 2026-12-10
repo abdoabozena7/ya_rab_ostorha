@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "description": "Procedural multi-seed AI Survive mid-crisis encirclement Arena, 6 hard scenario archetypes, and PPO training/evaluation workload in Grand Metro City.",
+  "hardScenarios": [
+    "pincer-crossfire",
+    "rolling-box-trap",
+    "cul-de-sac-trap",
+    "crosswalk-split-hazard",
+    "alley-chicane-ambush",
+    "relentless-gauntlet"
+  ],
+  "hardScenarioTrainingSeeds": {
+    "pincer-crossfire": [
+      "v2-train-pincer-crossfire-01",
+      "v2-train-pincer-crossfire-02",
+      "v2-train-pincer-crossfire-03",
+      "v2-train-pincer-crossfire-04"
+    ],
+    "rolling-box-trap": [
+      "v2-train-rolling-box-trap-01",
+      "v2-train-rolling-box-trap-02",
+      "v2-train-rolling-box-trap-03",
+      "v2-train-rolling-box-trap-04"
+    ],
+    "cul-de-sac-trap": [
+      "v2-train-cul-de-sac-trap-01",
+      "v2-train-cul-de-sac-trap-09",
+      "v2-train-cul-de-sac-trap-10",
+      "v2-train-cul-de-sac-trap-12"
+    ],
+    "crosswalk-split-hazard": [
+      "v2-train-crosswalk-split-hazard-01",
+      "v2-train-crosswalk-split-hazard-02",
+      "v2-train-crosswalk-split-hazard-03",
+      "v2-train-crosswalk-split-hazard-04"
+    ],
+    "alley-chicane-ambush": [
+      "v2-train-alley-chicane-ambush-01",
+      "v2-train-alley-chicane-ambush-02",
+      "v2-train-alley-chicane-ambush-03",
+      "v2-train-alley-chicane-ambush-04"
+    ],
+    "relentless-gauntlet": [
+      "v2-train-relentless-gauntlet-01",
+      "v2-train-relentless-gauntlet-06",
+      "v2-train-relentless-gauntlet-07",
+      "v2-train-relentless-gauntlet-12"
+    ]
+  },
+  "hardScenarioComparisonSeeds": {
+    "pincer-crossfire": [
+      "v2-paired-pincer-crossfire-01",
+      "v2-paired-pincer-crossfire-02"
+    ],
+    "rolling-box-trap": [
+      "v2-paired-rolling-box-trap-01",
+      "v2-paired-rolling-box-trap-02"
+    ],
+    "cul-de-sac-trap": [
+      "v2-paired-cul-de-sac-trap-01",
+      "v2-paired-cul-de-sac-trap-02"
+    ],
+    "crosswalk-split-hazard": [
+      "v2-paired-crosswalk-split-hazard-01",
+      "v2-paired-crosswalk-split-hazard-02"
+    ],
+    "alley-chicane-ambush": [
+      "v2-paired-alley-chicane-ambush-01",
+      "v2-paired-alley-chicane-ambush-02"
+    ],
+    "relentless-gauntlet": [
+      "v2-paired-relentless-gauntlet-01",
+      "v2-paired-relentless-gauntlet-02"
+    ]
+  },
+  "trainingSeeds": [
+    "survive-train-01",
+    "survive-train-02",
+    "survive-train-03",
+    "survive-train-04",
+    "survive-train-05",
+    "survive-train-06",
+    "survive-train-07",
+    "survive-train-08"
+  ],
+  "validationSeeds": [
+    "survive-alpha-01",
+    "survive-bravo-02",
+    "survive-charlie-03",
+    "survive-delta-04",
+    "survive-echo-05",
+    "survive-foxtrot-06",
+    "survive-golf-07",
+    "survive-hotel-08"
+  ],
+  "fineTuneComparisonSeeds": [
+    "survive-paired-01",
+    "survive-paired-02",
+    "survive-paired-03",
+    "survive-paired-04",
+    "survive-paired-05",
+    "survive-paired-06",
+    "survive-paired-07",
+    "survive-paired-08"
+  ],
+  "stages": [
+    {
+      "id": "ai-survive",
+      "cityVersion": 5,
+      "observation": "dispatch-route-v2",
+      "scenario": "ai-survive",
+      "trainWithSearch": false,
+      "rewardProfile": "smooth-smart-escape-v3",
+      "traffic": 24,
+      "pedestrians": 24,
+      "episodeSeconds": 45,
+      "wantedLevel": 5,
+      "wantedLevelMax": 5,
+      "patrols": 10,
+      "curbSupport": "metro-city-curbs-v2",
+      "chasePresence": "city-chase-v1",
+      "tacticalPursuit": "gta-tactical-v1",
+      "policeFairness": "city-fair-v1",
+      "evasiveControl": "pako-smart-escape-v3",
+      "patrolTrafficPreview": "visible-traffic-v1",
+      "patrolChainYield": "indirect-pedestrian-yield-v2",
+      "chaseWeavingProfile": "asphalt-weave-v1"
+    }
+  ]
+}

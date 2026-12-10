@@ -52,21 +52,38 @@ export function createRoadGraph(roads) {
 export function junctionPressure(groups, actors) {
   const costs = new Map();
   for (const group of groups) {
-    const queue = actors.filter(
-      (actor) =>
-        actor.type === "vehicle" &&
-        actor.path?.length &&
-        actor.queuedJunction === group.key &&
-        actor.wait > 2,
-    );
-    if (!queue.length) continue;
-    const longest = Math.max(...queue.map((actor) => actor.wait));
-    const penalty = Math.min(120, queue.length * 5 + longest * 0.8);
+    let count = 0, longest = 0;
+    for (let i = 0; i < actors.length; i++) {
+      const actor = actors[i];
+      if (actor.type !== "vehicle" || !actor.path?.length || actor.queuedJunction !== group.key || !(actor.wait > 2)) continue;
+      count++;
+      longest = Math.max(longest, actor.wait);
+    }
+    if (!count) continue;
+    const penalty = Math.min(120, count * 5 + longest * 0.8);
     for (const node of group.members)
       costs.set(node.key, Math.max(costs.get(node.key) ?? 0, penalty));
   }
   return costs;
 }
+const edgeGeometryCache = new WeakMap();
+
+function edgeGeometry(from, to) {
+  let targets = edgeGeometryCache.get(from);
+  if (!targets) edgeGeometryCache.set(from, targets = new WeakMap());
+  let edge = targets.get(to);
+  if (edge && Object.is(edge.ax, from.x) && Object.is(edge.az, from.z) &&
+      Object.is(edge.bx, to.x) && Object.is(edge.bz, to.z)) return edge;
+  if (!edge) targets.set(to, edge = { ax: 0, az: 0, bx: 0, bz: 0, x: 0, z: 0, heading: 0, length: 0 });
+  edge.ax = from.x; edge.az = from.z;
+  edge.bx = to.x; edge.bz = to.z;
+  edge.x = (from.x + to.x) / 2;
+  edge.z = (from.z + to.z) / 2;
+  edge.heading = direction(from, to);
+  edge.length = distance(from, to);
+  return edge;
+}
+
 export function planNavigation(
   graph,
   body,
@@ -75,11 +92,13 @@ export function planNavigation(
   pressure = null,
   initialTurnLimit = 0.5,
 ) {
-  const all = [...graph.values()];
-  const nearest = (p) =>
-    all.reduce((a, b) => (distance(a, p) < distance(b, p) ? a : b));
-  const start = nearest(body),
-    end = nearest(goal);
+  let start, end, startDistance = Infinity, endDistance = Infinity;
+  for (const node of graph.values()) {
+    const from = distance(node, body), to = distance(node, goal);
+    if (!(startDistance < from)) { start = node; startDistance = from; }
+    if (!(endDistance < to)) { end = node; endDistance = to; }
+  }
+  if (!start) throw new TypeError("Cannot plan a route on an empty road graph");
   if (start === end && distance(body, goal) < 5) return [];
   const heading = Number.isFinite(body.heading) ? body.heading : 0;
   const initial = { node: start, heading, parent: null, cost: 0 };
@@ -96,27 +115,22 @@ export function planNavigation(
       found = current;
       break;
     }
-    for (const edge of current.node.edges) {
-      const next = graph.get(edge),
-        h = direction(current.node, next);
+    for (const key of current.node.edges) {
+      const next = graph.get(key);
+      const edge = edgeGeometry(current.node, next), h = edge.heading;
       const turn = Math.abs(angleDelta(h, current.heading));
       if (turn > Math.PI * 0.75 || (!current.parent && turn > initialTurnLimit)) continue;
-      const mid = {
-        x: (current.node.x + next.x) / 2,
-        z: (current.node.z + next.z) / 2,
-      };
-      const congestion = actors.filter(
-        (actor) =>
-          actor.id !== body.id &&
-          actor.type !== "pedestrian" &&
-          distance(actor, mid) < 8,
-      ).length;
+      let congestion = 0;
+      for (let i = 0; i < actors.length; i++) {
+        const actor = actors[i];
+        if (actor.id !== body.id && actor.type !== "pedestrian" && distance(actor, edge) < 8) congestion++;
+      }
       const cost =
         current.cost +
-        distance(current.node, next) * (1 + congestion * 0.8) +
+        edge.length * (1 + congestion * 0.8) +
         (pressure?.get(next.key) ?? 0) +
         (turn > 0.1 ? 3 : 0);
-      const state = `${edge}:${Math.round(h * 100)}`;
+      const state = `${key}:${Math.round(h * 100)}`;
       if (cost >= (best.get(state) ?? Infinity)) continue;
       best.set(state, cost);
       open.push({ node: next, heading: h, parent: current, cost });
@@ -128,6 +142,18 @@ export function planNavigation(
     points.push({ x: node.node.x, z: node.node.z });
   return lanePath(points.reverse());
 }
+function appendLanePoint(path, x, z) {
+  const prev = path[path.length - 1];
+  if (!prev) {
+    path.push({ x, z });
+    return;
+  }
+  const dx = x - prev.x, dz = z - prev.z;
+  const length = dx === 0 && dz === 0 ? 0 : Math.hypot(-dx, -dz);
+  const count = Math.max(1, Math.ceil(length / 0.65));
+  for (let i = 1; i <= count; i++) path.push({ x: prev.x + (dx * i) / count, z: prev.z + (dz * i) / count });
+}
+
 export function lanePath(points, offset = LANE_OFFSET) {
   if (points.length < 2) return [];
   const turns = [points[0]];
@@ -168,21 +194,7 @@ export function lanePath(points, offset = LANE_OFFSET) {
     };
   });
   const path = [];
-  const append = (p) => {
-    const prev = path.at(-1);
-    if (!prev) {
-      path.push(p);
-      return;
-    }
-    const length = distance(prev, p),
-      count = Math.max(1, Math.ceil(length / 0.65));
-    for (let i = 1; i <= count; i++)
-      path.push({
-        x: prev.x + ((p.x - prev.x) * i) / count,
-        z: prev.z + ((p.z - prev.z) * i) / count,
-      });
-  };
-  append(shifted[0]);
+  appendLanePoint(path, shifted[0].x, shifted[0].z);
   for (let i = 1; i < shifted.length - 1; i++) {
     const p = shifted[i],
       a = normals[i - 1],
@@ -198,25 +210,19 @@ export function lanePath(points, offset = LANE_OFFSET) {
       ? Math.min(4.2, maxTangent)
       : Math.min(4.2, maxTangent / Math.max(0.1, halfTan));
     const tangentDist = radius * halfTan;
-    const start = { x: p.x - a.x * tangentDist, z: p.z - a.z * tangentDist };
-    const end = { x: p.x + b.x * tangentDist, z: p.z + b.z * tangentDist };
-    const center = orthogonal
-      ? { x: start.x + b.x * radius, z: start.z + b.z * radius }
-      : {
-          x: start.x + a.z * Math.sign(bend) * radius,
-          z: start.z - a.x * Math.sign(bend) * radius,
-        };
-    append(start);
-    const first = Math.atan2(start.z - center.z, start.x - center.x);
-    const last = Math.atan2(end.z - center.z, end.x - center.x);
-    const arc = angleDelta(last, first),
-      steps = Math.ceil((radius * Math.abs(arc)) / 0.5);
+    const startX = p.x - a.x * tangentDist, startZ = p.z - a.z * tangentDist;
+    const endX = p.x + b.x * tangentDist, endZ = p.z + b.z * tangentDist;
+    const centerX = orthogonal ? startX + b.x * radius : startX + a.z * Math.sign(bend) * radius;
+    const centerZ = orthogonal ? startZ + b.z * radius : startZ - a.x * Math.sign(bend) * radius;
+    appendLanePoint(path, startX, startZ);
+    const first = Math.atan2(startZ - centerZ, startX - centerX);
+    const last = Math.atan2(endZ - centerZ, endX - centerX);
+    const arc = angleDelta(last, first), steps = Math.ceil((radius * Math.abs(arc)) / 0.5);
     for (let j = 1; j <= steps; j++)
-      append({
-        x: center.x + Math.cos(first + (arc * j) / steps) * radius,
-        z: center.z + Math.sin(first + (arc * j) / steps) * radius,
-      });
+      appendLanePoint(path, centerX + Math.cos(first + (arc * j) / steps) * radius,
+        centerZ + Math.sin(first + (arc * j) / steps) * radius);
   }
-  append(shifted.at(-1));
+  const last = shifted.at(-1);
+  appendLanePoint(path, last.x, last.z);
   return path;
 }

@@ -671,9 +671,131 @@ export function isPoseSupportedWithCurbs(curb, roads, pose) {
   );
 }
 
+const CURB_SWEEP_CELL = 32;
+const CURB_SWEEP_INDEX_MIN = 24;
+const curbSweepGrids = new WeakMap();
 const _curbSweepStaticBuf = [];
+const _sweepPose = { x: 0, z: 0, heading: 0, type: undefined, radius: undefined, length: 0, width: 0 };
+const CLEAR_SWEEP = Object.freeze({ safe: true, reason: "clear" });
+const ROAD_BOUNDARY_SWEEP = Object.freeze({ safe: false, reason: "road-boundary" });
+const byStaticOrder = (a, b) => a - b;
+const sweepCellKey = (x, z) => (x << 16) ^ (z & 0xffff);
 
-export function sweepSafeWithCurbs(before, after, statics, roads, curb) {
+function sweepHalf(body) {
+  return body.type === "pedestrian" ? Math.abs(body.radius ?? 0)
+    : (Math.abs(body.length ?? 0) + Math.abs(body.width ?? 0)) * 0.5;
+}
+
+function sameSweepArray(grid, items) {
+  const count = items.length;
+  return grid?.items === items && grid.count === count && grid.first === items[0] && grid.last === items[count - 1];
+}
+
+function buildSweepGrid(items) {
+  const count = items.length;
+  const grid = { items, count, first: items[0], last: items[count - 1], frozen: Object.isFrozen(items),
+    cells: new Map(), bounds: new Float64Array(count * 3), refs: new Array(count),
+    marks: new Uint32Array(count), indices: [], stamp: 0 };
+  curbSweepGrids.set(items, grid);
+  let entries = 0;
+  for (let i = 0; i < count; i++) {
+    const body = items[i];
+    grid.frozen &&= Object.isFrozen(body);
+    const x = body.x, z = body.z, half = sweepHalf(body);
+    const p = 3 * i;
+    grid.refs[i] = body;
+    grid.bounds[p] = x;
+    grid.bounds[p + 1] = z;
+    grid.bounds[p + 2] = half;
+    const loX = Math.floor((x - half) / CURB_SWEEP_CELL), hiX = Math.floor((x + half) / CURB_SWEEP_CELL);
+    const loZ = Math.floor((z - half) / CURB_SWEEP_CELL), hiZ = Math.floor((z + half) / CURB_SWEEP_CELL);
+    entries += (hiX - loX + 1) * (hiZ - loZ + 1);
+    if (!(loX >= -32768 && hiX <= 32767 && loZ >= -32768 && hiZ <= 32767 && entries <= 65536)) {
+      grid.cells = null;
+      return grid;
+    }
+    for (let cx = loX; cx <= hiX; cx++) {
+      for (let cz = loZ; cz <= hiZ; cz++) {
+        const key = sweepCellKey(cx, cz);
+        let bucket = grid.cells.get(key);
+        if (!bucket) grid.cells.set(key, bucket = []);
+        bucket.push(i);
+      }
+    }
+  }
+  return grid;
+}
+
+// Callers that own a synchronous batch may reuse this checked index within it.
+// Without a batch, mutable input always takes the exact linear path.
+export function prepareCurbSweepStatics(items) {
+  if (!Array.isArray(items) || items.length < CURB_SWEEP_INDEX_MIN) return null;
+  let grid = curbSweepGrids.get(items);
+  if (!sameSweepArray(grid, items)) {
+    grid = buildSweepGrid(items);
+  } else if (!grid.frozen) {
+    for (let i = 0; i < items.length; i++) {
+      const body = items[i], p = 3 * i;
+      if (grid.refs[i] !== body || grid.bounds[p] !== body.x || grid.bounds[p + 1] !== body.z ||
+          grid.bounds[p + 2] !== sweepHalf(body)) {
+        grid = buildSweepGrid(items);
+        break;
+      }
+    }
+  }
+  return grid.cells ? grid : null;
+}
+
+function gatherSweepIndices(grid, minX, maxX, minZ, maxZ) {
+  const loX = Math.floor(minX / CURB_SWEEP_CELL), hiX = Math.floor(maxX / CURB_SWEEP_CELL);
+  const loZ = Math.floor(minZ / CURB_SWEEP_CELL), hiZ = Math.floor(maxZ / CURB_SWEEP_CELL);
+  if (!(loX >= -32768 && hiX <= 32767 && loZ >= -32768 && hiZ <= 32767 &&
+      (hiX - loX + 1) * (hiZ - loZ + 1) <= grid.count)) return null;
+  if (grid.stamp === 0xffffffff) {
+    grid.marks.fill(0);
+    grid.stamp = 0;
+  }
+  const stamp = ++grid.stamp;
+  const { cells, marks, indices } = grid;
+  let count = 0;
+  for (let cx = loX; cx <= hiX; cx++) {
+    for (let cz = loZ; cz <= hiZ; cz++) {
+      const bucket = cells.get(sweepCellKey(cx, cz));
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const index = bucket[i];
+        if (marks[index] === stamp) continue;
+        marks[index] = stamp;
+        indices[count++] = index;
+      }
+    }
+  }
+  indices.length = count;
+  if (count > 1) indices.sort(byStaticOrder);
+  return indices;
+}
+
+export function curbStaticsInBounds(statics, minX, maxX, minZ, maxZ, out, prepared = null) {
+  let grid = sameSweepArray(prepared, statics) ? prepared : null;
+  if (!grid && statics.length >= CURB_SWEEP_INDEX_MIN && Object.isFrozen(statics)) {
+    const cached = curbSweepGrids.get(statics);
+    const frozenGrid = sameSweepArray(cached, statics) ? cached : buildSweepGrid(statics);
+    if (frozenGrid.frozen && frozenGrid.cells) grid = frozenGrid;
+  }
+  const indices = grid?.cells ? gatherSweepIndices(grid, minX, maxX, minZ, maxZ) : null;
+  const count = indices ? indices.length : statics.length;
+  let used = 0;
+  for (let i = 0; i < count; i++) {
+    const other = statics[indices ? indices[i] : i];
+    const oHalf = sweepHalf(other);
+    if (other.x + oHalf >= minX && other.x - oHalf <= maxX && other.z + oHalf >= minZ && other.z - oHalf <= maxZ)
+      out[used++] = other;
+  }
+  out.length = used;
+  return out;
+}
+
+export function sweepSafeWithCurbs(before, after, statics, roads, curb, prepared = null) {
   const heading = before.heading ?? 0;
   const turn = angleDelta(after.heading ?? 0, heading);
   const dx = after.x - before.x, dz = after.z - before.z;
@@ -682,13 +804,11 @@ export function sweepSafeWithCurbs(before, after, statics, roads, curb) {
   const travel = distance(before, after) +
     (Math.abs(turn) * Math.hypot(bodyLen || 1, bodyWid || 1)) / 2;
   const steps = Math.max(1, Math.ceil(travel / .12));
-  const pose = {
-    x: 0, z: 0, heading: 0,
-    type: after.type ?? before.type,
-    radius: after.radius ?? before.radius,
-    length: bodyLen,
-    width: bodyWid,
-  };
+  const pose = _sweepPose;
+  pose.type = after.type ?? before.type;
+  pose.radius = after.radius ?? before.radius;
+  pose.length = bodyLen;
+  pose.width = bodyWid;
   let nearStatics = statics;
   if (Array.isArray(statics) && statics.length > 2) {
     const poseHalf = pose.type === "pedestrian"
@@ -698,22 +818,7 @@ export function sweepSafeWithCurbs(before, after, statics, roads, curb) {
     const maxSX = Math.max(before.x, after.x) + poseHalf;
     const minSZ = Math.min(before.z, after.z) - poseHalf;
     const maxSZ = Math.max(before.z, after.z) + poseHalf;
-    _curbSweepStaticBuf.length = 0;
-    for (let sIdx = 0; sIdx < statics.length; sIdx++) {
-      const other = statics[sIdx];
-      const oHalf = other.type === "pedestrian"
-        ? Math.abs(other.radius ?? 0)
-        : (Math.abs(other.length ?? 0) + Math.abs(other.width ?? 0)) * 0.5;
-      if (
-        other.x + oHalf >= minSX &&
-        other.x - oHalf <= maxSX &&
-        other.z + oHalf >= minSZ &&
-        other.z - oHalf <= maxSZ
-      ) {
-        _curbSweepStaticBuf.push(other);
-      }
-    }
-    nearStatics = _curbSweepStaticBuf;
+    nearStatics = curbStaticsInBounds(statics, minSX, maxSX, minSZ, maxSZ, _curbSweepStaticBuf, prepared);
   }
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -721,7 +826,7 @@ export function sweepSafeWithCurbs(before, after, statics, roads, curb) {
     pose.z = before.z + dz * t;
     pose.heading = heading + turn * t;
     if (!isPoseSupportedWithCurbs(curb, roads, pose))
-      return { safe: false, reason: "road-boundary" };
+      return ROAD_BOUNDARY_SWEEP;
     if (nearStatics && nearStatics.length > 0) {
       for (let sIdx = 0; sIdx < nearStatics.length; sIdx++) {
         const other = nearStatics[sIdx];
@@ -730,7 +835,7 @@ export function sweepSafeWithCurbs(before, after, statics, roads, curb) {
       }
     }
   }
-  return { safe: true, reason: "clear" };
+  return CLEAR_SWEEP;
 }
 
 function wheelSurface(out) {

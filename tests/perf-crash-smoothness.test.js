@@ -236,41 +236,111 @@ test("single-pass smoke orientation: update(world, dt, cam) + onBeforeRender(cam
   assert.ok(puffNormal.dot(cam2Normal) > 0.9999, "smoke billboard normal faces rotated cam2");
 });
 
+test("six bursts publish once, share procedural pixels, and batch physical debris by kind", (t) => {
+  const scene = new THREE.Scene();
+  const fx = createCrashEffects(scene);
+  const next = createCrashEffects(new THREE.Scene());
+  t.after(() => { fx.dispose(); next.dispose(); });
+  for (const name of ["crash-smoke-plumes", "crash-tire-skid-ribbons"]) {
+    const tex = fx.layer.getObjectByName(name).material.map;
+    const other = next.layer.getObjectByName(name).material.map;
+    assert.notEqual(tex, other, "each layer owns its texture lifetime");
+    assert.equal(tex.image.data, other.image.data, "procedural texels are reused");
+  }
+  const camera = new THREE.PerspectiveCamera();
+  const spark = fx.layer.getObjectByName("crash-impact-sparks");
+  const smoke = fx.layer.getObjectByName("crash-smoke-plumes");
+  const glass = fx.layer.getObjectByName("crash-glass-shards");
+  const debris = fx.layer.getObjectByName("crash-debris-bumper-corner");
+  const color = new THREE.Color();
+  const matrix = new THREE.Matrix4();
+  const identity = matrix.clone();
+  for (const mesh of fx.layer.getObjectByName("crash-debris-parts").children) {
+    assert.equal(mesh.visible, false);
+    assert.equal(mesh.count, 0);
+    assert.equal(mesh.userData.prewarmInstanceCount, 1);
+    mesh.getMatrixAt(0, matrix);
+    mesh.getColorAt(0, color);
+    assert.ok(matrix.equals(identity));
+    assert.equal(color.getHex(), 0xffffff);
+  }
+  const versions = () => [spark, glass, debris].map((mesh) => mesh.instanceMatrix.version);
+  const before = versions();
+  for (let i = 0; i < 6; i++) fx.spawnBurst({
+    x: 4 * i, parts: ["bumper-corner"], paintAllBody: true,
+    owner: i === 0 ? "player" : "custom", color: i === 0 ? 0xff0000 : 0x00ff00,
+  });
+  assert.deepEqual(versions(), before, "event producers never upload intermediate bursts");
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(versions(), before.map((v) => v + 1), "scene traversal publishes the queued events before draw collection");
+  smoke.onBeforeRender(null, scene, camera);
+  assert.deepEqual(versions(), before.map((v) => v + 1), "same frame never repacks the debris, glass or sparks");
+  assert.equal(debris.isInstancedMesh, true);
+  assert.equal(debris.count, 6);
+  assert.equal(fx.diagnostics().activeDebrisParts, 6);
+  assert.equal(debris.material.color.getHex(), 0xffffff, "mixed paint lives in the instance attributes");
+  debris.getColorAt(0, color);
+  assert.equal(color.getHex(), 0xff0000);
+  debris.getColorAt(5, color);
+  assert.equal(color.getHex(), 0x00ff00);
+  debris.getMatrixAt(5, matrix);
+  assert.ok(Math.abs(matrix.elements[12] + debris.position.x - 20) < 1, "world-space position retains the burst offset");
+  fx.clearPlayerDebris();
+  assert.equal(debris.count, 5);
+  assert.equal(debris.material.color.getHex(), 0x00ff00, "a uniform batch exposes its shared paint");
+  for (let i = 0; i < debris.count; i++) {
+    debris.getColorAt(i, color);
+    assert.equal(color.getHex(), 0xffffff, "uniform paint is not multiplied twice");
+  }
+  fx.reset();
+  assert.equal(debris.count, 0);
+  assert.equal(debris.visible, false);
+});
+
 test("pooled traffic damagedGeometry reuse & clean teardown without mid-chase VBO clone/dispose churn", () => {
   const spec = { kind: "sedan", width: 1.85, length: 4.2, phase: 0.25 };
   const { root } = createUnifiedTrafficModel(spec);
   const shell = root.getObjectByName("traffic-shell");
   assert.equal(root.userData.trafficShell, shell, "O(1) trafficShell cached on root.userData");
 
-  // Cloning root (as WorldView's metroModels.acquire does) must not serialize circular/heavy Mesh JSON
-  const clonedVisual = root.clone();
-  assert.equal(clonedVisual.children.length, root.children.length);
-
   const pristineGeo = shell.geometry;
   const pristinePositions = Float32Array.from(pristineGeo.attributes.position.array);
   const pristineColors = Float32Array.from(pristineGeo.attributes.color.array);
+  const pristineNormals = Float32Array.from(pristineGeo.attributes.normal.array);
+  const forbidden = () => assert.fail("hit-frame geometry clone, full normal recompute or bounds rescan");
+  pristineGeo.clone = forbidden;
+
+  // Streaming clones share the pristine geometry and do not allocate a deformable buffer.
+  const clonedVisual = root.clone();
+  assert.equal(clonedVisual.children.length, root.children.length);
+  const clonedShell = clonedVisual.getObjectByName("traffic-shell");
+  assert.equal(clonedShell.geometry, pristineGeo);
+  assert.equal(clonedShell.userData.pooledDamagedGeometry ?? null, null);
 
   let pristineDisposeCount = 0;
   pristineGeo.addEventListener("dispose", () => pristineDisposeCount++);
 
-  // 1. Damage model -> allocates damagedGeometry once
+  // First damage borrows a buffer prewarmed on the source, without cloning.
   assert.equal(applyTrafficCrashDamage(root, { front: 0.85, left: 0.55 }), true);
   const firstDamagedGeo = shell.geometry;
   assert.notEqual(firstDamagedGeo, pristineGeo);
+  firstDamagedGeo.computeVertexNormals = firstDamagedGeo.computeBoundingBox = firstDamagedGeo.computeBoundingSphere = forbidden;
+  assert.notDeepEqual(firstDamagedGeo.attributes.normal.array, pristineNormals);
 
   let damagedDisposeCount = 0;
   firstDamagedGeo.addEventListener("dispose", () => damagedDisposeCount++);
 
-  // 2. Reset model (0:0:0:0:0) -> restores pristineGeometry and caches pooledDamagedGeometry WITHOUT disposing VBO
+  // 2. Reset restores pristine geometry and returns the lease without disposing its VBO.
   assert.equal(
     applyTrafficCrashDamage(root, { front: 0, rear: 0, left: 0, right: 0, wrecked: false }),
     true,
   );
   assert.equal(shell.geometry, pristineGeo, "pristine geometry restored on reset");
-  assert.equal(shell.userData.pooledDamagedGeometry, firstDamagedGeo, "damagedGeometry cached in pool");
+  assert.equal(shell.userData.pooledDamagedGeometry, null, "the reset actor holds no pooled geometry");
   assert.equal(damagedDisposeCount, 0, "pooled damagedGeometry VBO is NOT disposed on reset");
   assert.deepEqual(shell.geometry.attributes.position.array, pristinePositions);
   assert.deepEqual(shell.geometry.attributes.color.array, pristineColors);
+  assert.deepEqual(shell.geometry.attributes.normal.array, pristineNormals);
 
   // 3. Re-damage model -> reuses the exact same BufferGeometry instance without cloning a new VBO
   assert.equal(applyTrafficCrashDamage(root, { rear: 0.75, right: 0.6, wrecked: true }), true);
@@ -281,7 +351,7 @@ test("pooled traffic damagedGeometry reuse & clean teardown without mid-chase VB
   );
   assert.equal(damagedDisposeCount, 0);
 
-  // 4. Reset again so geometry is sitting in pooledDamagedGeometry during teardown, then dispose cleanly
+  // 4. Reset again so teardown disposes the returned buffer from the shared pool.
   assert.equal(
     applyTrafficCrashDamage(root, { front: 0, rear: 0, left: 0, right: 0, wrecked: false }),
     true,
@@ -306,6 +376,55 @@ test("pooled traffic damagedGeometry reuse & clean teardown without mid-chase VB
   disposeUnifiedTrafficModel(rootActive);
   assert.equal(activeDmgDisposed, 1);
   assert.equal(activePrisDisposed, 1);
+});
+
+test("streamed traffic borrows crash buffers without cloning and disposes overflow above eight idle buffers", (t) => {
+  const { root } = createUnifiedTrafficModel({ kind: "sedan", width: 1.85, length: 4.2 });
+  t.after(() => disposeUnifiedTrafficModel(root));
+  const pristine = root.userData.trafficShell.geometry;
+  const clone = pristine.clone.bind(pristine);
+  let newBuffers = 0;
+  pristine.clone = () => { newBuffers++; return clone(); };
+  const hit = { front: 0.9 };
+  const zero = {};
+  let reused;
+  for (let i = 0; i < 200; i++) {
+    const actor = root.clone();
+    const shell = actor.getObjectByName("traffic-shell");
+    assert.equal(shell.geometry, pristine);
+    assert.equal(applyTrafficCrashDamage(actor, hit), true);
+    reused ??= shell.geometry;
+    assert.equal(shell.geometry, reused, "sequential actors can borrow the same buffer");
+    assert.equal(shell.geometry.userData.owned, false, "traffic clones do not take ownership");
+    assert.equal(applyTrafficCrashDamage(actor, zero), true);
+    assert.equal(shell.geometry, pristine);
+    assert.equal(shell.userData.pooledDamagedGeometry, null);
+  }
+  assert.equal(newBuffers, 0, "no hit or visual spawn cloned geometry across 200 sequential cycles");
+  assert.equal(pristine.userData.owned, true, "borrowers never change ownership of the source");
+
+  const pileup = Array.from({ length: 12 }, () => root.clone());
+  assert.equal(newBuffers, 0, "pristine streaming never clones geometry");
+  const disposals = new Map();
+  for (const actor of pileup) {
+    assert.equal(applyTrafficCrashDamage(actor, hit), true);
+    const geometry = actor.getObjectByName("traffic-shell").geometry;
+    assert.ok(!disposals.has(geometry), "simultaneous damaged actors have independent buffers");
+    disposals.set(geometry, 0);
+    geometry.addEventListener("dispose", () => disposals.set(geometry, disposals.get(geometry) + 1));
+  }
+  assert.equal(newBuffers, 8, "four prewarmed buffers cover the first four simultaneous crashes");
+  for (const actor of pileup) assert.equal(applyTrafficCrashDamage(actor, zero), true);
+  assert.equal([...disposals.values()].filter((count) => count === 1).length, 4, "four overflow buffers dispose immediately");
+
+  for (const actor of pileup.slice(0, 8)) {
+    assert.equal(applyTrafficCrashDamage(actor, hit), true);
+    assert.equal(disposals.get(actor.getObjectByName("traffic-shell").geometry), 0, "only live pooled buffers can be borrowed");
+  }
+  assert.equal(newBuffers, 8, "all eight retained buffers are reused");
+  for (const actor of pileup.slice(0, 8)) assert.equal(applyTrafficCrashDamage(actor, zero), true);
+  disposeUnifiedTrafficModel(root);
+  assert.ok([...disposals.values()].every((count) => count === 1), "teardown disposes the remaining buffers exactly once");
 });
 
 test("6-vehicle multi-part pileup + 120 active crash FX frames average < 0.65 ms/frame while preserving all 17 SUV breakable part states", (t) => {

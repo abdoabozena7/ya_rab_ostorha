@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { KING_LONG_MICROBUS_ID } from "../core/vehicle-spec.js";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { applyCelMaterial, CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
 
 const MAX_DEBRIS_PARTS = 28;
 const MAX_GLASS_SHARDS = 96;
@@ -15,18 +17,21 @@ const SPARK_GROUND_Y = 0.125;
 const SKID_GROUND_Y = 0.121;
 
 const PLAYER_OLIVE_PAINT = 0x5d6d53;
-const PLAYER_METRO_SILVER_PAINT = 0xd8dde2;
-const MICROBUS_PEARL_WHITE_PAINT = 0xf5f6f4;
-const PATROL_NAVY_PAINT = 0x263e49;
-const STEAM_COLOR_HEX = 0xeee6d8;
-const ENGINE_SMOKE_HEX = 0xa88668;
-const ENGINE_OIL_DARK_HEX = 0x6b5340;
-const TIRE_SMOKE_WARM_HEX = 0xd2e2f2;
-const TIRE_SMOKE_COOL_HEX = 0xbcd0e6;
-const CURB_SCRUB_SMOKE_HEX = 0xe8e0d4;
-const WALL_SCRAPE_SMOKE_HEX = 0xebf0f7;
-const EXHAUST_WISP_HEX = 0xcfd4d8;
-// Linear multiplier [1,1,1] paired with procedural vulcanized tire-tread + satin dusk rubber sheen DataTexture
+const PLAYER_METRO_SILVER_PAINT = CEL_PALETTE.suvHeroBody ?? 0xdce4ee;
+const MICROBUS_PEARL_WHITE_PAINT = CEL_PALETTE.microbusWhiteEnamel ?? 0xf5f6f4;
+const PATROL_NAVY_PAINT = CEL_PALETTE.policeNavyLivery;
+const STEAM_COLOR_HEX = 0xf2ede4;
+const ENGINE_SMOKE_HEX = 0x4a4845;
+const ENGINE_OIL_DARK_HEX = CEL_PALETTE.smokeComicDarkNavy;
+const TIRE_SMOKE_WARM_HEX = 0xf2e7d5;
+const TIRE_SMOKE_COOL_HEX = 0xe8dcc8;
+const CURB_SCRUB_SMOKE_HEX = 0xe8dcc8;
+const WALL_SCRAPE_SMOKE_HEX = 0xf0e6d4;
+const EXHAUST_WISP_HEX = 0xeee4d3;
+const SAND_SILT_WARM_HEX = 0xf0e4ce;
+const SAND_SILT_DEEP_HEX = 0xe2d2b8;
+const noRaycast = () => {};
+// Linear multiplier [1,1,1] paired with procedural matte #DRIVE rubber charcoal DataTexture (0x202227)
 const SKID_RUBBER_RGB = [1, 1, 1];
 
 export const CRASH_PART_KINDS = Object.freeze([
@@ -125,68 +130,26 @@ function billowTurbulence(x, y, octaves = 5, seed = 100) {
   return sum / (norm || 1);
 }
 
-export function createVolumetricSmokeTexture() {
+let smokePixels, skidPixels;
+
+function buildVolumetricSmokePixels() {
   const S = SMOKE_TEX_SIZE;
   const total = S * S;
-  const densityField = new Float32Array(total);
-  const billowField = new Float32Array(total);
   const data = new Uint8Array(total * 4);
 
-  for (let py = 0; py < S; py++) {
-    const v = (py + 0.5) / S;
-    const cy = (v - 0.5) * 2;
-    for (let px = 0; px < S; px++) {
-      const idx = py * S + px;
-      const isBorderRing = px <= 2 || px >= S - 3 || py <= 2 || py >= S - 3;
-      const u = (px + 0.5) / S;
-      const cx = (u - 0.5) * 2;
-      const r = Math.hypot(cx, cy);
+  // Soft, pillowy #DRIVE sunlit dust cloud cluster (organic overlapping billowing lobes, zero grey rock polygons)
+  const lobes = [
+    { ox: -0.06, oy: 0.08, rad: 0.50, lift: 0.14 },
+    { ox: 0.27, oy: 0.16, rad: 0.40, lift: 0.08 },
+    { ox: -0.30, oy: -0.06, rad: 0.40, lift: -0.02 },
+    { ox: 0.20, oy: -0.24, rad: 0.36, lift: -0.14 },
+    { ox: -0.02, oy: 0.32, rad: 0.35, lift: 0.20 },
+    { ox: -0.19, oy: -0.26, rad: 0.31, lift: -0.16 },
+    { ox: 0.34, oy: -0.04, rad: 0.29, lift: 0.01 },
+  ];
 
-      const qx = fbm5(u * 3.1 + 1.7, v * 3.1 + 9.2, 4, 3);
-      const qy = fbm5(u * 3.1 + 8.3, v * 3.1 + 2.8, 4, 19);
-      const wx = u * 3.75 + (qx - 0.5) * 1.68;
-      const wy = v * 3.75 + (qy - 0.5) * 1.68;
-
-      const warpedFbm = fbm5(wx + 4.1, wy + 7.6, 5, 37);
-      const billow = billowTurbulence(wx * 1.28 + 13.4, wy * 1.28 + 5.9, 5, 73);
-      const wisps = fbm5(wx * 2.65 - 6.2, wy * 2.65 + 11.1, 5, 131);
-      billowField[idx] = billow;
-
-      if (isBorderRing || r >= 0.92) {
-        densityField[idx] = 0;
-        continue;
-      }
-
-      const theta = Math.atan2(cy, cx);
-      const lobeRadius = Math.min(
-        0.86,
-        0.69
-          + 0.075 * Math.sin(theta * 3 + 0.65)
-          + 0.055 * Math.cos(theta * 5 - 1.15)
-          + 0.04 * Math.sin(theta * 7 + 2.05),
-      );
-      const normR = r / lobeRadius;
-      const warpedR = normR - (warpedFbm - 0.48) * 0.34 - (wisps - 0.5) * 0.16;
-      const silhouette = 1 - smoothstep(0.16, 0.94, warpedR);
-
-      const uvMargin = Math.min(Math.min(u, 1 - u), Math.min(v, 1 - v));
-      const edgeTaper = smoothstep(0.025, 0.14, uvMargin) * (1 - smoothstep(0.76, 0.91, r));
-
-      const cloudStructure = clamp(0.50 * billow + 0.34 * warpedFbm + 0.16 * wisps, 0, 1);
-      const eroded = smoothstep(
-        0.22 - 0.12 * (1 - clamp(normR, 0, 1)),
-        0.84,
-        cloudStructure * (0.44 + 0.76 * silhouette),
-      );
-      const raw = clamp(silhouette * eroded * edgeTaper * 1.22, 0, 1);
-      densityField[idx] = raw < 0.004 ? 0 : Math.pow(raw, 1.22);
-    }
-  }
-
-  // Sun ray from upper-left (+Y is UV top on PlaneGeometry) for Beer-Lambert self-shadowing
   const sunDx = -0.56;
   const sunDy = 0.83;
-  const marchSteps = [3, 7, 13, 21];
 
   for (let py = 0; py < S; py++) {
     const v = (py + 0.5) / S;
@@ -194,48 +157,90 @@ export function createVolumetricSmokeTexture() {
     for (let px = 0; px < S; px++) {
       const idx = py * S + px;
       const out = idx * 4;
+      const isBorderRing = px <= 2 || px >= S - 3 || py <= 2 || py >= S - 3;
       const u = (px + 0.5) / S;
       const cx = (u - 0.5) * 2;
       const r = Math.hypot(cx, cy);
-      const density = densityField[idx];
-      const billow = billowField[idx];
 
-      let opticalDepth = 0;
-      for (let m = 0; m < marchSteps.length; m++) {
-        const sx = Math.round(px + sunDx * marchSteps[m]);
-        const sy = Math.round(py + sunDy * marchSteps[m]);
-        if (sx >= 0 && sx < S && sy >= 0 && sy < S) {
-          opticalDepth += densityField[sy * S + sx] * (0.28 + m * 0.06);
+      if (isBorderRing || r >= 0.94) {
+        data[out] = 216;
+        data[out + 1] = 203;
+        data[out + 2] = 184;
+        data[out + 3] = 0;
+        continue;
+      }
+
+      let bestNorm = 99;
+      let bestNx = 0;
+      let bestNy = 1;
+      let bestLift = 0;
+
+      for (let i = 0; i < lobes.length; i++) {
+        const L = lobes[i];
+        const dx = cx - L.ox;
+        const dy = cy - L.oy;
+        const dist = Math.hypot(dx, dy);
+        const normL = dist / L.rad;
+        if (normL < bestNorm) {
+          bestNorm = normL;
+          const inv = dist > 1e-5 ? 1 / dist : 0;
+          bestNx = dx * inv;
+          bestNy = dy * inv;
+          bestLift = L.lift;
         }
       }
-      const transmittance = Math.exp(-opticalDepth * 1.32);
 
-      const xL = Math.max(0, px - 2), xR = Math.min(S - 1, px + 2);
-      const yD = Math.max(0, py - 2), yU = Math.min(S - 1, py + 2);
-      const gradX = densityField[py * S + xL] - densityField[py * S + xR];
-      const gradY = densityField[yD * S + px] - densityField[yU * S + px];
-      const nLen = Math.hypot(gradX, gradY, 0.36) || 1;
-      const nDotL = clamp(((gradX * sunDx + gradY * sunDy + 0.28) / nLen) * 0.5 + 0.5, 0, 1);
+      const fbmEdge =
+        (fbm5(u * 4.4, v * 4.4, 4, 23) - 0.5) * 0.28 +
+        (billowTurbulence(u * 6.8, v * 6.8, 3, 59) - 0.5) * 0.14;
+      const cloudNorm = bestNorm + fbmEdge * (0.32 + 0.68 * clamp(bestNorm, 0, 1.2));
 
-      const hemiTop = smoothstep(-0.85, 0.85, cy * 0.72 + clamp(r - 0.15, 0, 0.75) * 0.38);
-      const litFactor = clamp(
-        0.42 * transmittance + 0.26 * nDotL + 0.18 * hemiTop + 0.14 * billow,
-        0,
-        1,
+      if (cloudNorm >= 0.99) {
+        data[out] = 216;
+        data[out + 1] = 203;
+        data[out + 2] = 184;
+        data[out + 3] = 0;
+        continue;
+      }
+
+      // Smooth feathered radial alpha edge with airy billowing tendrils and rich core
+      const radialEnvelope = 1 - smoothstep(0.68, 0.94, r);
+      const puffDensity = 1 - smoothstep(0.16, 0.98, cloudNorm);
+      const softAlpha = clamp(Math.pow(puffDensity, 1.22) * radialEnvelope * 0.95, 0, 0.95);
+
+      // Warm backlit cream-sandstone 3D cloud relief: #faf2e4 / #e8dcc8 sunlit crest -> #b5a48e soft warm underside
+      const lobeSun = bestNx * sunDx + bestNy * sunDy;
+      const globalSun = (cx * sunDx + cy * sunDy) * 0.46;
+      const fbmRelief = (fbm5(u * 3.6 + 1.7, v * 3.6 - 0.9, 4, 71) - 0.5) * 0.22;
+      const coreGlow = (1 - clamp(bestNorm, 0, 1)) * 0.18;
+      const shade = smoothstep(
+        -0.44,
+        0.66,
+        lobeSun * 0.36 + globalSun + bestLift * 0.88 + coreGlow + fbmRelief,
       );
 
-      // Lower/inner turbulent folds ~168, top/outer sunlit silver-white crown ~252
-      const shade = 166 + litFactor * 87;
-      data[out] = Math.round(clamp(shade + 1.5 * litFactor, 162, 254));
-      data[out + 1] = Math.round(clamp(shade + 0.5 * litFactor, 162, 253));
-      data[out + 2] = Math.round(clamp(shade + 1.8 * (1 - litFactor * 0.4), 164, 254));
+      // Smooth two-segment warm ramp: #b5a48e (181,164,142) -> #e8dcc8 (232,220,200) -> #faf2e4 (250,242,228)
+      const lowerMix = clamp(shade * 1.55, 0, 1);
+      const upperMix = clamp((shade - 0.55) / 0.45, 0, 1);
+      const cr = 181 + (232 - 181) * lowerMix + (250 - 232) * upperMix;
+      const cg = 164 + (220 - 164) * lowerMix + (242 - 220) * upperMix;
+      const cb = 142 + (200 - 142) * lowerMix + (228 - 200) * upperMix;
+
+      data[out] = Math.round(clamp(cr, 175, 255));
+      data[out + 1] = Math.round(clamp(cg, 158, 255));
+      data[out + 2] = Math.round(clamp(cb, 136, 255));
 
       const isPerimeter = px === 0 || px === S - 1 || py === 0 || py === S - 1;
-      data[out + 3] = isPerimeter ? 0 : Math.round(clamp(density * 255, 0, 255));
+      data[out + 3] = isPerimeter ? 0 : Math.round(clamp(softAlpha * 255, 0, 255));
     }
   }
 
-  const texture = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  return data;
+}
+
+export function createVolumetricSmokeTexture() {
+  const S = SMOKE_TEX_SIZE;
+  const texture = new THREE.DataTexture(smokePixels ??= buildVolumetricSmokePixels(), S, S, THREE.RGBAFormat);
   texture.name = "crash-volumetric-smoke-fbm";
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -402,11 +407,11 @@ function createGlassShardGeometry() {
   const f = partFacets();
   const top = [[0, 0.006, 0.048], [-0.042, 0.006, -0.032], [0.038, 0.006, -0.024]];
   const bot = top.map(([x, , z]) => [x, -0.006, z]);
-  f.face(top, 0xffffff);
-  f.face([bot[0], bot[2], bot[1]], 0xe6f6ff);
+  f.face(top, 0xf4f8fa);
+  f.face([bot[0], bot[2], bot[1]], 0xdce8f0);
   for (let i = 0; i < 3; i++) {
     const j = (i + 1) % 3;
-    f.face([bot[i], bot[j], top[j], top[i]], 0xd4eefc);
+    f.face([bot[i], bot[j], top[j], top[i]], 0xc8d8e4);
   }
   return f.build();
 }
@@ -503,6 +508,44 @@ function derivePartsFromImpact(side, energyJ, damage = {}) {
 
 const PAINTED_PARTS = new Set(["hood-panel", "side-mirror", "spare-cover"]);
 
+// Persistent asphalt tire skid & scrub ribbon pool (1 draw call) with 3-groove matte rubber charcoal DataTexture (0x202227)
+function buildTireSkidPixels() {
+  const S = 64;
+  const data = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const idx = (y * S + x) * 4;
+      const u = x / (S - 1);
+      const edgeDist = Math.min(u, 1 - u);
+      const feather = smoothstep(0.02, 0.16, edgeDist);
+      // Three vulcanized tread channels + four matte scuffed rubber charcoal contact ribs (#202227)
+      const g1 = Math.exp(-(((u - 0.28) / 0.042) ** 2));
+      const g2 = Math.exp(-(((u - 0.50) / 0.038) ** 2));
+      const g3 = Math.exp(-(((u - 0.72) / 0.042) ** 2));
+      const groove = clamp(g1 + g2 + g3, 0, 1);
+      const grit = sampleLatticeNoise(x * 0.45, y * 0.32, 19);
+      const sheen = (1 - groove * 0.62) * (0.78 + 0.22 * grit);
+      // Realistic matte rubber charcoal (0x202227 = rgb(32, 34, 39))
+      data[idx] = Math.round(22 + 10 * sheen);
+      data[idx + 1] = Math.round(24 + 10 * sheen);
+      data[idx + 2] = Math.round(28 + 11 * sheen);
+      data[idx + 3] = x === 0 || x === S - 1 ? 0 : Math.round(clamp(feather * (0.86 - 0.22 * groove), 0, 1) * 255);
+    }
+  }
+  return data;
+}
+
+function createTireSkidTreadTexture() {
+  const tex = new THREE.DataTexture(skidPixels ??= buildTireSkidPixels(), 64, 64, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createCrashEffects(scene, options = {}) {
   const layer = new THREE.Group();
   layer.name = "crash-effects-layer";
@@ -518,66 +561,169 @@ export function createCrashEffects(scene, options = {}) {
   const partGeometries = createPartGeometries();
   for (const geo of Object.values(partGeometries)) trackGeo(geo);
 
+  const attachBasicSensorCleanDiscard = (material, cacheKey) => {
+    material.customProgramCacheKey = () => cacheKey;
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;")
+        .replace("void main() {", "void main() {\n  if (uCelSensorClean > 0.5) discard;");
+    };
+    return material;
+  };
+
+  const attachCelSensorCleanDiscard = (material, cacheKey) => {
+    const prevCompile = material.onBeforeCompile;
+    material.customProgramCacheKey = () => cacheKey;
+    material.onBeforeCompile = (shader, renderer) => {
+      if (typeof prevCompile === "function") prevCompile(shader, renderer);
+      shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "void main() {",
+        "void main() {\n  if (uCelSensorClean > 0.5) discard;",
+      );
+    };
+    return material;
+  };
+
   const debrisGroup = new THREE.Group();
   debrisGroup.name = "crash-debris-parts";
   layer.add(debrisGroup);
 
-  const debrisSlots = Array.from({ length: MAX_DEBRIS_PARTS }, (_, i) => {
-    const material = trackMat(new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      flatShading: true,
-      roughness: 0.68,
-      metalness: 0.14,
-      transparent: true,
-      opacity: 1,
-    }));
-    const mesh = new THREE.Mesh(partGeometries["bumper-corner"], material);
-    mesh.name = `crash-debris-part-${i}`;
+  const neutralDebrisTint = new THREE.Color(0xffffff);
+  const debrisBatches = CRASH_PART_KINDS.map((kind) => {
+    const lens = kind === "lightbar-lens";
+    const material = trackMat(attachCelSensorCleanDiscard(
+      applyCelMaterial(new THREE.MeshStandardMaterial({
+        vertexColors: true, flatShading: true, roughness: 0.44,
+        metalness: 0.12, transparent: true,
+      }), { rimStrength: 0.12, creaseInk: 0.0, shadowDepth: 0.30, broadSurface: false }),
+      lens ? "crash-debris-lens-instanced" : "crash-debris-instanced",
+    ));
+    const compile = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile(shader, renderer);
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aDebrisOpacity;\nvarying float vDebrisOpacity;\nvarying vec3 vDebrisTint;")
+        .replace("#include <color_vertex>", "#include <color_vertex>\nvDebrisOpacity = aDebrisOpacity;\nvDebrisTint = instanceColor;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vDebrisOpacity;\nvarying vec3 vDebrisTint;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vDebrisOpacity;");
+      if (lens) shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vDebrisTint * diffuse * 0.42;",
+      );
+    };
+    const geometry = partGeometries[kind];
+    const alpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS_PARTS), 1).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute("aDebrisOpacity", alpha);
+    const mesh = new THREE.InstancedMesh(geometry, material, MAX_DEBRIS_PARTS);
+    mesh.name = `crash-debris-${kind}`;
+    mesh.count = 0;
     mesh.visible = false;
+    mesh.userData.prewarmInstanceCount = 1;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
+    mesh.raycast = noRaycast;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS_PARTS * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(0, neutralDebrisTint);
     debrisGroup.add(mesh);
-    return {
-      active: false,
-      kind: "bumper-corner",
-      owner: "custom",
-      mesh,
-      material,
-      x: 0, y: 0, z: 0,
-      vx: 0, vy: 0, vz: 0,
-      rx: 0, ry: 0, rz: 0,
-      vrx: 0, vry: 0, vrz: 0,
-      ageS: 0,
-      ttlS: 5.5,
-      groundY: DEBRIS_GROUND_Y,
-      baseScale: 1,
-      baseOpacity: 1,
-    };
+    return { mesh, alpha, count: 0, sharedHex: 0xffffff, publishedHex: 0xffffff };
   });
+  const debrisByKind = new Map(CRASH_PART_KINDS.map((kind, i) => [kind, debrisBatches[i]]));
+  const debrisSlots = Array.from({ length: MAX_DEBRIS_PARTS }, () => ({
+    active: false,
+    batch: null,
+    owner: "custom",
+    tint: new THREE.Color(),
+    tintHex: 0xffffff,
+    x: 0, y: 0, z: 0,
+    vx: 0, vy: 0, vz: 0,
+    rx: 0, ry: 0, rz: 0,
+    vrx: 0, vry: 0, vrz: 0,
+    ageS: 0,
+    ttlS: 5.5,
+    groundY: DEBRIS_GROUND_Y,
+    baseScale: 1,
+    baseOpacity: 1,
+  }));
+  let debrisDirty = false;
 
   const makeInstancedPool = (geometry, material, capacity, name) => {
     const mesh = new THREE.InstancedMesh(trackGeo(geometry), trackMat(material), capacity);
     mesh.name = name;
     mesh.count = 0;
+    mesh.userData.prewarmInstanceCount = 1;
     mesh.frustumCulled = false;
+    mesh.raycast = noRaycast;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     layer.add(mesh);
     return mesh;
   };
 
+  const createAnimeSparkStreakGeometry = () => {
+    // 3D crossed 4-point diamond/star anime streak aligned along local Z (-0.5 .. +0.5)
+    const positions = [];
+    const pushTri = (a, b, c) => {
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    };
+    const headZ = 0.5;
+    const crownZ = 0.22;
+    const tailZ = -0.5;
+    const rMain = 0.5;
+    const rStar = 0.82;
+    const fins = [
+      [[rMain, 0, crownZ], [-rMain, 0, crownZ]],
+      [[0, rMain, crownZ], [0, -rMain, crownZ]],
+    ];
+    for (const [pPos, pNeg] of fins) {
+      const tip = [0, 0, headZ];
+      const mid = [0, 0, crownZ];
+      const tail = [0, 0, tailZ];
+      pushTri(tip, pPos, mid);
+      pushTri(tip, mid, pPos);
+      pushTri(tip, mid, pNeg);
+      pushTri(tip, pNeg, mid);
+      pushTri(mid, pPos, tail);
+      pushTri(mid, tail, pPos);
+      pushTri(mid, tail, pNeg);
+      pushTri(mid, pNeg, tail);
+    }
+    // Crisp transverse 4-point anime star glint near the leading spark head
+    const starQuad = [
+      [rStar, 0, crownZ],
+      [0, rStar, crownZ],
+      [-rStar, 0, crownZ],
+      [0, -rStar, crownZ],
+    ];
+    pushTri(starQuad[0], starQuad[1], starQuad[2]);
+    pushTri(starQuad[0], starQuad[2], starQuad[3]);
+    pushTri(starQuad[0], starQuad[2], starQuad[1]);
+    pushTri(starQuad[0], starQuad[3], starQuad[2]);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return geo;
+  };
+
   const glassMesh = makeInstancedPool(
     createGlassShardGeometry(),
-    new THREE.MeshStandardMaterial({
-      color: 0xbfdceb,
-      vertexColors: true,
-      flatShading: true,
-      roughness: 0.16,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 0.8,
-      side: THREE.DoubleSide,
-    }),
+    attachCelSensorCleanDiscard(
+      applyCelMaterial(new THREE.MeshStandardMaterial({
+        color: 0xdce8f0,
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.18,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      }), { rimStrength: 0.12, creaseInk: 0.0, shadowDepth: 0.28, broadSurface: false }),
+      "crash-glass-drive-v1",
+    ),
     MAX_GLASS_SHARDS,
     "crash-glass-shards",
   );
@@ -585,54 +731,24 @@ export function createCrashEffects(scene, options = {}) {
   glassMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
 
   const sparkMesh = makeInstancedPool(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      toneMapped: false,
-      transparent: true,
-      opacity: 1.0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+    createAnimeSparkStreakGeometry(),
+    attachBasicSensorCleanDiscard(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        toneMapped: false,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      "crash-spark-drive-v1",
+    ),
     MAX_IMPACT_SPARKS,
     "crash-impact-sparks",
   );
   sparkMesh.setColorAt(0, new THREE.Color(0xffffff));
   sparkMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
 
-  // Persistent asphalt tire skid & scrub ribbon pool (1 draw call) with 3-groove satin rubber tread DataTexture
-  const createTireSkidTreadTexture = () => {
-    const S = 64;
-    const data = new Uint8Array(S * S * 4);
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        const idx = (y * S + x) * 4;
-        const u = x / (S - 1);
-        const edgeDist = Math.min(u, 1 - u);
-        const feather = smoothstep(0.01, 0.14, edgeDist);
-        // Three deep vulcanized tread channels + four scuffed satin-rubber contact ribs
-        const g1 = Math.exp(-(((u - 0.28) / 0.042) ** 2));
-        const g2 = Math.exp(-(((u - 0.50) / 0.038) ** 2));
-        const g3 = Math.exp(-(((u - 0.72) / 0.042) ** 2));
-        const groove = clamp(g1 + g2 + g3, 0, 1);
-        const grit = sampleLatticeNoise(x * 0.45, y * 0.32, 19);
-        const sheen = (1 - groove * 0.85) * (0.72 + 0.28 * grit);
-        // Deep vulcanized black rubber groove (#030406) + dark charcoal scuffed rubber rib (#20252c) — dark rubber, never bright lines!
-        data[idx] = Math.round(3 + 30 * sheen);
-        data[idx + 1] = Math.round(4 + 34 * sheen);
-        data[idx + 2] = Math.round(6 + 38 * sheen);
-        data[idx + 3] = x === 0 || x === S - 1 ? 0 : Math.round(clamp(feather * (0.98 - 0.22 * groove), 0, 1) * 255);
-      }
-    }
-    const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
-    tex.needsUpdate = true;
-    return tex;
-  };
   const skidTreadTex = trackTex(createTireSkidTreadTexture());
 
   const skidGeo = trackGeo(new THREE.BufferGeometry());
@@ -669,22 +785,26 @@ export function createCrashEffects(scene, options = {}) {
   skidGeo.setIndex(new THREE.BufferAttribute(skidIndices, 1));
   skidGeo.setDrawRange(0, 0);
 
-  const skidMaterial = trackMat(new THREE.MeshBasicMaterial({
-    name: "crash-tire-skid-ribbons-mat",
-    map: skidTreadTex,
-    vertexColors: true,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -3,
-    side: THREE.DoubleSide,
-    forceSinglePass: true,
-  }));
+  const skidMaterial = trackMat(attachBasicSensorCleanDiscard(
+    new THREE.MeshBasicMaterial({
+      name: "crash-tire-skid-ribbons-mat",
+      map: skidTreadTex,
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -3,
+      side: THREE.DoubleSide,
+      forceSinglePass: true,
+    }),
+    "crash-skid-drive-v1",
+  ));
   const skidMesh = new THREE.Mesh(skidGeo, skidMaterial);
   skidMesh.name = "crash-tire-skid-ribbons";
   skidMesh.frustumCulled = false;
   skidMesh.renderOrder = 2;
+  skidMesh.raycast = noRaycast;
   layer.add(skidMesh);
 
   // Volumetric FBM cloud billboard smoke pool (1 draw call)
@@ -706,8 +826,9 @@ export function createCrashEffects(scene, options = {}) {
     forceSinglePass: true,
     fog: true,
   });
-  smokeMaterial.customProgramCacheKey = () => "crash-volumetric-smoke-billboard-v1";
+  smokeMaterial.customProgramCacheKey = () => "crash-volumetric-smoke-billboard-cel-v2";
   smokeMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -738,6 +859,7 @@ export function createCrashEffects(scene, options = {}) {
         "#include <common>",
         [
           "#include <common>",
+          "uniform float uCelSensorClean;",
           "varying float vSmokeAlpha;",
           "varying float vSmokeWorldUp;",
         ].join("\n"),
@@ -746,8 +868,10 @@ export function createCrashEffects(scene, options = {}) {
         "#include <color_fragment>",
         [
           "#include <color_fragment>",
-          "float smokeHemi = mix(0.84, 1.08, smoothstep(0.0, 1.0, vSmokeWorldUp));",
-          "diffuseColor.rgb *= smokeHemi;",
+          "if (uCelSensorClean > 0.5) discard;",
+          "float celSmokeBand = mix(0.86, 1.0, smoothstep(0.18, 0.56, vSmokeWorldUp));",
+          "celSmokeBand = mix(celSmokeBand, 1.08, smoothstep(0.58, 0.88, vSmokeWorldUp));",
+          "diffuseColor.rgb *= celSmokeBand;",
           "diffuseColor.a *= clamp(vSmokeAlpha, 0.0, 1.0);",
           "if (diffuseColor.a < 0.002) discard;",
         ].join("\n"),
@@ -902,15 +1026,15 @@ export function createCrashEffects(scene, options = {}) {
   const scrapeOriginScratch = { x: 0, y: 0, z: 0 };
   const scrapeBackScratch = { x: 0, z: 0 };
   const scrapeNormScratch = { x: 0, z: 0 };
-  const glassPalette = [0xffffff, 0xe4f7ff, 0xc9ecff].map((hex) => {
+  const glassPalette = [0xf4f8fa, 0xdce8f0, 0xc6d6e2].map((hex) => {
     const c = new THREE.Color(hex);
     return { hex, r: c.r, g: c.g, b: c.b };
   });
-  const impactSparkPalette = [0xffffff, 0xffe4ad, 0xffbe73].map((hex) => {
+  const impactSparkPalette = [0xfff6e0, 0xffcf56, 0xffab3c, 0xff8c2e].map((hex) => {
     const c = new THREE.Color(hex);
     return { hex, r: c.r, g: c.g, b: c.b };
   });
-  const scrapeSparkPalette = [0xffffff, 0xfff8dc, 0xffdf85, 0xffbe55].map((hex) => {
+  const scrapeSparkPalette = [0xfff4d8, 0xffcf56, 0xffa638, 0xff8c2e].map((hex) => {
     const c = new THREE.Color(hex);
     return { hex, r: c.r, g: c.g, b: c.b };
   });
@@ -926,6 +1050,7 @@ export function createCrashEffects(scene, options = {}) {
   let lastStepEventsTick = null;
   let playerSmokeTimerS = 0;
   let playerTireSmokeTimerS = 0;
+  let playerSandDustTimerS = 0;
   let playerExhaustTimerS = 0;
   let repairedThisStep = false;
   let lastExplicitCamera = null;
@@ -1003,10 +1128,10 @@ export function createCrashEffects(scene, options = {}) {
       const s = smokeSlots[i];
       if (!s.active) continue;
       const u = clamp(s.ageS / s.ttlS, 0, 1);
-      const expandEase = 1 - Math.pow(1 - u, 2.2);
+      const expandEase = 1 - Math.pow(1 - u, 2.35);
       let scale = s.startScale + (s.endScale - s.startScale) * expandEase;
-      const fadeIn = smoothstep(0.0, 0.12, u);
-      const fadeOut = Math.pow(Math.max(0, 1 - smoothstep(0.32, 1.0, u)), 1.35);
+      const fadeIn = smoothstep(0.0, 0.15, u);
+      const fadeOut = Math.pow(Math.max(0, 1 - smoothstep(0.28, 1.0, u)), 1.5);
       let alpha = clamp(fadeIn * fadeOut * s.baseOpacity, 0, 1);
       if (useCamSpaceCull) {
         const dx = s.x - camPos.x;
@@ -1090,19 +1215,8 @@ export function createCrashEffects(scene, options = {}) {
   }
 
   smokeMesh.onBeforeRender = (_renderer, _scene, renderCamera) => {
-    if (disposed || !renderCamera?.quaternion || smokeMesh.count === 0) return;
-    const rq = renderCamera.quaternion;
-    if (
-      lastOrientedSmokeStepId === smokeStepId &&
-      lastSmokeHasCamQuat &&
-      Math.abs(rq.x - lastSmokeQuatX) <= 1e-6 &&
-      Math.abs(rq.y - lastSmokeQuatY) <= 1e-6 &&
-      Math.abs(rq.z - lastSmokeQuatZ) <= 1e-6 &&
-      Math.abs(rq.w - lastSmokeQuatW) <= 1e-6
-    ) {
-      return;
-    }
-    orientAndSyncSmokeMesh(renderCamera);
+    if (disposed || !renderCamera?.quaternion) return;
+    syncInstancedMeshes(renderCamera);
   };
 
   function spawnDebrisPart(kind, poseSpec) {
@@ -1110,10 +1224,9 @@ export function createCrashEffects(scene, options = {}) {
     const slot = allocSlot(debrisSlots, "debris");
 
     slot.active = true;
-    slot.kind = validKind;
+    slot.batch = debrisByKind.get(validKind);
+    debrisDirty = true;
     slot.owner = poseSpec.owner ?? "custom";
-    slot.mesh.geometry = partGeometries[validKind];
-    slot.mesh.visible = true;
 
     slot.x = poseSpec.x;
     slot.y = Math.max(DEBRIS_GROUND_Y + 0.05, poseSpec.y);
@@ -1132,28 +1245,18 @@ export function createCrashEffects(scene, options = {}) {
     slot.groundY = DEBRIS_GROUND_Y + Math.max(0, poseSpec.baseElev ?? 0);
     slot.baseScale = 1;
 
+    let tintHex = 0xffffff;
     if (validKind === "lightbar-lens") {
-      const lensHex = rand() < 0.5 ? 0xff2e4c : 0x3b9eff;
-      slot.material.color.setHex(lensHex);
-      slot.material.emissive.setHex(lensHex);
-      slot.material.emissiveIntensity = 0.45;
+      tintHex = rand() < 0.5
+        ? (CEL_PALETTE.policeStrobeRed ?? 0xff3328)
+        : (CEL_PALETTE.policeStrobeBlue ?? 0x3898ff);
       slot.baseOpacity = 0.82;
-    } else if (PAINTED_PARTS.has(validKind) || poseSpec.paintAllBody) {
-      slot.material.color.setHex(poseSpec.color ?? PLAYER_OLIVE_PAINT);
-      slot.material.emissive.setHex(0x000000);
-      slot.material.emissiveIntensity = 0;
-      slot.baseOpacity = 1;
     } else {
-      slot.material.color.setHex(0xffffff);
-      slot.material.emissive.setHex(0x000000);
-      slot.material.emissiveIntensity = 0;
+      if (PAINTED_PARTS.has(validKind) || poseSpec.paintAllBody) tintHex = poseSpec.color ?? PLAYER_OLIVE_PAINT;
       slot.baseOpacity = 1;
     }
-    slot.material.opacity = slot.baseOpacity;
-    slot.mesh.position.set(slot.x, slot.y, slot.z);
-    slot.mesh.rotation.set(slot.rx, slot.ry, slot.rz);
-    slot.mesh.scale.setScalar(1);
-
+    slot.tintHex = Math.floor(tintHex) & 0xffffff;
+    slot.tint.setHex(slot.tintHex);
     spawnedKinds.add(validKind);
   }
 
@@ -1418,7 +1521,61 @@ export function createCrashEffects(scene, options = {}) {
     prevSkidCount = activeCount;
   }
 
+  function syncDebris() {
+    if (!debrisDirty) return;
+    debrisDirty = false;
+    for (const batch of debrisBatches) batch.count = 0;
+    for (const s of debrisSlots) {
+      if (!s.active) continue;
+      const batch = s.batch;
+      const { mesh, alpha } = batch;
+      const i = batch.count++;
+      // Keep the batch origin on its lowest live member, and store the
+      // instance transforms relative to it (same world-space trajectories).
+      if (i === 0) {
+        mesh.position.set(s.x, s.y, s.z);
+        batch.sharedHex = s.tintHex;
+      } else {
+        if (s.y < mesh.position.y) mesh.position.set(s.x, s.y, s.z);
+        if (batch.sharedHex !== s.tintHex) batch.sharedHex = -1;
+      }
+      alpha.array[i] = s.baseOpacity * Math.min(1, Math.max(0, (s.ttlS - s.ageS) / 0.8));
+    }
+    for (const batch of debrisBatches) {
+      batch.mesh.count = batch.count;
+      batch.mesh.visible = batch.count > 0;
+      if (batch.count) {
+        const hex = batch.sharedHex < 0 ? 0xffffff : batch.sharedHex;
+        if (batch.publishedHex !== hex) {
+          batch.mesh.material.color.setHex(hex);
+          batch.publishedHex = hex;
+        }
+      }
+      batch.count = 0;
+    }
+    for (const s of debrisSlots) {
+      if (!s.active) continue;
+      const batch = s.batch;
+      const { mesh } = batch;
+      const i = batch.count++;
+      const fade = Math.min(1, Math.max(0, (s.ttlS - s.ageS) / 0.8));
+      posScratch.set(s.x - mesh.position.x, s.y - mesh.position.y, s.z - mesh.position.z);
+      eulerScratch.set(s.rx, s.ry, s.rz);
+      quatScratch.setFromEuler(eulerScratch);
+      scaleScratch.setScalar(s.baseScale * (0.35 + 0.65 * fade));
+      mesh.setMatrixAt(i, mat4Scratch.compose(posScratch, quatScratch, scaleScratch));
+      mesh.setColorAt(i, batch.sharedHex < 0 ? s.tint : neutralDebrisTint);
+    }
+    for (const { mesh, alpha, count } of debrisBatches) {
+      if (!count) continue;
+      markAttrRangeDirty(mesh.instanceMatrix, count * 16);
+      markAttrRangeDirty(mesh.instanceColor, count * 3);
+      markAttrRangeDirty(alpha, count);
+    }
+  }
+
   function syncInstancedMeshes(camera = lastExplicitCamera) {
+    syncDebris();
     if (lastSyncedGlassStepId !== glassStepId) {
       lastSyncedGlassStepId = glassStepId;
       let glassCount = 0;
@@ -1525,6 +1682,13 @@ export function createCrashEffects(scene, options = {}) {
     syncSkidMesh();
   }
 
+  layer.updateMatrixWorld = function (force) {
+    if (!disposed && (debrisDirty || lastSyncedGlassStepId !== glassStepId ||
+        lastSyncedSparkStepId !== sparkStepId || lastSyncedSkidStepId !== skidStepId ||
+        lastOrientedSmokeStepId !== smokeStepId)) syncInstancedMeshes();
+    THREE.Group.prototype.updateMatrixWorld.call(this, force);
+  };
+
   function spawnBurst({
     x = 0,
     y = 0,
@@ -1608,15 +1772,13 @@ export function createCrashEffects(scene, options = {}) {
         vz: vz * 0.65 + dirZ * speed,
       });
     });
-
-    syncInstancedMeshes();
   }
 
-  function clearPlayerDebris() {
+  function clearPlayerDebris(deferPublication = false) {
     for (const slot of debrisSlots) {
       if (slot.active && slot.owner === "player") {
         slot.active = false;
-        slot.mesh.visible = false;
+        debrisDirty = true;
       }
     }
     for (const slot of glassSlots) {
@@ -1636,19 +1798,19 @@ export function createCrashEffects(scene, options = {}) {
     }
     playerSmokeTimerS = 0;
     playerTireSmokeTimerS = 0;
+    playerSandDustTimerS = 0;
     playerExhaustTimerS = 0;
     smokeStepId++;
     skidStepId++;
     glassStepId++;
     sparkStepId++;
-    syncInstancedMeshes();
+    if (!deferPublication) syncInstancedMeshes();
   }
 
   function reset() {
-    for (const slot of debrisSlots) {
-      slot.active = false;
-      slot.mesh.visible = false;
-    }
+    for (const slot of debrisSlots) slot.active = false;
+    for (const { mesh } of debrisBatches) { mesh.visible = false; mesh.count = 0; }
+    debrisDirty = false;
     for (const slot of glassSlots) slot.active = false;
     for (const slot of sparkSlots) slot.active = false;
     for (const slot of smokeSlots) slot.active = false;
@@ -1705,6 +1867,7 @@ export function createCrashEffects(scene, options = {}) {
     lastStepEventsTick = null;
     playerSmokeTimerS = 0;
     playerTireSmokeTimerS = 0;
+    playerSandDustTimerS = 0;
     playerExhaustTimerS = 0;
     prevPlayerPoseObj.valid = false;
     repairedThisStep = false;
@@ -1835,7 +1998,7 @@ export function createCrashEffects(scene, options = {}) {
 
     const rawImpactCount = Number.isFinite(damage.impactCount) ? damage.impactCount : 0;
     if ((prevRawImpactCount > 0 && rawImpactCount === 0) || (prevImpactCount > 0 && rawImpactCount === 0 && !damage.lastImpact)) {
-      clearPlayerDebris();
+      clearPlayerDebris(true);
       repairedThisStep = true;
       prevImpactCount = 0;
       prevRawImpactCount = 0;
@@ -2115,9 +2278,10 @@ export function createCrashEffects(scene, options = {}) {
       return scrapingScratch;
     }
 
-    // Fallback 1: sustained tangential sliding along player.vehicle.contact
+    // Fallback 1: sustained high-speed tangential sliding along player.vehicle.contact
     const contact = player?.vehicle?.contact;
-    if (contact && absSpeed > 1.4) {
+      // Fallback 1: sustained high-speed tangential sliding along player.vehicle.contact
+    if (contact && absSpeed >= 12.0) {
       const rawNx = Number.isFinite(contact.normal?.x) ? contact.normal.x : -cosH;
       const rawNz = Number.isFinite(contact.normal?.z) ? contact.normal.z : sinH;
       const nLen = Math.hypot(rawNx, rawNz) || 1;
@@ -2127,7 +2291,7 @@ export function createCrashEffects(scene, options = {}) {
       const tvx = vx - vDotN * nx;
       const tvz = vz - vDotN * nz;
       const tangSpeed = Math.hypot(tvx, tvz);
-      if (tangSpeed > 1.35) {
+      if (tangSpeed > 6.5) {
         const rightX = cosH;
         const rightZ = -sinH;
         const sideSign = (-nx * rightX + -nz * rightZ) >= 0 ? 1 : -1;
@@ -2141,7 +2305,7 @@ export function createCrashEffects(scene, options = {}) {
         scrapingScratch.kind = kind;
         scrapingScratch.wheel = null;
         scrapingScratch.side = null;
-        scrapingScratch.intensity = clamp(tangSpeed / 11, 0.16, 0.95);
+        scrapingScratch.intensity = clamp((tangSpeed - 6.0) / 11, 0.16, 0.90);
         scrapingScratch.tangentialSpeedMps = tangSpeed;
         scrapingScratch.worldX = px + sideSign * halfW * rightX;
         scrapingScratch.worldY = null;
@@ -2152,8 +2316,8 @@ export function createCrashEffects(scene, options = {}) {
       }
     }
 
-    // Fallback 2: shallow curb graze when player.curbSupportId is active
-    if (player?.curbSupportId && absSpeed > 2.2) {
+    // Fallback 2: genuine high-speed curb graze when player.curbSupportId is active (never below 12 m/s!)
+    if (player?.curbSupportId && absSpeed >= 12.0) {
       const sideSign = (player.steer ?? 0) < -0.02 ? -1 : 1;
       const rightX = cosH;
       const rightZ = -sinH;
@@ -2161,7 +2325,7 @@ export function createCrashEffects(scene, options = {}) {
       scrapingScratch.kind = "curb";
       scrapingScratch.wheel = null;
       scrapingScratch.side = null;
-      scrapingScratch.intensity = clamp((absSpeed - 1.8) / 12, 0.14, 0.72);
+      scrapingScratch.intensity = clamp((absSpeed - 12.0) / 12, 0.14, 0.62);
       scrapingScratch.tangentialSpeedMps = absSpeed;
       scrapingScratch.worldX = px + sideSign * (halfW * 0.88) * rightX - sinH * 0.25;
       scrapingScratch.worldY = null;
@@ -2175,13 +2339,15 @@ export function createCrashEffects(scene, options = {}) {
   }
 
   function resolvePlayerTireSmokeState(player, absSpeed, yawRate, surfaceKind) {
-    if (!player || surfaceKind === "water" || surfaceKind === "sand") {
+    // Strictly gate continuous drift smoke & asphalt skid-mark emission on high speed (>= 12.0 m/s)
+    // plus strong lateral slip or hard brake lockup so gentle autonomous turns (< 12 m/s) emit ZERO smoke or trails.
+    if (!player || surfaceKind === "water" || surfaceKind === "sand" || !(absSpeed >= 12.0)) {
       tireStateScratch.intensity = 0;
       tireStateScratch.lockup = false;
       return tireStateScratch;
     }
     const inter = player.vehicle?.interaction ?? player.interaction ?? null;
-    const explicitSmoke = Math.max(
+    const rawExplicitSmoke = Math.max(
       Number.isFinite(inter?.tireSmokeIntensity) ? inter.tireSmokeIntensity : 0,
       typeof inter?.tireSmoke === "number"
         ? inter.tireSmoke
@@ -2190,6 +2356,9 @@ export function createCrashEffects(scene, options = {}) {
       Number.isFinite(player.vehicle?.tireSmokeIntensity) ? player.vehicle.tireSmokeIntensity : 0,
       Number.isFinite(player.tireSmokeIntensity) ? player.tireSmokeIntensity : 0,
     );
+    const explicitSmoke = rawExplicitSmoke > 0.36
+      ? clamp((rawExplicitSmoke - 0.36) / 0.64, 0, 1)
+      : 0;
 
     const inContactOrScrape = Boolean(inter?.scraping?.active || player.vehicle?.contact);
     const brake = player.vehicle?.controls?.brake ?? 0;
@@ -2202,25 +2371,25 @@ export function createCrashEffects(scene, options = {}) {
         )
       : 0;
     const hardBrakeLockup = Boolean(inter?.brakeLockup) ||
-      (inter ? (!player.vehicle?.contact && wLocks > 0.35 && absSpeed > 7.5)
-             : (!player.vehicle?.contact && brake > 0.5 && absSpeed > 7.5));
+      (inter ? (!player.vehicle?.contact && wLocks > 0.52 && absSpeed >= 12.0)
+             : (!player.vehicle?.contact && brake > 0.78 && absSpeed >= 12.0));
     const lockupScore = hardBrakeLockup
-      ? clamp(0.32 + (absSpeed - 7.5) * 0.075, 0.32, 0.88)
+      ? clamp(0.28 + (absSpeed - 12.0) * 0.075, 0.28, 0.86)
       : 0;
 
     // During an active wheel/body scrape or contact without hard brake lockup, suppress inferred
     // symmetric rear drift smoke so smoke emits strictly from the localized scraping wheel/patch!
     if (inContactOrScrape && !hardBrakeLockup) {
-      tireStateScratch.intensity = clamp(explicitSmoke, 0, 1);
+      tireStateScratch.intensity = explicitSmoke;
       tireStateScratch.lockup = false;
       return tireStateScratch;
     }
 
-    const interLatSlip = Number.isFinite(inter?.lateralSlipMps) && Math.abs(inter.lateralSlipMps) > 1.8
-      ? clamp((Math.abs(inter.lateralSlipMps) - 1.8) / 4.2, 0, 1)
+    const interLatSlip = Number.isFinite(inter?.lateralSlipMps) && Math.abs(inter.lateralSlipMps) > 3.2
+      ? clamp((Math.abs(inter.lateralSlipMps) - 3.2) / 4.2, 0, 1)
       : 0;
-    const interSlipRatio = Number.isFinite(inter?.slipRatio) && Math.abs(inter.slipRatio) > 0.22
-      ? clamp((Math.abs(inter.slipRatio) - 0.22) / 0.55, 0, 1)
+    const interSlipRatio = Number.isFinite(inter?.slipRatio) && Math.abs(inter.slipRatio) > 0.42
+      ? clamp((Math.abs(inter.slipRatio) - 0.42) / 0.52, 0, 1)
       : 0;
 
     const rawSlip = Math.max(
@@ -2229,18 +2398,18 @@ export function createCrashEffects(scene, options = {}) {
       Math.abs(player.arcadeSlip ?? 0),
     );
     let kinematicSlip = 0;
-    if (rawSlip >= 1.5) {
-      kinematicSlip = clamp((rawSlip - 1.5) / 4.0, 0.18, 1);
-    } else if (absSpeed > 4.5 && rawSlip > 0.055) {
-      kinematicSlip = clamp((rawSlip * absSpeed - 0.52) / 2.1, 0, 1);
+    if (rawSlip >= 2.2) {
+      kinematicSlip = clamp((rawSlip - 2.2) / 4.0, 0.18, 1);
+    } else if (rawSlip >= 0.24) {
+      kinematicSlip = clamp((rawSlip * absSpeed - 2.8) / 3.0, 0, 1);
     }
 
     const gtaSlip = Math.abs(player.gtaSlipMps ?? 0);
-    const gtaSlipScore = gtaSlip > 1.8 && absSpeed > 4.0
-      ? clamp((gtaSlip - 1.8) / 4.0, 0, 1)
+    const gtaSlipScore = gtaSlip > 3.2
+      ? clamp((gtaSlip - 3.2) / 4.0, 0, 1)
       : 0;
 
-    // When authoritative per-wheel physics (`inter.wheels`) is active, respect its exact tireSmokeIntensity
+    // When authoritative per-wheel physics (`inter.wheels`) is active, respect its gated tireSmokeIntensity
     // instead of letting variable-rAF-dt finite-difference yaw rates fabricate drift smoke on gentle turns!
     const hasAuthoritativeWheelPhysics = Boolean(
       inter?.wheels && typeof inter.tireSmokeIntensity === "number",
@@ -2252,8 +2421,8 @@ export function createCrashEffects(scene, options = {}) {
     }
 
     const latAccel = Math.abs(absSpeed * yawRate);
-    const yawSlipScore = absSpeed > 6.0 && latAccel > 5.8
-      ? clamp((latAccel - 5.8) / 4.5, 0, 1)
+    const yawSlipScore = absSpeed >= 13.5 && latAccel > 9.2
+      ? clamp((latAccel - 9.2) / 4.5, 0, 1)
       : 0;
 
     tireStateScratch.intensity = clamp(
@@ -2347,49 +2516,82 @@ export function createCrashEffects(scene, options = {}) {
         playerSmokeTimerS = 0;
       }
 
-      // (B) Real-Time Tire Burnout / Drift / Hard-Brake Lockup Smoke + Skid Ribbons
+      // (B) Real-Time Tire Burnout / Drift / Hard-Brake Lockup Smoke + Matte Rubber Charcoal Skid Ribbons
       const tireState = resolvePlayerTireSmokeState(player, absSpeed, yawRate, surfaceKind);
       if (tireState.intensity > 0.08) {
         const rearL = wheelWorld(-halfTrack, rearAxleZ);
         const rearR = wheelWorld(halfTrack, rearAxleZ);
         const skidVx = speedVec > 0.2 ? vx : sinH * Math.max(1.6, absSpeed);
         const skidVz = speedVec > 0.2 ? vz : cosH * Math.max(1.6, absSpeed);
-        const skidAlpha = clamp(0.62 + 0.34 * tireState.intensity, 0.58, 0.94);
+        const skidAlpha = clamp(0.22 + 0.16 * tireState.intensity, 0.22, 0.38);
 
-        stampWheelSkid(world, "player:RL", rearL.x, rearL.z, skidVx, skidVz, dt, 0.27, skidAlpha, "player");
-        stampWheelSkid(world, "player:RR", rearR.x, rearR.z, skidVx, skidVz, dt, 0.27, skidAlpha, "player");
+        stampWheelSkid(world, "player:RL", rearL.x, rearL.z, skidVx, skidVz, dt, 0.24, skidAlpha, "player");
+        stampWheelSkid(world, "player:RR", rearR.x, rearR.z, skidVx, skidVz, dt, 0.24, skidAlpha, "player");
         if (tireState.lockup) {
           const frontL = wheelWorld(-halfTrack, frontAxleZ);
           const frontR = wheelWorld(halfTrack, frontAxleZ);
-          stampWheelSkid(world, "player:FL", frontL.x, frontL.z, skidVx, skidVz, dt, 0.23, skidAlpha * 0.92, "player");
-          stampWheelSkid(world, "player:FR", frontR.x, frontR.z, skidVx, skidVz, dt, 0.23, skidAlpha * 0.92, "player");
+          stampWheelSkid(world, "player:FL", frontL.x, frontL.z, skidVx, skidVz, dt, 0.21, skidAlpha * 0.92, "player");
+          stampWheelSkid(world, "player:FR", frontR.x, frontR.z, skidVx, skidVz, dt, 0.21, skidAlpha * 0.92, "player");
         }
 
         playerTireSmokeTimerS -= dt;
         if (playerTireSmokeTimerS <= 0) {
-          playerTireSmokeTimerS = clamp(0.056 - 0.028 * tireState.intensity, 0.024, 0.058);
+          playerTireSmokeTimerS = clamp(0.062 - 0.026 * tireState.intensity, 0.032, 0.064);
           for (const [sideSign, wp] of [[-1, rearL], [1, rearR]]) {
             const groundY = py + worldElevAt(world, wp.x, wp.z);
             const tintHex = tmpColor.copy(tireWarmColor).lerp(tireCoolColor, rand()).getHex();
-            const outLat = sideSign * (0.45 + 0.72 * tireState.intensity);
-            spawnSmokePuff(wp.x, groundY + 0.18, wp.z, tintHex, "player", {
+            const outLat = sideSign * (0.42 + 0.65 * tireState.intensity);
+            spawnSmokePuff(wp.x, groundY + 0.16, wp.z, tintHex, "player", {
               smokeKind: "tire",
               emitterVx: vx,
               emitterVz: vz,
-              extraVx: -sinH * randRange(0.55, 1.35) + cosH * outLat + randRange(-0.22, 0.22),
-              extraVz: -cosH * randRange(0.55, 1.35) - sinH * outLat + randRange(-0.22, 0.22),
-              targetVy: randRange(0.65, 1.02),
-              initialVy: randRange(0.22, 0.48),
-              startScale: 0.34,
-              endScale: randRange(1.65, 2.05),
-              baseOpacity: clamp(0.26 + 0.22 * tireState.intensity, 0.26, 0.46),
-              ttlS: randRange(0.95, 1.45),
-              jitterXZ: 0.10,
+              extraVx: -sinH * randRange(0.50, 1.25) + cosH * outLat + randRange(-0.20, 0.20),
+              extraVz: -cosH * randRange(0.50, 1.25) - sinH * outLat + randRange(-0.20, 0.20),
+              targetVy: randRange(0.58, 0.92),
+              initialVy: randRange(0.18, 0.42),
+              startScale: 0.28,
+              endScale: randRange(1.38, 1.78),
+              baseOpacity: clamp(0.18 + 0.18 * tireState.intensity, 0.18, 0.36),
+              ttlS: randRange(0.78, 1.18),
+              jitterXZ: 0.09,
             });
           }
         }
       } else {
         playerTireSmokeTimerS = 0;
+      }
+
+      // (B2) Warm #DRIVE Desert-Limestone Silt Puffs on High-Speed Sand Zones (>= 12.0 m/s, zero dry skids)
+      if (surfaceKind === "sand" && absSpeed >= 12.0) {
+        const sandDrive = smoothstep(12.0, 19.5, absSpeed);
+        if (sandDrive > 0.08) {
+          playerSandDustTimerS -= dt;
+          if (playerSandDustTimerS <= 0) {
+            playerSandDustTimerS = clamp(0.068 - 0.026 * sandDrive, 0.036, 0.068);
+            const rearL = wheelWorld(-halfTrack, rearAxleZ);
+            const rearR = wheelWorld(halfTrack, rearAxleZ);
+            for (const [sideSign, wp] of [[-1, rearL], [1, rearR]]) {
+              const groundY = py + worldElevAt(world, wp.x, wp.z);
+              const siltHex = rand() < 0.55 ? SAND_SILT_WARM_HEX : SAND_SILT_DEEP_HEX;
+              spawnSmokePuff(wp.x, groundY + 0.15, wp.z, siltHex, "player", {
+                smokeKind: "sand-dust",
+                emitterVx: vx * 0.25,
+                emitterVz: vz * 0.25,
+                extraVx: -sinH * randRange(0.65, 1.45) + cosH * sideSign * (0.35 + 0.45 * sandDrive),
+                extraVz: -cosH * randRange(0.65, 1.45) - sinH * sideSign * (0.35 + 0.45 * sandDrive),
+                targetVy: randRange(0.48, 0.84),
+                initialVy: randRange(0.16, 0.36),
+                startScale: 0.26,
+                endScale: randRange(1.35, 1.85),
+                baseOpacity: clamp(0.18 + 0.16 * sandDrive, 0.18, 0.34),
+                ttlS: randRange(0.72, 1.08),
+                jitterXZ: 0.08,
+              });
+            }
+          }
+        }
+      } else {
+        playerSandDustTimerS = 0;
       }
 
       // (C) Continuous Wheel & Body Scraping Sparks + Friction Smoke
@@ -2451,10 +2653,10 @@ export function createCrashEffects(scene, options = {}) {
         const activeScrapeWheel = isRearWheel ? scrapeRearWheel : scrapeFrontWheel;
 
         const scrubHex = isCurb ? CURB_SCRUB_SMOKE_HEX : WALL_SCRAPE_SMOKE_HEX;
-        // Anchor scrape friction smoke at the actual scraping wheel & contact patch (never jumping rear -> front!)
+        // Anchor scrape friction dust at the actual scraping wheel & contact patch (never jumping rear -> front!)
         spawnSmokePuff(
           activeScrapeWheel.x + nx * 0.24,
-          groundY + 0.26,
+          groundY + 0.24,
           activeScrapeWheel.z + nz * 0.24,
           TIRE_SMOKE_WARM_HEX,
           "player",
@@ -2464,34 +2666,34 @@ export function createCrashEffects(scene, options = {}) {
             emitterVz: vz * 0.08,
             extraVx: backX * randRange(0.85, 1.75) + nx * randRange(0.75, 1.55),
             extraVz: backZ * randRange(0.85, 1.75) + nz * randRange(0.75, 1.55),
-            targetVy: randRange(0.75, 1.25),
-            initialVy: randRange(0.30, 0.60),
-            startScale: randRange(0.36, 0.52),
-            endScale: randRange(1.55, 2.25),
-            baseOpacity: clamp(0.62 + 0.18 * scraping.intensity, 0.56, 0.82),
-            ttlS: randRange(0.85, 1.35),
+            targetVy: randRange(0.68, 1.15),
+            initialVy: randRange(0.26, 0.54),
+            startScale: randRange(0.28, 0.42),
+            endScale: randRange(1.35, 1.95),
+            baseOpacity: clamp(0.32 + 0.16 * scraping.intensity, 0.28, 0.48),
+            ttlS: randRange(0.78, 1.22),
             jitterXZ: 0.06,
           },
         );
-        spawnSmokePuff(sx + nx * 0.26, groundY + 0.36, sz + nz * 0.26, scrubHex, "player", {
+        spawnSmokePuff(sx + nx * 0.26, groundY + 0.34, sz + nz * 0.26, scrubHex, "player", {
           smokeKind: "scrape",
           emitterVx: vx * 0.08,
           emitterVz: vz * 0.08,
           extraVx: backX * randRange(0.95, 1.95) + nx * randRange(0.85, 1.65),
           extraVz: backZ * randRange(0.95, 1.95) + nz * randRange(0.85, 1.65),
-          targetVy: randRange(0.95, 1.55),
-          initialVy: randRange(0.38, 0.72),
-          startScale: randRange(0.38, 0.54),
-          endScale: randRange(1.65, 2.35),
-          baseOpacity: clamp(0.58 + 0.18 * scraping.intensity, 0.54, 0.80),
-          ttlS: randRange(0.90, 1.40),
+          targetVy: randRange(0.82, 1.38),
+          initialVy: randRange(0.32, 0.62),
+          startScale: randRange(0.30, 0.44),
+          endScale: randRange(1.42, 2.02),
+          baseOpacity: clamp(0.30 + 0.16 * scraping.intensity, 0.26, 0.46),
+          ttlS: randRange(0.82, 1.26),
           jitterXZ: 0.08,
         });
 
         if (drySurface && (isCurb || scraping.intensity > 0.18)) {
           const scrubVelX = -backX * Math.max(2.0, scraping.tangentialSpeedMps);
           const scrubVelZ = -backZ * Math.max(2.0, scraping.tangentialSpeedMps);
-          const scrubAlpha = clamp(0.68 + 0.18 * scraping.intensity, 0.64, 0.88);
+          const scrubAlpha = clamp(0.24 + 0.14 * scraping.intensity, 0.24, 0.40);
           const specificWheelId =
             wheelKey.length > 0
               ? wheelKey
@@ -2504,34 +2706,34 @@ export function createCrashEffects(scene, options = {}) {
             scrubVelX,
             scrubVelZ,
             dt,
-            0.30,
+            0.26,
             scrubAlpha,
             "player",
           );
         }
       }
 
-      // (D) Subtle Hard-Throttle Exhaust Tailpipe Wisps
+      // (D) Subtle Hard-Throttle Exhaust Tailpipe Wisps (gated above low-speed crawl)
       const throttle = player.vehicle?.controls?.throttle ?? 0;
-      if (throttle > 0.5 && absSpeed > 1.0 && absSpeed < 14) {
+      if (throttle > 0.70 && absSpeed > 3.5 && absSpeed < 13.0) {
         playerExhaustTimerS -= dt;
         if (playerExhaustTimerS <= 0) {
-          playerExhaustTimerS = 0.085;
+          playerExhaustTimerS = 0.135;
           const tp = wheelWorld(-width * 0.30, -length * 0.50 - 0.06);
           const ty = py + worldElevAt(world, tp.x, tp.z) + 0.34;
           spawnSmokePuff(tp.x, ty, tp.z, EXHAUST_WISP_HEX, "player", {
             smokeKind: "exhaust",
             emitterVx: vx,
             emitterVz: vz,
-            extraVx: -sinH * randRange(1.6, 2.6) + randRange(-0.16, 0.16),
-            extraVz: -cosH * randRange(1.6, 2.6) + randRange(-0.16, 0.16),
-            targetVy: randRange(0.50, 0.82),
-            initialVy: randRange(0.10, 0.28),
-            startScale: 0.14,
-            endScale: 0.65,
-            baseOpacity: 0.16,
-            ttlS: randRange(0.42, 0.62),
-            jitterXZ: 0.04,
+            extraVx: -sinH * randRange(1.6, 2.5) + randRange(-0.14, 0.14),
+            extraVz: -cosH * randRange(1.6, 2.5) + randRange(-0.14, 0.14),
+            targetVy: randRange(0.46, 0.76),
+            initialVy: randRange(0.10, 0.24),
+            startScale: 0.10,
+            endScale: 0.42,
+            baseOpacity: 0.09,
+            ttlS: randRange(0.32, 0.48),
+            jitterXZ: 0.03,
           });
         }
       } else {
@@ -2540,11 +2742,12 @@ export function createCrashEffects(scene, options = {}) {
     } else if (!player) {
       playerSmokeTimerS = 0;
       playerTireSmokeTimerS = 0;
+      playerSandDustTimerS = 0;
       playerExhaustTimerS = 0;
       prevPlayerPoseObj.valid = false;
     }
 
-    // Police Cruisers: Damaged/Wrecked Engine Smoke + High-Slip Pursuit Drift Tire Smoke
+    // Police Cruisers: Damaged/Wrecked Engine Smoke + High-Slip Pursuit Drift Tire Smoke (> 9.0 m/s)
     for (const actor of policeActors) {
       const key = actor.id ?? actor;
       const h = actor.heading ?? 0;
@@ -2585,23 +2788,23 @@ export function createCrashEffects(scene, options = {}) {
       const patrolSlip = Math.abs(actor.gtaSlipMps ?? 0);
       const patrolSpeed = Math.abs(actor.speed ?? 0);
       const patrolSurf = resolveActorSurfaceKind(world, actor);
-      if (!wrecked && patrolSlip > 2.6 && patrolSpeed > 7 && patrolSurf !== "water" && patrolSurf !== "sand") {
+      if (!wrecked && patrolSlip > 2.6 && patrolSpeed > 9.0 && patrolSurf !== "water" && patrolSurf !== "sand") {
         const slipNorm = clamp((patrolSlip - 2.6) / 4.2, 0.18, 1);
         const halfT = (actor.width ?? 1.85) * 0.42;
         const rearZ = -(actor.length ?? 4.35) * 0.31;
         for (const [tag, sideSign] of [["RL", -1], ["RR", 1]]) {
           const wx = ax + sideSign * halfT * cosH + rearZ * sinH;
           const wz = az - sideSign * halfT * sinH + rearZ * cosH;
-          stampWheelSkid(world, `patrol:${String(key)}:${tag}`, wx, wz, vx, vz, dt, 0.23, 0.42, "patrol");
+          stampWheelSkid(world, `patrol:${String(key)}:${tag}`, wx, wz, vx, vz, dt, 0.21, 0.28, "patrol");
         }
 
         const tireTimer = (patrolTireSmokeTimers.get(key) ?? 0) - dt;
         if (tireTimer <= 0) {
-          patrolTireSmokeTimers.set(key, 0.048);
+          patrolTireSmokeTimers.set(key, 0.056);
           for (const sideSign of [-1, 1]) {
             const wx = ax + sideSign * halfT * cosH + rearZ * sinH;
             const wz = az - sideSign * halfT * sinH + rearZ * cosH;
-            const wy = ay + worldElevAt(world, wx, wz) + 0.18;
+            const wy = ay + worldElevAt(world, wx, wz) + 0.16;
             const tintHex = tmpColor.copy(tireWarmColor).lerp(tireCoolColor, rand()).getHex();
             spawnSmokePuff(wx, wy, wz, tintHex, "patrol", {
               smokeKind: "tire",
@@ -2609,13 +2812,13 @@ export function createCrashEffects(scene, options = {}) {
               emitterVz: vz,
               extraVx: -sinH * 0.8 + sideSign * cosH * (0.4 + 0.5 * slipNorm),
               extraVz: -cosH * 0.8 - sideSign * sinH * (0.4 + 0.5 * slipNorm),
-              targetVy: randRange(0.65, 0.98),
-              initialVy: randRange(0.22, 0.45),
-              startScale: 0.34,
-              endScale: 1.85,
-              baseOpacity: 0.38,
-              ttlS: randRange(0.92, 1.35),
-              jitterXZ: 0.09,
+              targetVy: randRange(0.58, 0.90),
+              initialVy: randRange(0.18, 0.40),
+              startScale: 0.28,
+              endScale: 1.58,
+              baseOpacity: 0.28,
+              ttlS: randRange(0.82, 1.22),
+              jitterXZ: 0.08,
             });
           }
         } else {
@@ -2631,10 +2834,10 @@ export function createCrashEffects(scene, options = {}) {
     for (let i = 0; i < MAX_DEBRIS_PARTS; i++) {
       const s = debrisSlots[i];
       if (!s.active) continue;
+      debrisDirty = true;
       s.ageS += dt;
       if (s.ageS >= s.ttlS) {
         s.active = false;
-        s.mesh.visible = false;
         continue;
       }
       s.vy -= GRAVITY_MPS2 * dt;
@@ -2658,12 +2861,7 @@ export function createCrashEffects(scene, options = {}) {
         s.vrz *= 0.72;
       }
 
-      const rem = s.ttlS - s.ageS;
-      const fade = rem < 0.8 ? Math.max(0, rem / 0.8) : 1;
-      s.mesh.position.set(s.x, s.y, s.z);
-      s.mesh.rotation.set(s.rx, s.ry, s.rz);
-      s.mesh.scale.setScalar(s.baseScale * (0.35 + 0.65 * fade));
-      s.material.opacity = s.baseOpacity * fade;
+
     }
 
     const glassFriction = Math.exp(-2.4 * dt);
@@ -2837,6 +3035,7 @@ export function createCrashEffects(scene, options = {}) {
     glassMesh.dispose();
     sparkMesh.dispose();
     smokeMesh.dispose();
+    for (const { mesh } of debrisBatches) mesh.dispose();
     ownedGeometries.clear();
     ownedMaterials.clear();
     ownedTextures.clear();

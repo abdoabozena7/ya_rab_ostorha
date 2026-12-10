@@ -6,15 +6,19 @@ import { distance, overlaps, roadProject } from "../src/core/geometry.js";
 import { World } from "../src/core/world.js";
 import { spawnCrowdAhead } from "../src/core/pursuit-world.js";
 import { updatePursuitResponse } from "../src/core/pursuit-response.js";
-import { refreshTacticalPatrolSpecs, DISPATCH_DAMAGE_FEEDBACK, PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
+import { refreshTacticalPatrolSpecs, DISPATCH_DAMAGE_FEEDBACK, HIGH_TEMPO_CHASE_PROFILE,
+  PATROL_TRAFFIC_PREVIEW } from "../src/core/pursuit-gta.js";
 import { METRO_CITY_CURBS } from "../src/core/pako-curb.js";
 import { AGGRESSIVE_CHASE_PRESENCE } from "../src/core/pako-aggressive-police.js";
-import { TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
+import { CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE } from "../src/core/pako-tactical-police.js";
+import { METRO_CRAZY_ASSAULT } from "../src/core/metro-crazy.js";
+import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { PATROL_LATERAL_YIELD } from "../src/core/pako-patrol-yield.js";
-import { KING_LONG_MICROBUS_ID } from "../src/core/vehicle-spec.js";
+import { KING_LONG_MICROBUS_ID, LIVE_MANUAL_DRIVE_PROFILE } from "../src/core/vehicle-spec.js";
 import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
 import { planSmartEscapeAction, selectSensorEscapeGoal, SMART_ESCAPE_CONTROL } from "../src/reinforcement/pako-smart-escape.js";
 import { applyFrozenDispatchAction } from "../src/reinforcement/pursuit-controller.js";
+import { buildFusedEscapeWorldModel } from "../src/reinforcement/hybrid-escape-planner.js";
 import { runSmartEscapeTrial } from "../src/reinforcement/smart-escape-trials.js";
 import { smartEscapeCurriculum, SMART_ESCAPE_SCENARIOS } from "../src/reinforcement/smart-escape-curriculum.js";
 import { pursuitStageVariants } from "../src/reinforcement/pursuit-rollouts.js";
@@ -28,6 +32,195 @@ function chase(world, options = {}) {
   world.command({ type: "street-pursuit-start", variant: "gta", level: 1,
     config: { ...config, ...options } }, false);
 }
+
+test("recorded frozen actuator physics replay identically without a live driver object", () => {
+  for (const microbus of [false, true]) {
+    const world = new World({ seed: "frozen-physics-history", cityVersion: 5,
+      cityIntegrity: "city-integrity-v1", manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE,
+      terrainProfile: "flat", traffic: 0, pedestrians: 0 }, "metro");
+    if (microbus) world.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
+    world.command({ type: "street-pursuit-start", level: 1, variant: "gta",
+      config: { ...config, maxActivePatrols: 0, chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE } });
+    world.command({ type: "pursuit-driver-physics", active: true });
+    world.pursuit.frozenDriver = { status: "active" };
+    for (const [action, ticks] of [
+      [{ steer: 0, throttle: 0.6, brake: 0, gear: 1 }, 60],
+      [{ steer: 0, throttle: 0, brake: 0, gear: 1 }, 12],
+      [{ steer: 0, throttle: 0, brake: 1, gear: 1 }, 60],
+      [{ steer: 0, throttle: 0.6, brake: 0, gear: -1 }, 60],
+    ]) {
+      world.command({ type: "pursuit-drive", action });
+      for (let tick = 0; tick < ticks; tick++) world.step();
+      const replayed = World.fromReplay(world.replay());
+      assert.deepEqual(replayed.state().player, world.state().player,
+        `${microbus ? "Microbus" : "SUV"} ${action.gear === -1 ? "reverse" : "forward/coast/brake"}`);
+    }
+    world.pursuit.frozenDriver.status = "manual";
+    world.command({ type: "pursuit-driver-physics", active: false });
+    world.command({ type: "pursuit-drive", action: { steer: 0, throttle: 0.8, brake: 0, gear: -1 } });
+    for (let tick = 0; tick < 90; tick++) world.step();
+    assert.deepEqual(World.fromReplay(world.replay()).state().player, world.state().player,
+      "Manual takeover must keep its distinct physics and replay it");
+  }
+});
+
+test("an aged sensor return stays at its observed world position as the ego moves", () => {
+  const world = city("aged-return-odometry");
+  chase(world, { maxActivePatrols: 0 });
+  const observedX = world.player.x + 10;
+  const observedZ = world.player.z - 2;
+  const scan = { ...world.pursuit.gta.scan, tracks: [{
+    trackId: 1, kind: "civilian", rightM: 2, forwardM: 10,
+    rightMps: 0, forwardMps: 0, ageS: 0.1, motionKnown: false, ttcS: null,
+    observedXM: observedX, observedZM: observedZ,
+  }] };
+  world.player.x += 3;
+  const model = buildFusedEscapeWorldModel(world, scan);
+  const obstacle = model.fusedTracks[0];
+  assert.equal(obstacle.x, observedX, "Uncertain history is not an obstacle moving along with the ego");
+  assert.equal(obstacle.z, observedZ);
+  assert.ok(Math.abs(obstacle.forwardM - 7) < 1e-9);
+  assert.ok(Math.abs(obstacle.rightM - 2) < 1e-9);
+});
+
+test("the fused model distinguishes unresolved surface motion from a verified velocity fit", () => {
+  const world = city("motion-fit-readiness");
+  chase(world, { maxActivePatrols: 0 });
+  const car = { id: "measured", type: "vehicle", x: world.player.x + 10,
+    z: world.player.z - 1.5, heading: world.player.heading, width: 1.3, length: 2, speed: 1 };
+  world.actors.push(car);
+  const scanner = new PursuitScanner();
+  scanner.sample(world);
+  world.tick = 6;
+  car.x += 0.1;
+  const pending = scanner.sample(world);
+  assert.equal(pending.tracks[0].motionKnown, true, "Two returns provide relative surface displacement");
+  assert.equal(buildFusedEscapeWorldModel(world, pending).fusedTracks[0].motionKnown, false,
+    "An unresolved world-velocity fit must not be reported as known stationary traffic");
+  world.tick = 12;
+  car.x += 0.1;
+  const ready = buildFusedEscapeWorldModel(world, scanner.sample(world)).fusedTracks[0];
+  assert.equal(ready.motionKnown, true);
+  assert.ok(Math.abs(ready.vx - 1) < 1e-8);
+});
+
+test("Crazy Mode escape goals account for the observed attacking fleet, not only police", () => {
+  function goal(crazy) {
+    const world = new World({ seed: "fleet-goal-awareness", cityVersion: 5,
+      densityProfile: METRO_DENSE_CITY, traffic: 0, pedestrians: 0 }, "metro");
+    world.command({ type: "street-pursuit-start", variant: "gta", level: 5, config: {
+      ...config, maxActivePatrols: 0, cityPackPressure: CITY_SUSTAINED_PACK, curbSupport: METRO_CITY_CURBS,
+      ...(crazy ? { crazyMode: METRO_CRAZY_ASSAULT } : {}),
+    } });
+    const tracks = [
+      { kind: "police", ageS: 0, rightM: 0, forwardM: -20, motionKnown: false, rightMps: 0, forwardMps: 0 },
+      { kind: "civilian", ageS: 0, rightM: 0, forwardM: 6, motionKnown: true,
+        rightMps: 0, forwardMps: -5, ttcS: 1.2 },
+    ];
+    const scan = { ...world.pursuit.gta.scan, tracks };
+    return { player: world.player, selected: selectSensorEscapeGoal(world, scan) };
+  }
+  const ordinary = goal(false);
+  assert.ok(ordinary.selected.x > ordinary.player.x + 80,
+    "Ordinary civilian traffic is not reclassified as a pursuer");
+  const fleet = goal(true);
+  assert.ok(fleet.selected.x < fleet.player.x - 60,
+    "A close observed fleet attacker ahead must not leave the goal pointing toward it");
+  assert.equal(fleet.selected.observedThreats, 2);
+});
+
+test("a clear retreat goal in Crazy Mode reaches the actual driver instead of being ignored by open sprint", () => {
+  function decide(crazy) {
+    const world = new World({ seed: "fleet-retreat-control", cityVersion: 5,
+      cityIntegrity: "city-integrity-v1", densityProfile: METRO_DENSE_CITY,
+      traffic: 0, pedestrians: 0 }, "metro");
+    world.command({ type: "street-pursuit-start", variant: "gta", level: 5, config: {
+      ...config, maxActivePatrols: 0, cityPackPressure: CITY_SUSTAINED_PACK, curbSupport: METRO_CITY_CURBS,
+      chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE, chaseWeavingProfile: "asphalt-weave-v1",
+      ...(crazy ? { crazyMode: METRO_CRAZY_ASSAULT } : {}),
+    } });
+    world.command({ type: "pursuit-driver-physics", active: true });
+    world.actors.push({ id: "observed-ahead", type: "vehicle", x: world.player.x + 14,
+      z: world.player.z, heading: world.player.heading, width: 1.85, length: 4.2 });
+    world.pursuit.gta.scan = new PursuitScanner().sample(world);
+    const driver = world.pursuit.frozenDriver = { status: "active", evasiveControl: SMART_ESCAPE_CONTROL,
+      policy: { observation: "dispatch-route-v2", action: () => forward } };
+    applyFrozenDispatchAction(world, driver);
+    assert.equal(driver.status, "active");
+    return { player: world.player, goal: driver.lastDecision.planner.escapeDestination,
+      action: driver.appliedAction };
+  }
+  assert.equal(decide(false).action.gear, 1, "Ordinary traffic still uses the forward City corridor");
+  const fleet = decide(true);
+  assert.ok(fleet.goal.x < fleet.player.x - 60, "The observed fleet produces a reachable retreat goal");
+  assert.equal(fleet.action.gear, -1, "A checked rear opening must be usable before the fleet closes the box");
+});
+
+test("range tracking compensates ego translation before associating nearby vehicle surfaces", () => {
+  const player = { id: "player", type: "vehicle", x: 0, z: 0, heading: 0,
+    width: 1.7, length: 4.84, speed: 35 };
+  const world = { tick: 0, player, statics: [], actors: [player,
+    { id: "near", type: "vehicle", x: 1.5, z: 10, heading: 0, width: 1.3, length: 2 },
+    { id: "far", type: "vehicle", x: 4.8, z: 14, heading: 0, width: 1.3, length: 2 },
+  ] };
+  const scanner = new PursuitScanner({ egoCompensated: true });
+  const first = scanner.sample(world);
+  assert.equal(first.tracks.length, 2, "Both independent vehicle surfaces must actually be visible");
+  const near = first.tracks.find(track => Math.abs(track.observedZM - 9) < 1e-9);
+  assert.ok(near);
+  player.z = 3.5;
+  world.tick = 6;
+  const next = scanner.sample(world);
+  assert.equal(next.tracks.filter(track => track.ageS === 0).length, 2);
+  const sameSurface = next.tracks.find(track => track.ageS === 0 && Math.abs(track.observedZM - 9) < 1e-9);
+  assert.ok(sameSurface);
+  assert.equal(sameSurface.trackId, near.trackId, "Ego motion must not transfer a near surface's identity to a farther car");
+  assert.equal(sameSurface.motionKnown, true);
+  assert.ok(Math.abs(sameSurface.forwardMps + 35) < 1e-8,
+    "Relative velocity still includes ego translation after association compensation");
+});
+
+test("the scanner rebases occluded history into the current ego frame without renewing its age", () => {
+  const player = { id: "player", type: "vehicle", x: 0, z: 0, heading: 0,
+    width: 1.7, length: 4.84, speed: 0 };
+  const world = { tick: 0, player, statics: [], actors: [player,
+    { id: "observed", type: "vehicle", x: 1.5, z: 10, heading: 0, width: 1.3, length: 2 },
+  ] };
+  const scanner = new PursuitScanner({ egoCompensated: true });
+  const observed = scanner.sample(world).tracks[0];
+  Object.assign(player, { x: 1, z: 3.5, heading: Math.PI / 2 });
+  world.actors = [player];
+  world.tick = 6;
+  const history = scanner.sample(world).tracks.find(track => track.trackId === observed.trackId);
+  assert.ok(history);
+  const x = player.x + history.rightM * Math.cos(player.heading) + history.forwardM * Math.sin(player.heading);
+  const z = player.z - history.rightM * Math.sin(player.heading) + history.forwardM * Math.cos(player.heading);
+  assert.ok(Math.hypot(x - observed.observedXM, z - observed.observedZM) < 1e-9);
+  assert.equal(history.ageS, 0.1);
+  assert.equal(history.motionKnown, false);
+});
+
+test("high-tempo Dispatch consumes only the active fresh camera forecast", () => {
+  function decide(cameraStream, ageMs) {
+    const world = city("camera-admission");
+    chase(world, { maxActivePatrols: 0, curbSupport: METRO_CITY_CURBS,
+      chasePaceProfile: HIGH_TEMPO_CHASE_PROFILE, chaseWeavingProfile: "asphalt-weave-v1" });
+    world.visualState = { source: "visual-prediction", available: true, status: "ready",
+      streamId: "current", frameId: 8, ageMs, forecasts: [{ label: "person", qualified: true,
+        lateralM: 0.8, longitudinalM: 10, lateralSpeedMps: -1.6, forwardSpeedMps: 0 }] };
+    const driver = { status: "active", decisions: 0, evasiveControl: SMART_ESCAPE_CONTROL,
+      policy: { observation: "dispatch-route-v2", action: () => forward } };
+    applyFrozenDispatchAction(world, driver, cameraStream);
+    assert.equal(driver.status, "active");
+    return driver.lastDecision;
+  }
+  const fresh = decide("current", 90);
+  assert.equal(fresh.planner.cameraForecast.frameId, 8);
+  assert.ok(fresh.planner.cameraForecast.zones >= 3);
+  assert.equal(decide("previous", 90).planner.cameraForecast, null);
+  assert.equal(decide("current", 900).planner.cameraForecast, null);
+  assert.equal(decide(null, 90).planner.cameraForecast, null);
+});
 
 test("smart shield brakes before crossing/static impacts, retaining the crowd and meaningful progress on two seeds", () => {
   let oldContacts = 0, newContacts = 0;

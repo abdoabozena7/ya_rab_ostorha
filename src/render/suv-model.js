@@ -1,6 +1,85 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { PLAYER_VEHICLE, getVehicleMounts } from "../core/vehicle-spec.js";
+import { DRIVE_PALETTE } from "./cel-art-direction.js";
+import { applyCelMaterial, CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
+import {
+  cairoDecalCorners, cairoPlateChart, cairoVehicleSeed, createCairoDecalGeometry, createCairoDecalMaterial,
+} from "./cairo-vehicle-plates.js";
+
+const SUV_CEL_OPTIONS = Object.freeze({
+  broadSurface: false,
+  rimStrength: 0.12,
+  creaseInk: 0,
+  shadowDepth: 0.30,
+});
+
+function createSuvSmokedGlazingMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    name: "SUV upright glazing",
+    color: 0x020202,
+    roughness: 0.14,
+    metalness: 0.10,
+    transparent: false,
+    opacity: 1,
+    side: THREE.FrontSide,
+    shadowSide: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nvarying vec3 vDriveGlassPos;\nvarying vec3 vDriveGlassWorldN;",
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        "#include <beginnormal_vertex>\nvDriveGlassWorldN = normalize( mat3( modelMatrix ) * objectNormal );",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvDriveGlassPos = vec3( position );",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform float uCelSensorClean;\nvarying vec3 vDriveGlassPos;\nvarying vec3 vDriveGlassWorldN;",
+      )
+      .replace(
+        "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
+        /* glsl */ `
+        vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+        if ( uCelSensorClean <= 0.5 ) {
+          vec3 gNorm = normalize( geometry.normal );
+          vec3 gView = normalize( geometry.viewDir );
+          float gFresnel = pow( clamp( 1.0 - abs( dot( gNorm, gView ) ), 0.0, 1.0 ), 2.1 );
+          float gHeight = clamp( ( vDriveGlassPos.y - 1.12 ) / 0.58, 0.0, 1.0 );
+          float upFacing = clamp( vDriveGlassWorldN.y, 0.0, 1.0 );
+          float sunLit = clamp( dot( totalDiffuse + totalSpecular, vec3( 0.3333 ) ) * 2.1, 0.0, 1.0 );
+          float skyExposure = clamp( 0.42 + 0.58 * max( upFacing, sunLit * 0.85 ), 0.42, 1.0 );
+          vec3 obsidianGlass = vec3( 0.011, 0.019, 0.032 );
+          vec3 horizonMist = vec3( 0.140, 0.175, 0.235 );
+          vec3 zenithAzure = vec3( 0.065, 0.130, 0.225 );
+          vec3 skyEnv = mix( horizonMist, zenithAzure, smoothstep( 0.06, 0.94, gHeight ) );
+          float diagCoord = vDriveGlassPos.x * 0.78 + vDriveGlassPos.y * 1.15 - vDriveGlassPos.z * 0.22;
+          float primarySlash = ( 1.0 - smoothstep( 0.11, 0.20, abs( diagCoord - 1.48 ) ) );
+          float secondarySlash = ( 1.0 - smoothstep( 0.04, 0.09, abs( diagCoord - 1.82 ) ) ) * 0.55;
+          float sheenGate = ( 0.36 + 0.64 * sunLit ) * ( 0.65 + 0.35 * upFacing );
+          vec3 slashTint = mix( vec3( 0.58, 0.64, 0.72 ), vec3( 0.80, 0.78, 0.74 ), gHeight );
+          float crownBand = smoothstep( 0.66, 0.98, gHeight ) * 0.07 * skyExposure;
+          outgoingLight = mix( obsidianGlass, skyEnv, clamp( ( 0.12 + 0.48 * gFresnel ) * skyExposure, 0.0, 0.58 ) )
+            + slashTint * ( ( primarySlash + secondarySlash ) * 0.22 * sheenGate )
+            + vec3( 0.72, 0.80, 0.90 ) * crownBand + totalSpecular * 0.42;
+        }
+        `,
+      );
+  };
+  mat.customProgramCacheKey = () => "drive-suv-smoked-glass-v5";
+  return mat;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const v = (p) => new THREE.Vector3(...p);
@@ -101,7 +180,8 @@ function bumperGeometry(rear = false) {
         const x = (i / 3 - 1) * half;
         const bevel = Math.max(0, Math.abs(x) - 0.7) * 0.18;
         const edge = y === rows[0][0] || y === rows[3][0] ? 0.035 : 0;
-        points.push([x, y, sign * (back ? 1.91 : 2.1 - bevel - edge)]);
+        const backZ = Math.abs(x) >= 0.75 ? 1.835 : 1.91;
+        points.push([x, y, sign * (back ? backZ : 2.1 - bevel - edge)]);
       }
   const faces = [];
   for (let row = 0; row < 3; row++)
@@ -121,6 +201,37 @@ function bumperGeometry(rear = false) {
     faces.push([a + 28, b + 28, b, a]);
   });
   if (rear) for (const face of faces) face.reverse();
+  return facesGeometry(points, faces);
+}
+
+function frontFasciaGeometry() {
+  const rows = [[0.715, 0.794], [0.756, 0.854], [0.924, 0.854], [0.985, 0.784]];
+  const points = [];
+  for (const back of [false, true])
+    for (const [y, half] of rows)
+      for (let i = 0; i <= 6; i++) {
+        const x = (i / 3 - 1) * half;
+        const bevel = Math.max(0, Math.abs(x) - 0.68) * 0.16;
+        const edge = y === rows[0][0] || y === rows[3][0] ? 0.024 : 0;
+        points.push([x, y, back ? 1.90 : 2.042 - bevel - edge]);
+      }
+  const faces = [];
+  for (let row = 0; row < 3; row++)
+    for (let col = 0; col < 6; col++) {
+      const a = row * 7 + col, b = a + 28;
+      faces.push([a, a + 1, a + 8, a + 7]);
+      faces.push([b + 7, b + 8, b + 1, b]);
+    }
+  const perimeter = [
+    ...Array.from({ length: 7 }, (_, i) => i),
+    13, 20, 27,
+    ...Array.from({ length: 6 }, (_, i) => 26 - i),
+    14, 7,
+  ];
+  perimeter.forEach((a, i) => {
+    const b = perimeter[(i + 1) % perimeter.length];
+    faces.push([a + 28, b + 28, b, a]);
+  });
   return facesGeometry(points, faces);
 }
 
@@ -216,85 +327,140 @@ export function createSuvModel(body = {}) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
   const bodyPanels = [], cutawayParts = [], wheels = [], links = [];
   const ownGeometry = (g) => { geometries.add(g); return g; };
-  const ownMaterial = (m) => { materials.add(m); return m; };
+  const ownMaterial = (m, skipCel = false) => {
+    if (!skipCel) applyCelMaterial(m, SUV_CEL_OPTIONS);
+    materials.add(m);
+    return m;
+  };
   const material = (name, color, options = {}) => ownMaterial(
     new THREE.MeshStandardMaterial({
-      name, color, flatShading: true, roughness: 0.94,
-      metalness: 0, envMapIntensity: 0.22, ...options,
+      name, color, flatShading: true, roughness: 0.84,
+      metalness: 0.04, envMapIntensity: 0.28, shadowSide: THREE.DoubleSide, ...options,
     }),
   );
   const matteLabFinish = body?.matteLabFinish === true;
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    name: "SUV pearl silver clearcoat paint",
+    color: 0xdce4ee,
+    vertexColors: true,
+    flatShading: matteLabFinish,
+    metalness: matteLabFinish ? 0 : 0.42,
+    roughness: matteLabFinish ? 0.94 : 0.24,
+    clearcoat: matteLabFinish ? 0 : 0.85,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.45,
+    shadowSide: THREE.DoubleSide,
+  });
+  const projectorColor = 0xffe5b2, projectorEmissive = 0xffb16e, projectorIntensity = 1.86;
   const palette = {
-    paint: ownMaterial(
-      new THREE.MeshPhysicalMaterial({
-        name: "SUV pearl silver clearcoat paint",
-        color: 0xdce4ee,
-        vertexColors: true,
-        flatShading: matteLabFinish,
-        metalness: matteLabFinish ? 0 : 0.42,
-        roughness: matteLabFinish ? 0.94 : 0.24,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.14,
-        envMapIntensity: 1.45,
-      }),
-    ),
-    cladding: material("SUV charcoal cladding", 0x3a434c, {
+    paint: ownMaterial(paintMat),
+    cladding: material("SUV anthracite cladding", 0x252930, {
       vertexColors: true,
-      roughness: 0.62,
+      roughness: 0.68,
+      metalness: 0.08,
+      envMapIntensity: 0.55,
+    }),
+    grille: material("SUV satin gunmetal grille", 0x1d2026, {
+      roughness: 0.48,
+      metalness: 0.26,
+      envMapIntensity: 0.72,
+    }),
+    trim: material("SUV interior anthracite", DRIVE_PALETTE.vehicleTrimAnthracite, {
+      roughness: 0.76,
+      metalness: 0.06,
+    }),
+    seat: material("SUV charcoal woven seats", 0x2b2e34, { roughness: 0.86 }),
+    seatInset: material("SUV warm sandstone upholstery", 0xe8e2d5, { roughness: 0.68 }),
+    metal: material("SUV brushed titanium-silver skid and gear", 0xbcc4ce, {
+      roughness: 0.34,
+      metalness: 0.64,
+      envMapIntensity: 1.12,
+    }),
+    rimAlloy: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        name: "SUV satin silver-champagne alloy rim",
+        color: 0xdcdde2,
+        roughness: 0.32,
+        metalness: 0.26,
+        envMapIntensity: 0.65,
+        shadowSide: THREE.DoubleSide,
+      });
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uRimSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform float uRimSensorClean;")
+          .replace(
+            "#include <lights_fragment_end>",
+            /* glsl */ `
+            #include <lights_fragment_end>
+            if ( uRimSensorClean <= 0.5 ) {
+              reflectedLight.indirectDiffuse *= 0.46;
+              reflectedLight.indirectSpecular *= 0.32;
+            }
+            `,
+          );
+      };
+      m.customProgramCacheKey = () => "drive-suv-rim-well-ao-v4";
+      return ownMaterial(applyCelMaterial(m, SUV_CEL_OPTIONS));
+    })(),
+    caliperRed: material("SUV signal red brake caliper", 0xc93b30, {
+      roughness: 0.40,
       metalness: 0.18,
-      envMapIntensity: 0.65,
     }),
-    trim: material("SUV interior charcoal", 0x303a35),
-    seat: material("SUV woven seats", 0x46534a),
-    seatInset: material("SUV stone upholstery", 0x969b81),
-    metal: material("SUV satin running gear", 0xb8c2cc, {
-      roughness: 0.36,
-      metalness: 0.68,
-      envMapIntensity: 1.15,
+    radiator: material("SUV dark aluminum radiator", 0x3a404a, {
+      roughness: 0.56,
+      metalness: 0.38,
     }),
-    radiator: material("SUV dark aluminum radiator", 0x48544f, { roughness: 0.66, metalness: 0.36 }),
-    mirrorGlass: material("SUV reflective mirror glass", 0xd4e2ec, { roughness: 0.12, metalness: 0.88 }),
-    screen: material("SUV center infotainment", 0x223833, {
-      roughness: 0.26, metalness: 0.1, emissive: 0x18352e, emissiveIntensity: 0.45,
+    mirrorGlass: material("SUV reflective mirror glass", 0xcad8e4, { roughness: 0.12, metalness: 0.86 }),
+    mirrorCap: material("SUV satin graphite mirror housing", 0x3e464f, { roughness: 0.34, metalness: 0.26 }),
+    screen: material("SUV center infotainment", 0x1c1a18, {
+      roughness: 0.24, metalness: 0.08, emissive: 0xe89b2d, emissiveIntensity: 0.42,
     }),
-    amber: material("SUV amber repeater", 0xd89232, {
-      roughness: 0.48, emissive: 0x7a470e, emissiveIntensity: 0.3,
+    amber: material("SUV warm amber repeater", 0xe89b2d, {
+      roughness: 0.36, metalness: 0.10, emissive: 0xc97818, emissiveIntensity: 0.38,
     }),
-    rubber: material("SUV tire rubber", 0x252c29),
-    tread: material("SUV tire tread", 0x303831),
-    spring: material("SUV spring ochre", 0xaaa075),
-    lens: material("SUV sensor glass", 0x6aaca8, { roughness: 0.5, emissive: 0x173b38, emissiveIntensity: 0.25 }),
-    glass: ownMaterial(new THREE.MeshBasicMaterial({
-      name: "SUV upright glazing", color: 0x050709, side: THREE.FrontSide,
-    })),
-    lampLeft: material("SUV left headlamp", 0xf6fbff, {
-      roughness: 0.16, emissive: 0xe8f4ff, emissiveIntensity: 1.65,
+    rubber: material("SUV matte dark tire rubber", 0x181b20, { roughness: 0.90, metalness: 0.02 }),
+    tread: material("SUV tire tread", 0x1f2329, { roughness: 0.92, metalness: 0.02 }),
+    spring: material("SUV warm amber tow and spring accent", 0xe89b2d, { roughness: 0.44, metalness: 0.16 }),
+    lens: material("SUV sensor glass", 0x4ba3c7, { roughness: 0.38, emissive: 0x2978a0, emissiveIntensity: 0.28 }),
+    glass: ownMaterial(createSuvSmokedGlazingMaterial(), true),
+    lampLeft: material("SUV left warm projector headlamp", projectorColor, {
+      roughness: 0.14, emissive: projectorEmissive, emissiveIntensity: projectorIntensity,
     }),
-    lampRight: material("SUV right headlamp", 0xf6fbff, {
-      roughness: 0.16, emissive: 0xe8f4ff, emissiveIntensity: 1.65,
+    lampRight: material("SUV right warm projector headlamp", projectorColor, {
+      roughness: 0.14, emissive: projectorEmissive, emissiveIntensity: projectorIntensity,
     }),
-    tailLeft: material("SUV left tail lamp", 0xff2a22, {
-      roughness: 0.20, emissive: 0xe61919, emissiveIntensity: 1.15,
+    tailLeft: material("SUV left tail lamp", 0xe82424, {
+      roughness: 0.18, emissive: 0xd91c1c, emissiveIntensity: 1.22,
     }),
-    tailRight: material("SUV right tail lamp", 0xff2a22, {
-      roughness: 0.20, emissive: 0xe61919, emissiveIntensity: 1.15,
+    tailRight: material("SUV right tail lamp", 0xe82424, {
+      roughness: 0.18, emissive: 0xd91c1c, emissiveIntensity: 1.22,
     }),
-    chmsl: material("SUV high-mount brake lamp", 0xff3024, {
-      roughness: 0.20, emissive: 0xd91814, emissiveIntensity: 0,
+    chmsl: material("SUV high-mount brake lamp", 0xe82424, {
+      roughness: 0.18, emissive: 0xd91c1c, emissiveIntensity: 0,
     }),
-    reverseLeft: material("SUV left reverse lamp", 0x3b444b, {
+    reverseLeft: material("SUV left reverse lamp", 0x3a3f47, {
       roughness: 0.20, emissive: 0x000000, emissiveIntensity: 0,
     }),
-    reverseRight: material("SUV right reverse lamp", 0x3b444b, {
+    reverseRight: material("SUV right reverse lamp", 0x3a3f47, {
       roughness: 0.20, emissive: 0x000000, emissiveIntensity: 0,
     }),
-    dark: material("SUV recesses", 0x1e2924),
+    dark: material("SUV gunmetal recesses", 0x16181d, { roughness: 0.86, metalness: 0.06 }),
+    wheelhouse: material("SUV sealed inner wheelhouse", 0x12151a, {
+      roughness: 0.92,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
   };
   let rigidCladding = palette.cladding;
   if (!matteLabFinish) {
     // Unlike the scuffable bumpers, rigid cladding has no vertex color stream.
-    rigidCladding = ownMaterial(palette.cladding.clone());
-    rigidCladding.vertexColors = false;
+    rigidCladding = material("SUV anthracite rigid cladding", 0x252930, {
+      vertexColors: false,
+      roughness: 0.68,
+      metalness: 0.08,
+      envMapIntensity: 0.55,
+    });
   }
   const mesh = (g, m, parent, name, position) => {
     const part = new THREE.Mesh(ownGeometry(g), m);
@@ -357,14 +523,13 @@ export function createSuvModel(body = {}) {
     mesh(facesGeometry(points, [[0, 1, 2, 3]]), m, parent, name);
 
   const rearProfile = [
-    [-2.04, 0.38], [-1.84, 0.38], [-1.84, 0.64], [-1.65, 0.86],
-    [-0.95, 0.86], [-0.76, 0.64], [-0.76, 1.12], [-1.94, 1.12],
-    [-2.04, 1.01],
+    [-2.01, 0.748], [-1.83, 0.748], [-1.65, 0.89],
+    [-0.95, 0.89], [-0.77, 0.66], [-0.77, 1.11], [-1.94, 1.11],
+    [-2.02, 1.01],
   ];
   const frontProfile = [
-    [0.76, 1.12], [0.76, 0.64], [0.95, 0.86], [1.65, 0.86],
-    [1.84, 0.64], [1.84, 0.38], [2.02, 0.38], [2.08, 0.68],
-    [2.02, 0.99], [0.93, 1.12],
+    [0.77, 1.11], [0.77, 0.66], [0.95, 0.89], [1.65, 0.89],
+    [1.83, 0.718], [2.00, 0.718], [2.01, 0.98], [0.93, 1.11],
   ];
   const claddingRecords = {}, mirrorRecords = {}, doorRecords = {};
   const sharedVentBezel = mergeParts([
@@ -372,19 +537,25 @@ export function createSuvModel(body = {}) {
     bevelBox(0.024, 0.012, 0.072, 0.002).translate(0, 0.036, 0),
     bevelBox(0.024, 0.012, 0.072, 0.002).translate(0, -0.036, 0),
   ]);
+  const mirrorHousing = loft([
+    outline(0.107, 0.128, 0.021, -0.055),
+    outline(0.145, 0.151, 0.027, -0.027),
+    outline(0.142, 0.149, 0.032, 0.032),
+    outline(0.104, 0.111, 0.022, 0.065).map(([x, y, z]) => [x, y, z - 0.008]),
+  ]);
   for (const side of [-1, 1]) {
     const label = side < 0 ? "left" : "right";
-    const base = side < 0 ? -0.865 : 0.82;
+    const base = side < 0 ? -0.853 : 0.808;
     panel(sidePanel(rearProfile, base), palette.paint, `suv-${label}-rear-quarter`);
     panel(sidePanel(frontProfile, base), palette.paint, `suv-${label}-front-fender`);
     const doorPivot = new THREE.Group();
     doorPivot.name = `suv-${label}-door-pivot`;
-    doorPivot.position.set(side * 0.85, 0.755, 0.75);
+    doorPivot.position.set(side * 0.85, 0.768, 0.75);
     chassis.add(doorPivot);
     const doors = panel(
-      bevelBox(0.073, 0.73, 1.5, 0.025), palette.paint,
+      bevelBox(0.073, 0.704, 1.5, 0.025), palette.paint,
       `suv-${label}-doors`, [0, 0, -0.75],
-      undefined, doorPivot, [side * 0.85, 0.755, 0.75],
+      undefined, doorPivot, [side * 0.85, 0.768, 0.75],
     );
     if (side < 0) section(doors);
     doorRecords[label] = capturePose(doorPivot, [doors], side < 0);
@@ -420,6 +591,18 @@ export function createSuvModel(body = {}) {
       mesh(archTrimGeometry(arch, side * 0.879), rigidCladding,
         chassis, `suv-${label}-arch-${axle}`);
     }
+    const wheelhouseParts = [];
+    for (const axle of [-1, 1]) {
+      const cz = axle * (PLAYER_VEHICLE.wheelbaseM / 2);
+      // Sealed dark inner splash apron & wheel-arch ceiling inboard of tire & strut tower (|x| <= 0.44)
+      wheelhouseParts.push(
+        bevelBox(0.024, 0.54, 1.08, 0.004).translate(side * 0.42, 0.63, cz),
+        bevelBox(0.42, 0.024, 0.86, 0.004).translate(side * 0.63, 0.885, cz),
+        bevelBox(0.42, 0.48, 0.024, 0.004).translate(side * 0.63, 0.62, cz - 0.52),
+        bevelBox(0.42, 0.48, 0.024, 0.004).translate(side * 0.63, 0.62, cz + 0.52),
+      );
+    }
+    section(mesh(mergeParts(wheelhouseParts), palette.wheelhouse, chassis, `suv-${label}-wheelhouse`));
     const pillars = [
       [[side * 0.815, 1.09, 0.89], [side * 0.748, 1.715, 0.55]],
       [[side * 0.835, 1.09, -0.31], [side * 0.77, 1.735, -0.31]],
@@ -451,7 +634,7 @@ export function createSuvModel(body = {}) {
     chassis.add(mirrorPivot);
     const mirrorStay = beam(mirrorPivot, `suv-${label}-mirror-stay`, 0.021,
       [0, 0, 0], [side * 0.14, 0.04, -0.07], palette.trim);
-    const mirror = box(mirrorPivot, `suv-${label}-mirror`, [0.14, 0.12, 0.15], [side * 0.15, 0.06, -0.08], palette.trim, 0.02);
+    const mirror = mesh(mirrorHousing, palette.mirrorCap, mirrorPivot, `suv-${label}-mirror`, [side * 0.15, 0.06, -0.08]);
     const mirrorGlass = box(mirrorPivot, `suv-${label}-mirror-glass`, [0.112, 0.092, 0.008], [side * 0.15, 0.06, -0.157], palette.mirrorGlass, 0.002);
     if (side < 0) {
       section(mirrorPivot);
@@ -478,10 +661,10 @@ export function createSuvModel(body = {}) {
     [2.04, 0.99, 0.78],
   ];
   const hoodPoints = hoodRows.flatMap(([z, y, x]) => [
-    [-x, y - 0.05, z], [-x + 0.12, y, z],
-    [-0.4, y + 0.016, z], [-0.3, y, z],
-    [0.3, y, z], [0.4, y + 0.016, z],
-    [x - 0.12, y, z], [x, y - 0.05, z],
+    [-x, y - 0.056, z], [-x + 0.13, y - 0.004, z],
+    [-0.42, y + 0.028, z], [-0.26, y + 0.008, z],
+    [0.26, y + 0.008, z], [0.42, y + 0.028, z],
+    [x - 0.13, y - 0.004, z], [x, y - 0.056, z],
   ]);
   const hoodFaces = [];
   for (let row = 0; row < hoodRows.length - 1; row++)
@@ -510,17 +693,21 @@ export function createSuvModel(body = {}) {
     return 1 - lower * across;
   });
   panel(bumperGeometry(true), palette.cladding, "suv-rear-bumper");
-  panel(bumperGeometry().translate(0, 0.29, -0.055), palette.paint, "suv-front-fascia");
+  panel(frontFasciaGeometry(), palette.paint, "suv-front-fascia");
   box(chassis, "suv-grille-recess", [0.96, 0.23, 0.025], [0, 0.825, 2.057], palette.dark, 0.015);
   const grille = [];
-  for (let i = -3; i <= 3; i++)
-    grille.push(bevelBox(0.028, 0.18, 0.024, 0.005).translate(i * 0.127, 0, 0));
+  for (let i = -3; i <= 3; i++) {
+    const slat = bevelBox(0.026, 0.18 - 0.012 * Math.abs(i), 0.027, 0.005);
+    grille.push(slat.rotateY(i * 0.055).translate(i * 0.127, 0, -0.002 * i * i));
+  }
   for (const y of [0.753, 0.897])
     grille.push(bevelBox(0.84, 0.009, 0.028, 0.002).translate(0, y - 0.825, 0.001));
-  const grilleMesh = mesh(mergeParts(grille), palette.trim, chassis, "suv-grille-lattice", [0, 0.825, 2.075]);
+  const grilleMesh = mesh(mergeParts(grille), palette.grille, chassis, "suv-grille-lattice", [0, 0.825, 2.075]);
   const grilleRecord = capturePose(grilleMesh);
   const reflectors = [], indicators = [];
   const headlampMeshes = { left: [], right: [] }, tailLampMeshes = {}, reverseLampMeshes = {};
+  const projectorCore = new THREE.SphereGeometry(0.020, 10, 3, 0, 2 * Math.PI, 0, Math.PI / 2)
+    .rotateX(Math.PI / 2).scale(1, 1, 0.55);
   for (const side of [-1, 1]) {
     const label = side < 0 ? "left" : "right";
     const lampMat = side < 0 ? palette.lampLeft : palette.lampRight;
@@ -532,6 +719,9 @@ export function createSuvModel(body = {}) {
         .rotateX(Math.PI / 2).translate(side * x, 0.856, 2.068));
       reflectors.push(new THREE.TorusGeometry(0.034, 0.004, 4, 8)
         .translate(side * x, 0.856, 2.079));
+      headlampMeshes[label].push(mesh(
+        projectorCore, lampMat, chassis, `suv-${label}-projector-core-${x}`, [side * x, 0.856, 2.080],
+      ));
     }
     indicators.push(bevelBox(0.022, 0.14, 0.016, 0.004)
       .translate(side * 0.755, 0.856, 2.069));
@@ -540,7 +730,11 @@ export function createSuvModel(body = {}) {
         box(chassis, `suv-headlamp-${side}-${y}`, [0.21, 0.025, 0.018], [side * 0.65, y, 2.069], lampMat, 0.004),
       );
     box(chassis, `suv-rear-lamp-well-${side}`, [0.17, 0.32, 0.06], [side * 0.724, 0.995, -1.979], palette.dark);
-    tailLampMeshes[label] = box(chassis, `suv-rear-lamp-${side}`, [0.064, 0.255, 0.015], [side * 0.724, 1.01, -2.014], tailMat, 0.009);
+    const segments = [-0.101, -0.051, 0, 0.051, 0.101].map((y, i) =>
+      new THREE.BoxGeometry(i === 0 ? 0.054 : 0.067, 0.035, 0.013)
+        .rotateY(side * -0.11).translate(side * (i - 2) * 0.003, y, -0.003));
+    tailLampMeshes[label] = mesh(mergeParts(segments), tailMat, chassis, `suv-rear-lamp-${side}`,
+      [side * 0.724, 1.01, -2.014]);
     reverseLampMeshes[label] = box(chassis, `suv-${label}-reverse-light`, [0.062, 0.038, 0.014], [side * 0.724, 0.858, -2.014], revMat, 0.006);
   }
   mesh(mergeParts(reflectors), palette.metal, chassis, "suv-headlamp-reflectors");
@@ -562,10 +756,17 @@ export function createSuvModel(body = {}) {
       [side * 0.32, 0.29, 1.3], [side * 0.32, 0.365, 2.018]);
     mesh(sharedTowHook, palette.spring, chassis, `suv-tow-hook-${label}`, [side * 0.39, 0.395, 2.095]);
   }
-  const frontPlateMesh = box(chassis, "suv-front-plate", [0.25, 0.07, 0.016], [0, 0.665, 2.083], palette.seatInset, 0.008);
-  const frontPlateRecord = capturePose(frontPlateMesh);
-  const rearPlateMesh = box(chassis, "suv-rear-plate", [0.25, 0.07, 0.016], [-0.48, 0.54, -2.08], palette.seatInset, 0.008);
-  const rearPlateRecord = capturePose(rearPlateMesh);
+  const plate = cairoPlateChart("private", cairoVehicleSeed(body.phase, body.id ?? "player-suv"));
+  const plateMaterial = ownMaterial(createCairoDecalMaterial("SUV Egyptian registration enamel"), true);
+  const plateAssembly = (name, position, direction) => {
+    const holder = box(chassis, name, [0.320, 0.121, 0.016], position, palette.dark, 0.008);
+    const corners = cairoDecalCorners(-0.151, 0.151, -0.052, 0.052, direction * 0.0086, direction);
+    const face = mesh(createCairoDecalGeometry(plate, corners, plateMaterial), plateMaterial, holder, `${name}-egypt`);
+    face.castShadow = false;
+    return capturePose(holder, [holder, face]);
+  };
+  const frontPlateRecord = plateAssembly("suv-front-plate", [0, 0.665, 2.083], 1);
+  const rearPlateRecord = plateAssembly("suv-rear-plate", [-0.48, 0.54, -2.095], -1);
   const chmslMesh = section(box(chassis, "suv-chmsl", [0.36, 0.026, 0.02], [0, 1.69, -1.962], palette.chmsl, 0.005));
   chmslMesh.visible = false;
   const exhaustPivot = new THREE.Group();
@@ -588,14 +789,14 @@ export function createSuvModel(body = {}) {
   const exhaustLeft = mesh(sharedTailpipe, palette.metal, exhaustPivot, "suv-exhaust-left", [-0.52, -0.02, -0.35]);
   const exhaustRight = mesh(sharedTailpipe, palette.metal, exhaustPivot, "suv-exhaust-right", [0.52, -0.02, -0.35]);
   const exhaustRecord = capturePose(exhaustPivot, [exhaustPivot, mufflerMesh, exhaustLeft, exhaustRight]);
-  panel(bevelBox(1.67, 0.54, 0.1), palette.paint, "suv-rear-hatch", [0, 0.9, -1.9]);
+  panel(bevelBox(1.58, 0.43, 0.1), palette.paint, "suv-rear-hatch", [0, 0.96, -1.9]);
   section(quad(chassis, "suv-windshield", [
     [-0.785, 1.13, 0.886], [0.785, 1.13, 0.886],
     [0.735, 1.693, 0.56], [-0.735, 1.693, 0.56],
   ], palette.glass));
   const windshieldCrackMat = ownMaterial(new THREE.LineBasicMaterial({
-    name: "SUV windshield cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
-  }));
+    name: "SUV windshield cracks", color: 0xe6ecf2, transparent: true, opacity: 0.84, depthWrite: false,
+  }), true);
   const windshieldCracks = new THREE.LineSegments(
     ownGeometry(spiderwebCrackGeometry(
       (u, t) => [
@@ -614,26 +815,26 @@ export function createSuvModel(body = {}) {
   windshieldCracks.visible = false;
   chassis.add(section(windshieldCracks));
   const wipers = [];
-  for (const x of [-0.4, 0.25]) {
-    wipers.push(bevelBox(0.014, 0.014, 0.23, 0.003)
-      .rotateX(1.04).translate(x, 1.219, 0.845));
-    wipers.push(bevelBox(0.37, 0.012, 0.018, 0.003)
-      .translate(x + 0.08, 1.305, 0.792));
+  for (const x of [-0.42, 0.18]) {
+    wipers.push(bevelBox(0.012, 0.012, 0.18, 0.003)
+      .rotateX(1.18).translate(x, 1.158, 0.876));
+    wipers.push(bevelBox(0.36, 0.010, 0.015, 0.003)
+      .translate(x + 0.10, 1.188, 0.858));
   }
   section(mesh(mergeParts(wipers), palette.trim, chassis, "suv-windshield-wipers"));
   section(quad(chassis, "suv-rear-window", [
-    [0.75, 1.18, -1.959], [-0.75, 1.18, -1.959],
-    [-0.725, 1.66, -1.942], [0.725, 1.66, -1.942],
+    [0.75, 1.18, -1.978], [-0.75, 1.18, -1.978],
+    [-0.725, 1.66, -1.960], [0.725, 1.66, -1.960],
   ], palette.glass));
   const rearCrackMat = ownMaterial(new THREE.LineBasicMaterial({
-    name: "SUV rear window cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
-  }));
+    name: "SUV rear window cracks", color: 0xe6ecf2, transparent: true, opacity: 0.84, depthWrite: false,
+  }), true);
   const rearWindowCracks = new THREE.LineSegments(
     ownGeometry(spiderwebCrackGeometry(
       (u, t) => [
         u * (0.75 + (0.725 - 0.75) * t),
         1.18 + 0.48 * t + 0.00014,
-        -1.959 + 0.017 * t - 0.004,
+        -1.978 + 0.018 * t - 0.004,
       ],
       [{ u: 0.16, v: 0.48, rays: 9, rings: 3, scaleU: 0.62, scaleV: 0.44, phase: 0.42 }],
     )),
@@ -651,9 +852,9 @@ export function createSuvModel(body = {}) {
   section(box(chassis, "suv-rear-window-header", [1.5, 0.08, 0.065], [0, 1.688, -1.947], palette.trim, 0.012));
   for (const side of [-1, 1]) {
     section(box(chassis, `suv-window-header-${side}`, [0.05, 0.06, 2.43], [side * 0.78, 1.706, -0.7], palette.trim, 0.01));
-    section(box(chassis, `suv-roof-rail-${side}`, [0.05, 0.055, 2.1], [side * 0.64, 1.9, -0.65], palette.trim, 0.01));
+    section(box(chassis, `suv-roof-rail-${side}`, [0.05, 0.055, 2.1], [side * 0.64, 1.9, -0.65], rigidCladding, 0.01));
     for (const z of [-1.44, 0.14])
-      section(box(chassis, `suv-roof-foot-${side}-${z}`, [0.085, 0.07, 0.14], [side * 0.64, 1.846, z], palette.trim, 0.012));
+      section(box(chassis, `suv-roof-foot-${side}-${z}`, [0.085, 0.07, 0.14], [side * 0.64, 1.846, z], rigidCladding, 0.012));
   }
   box(chassis, "suv-spare-carrier", [0.35, 0.35, 0.1], [0, 0.94, -1.95], palette.trim);
   const spare = mesh(
@@ -665,7 +866,7 @@ export function createSuvModel(body = {}) {
   spareCoverPivot.name = "suv-spare-cover-pivot";
   spareCoverPivot.position.set(0, 0.94, -2.08);
   chassis.add(spareCoverPivot);
-  const spareCoverGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.025, 8);
+  const spareCoverGeo = new THREE.CylinderGeometry(0.24, 0.245, 0.028, 16);
   spareCoverGeo.setAttribute(
     "color",
     new THREE.Float32BufferAttribute(
@@ -677,9 +878,16 @@ export function createSuvModel(body = {}) {
     palette.paint, spareCoverPivot, "suv-spare-cover", [0, 0, 0],
   );
   spareCover.rotation.x = Math.PI / 2;
-  const spareCoverInset = box(spareCoverPivot, "suv-spare-cover-inset", [0.15, 0.045, 0.012], [0, 0, -0.017], palette.trim, 0.006);
-  const spareCoverRecord = capturePose(spareCoverPivot, [spareCoverPivot, spareCover, spareCoverInset]);
+  const spareCoverInset = box(spareCoverPivot, "suv-spare-cover-inset", [0.18, 0.058, 0.012], [0, 0, -0.021], palette.trim, 0.006);
+  const spareCoverBadge = box(spareCoverPivot, "suv-spare-cover-badge", [0.132, 0.022, 0.008], [0, 0, -0.029], palette.rimAlloy, 0.003);
+  const spareCoverRecord = capturePose(spareCoverPivot, [spareCoverPivot, spareCover, spareCoverInset, spareCoverBadge]);
 
+  const underbodyTrayGeo = mergeParts([
+    bevelBox(1.52, 0.03, 1.52, 0.004),
+    bevelBox(0.80, 0.03, 1.10, 0.004).translate(0, 0, 1.31),
+    bevelBox(0.80, 0.03, 1.10, 0.004).translate(0, 0, -1.31),
+  ]);
+  section(mesh(underbodyTrayGeo, palette.dark, chassis, "suv-underbody-tray", [0, 0.36, 0]));
   box(chassis, "suv-cabin-floor", [1.45, 0.09, 1.53], [0, 0.43, 0], palette.trim);
   box(chassis, "suv-cargo-floor", [1.37, 0.06, 0.98], [0, 0.73, -1.25], palette.trim);
   for (const [x, z] of [[-0.38, -0.2], [0.38, -0.2], [-0.38, -1.22], [0.38, -1.22]]) {
@@ -710,7 +918,7 @@ export function createSuvModel(body = {}) {
   for (const x of [-0.66, 0.05, 0.58])
     box(chassis, `cockpit-vent-${x}`, [0.16, 0.05, 0.025], [x, 1.065, 0.641], palette.dark, 0.006);
   const binnacle = box(chassis, "cockpit-instrument-binnacle", [0.48, 0.19, 0.075], [-0.38, 1.225, 0.8], palette.trim, 0.022);
-  const displayMaterial = ownMaterial(new THREE.MeshBasicMaterial({ color: 0xe1ecce, toneMapped: false }));
+  const displayMaterial = ownMaterial(new THREE.MeshBasicMaterial({ color: 0x1b1917, toneMapped: false }), true);
   const dashboard = mesh(new THREE.PlaneGeometry(0.423, 0.142), displayMaterial, binnacle, "cockpit-dashboard", [0, 0, -0.041]);
   dashboard.rotation.y = Math.PI;
   const steeringMount = new THREE.Group();
@@ -721,12 +929,14 @@ export function createSuvModel(body = {}) {
   const steering = new THREE.Group();
   steering.name = "cockpit-steering";
   steeringMount.add(steering);
-  mesh(new THREE.TorusGeometry(0.155, 0.014, 4, 12), palette.trim, steering, "cockpit-steering-rim");
-  const hub = mesh(new THREE.CylinderGeometry(0.043, 0.043, 0.028, 8), palette.trim, steering, "cockpit-steering-hub");
+  mesh(new THREE.TorusGeometry(0.162, 0.0155, 8, 24), palette.trim, steering, "cockpit-steering-rim");
+  const hub = mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.032, 14), palette.trim, steering, "cockpit-steering-hub");
   hub.rotation.x = Math.PI / 2;
-  for (const angle of [0, Math.PI * 2 / 3, Math.PI * 4 / 3]) {
-    const spoke = box(steering, "cockpit-steering-spoke", [0.035, 0.117, 0.012], [0, 0.078, 0], palette.metal, 0.005);
-    spoke.position.set(-Math.sin(angle) * 0.078, Math.cos(angle) * 0.078, 0);
+  const hubBadge = mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.004, 12), palette.metal, steering, "cockpit-steering-emblem", [0, 0, -0.017]);
+  hubBadge.rotation.x = Math.PI / 2;
+  for (const angle of [-Math.PI * 0.46, Math.PI * 0.46, Math.PI]) {
+    const spoke = box(steering, "cockpit-steering-spoke", [0.032, 0.118, 0.014], [0, 0.082, 0], palette.metal, 0.005);
+    spoke.position.set(-Math.sin(angle) * 0.082, Math.cos(angle) * 0.082, 0);
     spoke.rotation.z = angle;
   }
   beam(chassis, "cockpit-steering-column", 0.034, [-0.38, 1.085, 0.48], [-0.38, 1.045, 0.83], palette.trim);
@@ -779,21 +989,41 @@ export function createSuvModel(body = {}) {
     .rotateZ(Math.PI / 2);
   const rimParts = [
     new THREE.CylinderGeometry(0.234, 0.234, 0.21, 24, 1, true).rotateZ(Math.PI / 2),
-    ...[-0.115, 0.115].map((x) => new THREE.TorusGeometry(0.233, 0.018, 4, 24)
+    ...[-0.116, 0.116].map((x) => new THREE.TorusGeometry(0.236, 0.022, 6, 24)
       .rotateY(Math.PI / 2).translate(x, 0, 0)),
+    new THREE.RingGeometry(0.206, 0.252, 24).rotateY(Math.PI / 2).translate(0.122, 0, 0),
+    new THREE.RingGeometry(0.206, 0.252, 24).rotateY(-Math.PI / 2).translate(-0.122, 0, 0),
+    new THREE.CylinderGeometry(0.206, 0.234, 0.026, 24, 1, true).rotateZ(Math.PI / 2).translate(0.109, 0, 0),
+    new THREE.CylinderGeometry(0.234, 0.206, 0.026, 24, 1, true).rotateZ(Math.PI / 2).translate(-0.109, 0, 0),
   ];
   const sharedRim = mergeParts(rimParts);
-  const spokeParts = [], hubParts = [], brakeParts = [];
-  for (let i = 0; i < 6; i++) {
-    const angle = i * Math.PI / 3;
-    for (const offset of [-0.024, 0.024])
-      spokeParts.push(bevelBox(0.026, 0.145, 0.02, 0.004)
-        .translate(0.131, 0.145, offset).rotateX(angle));
-    hubParts.push(new THREE.CylinderGeometry(0.011, 0.011, 0.015, 6)
-      .rotateZ(Math.PI / 2).translate(0.14, Math.cos(angle) * 0.082, Math.sin(angle) * 0.082));
+  const spokeParts = [
+    new THREE.CylinderGeometry(0.060, 0.066, 0.026, 10)
+      .rotateZ(Math.PI / 2).translate(0.137, 0, 0),
+  ];
+  const hubParts = [
+    new THREE.CylinderGeometry(0.112, 0.112, 0.012, 20)
+      .rotateZ(Math.PI / 2).translate(0.128, 0, 0),
+    new THREE.CylinderGeometry(0.032, 0.036, 0.030, 10)
+      .rotateZ(Math.PI / 2).translate(0.140, 0, 0),
+  ];
+  const brakeParts = [];
+  for (let i = 0; i < 5; i++) {
+    const angle = (i * Math.PI * 2) / 5;
+    for (const offset of [-0.024, 0.024]) {
+      spokeParts.push(
+        bevelBox(0.026, 0.154, 0.022, 0.004)
+          .rotateX(offset * 0.42)
+          .translate(0.133, 0.142, offset)
+          .rotateX(angle),
+      );
+    }
+    hubParts.push(
+      new THREE.CylinderGeometry(0.010, 0.010, 0.016, 6)
+        .rotateZ(Math.PI / 2)
+        .translate(0.141, Math.cos(angle + Math.PI / 5) * 0.078, Math.sin(angle + Math.PI / 5) * 0.078),
+    );
   }
-  hubParts.push(new THREE.CylinderGeometry(0.058, 0.064, 0.026, 12)
-    .rotateZ(Math.PI / 2).translate(0.136, 0, 0));
   for (let i = 0; i < 18; i++) {
     const angle = i * Math.PI / 9;
     for (const r of [0.143, 0.173])
@@ -817,11 +1047,11 @@ export function createSuvModel(body = {}) {
     mesh(sharedTire, palette.rubber, spin, `${name}-tire`);
     mesh(sharedTread, palette.tread, spin, `${name}-tread`);
     mesh(sharedDisc, palette.metal, spin, `${name}-disc`, [side * 0.07, 0, 0]);
-    mesh(sharedRim, palette.metal, spin, `${name}-rim`);
-    mesh(sharedSpokes, palette.metal, spin, `${name}-alloy-spokes`).scale.x = side;
-    mesh(sharedHub, palette.metal, spin, `${name}-hub`).scale.x = side;
+    mesh(sharedRim, palette.rimAlloy, spin, `${name}-rim`);
+    mesh(sharedSpokes, palette.rimAlloy, spin, `${name}-alloy-spokes`).scale.x = side;
+    mesh(sharedHub, palette.trim, spin, `${name}-hub`).scale.x = side;
     mesh(sharedBrakePorts, palette.dark, spin, `${name}-brake-ports`).scale.x = side;
-    box(caliper, `${name}-brake-pad`, [0.06, 0.13, 0.09], [side * 0.055, 0.065, -0.148], palette.spring, 0.012);
+    box(caliper, `${name}-brake-pad`, [0.06, 0.13, 0.09], [side * 0.055, 0.065, -0.148], palette.caliperRed, 0.012);
     beam(pivot, `${name}-upright`, 0.025, [-side * 0.05, -0.1, 0], [-side * 0.05, 0.16, 0], palette.metal);
     for (const [height, level] of [[0.27, "lower"], [0.49, "upper"]])
       for (const fore of [-1, 1]) {
@@ -991,13 +1221,13 @@ export function createSuvModel(body = {}) {
     spareCover: spareCoverRecord,
     exhaust: exhaustRecord,
     headlamps: {
-      left: { meshes: headlampMeshes.left, material: palette.lampLeft, color: 0xf6fbff, emissive: 0xe8f4ff, intensity: 1.65 },
-      right: { meshes: headlampMeshes.right, material: palette.lampRight, color: 0xf6fbff, emissive: 0xe8f4ff, intensity: 1.65 },
+      left: { meshes: headlampMeshes.left, material: palette.lampLeft, color: projectorColor, emissive: projectorEmissive, intensity: projectorIntensity },
+      right: { meshes: headlampMeshes.right, material: palette.lampRight, color: projectorColor, emissive: projectorEmissive, intensity: projectorIntensity },
     },
     tailLamps: {
-      left: { meshes: [tailLampMeshes.left], material: palette.tailLeft, color: 0xff2a22, emissive: 0xe61919, intensity: 0.20 },
-      right: { meshes: [tailLampMeshes.right], material: palette.tailRight, color: 0xff2a22, emissive: 0xe61919, intensity: 0.20 },
-      chmsl: { meshes: [chmslMesh], material: palette.chmsl, color: 0xff3024, emissive: 0xd91814, intensity: 0 },
+      left: { meshes: [tailLampMeshes.left], material: palette.tailLeft, color: 0xe82424, emissive: 0xd91c1c, intensity: 0.20 },
+      right: { meshes: [tailLampMeshes.right], material: palette.tailRight, color: 0xe82424, emissive: 0xd91c1c, intensity: 0.20 },
+      chmsl: { meshes: [chmslMesh], material: palette.chmsl, color: 0xe82424, emissive: 0xd91c1c, intensity: 0 },
     },
     reverseLamps: {
       left: { meshes: [reverseLampMeshes.left], material: palette.reverseLeft },
@@ -1017,12 +1247,12 @@ export function createSuvModel(body = {}) {
     ]) {
       const st = states?.[key] ?? "intact";
       if (st === "shattered") {
-        rec.material.color.setHex(0x28302d);
+        rec.material.color.setHex(0x282b30);
         rec.material.emissive.setHex(0x000000);
         rec.material.emissiveIntensity = 0;
       } else if (st === "cracked") {
-        rec.material.color.setHex(0x938d7c);
-        rec.material.emissive.setHex(0x6d644c);
+        rec.material.color.setHex(0x9a9282);
+        rec.material.emissive.setHex(0x6e644e);
         rec.material.emissiveIntensity = 0.1;
       } else {
         rec.material.color.setHex(rec.color);
@@ -1036,29 +1266,29 @@ export function createSuvModel(body = {}) {
     ]) {
       const st = states?.[key] ?? "intact";
       if (st === "shattered") {
-        rec.material.color.setHex(0x282221);
+        rec.material.color.setHex(0x261d22);
         rec.material.emissive.setHex(0x000000);
         rec.material.emissiveIntensity = 0;
       } else if (st === "cracked") {
-        rec.material.color.setHex(0x6e362c);
-        rec.material.emissive.setHex(b > 0.03 ? 0x992619 : 0x3b150f);
-        rec.material.emissiveIntensity = b > 0.03 ? 0.22 + b * 0.25 : 0.08;
+        rec.material.color.setHex(0x7c2528);
+        rec.material.emissive.setHex(b > 0.03 ? 0xb51f1f : 0x421214);
+        rec.material.emissiveIntensity = b > 0.03 ? 0.24 + b * 0.28 : 0.09;
       } else {
         rec.material.color.setHex(rec.color);
-        rec.material.emissive.setHex(b > 0.03 ? 0xe83b28 : rec.emissive);
+        rec.material.emissive.setHex(b > 0.03 ? 0xff2a20 : rec.emissive);
         rec.material.emissiveIntensity = b > 0.03 ? 0.20 + b * 1.15 : 0.20;
       }
     }
     const chmslBroken = states?.chmsl === "shattered" || states?.rearWindow === "shattered";
     if (chmslBroken || b <= 0.03) {
       chmslMesh.visible = false;
-      palette.chmsl.color.setHex(chmslBroken ? 0x282221 : 0xff3024);
+      palette.chmsl.color.setHex(chmslBroken ? 0x261d22 : 0xe82424);
       palette.chmsl.emissive.setHex(0x000000);
       palette.chmsl.emissiveIntensity = 0;
     } else {
       chmslMesh.visible = true;
-      palette.chmsl.color.setHex(0xff3024);
-      palette.chmsl.emissive.setHex(0xff3824);
+      palette.chmsl.color.setHex(0xff2a20);
+      palette.chmsl.emissive.setHex(0xff3024);
       palette.chmsl.emissiveIntensity = 0.35 + 1.05 * b;
     }
     for (const [key, mat] of [
@@ -1068,11 +1298,11 @@ export function createSuvModel(body = {}) {
       const st = states?.[key] ?? "intact";
       const broken = st === "shattered";
       if (reverse && !broken) {
-        mat.color.setHex(0xf6fbff);
+        mat.color.setHex(0xf8fdff);
         mat.emissive.setHex(0xf2f7ff);
         mat.emissiveIntensity = st === "cracked" ? 0.45 : 1.35;
       } else {
-        mat.color.setHex(broken ? 0x24282b : 0x3b444b);
+        mat.color.setHex(broken ? 0x22252a : 0x3a3f47);
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
       }

@@ -1,6 +1,8 @@
 import { forwardPursuitPolicy, inspectPursuitPolicy } from "./pursuit-ppo.js";
 import { PACK_ACTIONS, starterPackPolicy } from "./pack-driving.js";
 import { policyAction, policyObservation, SPEED_ACTIONS } from "./policy.js";
+import { getLastDriverObservation } from "./pursuit-controller.js";
+import { RL_DOMAIN_ROLE, RL_PRIMARY_PPO_MODEL } from "./role-contract.js";
 
 const HIDDEN_COUNT = 24;
 const HEAD_LABELS = Object.freeze(["Steer μ", "Effort μ", "Brake μ", "Value V"]);
@@ -457,14 +459,17 @@ function buildStandbyPpoFrame({ policy, mode, checkpointLabel }) {
       ? "Loading Metro PPO checkpoint…"
       : "Waiting for live 360° range scan observation…",
     meta: {
-      algorithm: inspected?.algorithm ?? "metro-dispatch-ppo-v2",
-      observation: inspected?.observation ?? "dispatch-route-v2",
-      inputCount: inspected?.layout?.INPUT ?? 567,
+      algorithm: inspected?.algorithm ?? RL_PRIMARY_PPO_MODEL.id,
+      observation: inspected?.observation ?? RL_PRIMARY_PPO_MODEL.observationSchema,
+      inputCount: inspected?.layout?.INPUT ?? RL_PRIMARY_PPO_MODEL.inputDimension,
       hiddenCount: HIDDEN_COUNT,
-      parameterCount: inspected?.layout?.PARAMETERS ?? 13708,
+      parameterCount: inspected?.layout?.PARAMETERS ?? RL_PRIMARY_PPO_MODEL.parameterCount,
       updates: inspected?.updates ?? 0,
       transitions: inspected?.transitions ?? 0,
       checkpointLabel,
+      tacticalMode: null,
+      tacticalScores: null,
+      hybridSearch: null,
     },
     layers: [
       { id: "input", title: "Input", nodes: inputNodes },
@@ -714,7 +719,7 @@ export function buildPpoNetworkFrame({
     title: "Pursuit PPO · 24-tanh Actor-Critic",
     subtitle: buildSubtitleForMode(mode),
     meta: {
-      algorithm: info.algorithm ?? "metro-dispatch-ppo-v2",
+      algorithm: info.algorithm ?? RL_PRIMARY_PPO_MODEL.id,
       observation,
       inputCount: INPUT,
       hiddenCount: HIDDEN_COUNT,
@@ -722,6 +727,9 @@ export function buildPpoNetworkFrame({
       updates,
       transitions,
       checkpointLabel,
+      tacticalMode: decision?.tacticalMode ?? decision?.planner?.tacticalMode ?? null,
+      tacticalScores: decision?.tacticalScores ?? decision?.planner?.tacticalScores ?? null,
+      hybridSearch: decision?.searchBestTrajectory ?? decision?.planner?.searchBestTrajectory ?? null,
     },
     layers: [
       { id: "input", title: "Input", nodes: inputNodes },
@@ -780,36 +788,14 @@ function deriveLivePackStateKey(world) {
       const openTotal = Number(openFront) + Number(openRight) + Number(openLeft);
       openings = openTotal === 0 ? 0 : openTotal < 3 ? 1 : 2;
     }
-  } else if (Array.isArray(world?.actors)) {
-    const sin = Math.sin(ego.heading ?? 0);
-    const cos = Math.cos(ego.heading ?? 0);
-    let nearestDist = 24;
-    let frontBlocked = false;
-    let leftBlocked = false;
-    let rightBlocked = false;
-
-    for (const actor of world.actors) {
-      if (actor === ego) continue;
-      const dx = actor.x - ego.x;
-      const dz = actor.z - ego.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 26) continue;
-      crowdCount++;
-      const forward = dx * sin + dz * cos;
-      const right = dx * cos - dz * sin;
-      if (forward > 0 && forward < 13 && Math.abs(right) < 2.6) frontBlocked = true;
-      if (Math.abs(forward) < 9 && right < -1.5 && right > -7) leftBlocked = true;
-      if (Math.abs(forward) < 9 && right > 1.5 && right < 7) rightBlocked = true;
-      if ((actor.pursuitRole === "police" || dist < 11) && dist < nearestDist) {
-        nearestDist = dist;
-        if (Math.abs(forward) >= Math.abs(right)) {
-          threat = forward >= 0 ? "front" : "rear";
-        } else {
-          threat = right < 0 ? "left" : "right";
-        }
-      }
-    }
-    const openCount = Number(!frontBlocked) + Number(!leftBlocked) + Number(!rightBlocked);
+  } else if (!world?.pursuit?.gta && Array.isArray(world?.sensors?.rays) && world.sensors.rays.length >= 5) {
+    const frontRay = world.sensors.rays[2]?.rangeM ?? 24;
+    const leftRay = world.sensors.rays[0]?.rangeM ?? 24;
+    const rightRay = world.sensors.rays[4]?.rangeM ?? 24;
+    if (frontRay < 11) threat = "front";
+    else if (leftRay < 8) threat = "left";
+    else if (rightRay < 8) threat = "right";
+    const openCount = Number(frontRay > 14) + Number(leftRay > 10) + Number(rightRay > 10);
     openings = openCount === 0 ? 0 : openCount < 3 ? 1 : 2;
   }
 
@@ -853,7 +839,7 @@ export function buildQPolicyNetworkFrame({
         : argmax(qRow);
 
   let speedPolicySummary = null;
-  if (world?.policy && world?.player && Array.isArray(world?.actors) && Array.isArray(world?.statics)) {
+  if (world?.policy && !world?.pursuit?.gta && world?.player && Array.isArray(world?.actors) && Array.isArray(world?.statics)) {
     const obsKey = policyObservation(world, world.player);
     const speedIdx = policyAction(world.policy, obsKey);
     speedPolicySummary = {
@@ -1018,5 +1004,69 @@ export function buildQPolicyNetworkFrame({
     edges,
     stateKey: resolvedKey,
     selectedIndex: bestIndex,
+  };
+}
+
+export function buildNeuralTelemetry(world = null, cameraEvidence = null, options = {}) {
+  const driver = world?.pursuit?.frozenDriver ?? null;
+  const policy = options.policy ?? driver?.policy ?? null;
+  const obs = options.obs ?? (driver ? getLastDriverObservation(driver) : null);
+  const decision = options.decision ?? driver?.lastDecision ?? null;
+  const mode = options.mode ?? (driver?.status === "active" && policy ? "active-control" : "shadow");
+
+  const ppoFrame = buildPpoNetworkFrame({
+    policy,
+    obs,
+    mode,
+    decision,
+    checkpointLabel: options.checkpointLabel ?? "",
+  });
+  const qFrame = buildQPolicyNetworkFrame({
+    packCheckpoint: options.packCheckpoint ?? null,
+    world,
+    mode: driver?.status === "active" ? "shadow" : undefined,
+  });
+
+  const tacticalMode = driver?.tacticalMode ?? decision?.tacticalMode ?? decision?.planner?.tacticalMode ?? null;
+  const tacticalScores = driver?.tacticalScores ?? decision?.tacticalScores ?? decision?.planner?.tacticalScores ?? null;
+  const hybridSearch =
+    driver?.searchBestTrajectory ?? decision?.searchBestTrajectory ?? decision?.planner?.searchBestTrajectory ?? null;
+
+  return {
+    domain: RL_DOMAIN_ROLE.domain,
+    tick: world?.tick ?? 0,
+    tacticalMode,
+    tacticalScores,
+    hybridSearch,
+    models: {
+      ppo: {
+        id: ppoFrame.meta.algorithm,
+        observationSchema: ppoFrame.meta.observation,
+        inputDimension: ppoFrame.meta.inputCount,
+        hiddenUnits: ppoFrame.meta.hiddenCount,
+        parameterCount: ppoFrame.meta.parameterCount,
+        updates: ppoFrame.meta.updates,
+        transitions: ppoFrame.meta.transitions,
+        available: ppoFrame.available,
+        tacticalMode,
+        tacticalScores,
+        hybridSearch,
+        frame: ppoFrame,
+      },
+      qPolicy: {
+        id: qFrame.meta.algorithm,
+        stateCount: qFrame.meta.stateCount,
+        actionCount: qFrame.meta.actionCount,
+        stateKey: qFrame.stateKey,
+        selectedAction: qFrame.meta.selectedAction,
+        frame: qFrame,
+      },
+    },
+    cameraEvidence: cameraEvidence
+      ? {
+          enabled: Boolean(cameraEvidence.enabled),
+          available: Boolean(cameraEvidence.availability?.available ?? cameraEvidence.result),
+        }
+      : null,
   };
 }

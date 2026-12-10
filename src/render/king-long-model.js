@@ -1,6 +1,18 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { getVehicleMounts, KING_LONG_MICROBUS, KING_LONG_MICROBUS_ID } from "../core/vehicle-spec.js";
+import { DRIVE_PALETTE } from "./cel-art-direction.js";
+import { applyCelMaterial, CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
+import {
+  cairoPlateChart, cairoVehicleSeed, cairoVehicleSignChart, createCairoDecalGeometry, createCairoDecalMaterial,
+} from "./cairo-vehicle-plates.js";
+
+const MICROBUS_CEL_OPTIONS = Object.freeze({
+  broadSurface: false,
+  rimStrength: 0.12,
+  creaseInk: 0,
+  shadowDepth: 0.30,
+});
 
 const UP = new THREE.Vector3(0, 1, 0);
 const v = (p) => new THREE.Vector3(...p);
@@ -144,30 +156,49 @@ function tireGeometry(r, w) {
     .rotateZ(-Math.PI / 2);
 }
 
+function inboardTireGeometry(r, extraW) {
+  const profile = [
+    [0.182, -0.46], [r * 0.76, -0.5], [r * 0.92, -0.48], [r * 0.985, -0.38],
+    [r - 0.001, -0.22], [r - 0.004, 0], [r - 0.001, 0.22],
+    [r * 0.985, 0.38], [r * 0.92, 0.48], [r * 0.76, 0.5], [0.182, 0.46],
+  ];
+  return new THREE.LatheGeometry(profile.map(([radius, t]) => new THREE.Vector2(radius, t * extraW)), 28)
+    .rotateZ(-Math.PI / 2);
+}
+
 function wheelFace(w) {
-  const dish = [[0.185, -0.066], [0.187, w * 0.395], [0.1915, w * 0.448],
-    [0.188, w * 0.486], [0.174, w * 0.488], [0.171, w * 0.42], [0.174, w * 0.385], [0.174, -0.066]];
+  // Stepped silver-lip deep-dish alloy rim profile: proud outer bead flange stepping into a sculpted deep dish
+  const dish = [
+    [0.186, -0.095],
+    [0.188, w * 0.24],
+    [0.197, w * 0.415],
+    [0.198, w * 0.478],
+    [0.184, w * 0.488],
+    [0.181, w * 0.425],
+    [0.168, w * 0.345],
+    [0.165, w * 0.235],
+    [0.172, -0.095],
+  ];
   const parts = [
     new THREE.LatheGeometry(dish.map(([r, x]) => new THREE.Vector2(r, x)), 36).rotateZ(-Math.PI / 2),
-    // Recessed sculpted center hub dish + raised King Long center cap
-    new THREE.CylinderGeometry(0.068, 0.074, 0.022, 24).rotateZ(-Math.PI / 2).translate(w * 0.365, 0, 0),
-    new THREE.CylinderGeometry(0.036, 0.041, 0.032, 20).rotateZ(-Math.PI / 2).translate(w * 0.415, 0, 0),
+    // Recessed deep-dish center bowl + raised King Long center cap
+    new THREE.CylinderGeometry(0.072, 0.078, 0.026, 24).rotateZ(-Math.PI / 2).translate(w * 0.295, 0, 0),
+    new THREE.CylinderGeometry(0.038, 0.044, 0.036, 20).rotateZ(-Math.PI / 2).translate(w * 0.365, 0, 0),
   ];
-  // 10-spoke (5 split twin-spoke) alloy wheel pattern matching the King Long reference photos
-  // Offset by +0.18 rad so one spoke sits directly at 12 o'clock (y = 0.43) while gaps reveal the dark brake/barrel behind
+  // 10-spoke (5 split twin-spoke) deep-dish alloy pattern canted outward toward the stepped silver lip
   for (let i = 0; i < 5; i++) {
     const baseAngle = i * (Math.PI * 2) / 5;
     for (const spread of [0, 0.34]) {
       const a = baseAngle + spread;
-      parts.push(softBox(0.022, 0.128, 0.024, 0.004).rotateZ(0.105)
-        .translate(w * 0.415, 0.115, 0).rotateX(a));
+      parts.push(softBox(0.024, 0.126, 0.026, 0.004).rotateZ(0.165)
+        .translate(w * 0.365, 0.114, 0).rotateX(a));
     }
   }
-  // 5 recessed lug nuts in chrome finish
+  // 5 recessed lug nuts in alloy finish
   for (let i = 0; i < 5; i++) {
     const a = i * (Math.PI * 2) / 5 + Math.PI / 5;
     parts.push(new THREE.CylinderGeometry(0.0095, 0.0105, 0.016, 6)
-      .rotateZ(Math.PI / 2).translate(w * 0.432, 0.054 * Math.cos(a), 0.054 * Math.sin(a)));
+      .rotateZ(Math.PI / 2).translate(w * 0.382, 0.055 * Math.cos(a), 0.055 * Math.sin(a)));
   }
   return merged(parts);
 }
@@ -227,10 +258,10 @@ function makeWordmarkTexture() {
   return makeCanvasTexture(512, 96, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     const grad = ctx.createLinearGradient(0, 14, 0, h - 14);
-    grad.addColorStop(0, "#3b4248");
-    grad.addColorStop(0.45, "#15191d");
-    grad.addColorStop(0.58, "#7b848e");
-    grad.addColorStop(1, "#121619");
+    grad.addColorStop(0, "#464d59");
+    grad.addColorStop(0.45, "#20242b");
+    grad.addColorStop(0.58, "#8e98a6");
+    grad.addColorStop(1, "#181b20");
     ctx.fillStyle = grad;
     ctx.font = "italic 900 58px 'Segoe UI', Arial, sans-serif";
     ctx.textAlign = "center";
@@ -242,7 +273,7 @@ function makeWordmarkTexture() {
 function makeModelBadgeTexture() {
   return makeCanvasTexture(256, 72, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#2b3137";
+    ctx.fillStyle = "#242830";
     ctx.font = "800 34px 'Segoe UI', Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -362,10 +393,10 @@ function makeHeadlightTexture() {
     ctx.fillStyle = "rgba(236, 243, 248, 0.78)";
     ctx.fillRect(CORNER_SPLIT_U - 0.003, 0.04, 0.006, 0.92);
 
-    // Thin dark perimeter lens gasket
-    ctx.strokeStyle = "rgba(22, 26, 30, 0.75)";
-    ctx.lineWidth = 0.024;
-    ctx.strokeRect(0.008, 0.012, 0.984, 0.976);
+    // Crisp dark anthracite perimeter lens bezel for sharp contrast against warm cream bodywork
+    ctx.strokeStyle = "rgba(18, 21, 26, 0.92)";
+    ctx.lineWidth = 0.052;
+    ctx.strokeRect(0.012, 0.016, 0.976, 0.968);
   });
 }
 
@@ -377,10 +408,14 @@ export function createKingLongModel(body = {}) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
   const bodyPanels = [], cutawayParts = [], chaseHidden = [], wheels = [], links = [];
   const ownGeometry = (g) => { geometries.add(g); return g; };
-  const ownMaterial = (m) => { materials.add(m); return m; };
+  const ownMaterial = (m, skipCel = false) => {
+    if (!skipCel) applyCelMaterial(m, MICROBUS_CEL_OPTIONS);
+    materials.add(m);
+    return m;
+  };
   const ownTexture = (t) => { if (t) textures.add(t); return t; };
   const material = (name, color, options = {}) => ownMaterial(new THREE.MeshStandardMaterial({
-    name: `King Long ${name}`, color, roughness: 0.77, ...options,
+    name: `King Long ${name}`, color, roughness: 0.77, shadowSide: THREE.DoubleSide, ...options,
   }));
   const group = (parent, name, pos) => {
     const g = new THREE.Group();
@@ -414,44 +449,185 @@ export function createKingLongModel(body = {}) {
     if (top) between(part, v(top), v(bottom));
     return part;
   };
-  const paint = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long solid white enamel", color: 0xfbfbfa, vertexColors: true, roughness: 0.24,
-    clearcoat: 0.88, clearcoatRoughness: 0.12, envMapIntensity: 0.88,
-  }));
-  const black = material("black molded trim", 0x15181b, { roughness: 0.68, metalness: 0.06 });
-  const mudflapMat = material("rubber mudflap", 0x181b1e, { roughness: 0.88, side: THREE.DoubleSide });
-  const well = material("wheelhouse liner", 0x1d2023, { roughness: 0.92, side: THREE.DoubleSide });
-  const seam = material("recessed seams", 0xc8ccd0, { roughness: 0.62 });
-  const deepCrease = material("deep panel shutline", 0x9aa0a6, { roughness: 0.78 });
+  const ENAMEL_WHITE_HEX = 0xf6f4ef;
+  const configureBusPaintMaterial = (mat, cacheTag, withLivery = true) => {
+    mat.shadowSide = THREE.DoubleSide;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDriveBusPaintSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vBusLocalPos;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBusLocalPos = vec3( position );");
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nuniform float uDriveBusPaintSensorClean;\nvarying vec3 vBusLocalPos;",
+        )
+        .replace(
+          "#include <color_fragment>",
+          withLivery
+            ? /* glsl */ `
+          #include <color_fragment>
+          if ( uDriveBusPaintSensorClean <= 0.5 ) {
+            diffuseColor.rgb *= vec3( 0.80, 0.78, 0.74 );
+            float flankX = smoothstep( 0.775, 0.795, abs( vBusLocalPos.x ) );
+            float flankZ = smoothstep( -2.05, -2.02, vBusLocalPos.z ) * ( 1.0 - smoothstep( 1.85, 1.88, vBusLocalPos.z ) );
+            float tealBand = smoothstep( 0.720, 0.726, vBusLocalPos.y ) * ( 1.0 - smoothstep( 0.830, 0.836, vBusLocalPos.y ) );
+            float ochreStripe = smoothstep( 0.842, 0.846, vBusLocalPos.y ) * ( 1.0 - smoothstep( 0.856, 0.860, vBusLocalPos.y ) );
+            float liveryScope = flankX * flankZ;
+            if ( liveryScope > 0.001 ) {
+              vec3 scuff = clamp( diffuseColor.rgb / max( diffuse * 0.78, vec3( 0.05 ) ), 0.18, 1.0 );
+              vec3 cairoTealLinear = vec3( 0.0262, 0.2122, 0.1878 ) * scuff;
+              vec3 rallyOchreLinear = vec3( 0.8308, 0.3712, 0.0395 ) * scuff;
+              diffuseColor.rgb = mix( diffuseColor.rgb, cairoTealLinear, liveryScope * tealBand );
+              diffuseColor.rgb = mix( diffuseColor.rgb, rallyOchreLinear, liveryScope * ochreStripe );
+            }
+          }
+          `
+            : /* glsl */ `
+          #include <color_fragment>
+          if ( uDriveBusPaintSensorClean <= 0.5 ) {
+            diffuseColor.rgb *= vec3( 0.80, 0.78, 0.74 );
+          }
+          `,
+        )
+        .replace(
+          "#include <metalnessmap_fragment>",
+          /* glsl */ `
+          #include <metalnessmap_fragment>
+          if ( uDriveBusPaintSensorClean <= 0.5 ) {
+            roughnessFactor = 0.40;
+            metalnessFactor = 0.06;
+          }
+          `,
+        )
+        .replace(
+          "#include <normal_fragment_begin>",
+          /* glsl */ `
+          #include <normal_fragment_begin>
+          #ifndef FLAT_SHADED
+          if ( uDriveBusPaintSensorClean <= 0.5 ) {
+            vec3 busFdx = dFdx( vViewPosition );
+            vec3 busFdy = dFdy( vViewPosition );
+            vec3 busCross = cross( busFdx, busFdy );
+            vec3 busFlatN = dot( busCross, busCross ) > 1e-10 ? normalize( busCross ) : normal;
+            if ( dot( busFlatN, normal ) < 0.0 ) busFlatN = -busFlatN;
+            normal = normalize( mix( normal, busFlatN, 0.78 ) );
+            geometryNormal = normal;
+          }
+          #endif
+          `,
+        )
+        .replace(
+          "#include <lights_physical_fragment>",
+          /* glsl */ `
+          #include <lights_physical_fragment>
+          #ifdef USE_CLEARCOAT
+          if ( uDriveBusPaintSensorClean <= 0.5 ) {
+            material.clearcoat = 0.12;
+            material.clearcoatRoughness = max( material.clearcoatRoughness, 0.36 );
+          }
+          #endif
+          `,
+        );
+    };
+    mat.customProgramCacheKey = () => `drive-bus-faceted-paint-v4:${cacheTag}`;
+    return mat;
+  };
+  const rawPaint = configureBusPaintMaterial(new THREE.MeshPhysicalMaterial({
+    name: "King Long solid white enamel", color: ENAMEL_WHITE_HEX, vertexColors: true,
+    roughness: 0.32, metalness: 0.06, clearcoat: 0.38, clearcoatRoughness: 0.24, envMapIntensity: 0.30,
+    shadowSide: THREE.DoubleSide,
+  }), "main", true);
+  const paint = ownMaterial(rawPaint);
+  const cairoSeed = cairoVehicleSeed(body.phase, body.id ?? "player-king-long");
+  const registration = cairoPlateChart("commercial", cairoSeed);
+  const visorChart = cairoVehicleSignChart("visor", cairoSeed);
+  const decalMaterial = ownMaterial(createCairoDecalMaterial("King Long Cairo enamel and calligraphy"), true);
+  const black = material("black molded trim", 0x22262d, { roughness: 0.72, metalness: 0.06 });
+  const mudflapMat = material("rubber mudflap", 0x1d2025, { roughness: 0.88, side: THREE.DoubleSide });
+  const well = material("wheelhouse liner", 0x171a20, { roughness: 0.92, side: THREE.DoubleSide });
+  const seam = material("recessed seams", 0xdad6ce, { roughness: 0.62 });
+  const deepCrease = material("deep panel shutline", 0x8c8982, { roughness: 0.76 });
   const chrome = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long mirror chrome", color: 0xe9eef2, roughness: 0.09, metalness: 0.94,
-    clearcoat: 0.6, clearcoatRoughness: 0.08, envMapIntensity: 1.35,
+    name: "King Long mirror chrome", color: 0xf0f2f5, roughness: 0.12, metalness: 0.92,
+    clearcoat: 0.55, clearcoatRoughness: 0.10, envMapIntensity: 1.25, shadowSide: THREE.DoubleSide,
   }));
   const satin = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long alloy silver", color: 0xd5dce2, roughness: 0.24, metalness: 0.68,
-    clearcoat: 0.38, clearcoatRoughness: 0.18, envMapIntensity: 0.95,
+    name: "King Long alloy silver", color: 0xd8dde4, roughness: 0.28, metalness: 0.62,
+    clearcoat: 0.32, clearcoatRoughness: 0.20, envMapIntensity: 0.95, shadowSide: THREE.DoubleSide,
   }));
   const reflector = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long lamp reflector", color: 0xe6eff4, roughness: 0.14, metalness: 0.76,
-    clearcoat: 0.72, clearcoatRoughness: 0.1, envMapIntensity: 1.15,
+    name: "King Long lamp reflector", color: 0xfcf6e8, roughness: 0.14, metalness: 0.76,
+    clearcoat: 0.72, clearcoatRoughness: 0.10, envMapIntensity: 1.15,
+    emissive: 0xffdf9e, emissiveIntensity: 0.18,
   }));
-  const amber = material("rear indicator lens", 0xca812e, { roughness: 0.27, metalness: 0.16 });
-  const rubber = material("road tire", 0x1c1e20, { roughness: 0.89 });
-  const gearMetal = material("galvanized running gear", 0x767e84, { metalness: 0.45, roughness: 0.52 });
-  const lining = material("cabin headliner", 0xb3afa5);
-  const dash = material("dashboard charcoal", 0x2a2e32, { roughness: 0.78 });
-  const upholstery = material("blue-gray seating cloth", 0x454e54);
-  const inserts = material("weave panels", 0x6f7b82);
-  // A single dielectric lobe for glass; keep the driver's panes translucent.
-  const glass = (label, color, { opacity = 1, ...finish } = {}) => ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: `King Long ${label}`, color, opacity, transparent: opacity < 1, depthWrite: opacity === 1,
-    side: THREE.FrontSide, roughness: 0.09, envMapIntensity: 1.05, ...finish,
-  }));
-  const windshield = glass("smoke windshield", 0x111a1f, { opacity: 0.77 });
-  const frontSideGlass = glass("smoke front side glass", 0x111a1f, { opacity: 0.80 });
-  const privacyGlass = glass("passenger privacy glass", 0x10181d);
-  const hatchGlass = glass("dark hatch glass", 0x253b43, {
-    roughness: 0.40, specularIntensity: 0.24, envMapIntensity: 0.12,
+  const amber = material("rear indicator lens", DRIVE_PALETTE.vehicleIndicatorAmber, {
+    roughness: 0.24, metalness: 0.14, emissive: 0xd97706, emissiveIntensity: 0.28,
+  });
+  const rubber = material("road tire", 0x1d2024, { roughness: 0.88, metalness: 0.02 });
+  const gearMetal = material("galvanized running gear", 0x1d2026, { metalness: 0.18, roughness: 0.82 });
+  const lining = material("cabin headliner", 0xf0ece2);
+  const dash = material("dashboard charcoal", 0x24262b, { roughness: 0.78 });
+  const upholstery = material("slate seating cloth", 0x3a4a52);
+  const inserts = material("weave panels", 0x3d7a74);
+  // Unified #DRIVE graphic smoked glazing across windshield, front doors, passenger bays, and rear hatch.
+  const glass = (label, color, { opacity = 1, skySheen = true, ...finish } = {}) => {
+    const mat = new THREE.MeshPhysicalMaterial({
+      name: `King Long ${label}`, color, opacity, transparent: opacity < 1, depthWrite: opacity === 1,
+      side: THREE.FrontSide, shadowSide: THREE.DoubleSide, roughness: 0.14, metalness: 0.08,
+      clearcoat: 0.24, clearcoatRoughness: 0.18, envMapIntensity: 0.26, ...finish,
+    });
+    if (skySheen) {
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>\nvarying vec3 vBusGlassPos;\nvarying vec3 vBusGlassWorldN;")
+          .replace(
+            "#include <beginnormal_vertex>",
+            "#include <beginnormal_vertex>\nvBusGlassWorldN = normalize( mat3( modelMatrix ) * objectNormal );",
+          )
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBusGlassPos = vec3( position );");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;\nvarying vec3 vBusGlassPos;\nvarying vec3 vBusGlassWorldN;")
+          .replace(
+            "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
+            /* glsl */ `
+            vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+            if ( uCelSensorClean <= 0.5 ) {
+              vec3 gNorm = normalize( geometry.normal );
+              vec3 gView = normalize( geometry.viewDir );
+              float gFresnel = pow( clamp( 1.0 - abs( dot( gNorm, gView ) ), 0.0, 1.0 ), 2.2 );
+              float gHeight = clamp( ( vBusGlassPos.y - 1.28 ) / 0.60, 0.0, 1.0 );
+              float upFacing = clamp( vBusGlassWorldN.y, 0.0, 1.0 );
+              float sunLit = clamp( dot( totalDiffuse + totalSpecular, vec3( 0.3333 ) ) * 2.1, 0.0, 1.0 );
+              float skyExposure = clamp( 0.38 + 0.62 * max( upFacing, sunLit * 0.85 ), 0.38, 1.0 );
+              vec3 obsidianSlate = vec3( 0.006, 0.014, 0.026 );
+              vec3 skyHorizon = vec3( 0.092, 0.155, 0.245 );
+              vec3 skyZenith = vec3( 0.048, 0.112, 0.210 );
+              vec3 skyTint = mix( skyHorizon, skyZenith, smoothstep( 0.06, 0.94, gHeight ) );
+              float diagCoord = vBusGlassPos.x * 0.72 + vBusGlassPos.y * 1.12 - vBusGlassPos.z * 0.24;
+              float primarySlash = 1.0 - smoothstep( 0.12, 0.22, abs( diagCoord - 1.72 ) );
+              float secondarySlash = ( 1.0 - smoothstep( 0.04, 0.10, abs( diagCoord - 2.08 ) ) ) * 0.52;
+              float sheenGate = ( 0.36 + 0.64 * sunLit ) * mix( 0.62, 1.0, upFacing );
+              vec3 slashTint = mix( vec3( 0.56, 0.62, 0.70 ), vec3( 0.78, 0.76, 0.72 ), gHeight );
+              float crownGlint = smoothstep( 0.68, 0.98, gHeight ) * 0.06 * skyExposure;
+              outgoingLight = mix( obsidianSlate, skyTint, clamp( ( 0.11 + 0.46 * gFresnel ) * skyExposure, 0.0, 0.56 ) )
+                + slashTint * ( ( primarySlash + secondarySlash ) * 0.21 * sheenGate )
+                + vec3( 0.72, 0.80, 0.90 ) * crownGlint + totalSpecular * 0.38;
+              diffuseColor.a = max( diffuseColor.a, 0.92 );
+            }
+            `,
+          );
+      };
+      mat.customProgramCacheKey = () => `drive-bus-glass-v4:${label}`;
+    }
+    return ownMaterial(mat, true);
+  };
+  const windshield = glass("smoke windshield", 0x0d1622, { opacity: 0.84, skySheen: true });
+  const frontSideGlass = glass("smoke front side glass", 0x0d1622, { opacity: 0.86, skySheen: true });
+  const privacyGlass = glass("passenger privacy glass", 0x0d1622, { skySheen: true });
+  const hatchGlass = glass("dark hatch glass", 0x0d1622, {
+    roughness: 0.18, specularIntensity: 0.34, envMapIntensity: 0.26, skySheen: true,
   });
   const root = group(null, "player-vehicle");
   const chassis = group(root, "player-chassis");
@@ -514,7 +690,7 @@ export function createKingLongModel(body = {}) {
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(count * 3).fill(1), 3));
     }
     const part = mesh(geometry, m, parent, name);
-    part.castShadow = m === paint || (deform && m.vertexColors);
+    part.castShadow = m === paint || m === well || m === black || m === privacyGlass || m === hatchGlass || (deform && m.vertexColors);
     if (deform) {
       const { position, normal } = geometry.attributes;
       const mobility = Float32Array.from({ length: position.count },
@@ -587,6 +763,11 @@ export function createKingLongModel(body = {}) {
   function patch(name, map, flip, label, m, lift = 0.004, deform = true, parent = shell) {
     const s = panelShape(...label);
     return panel(name, endBand((u, y) => map(u, y, lift), s.rows, s.limits, flip), m, deform, parent);
+  }
+  function cairoDecal(name, chart, map, halfU, low, high, lift, flip = false, parent = shell) {
+    const left = flip ? halfU : -halfU, right = -left;
+    const corners = [map(left, low, lift), map(right, low, lift), map(right, high, lift), map(left, high, lift)];
+    return mesh(createCairoDecalGeometry(chart, corners, decalMaterial), decalMaterial, parent, name);
   }
 
   // Dense front column & row stops so stamped headlamp wells, grille socket, and 2-row bumper intake stay crisp and watertight.
@@ -674,8 +855,13 @@ export function createKingLongModel(body = {}) {
   const hatchAO = ownTexture(new THREE.DataTexture(aoValues, aoSize, aoSize));
   hatchAO.magFilter = hatchAO.minFilter = THREE.LinearFilter;
   hatchAO.needsUpdate = true;
-  const hatchPaint = ownMaterial(paint.clone());
-  hatchPaint.aoMap = hatchAO;
+  const clonedHatchPaint = new THREE.MeshPhysicalMaterial({
+    name: "King Long hatch white enamel", color: ENAMEL_WHITE_HEX, vertexColors: true,
+    roughness: 0.32, metalness: 0.06, clearcoat: 0.38, clearcoatRoughness: 0.24, envMapIntensity: 0.30,
+    aoMap: hatchAO, shadowSide: THREE.DoubleSide,
+  });
+  configureBusPaintMaterial(clonedHatchPaint, "hatch", false);
+  const hatchPaint = ownMaterial(clonedHatchPaint);
   panel("king-long-rear-fascia", hatch, hatchPaint, true);
 
   function endGlass(name, map, flip, outer, inner, glassMaterial) {
@@ -688,6 +874,7 @@ export function createKingLongModel(body = {}) {
   endGlass("windshield", front, false,
     panelShape(0, 1.588, 1.922, 0.660, 0.108, 0.056),
     panelShape(0, 1.591, 1.874, 0.630, 0.104, 0.046), windshield);
+  cairoDecal("king-long-arabic-sun-visor", visorChart, front, .447, 1.838, 1.901, .015);
   function taperedHatchWindow(...dimensions) {
     const shape = panelShape(...dimensions);
     return { ...shape, limits: y => shape.limits(y).map(u => u * mix(1, 0.94, (y - shape.lo) / (shape.hi - shape.lo))) };
@@ -697,8 +884,8 @@ export function createKingLongModel(body = {}) {
     taperedHatchWindow(0, 1.616, 1.773, 0.58, 0.106, 0.091), hatchGlass);
 
   const windshieldCrackMat = ownMaterial(new THREE.LineBasicMaterial({
-    name: "King Long windshield cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
-  }));
+    name: "King Long windshield cracks", color: 0xe6ecf2, transparent: true, opacity: 0.84, depthWrite: false,
+  }), true);
   const windshieldCracks = new THREE.LineSegments(
     ownGeometry(spiderwebCrackGeometry(
       (u, t) => front(u * 0.86, mix(1.30, 1.85, t), 0.006),
@@ -714,8 +901,8 @@ export function createKingLongModel(body = {}) {
   shell.add(windshieldCracks);
 
   const hatchCrackMat = ownMaterial(new THREE.LineBasicMaterial({
-    name: "King Long hatch cracks", color: 0xdceae6, transparent: true, opacity: 0.8, depthWrite: false,
-  }));
+    name: "King Long hatch cracks", color: 0xe6ecf2, transparent: true, opacity: 0.84, depthWrite: false,
+  }), true);
   const hatchCracks = new THREE.LineSegments(
     ownGeometry(spiderwebCrackGeometry(
       (u, t) => rear(u * 0.82, mix(1.35, 1.88, t), 0.006),
@@ -737,10 +924,25 @@ export function createKingLongModel(body = {}) {
   panel("king-long-rounded-white-roof", grid(ACROSS, roofSteps, (u, t) => roof(u, t), true));
   mesh(grid(ACROSS, roofSteps, (u, t) => roof(u * 0.985, t, true)),
     lining, shell, "king-long-interior-headliner");
+  const rack = group(shell, "king-long-rooftop-luggage-rack");
+  const rackHeight = heightM + 0.078, rackX = 0.575;
+  for (const side of [-1, 1]) {
+    const label = side < 0 ? "left" : "right", x = side * rackX;
+    rod(rack, `king-long-rack-${label}-rail`, 0.018, satin,
+      [x, rackHeight, -1.54], [x, rackHeight, 1.03]).castShadow = true;
+    for (const [i, z] of [-1.43, .94].entries()) {
+      box(rack, `king-long-rack-${label}-foot-${i}`, [0.058, 0.104, 0.072],
+        [x, rackHeight - 0.055, z], dash, 0.009).castShadow = true;
+    }
+  }
+  for (const [i, z] of [-1.43, -.70, .13, .94].entries()) {
+    rod(rack, `king-long-rack-crossbar-${i}`, 0.016, satin,
+      [-rackX, rackHeight + 0.012, z], [rackX, rackHeight + 0.012, z]).castShadow = true;
+  }
 
   const archProfile = [
-    { z: rearAxle, r: wheelRadiusM + 0.073 },
-    { z: frontAxle, r: wheelRadiusM + 0.1 },
+    { z: rearAxle, r: wheelRadiusM + 0.046 },
+    { z: frontAxle, r: wheelRadiusM + 0.054 },
   ];
   const archY = (z, c, r) => wheelRadiusM + Math.sqrt(Math.max(0, r * r - (z - c) ** 2));
   const lowerY = (z) => Math.max(sill, ...archProfile.map(({ z: c, r }) => archY(z, c, r)));
@@ -770,9 +972,17 @@ export function createKingLongModel(body = {}) {
       }, flip), paint, true);
     const archReturns = archProfile.map(({ z, r }) => grid(archSamples(z, r), [0, 1], (u, t) => {
       const y = archY(u, z, r);
-      return [side * mix(widthAt(y), 0.47, t), y + 0.008 * t, u];
+      return [side * mix(widthAt(y), 0.45, t), y + 0.008 * t, u];
     }, flip));
-    panel(`king-long-${label}-wheelhouse-returns`, merged(archReturns), well, true);
+    const innerAprons = archProfile.map(({ z, r }) => grid(archSamples(z, r), [0, 1], (u, t) => {
+      const topY = archY(u, z, r) + 0.008;
+      return [side * 0.45, mix(0.22, topY, t), u];
+    }, flip));
+    const axleBackings = archProfile.map(({ z }) =>
+      softBox(0.024, 0.42, 0.78, 0.004).translate(side * 0.46, 0.44, z));
+    // Dark front lower air-deflector valence behind front bumper closing wheel-to-bumper underbody gap
+    const frontValence = softBox(0.28, 0.16, 0.34, 0.004).translate(side * 0.56, 0.31, frontAxle + 0.50);
+    panel(`king-long-${label}-wheelhouse-returns`, merged([...archReturns, ...innerAprons, ...axleBackings, frontValence]), well, true);
 
     const outline = [[rear(1, belt)[2], belt], [front(1, belt)[2], belt],
       [front(1, shoulder)[2], shoulder], [rear(1, shoulder)[2], shoulder]];
@@ -812,16 +1022,24 @@ export function createKingLongModel(body = {}) {
       sideLine([[1.985, 0.408], [front(1, 0.408)[2] - 0.015, 0.408]], 0.018, 0.004),
     ];
     panel(`king-long-${label}-slender-rubbing-strips`, merged(molding), black, true);
-    // Subtle wheel-arch lip brow lines above front & rear arches (Ref 1 & 3)
+    // Sculpted 3D matte-black molded wheel-arch fender flares framing the wider radial tires tightly
     const archBrows = archProfile.map(({ z, r }) => {
-      const a = Math.acos((0.52 - wheelRadiusM) / (r + 0.026));
-      const pts = Array.from({ length: 13 }, (_, i) => {
-        const ang = mix(-a, a, i / 12);
-        return [z + (r + 0.026) * Math.sin(ang), wheelRadiusM + (r + 0.026) * Math.cos(ang)];
-      });
-      return sideLine(pts, 0.0055, 0.0015);
+      const a = Math.acos((sill + 0.004 - wheelRadiusM) / r);
+      const cols = Array.from({ length: 17 }, (_, i) => mix(-a, a, i / 16));
+      const profileRing = [
+        [r - 0.002, -0.022],
+        [r, 0.004],
+        [r + 0.017, 0.014],
+        [r + 0.034, 0.002],
+      ];
+      return grid(cols, [0, 1, 2, 3], (ang, stepIdx) => {
+        const [rad, lift] = profileRing[stepIdx];
+        const zz = z + rad * Math.sin(ang);
+        const yy = Math.max(sill, wheelRadiusM + rad * Math.cos(ang));
+        return map(zz, yy, lift);
+      }, flip);
     });
-    panel(`king-long-${label}-arch-brows`, merged(archBrows), seam, true);
+    panel(`king-long-${label}-arch-brows`, merged(archBrows), black, true);
     panel(`king-long-${label}-front-door-shutline`, sideLine([
       [0.695, 1.246], [0.695, 0.506], [0.729, 0.438], [1.115, 0.438],
       [1.131, 0.54], [1.195, 0.686], [1.366, 0.748], [1.62, 0.748], [1.968, 0.748],
@@ -837,6 +1055,8 @@ export function createKingLongModel(body = {}) {
         [[-2.07, 1.085], [-0.84, 1.085]], 0.044, 0.006), black, true);
       panel("king-long-sliding-door-guide-channel", sideLine(
         [[-2.05, 1.085], [-0.85, 1.085]], 0.015, 0.008), deepCrease, true);
+      panel("king-long-sliding-door-guide-lip", sideLine(
+        [[-2.04, 1.075], [-0.88, 1.075]], 0.005, 0.010), satin, true);
       // Small black square B-pillar latch / fuel-cap trim detail behind the front right door (Ref 1)
       box(shell, "king-long-right-pillar-vent", [0.014, 0.078, 0.068],
         map(0.76, 1.085, 0.003), black, 0.004);
@@ -940,10 +1160,12 @@ export function createKingLongModel(body = {}) {
   };
   const lowerIntakeMesh = patch("king-long-lower-pill-intake", lowerIntakeFace, false,
     [0, 0.534, 1.135, 0.124, 0.056, 0.036], black, -0.019, true, frontBumperGroup);
-  const bumperTrimWhite = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long bumper intake trim", color: 0xfbfbfa, roughness: 0.24,
-    clearcoat: 0.88, clearcoatRoughness: 0.12, envMapIntensity: 0.88,
-  }));
+  const rawBumperTrimWhite = configureBusPaintMaterial(new THREE.MeshPhysicalMaterial({
+    name: "King Long bumper intake trim", color: ENAMEL_WHITE_HEX, roughness: 0.32,
+    metalness: 0.06, clearcoat: 0.38, clearcoatRoughness: 0.24, envMapIntensity: 0.30,
+    shadowSide: THREE.DoubleSide,
+  }), "bumper-trim", false);
+  const bumperTrimWhite = ownMaterial(rawBumperTrimWhite);
   const intakeBar = panelShape(0, 0.538, 1.125, 0.017, 0.018, 0.004);
   const lowerDividerMesh = panel("king-long-lower-intake-divider",
     endBand((u, y) => lowerIntakeFace(u, y, 0.003), intakeBar.rows, intakeBar.limits, false),
@@ -981,7 +1203,10 @@ export function createKingLongModel(body = {}) {
   const frontPlateSlotsMesh = panel("king-long-front-plate-slots", merged(slotGeos), black, false, frontPlateGroup);
   const frontTowPortMesh = patch("king-long-front-tow-port", front, false,
     [0, 0.442, 0.050, 0.044, 0.022, 0.020], black, 0.009, false, frontPlateGroup);
-  const frontPlateRecord = capturePose(frontPlateGroup, [frontPlateGroup, frontPlateMountMesh, frontPlateSlotsMesh, frontTowPortMesh]);
+  const frontRegistration = cairoDecal("king-long-front-egyptian-plate", registration,
+    front, .147, .412, .505, .014, false, frontPlateGroup);
+  const frontPlateRecord = capturePose(frontPlateGroup,
+    [frontPlateGroup, frontPlateMountMesh, frontPlateSlotsMesh, frontTowPortMesh, frontRegistration]);
 
   // Visible dark front suspension crossmember & lower A-arms beneath the flat 0.36 m bumper skirt (Ref 1 & 2)
   const frontUndercarriage = merged([
@@ -1061,18 +1286,18 @@ export function createKingLongModel(body = {}) {
 
   const headOpticsTex = ownTexture(makeHeadlightTexture());
   const cornerAmberMat = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long corner indicator amber", color: 0xd96b1c, roughness: 0.18, metalness: 0.18,
-    clearcoat: 0.85, clearcoatRoughness: 0.10, emissive: 0x7c3408, emissiveIntensity: 0.14,
+    name: "King Long corner indicator amber", color: DRIVE_PALETTE.vehicleIndicatorAmber, roughness: 0.18, metalness: 0.16,
+    clearcoat: 0.82, clearcoatRoughness: 0.10, emissive: 0xd97706, emissiveIntensity: 0.32,
   }));
   const parkBulbAmberMat = ownMaterial(new THREE.MeshPhysicalMaterial({
-    name: "King Long inboard park amber dome", color: 0xe29238, roughness: 0.22, metalness: 0.35,
-    clearcoat: 0.8, emissive: 0x6a380c, emissiveIntensity: 0.12,
+    name: "King Long inboard park amber dome", color: 0xf2b638, roughness: 0.22, metalness: 0.30,
+    clearcoat: 0.78, emissive: 0xd97706, emissiveIntensity: 0.28,
   }));
   const lamps = {
-    head: new Map(), tail: new Map(), reverse: new Map(),
+    head: new Map(), projector: new Map(), tail: new Map(), reverse: new Map(),
     high: ownMaterial(new THREE.MeshPhysicalMaterial({
-      name: "King Long high brake lens", color: 0xbd1d20, roughness: 0.18, clearcoat: 0.8,
-      emissive: 0x8c1414, emissiveIntensity: 0,
+      name: "King Long high brake lens", color: 0xe02424, roughness: 0.18, clearcoat: 0.8,
+      emissive: 0xd91b1b, emissiveIntensity: 0,
     })),
   };
   const headlampRecords = {}, tailLampRecords = {};
@@ -1081,7 +1306,7 @@ export function createKingLongModel(body = {}) {
     const part = side < 0 ? "Left" : "Right", label = part.toLowerCase();
     const head = ownMaterial(new THREE.MeshPhysicalMaterial({
       name: `King Long ${label} clear lens`,
-      color: 0xf4f9fc,
+      color: 0xfffaf0,
       map: headOpticsTex,
       transparent: true,
       opacity: 0.42,
@@ -1091,18 +1316,23 @@ export function createKingLongModel(body = {}) {
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
       envMapIntensity: 1.35,
-      emissive: 0x78858c,
-      emissiveIntensity: 0.08,
+      emissive: 0xffd59c,
+      emissiveIntensity: 0.12,
+    }), true);
+    const projector = ownMaterial(new THREE.MeshPhysicalMaterial({
+      name: `King Long ${label} warm projector core`, color: 0xffecc8, roughness: 0.19,
+      clearcoat: 0.7, emissive: 0xffbe7d, emissiveIntensity: 0.71,
     }));
     const stop = ownMaterial(new THREE.MeshPhysicalMaterial({
-      name: `King Long ${label} red tail lens`, color: 0xb8161d,
+      name: `King Long ${label} red tail lens`, color: 0xe02424,
       roughness: 0.16, metalness: 0.12, clearcoat: 0.92, clearcoatRoughness: 0.08,
-      emissive: 0xa4131c, emissiveIntensity: 0.22,
+      emissive: 0xd91b1b, emissiveIntensity: 0.26,
     }));
-    const revMat = material(`${label} clear reverse lens`, 0xc3cdd0, {
-      roughness: 0.24, metalness: 0.24, emissive: 0x000000, emissiveIntensity: 0,
+    const revMat = material(`${label} clear reverse lens`, 0xdee4ec, {
+      roughness: 0.24, metalness: 0.22, emissive: 0x000000, emissiveIntensity: 0,
     });
     lamps.head.set(`headlamp${part}`, head);
+    lamps.projector.set(`headlamp${part}`, projector);
     lamps.tail.set(`tailLamp${part}`, stop);
     lamps.reverse.set(`tailLamp${part}`, revMat);
 
@@ -1114,6 +1344,8 @@ export function createKingLongModel(body = {}) {
       new THREE.SphereGeometry(0.022, 14, 10).scale(1.15, 0.95, 0.65),
       chrome, shell, `king-long-${label}-headlight-bulb-cap`, bulbCenter,
     );
+    const projectorMesh = mesh(new THREE.SphereGeometry(0.014, 10, 6).scale(1, 1, 0.52),
+      projector, shell, `king-long-${label}-headlight-projector-core`, [bulbCenter[0], bulbCenter[1], bulbCenter[2] + 0.013]);
     const parkPos = sampleHeadlightPoint(front, side, 0.12, 0.585, 0.605, 0.748, 0.842, 0.36, -0.016);
     const parkDomeMesh = mesh(
       new THREE.SphereGeometry(0.020, 12, 10).scale(1.0, 1.0, 0.55),
@@ -1134,8 +1366,8 @@ export function createKingLongModel(body = {}) {
     const headMesh = panel(`king-long-${label}-headlight-lens`, headlightGeometry(front, side, true), head, true);
     headMesh.renderOrder = 1;
     headlampRecords[label] = {
-      meshes: [headMesh, sealMesh, reflMesh, bulbCapMesh, parkDomeMesh, dividerMesh, cornerUpperShade, cornerReflMesh, cornerBarMesh, cornerAmberMesh],
-      material: head, color: 0xf4f9fc, emissive: 0x78858c, intensity: 0.08,
+      meshes: [headMesh, sealMesh, reflMesh, bulbCapMesh, projectorMesh, parkDomeMesh, dividerMesh, cornerUpperShade, cornerReflMesh, cornerBarMesh, cornerAmberMesh],
+      material: head, color: 0xfffaf0, emissive: 0xffd59c, intensity: 0.12,
     };
 
     // Deep-set crystal fog lamps aligned horizontally beside the 2-row slotted intake (Ref 1 & 2)
@@ -1157,13 +1389,18 @@ export function createKingLongModel(body = {}) {
     patch(`king-long-${label}-vertical-tail-light-seal`, rearSkin, true,
       [tailCenter, 1.013, 0.166, 0.367, 0.045, 0.04], black, 0.005);
     const tail = panelShape(tailCenter, 1.013, tailWidth, 0.342, 0.035, 0.03);
-    const tailBand = (lo, hi) => endBand(
-      (u, y) => rearSkin(u, y, 0.008 + 0.008 * (1 - (2 * (u - tailCenter) / tailWidth) ** 2)),
-      sorted([lo, ...tail.rows.filter(y => y > lo && y < hi), hi]), tail.limits, true);
+    const tailBand = (lo, hi, fluted = false) => {
+      const rows = sorted([lo, ...tail.rows.filter(y => y > lo && y < hi), hi,
+        ...(fluted ? Array.from({ length: 9 }, (_, i) => mix(lo, hi, (i + 1) / 10)) : [])]);
+      return endBand((u, y) => {
+        const flute = fluted ? 0.0018 * (1 - Math.cos((y - lo) / (hi - lo) * 10 * Math.PI)) : 0;
+        return rearSkin(u, y, 0.008 + flute + 0.008 * (1 - (2 * (u - tailCenter) / tailWidth) ** 2));
+      }, rows, tail.limits, true);
+    };
     const tailMesh = panel(`king-long-${label}-vertical-tail-light`, merged([
-      tailBand(tail.lo, 0.945), tailBand(1.047, tail.hi),
+      tailBand(tail.lo, 0.945, true), tailBand(1.047, tail.hi, true),
     ]), stop, true);
-    tailLampRecords[label] = { meshes: [tailMesh], material: stop, color: 0xb8161d, emissive: 0xa4131c, intensity: 0.22 };
+    tailLampRecords[label] = { meshes: [tailMesh], material: stop, color: 0xe02424, emissive: 0xd91b1b, intensity: 0.26 };
     panel(`king-long-${label}-tail-amber-band`, tailBand(0.994, 1.044), amber, true);
     panel(`king-long-${label}-reverse-light`, tailBand(0.949, 0.992), revMat, true);
   }
@@ -1195,6 +1432,8 @@ export function createKingLongModel(body = {}) {
   for (const u of [-0.085, 0.085]) {
     patch(`king-long-rear-plate-bolt-${u}`, rearSkin, true, [u, 0.987, 0.014, 0.012, 0.003, 0.003], seam, 0.003);
   }
+  cairoDecal("king-long-rear-egyptian-plate", registration,
+    rearSkin, .185, .806, .899, .008, true);
   const garnishCrease = rearColumns.filter(u => u >= 0.44 && u <= 0.805);
   panel("king-long-tailgate-garnish-crease", merged([-1, 1].map(side =>
     stroke(garnishCrease.map(u => [side * u, 1.043]), 0.0045, (u, y) => rearSkin(u, y, 0.002), true))),
@@ -1262,7 +1501,7 @@ export function createKingLongModel(body = {}) {
   }
 
   const cabin = group(chassis, "king-long-cabin");
-  box(cabin, "king-long-cabin-floor", [1.28, 0.072, 4.248], [0, 0.697, -0.033], dash, 0.023);
+  box(cabin, "king-long-cabin-floor", [1.28, 0.072, 4.248], [0, 0.697, -0.033], dash, 0.023).castShadow = true;
   const seatBases = [], cushions = [], fabric = [];
   for (const side of [-1, 1]) {
     seatBases.push(softBox(0.4, 0.15, 0.38, 0.023).translate(side * 0.381, 0.805, 1.047));
@@ -1300,7 +1539,7 @@ export function createKingLongModel(body = {}) {
     [-0.014, 0.006, 0.026].map((y) => softBox(0.094, 0.009, 0.011, 0.002)
       .translate(x, y, -0.184)));
   mesh(merged(vents), black, dashboard, "king-long-dash-vent-louvers");
-  const displayMaterial = ownMaterial(new THREE.MeshBasicMaterial({ color: 0x415944 }));
+  const displayMaterial = ownMaterial(new THREE.MeshBasicMaterial({ color: 0x1b1917, toneMapped: false }), true);
   const display = mesh(new THREE.PlaneGeometry(0.186, 0.070), displayMaterial, dashboard,
     "king-long-instrument-display", [-0.38, 0.122, -0.174]);
   display.rotation.y = Math.PI;
@@ -1371,6 +1610,7 @@ export function createKingLongModel(body = {}) {
   chaseHidden.push(runningGear);
 
   const tire = tireGeometry(wheelRadiusM, wheelWidthM);
+  const inboardTire = inboardTireGeometry(wheelRadiusM, 0.115);
   const rim = wheelFace(wheelWidthM);
   const disc = new THREE.CylinderGeometry(0.148, 0.148, 0.018, 24).rotateZ(Math.PI / 2);
   const springGeometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(
@@ -1388,16 +1628,18 @@ export function createKingLongModel(body = {}) {
     const spin = group(pivot, `${name}-spin`);
     const caliper = group(pivot, `${name}-caliper`);
     mesh(tire, rubber, spin, `${name}-tire`).castShadow = true;
+    mesh(inboardTire, rubber, spin, `${name}-inner-drum`, [-side * 0.092, 0, 0]).castShadow = true;
     const face = mesh(rim, satin, spin, `${name}-rim`);
     face.scale.x = side;
+    face.castShadow = true;
     // Dark painted wheel-pocket backing behind the 10-spoke alloy face so spoke voids read with realistic shadow depth
     const pocket = mesh(
-      new THREE.CylinderGeometry(0.168, 0.168, 0.006, 28).rotateZ(-Math.PI / 2),
-      black, spin, `${name}-rim-pocket`, [side * (wheelWidthM * 0.305), 0, 0],
+      new THREE.CylinderGeometry(0.168, 0.168, 0.008, 28).rotateZ(-Math.PI / 2),
+      black, spin, `${name}-rim-pocket`, [side * (wheelWidthM * 0.22), 0, 0],
     );
     pocket.receiveShadow = true;
-    mesh(disc, gearMetal, spin, `${name}-disc`, [side * 0.033, 0, 0]);
-    mesh(padGeometry, dash, caliper, `${name}-brake-pad`, [side * 0.021, 0.041, -0.134]);
+    mesh(disc, gearMetal, spin, `${name}-disc`, [side * 0.02, 0, 0]);
+    mesh(padGeometry, dash, caliper, `${name}-brake-pad`, [side * 0.032, 0.041, -0.134]);
     const upper = v([side * 0.501, 0.744, z]), lower = v([side * 0.636, 0.347, z]);
     const spring = mesh(springGeometry, gearMetal, root, `${name}-spring`);
     const damper = rod(root, `${name}-damper-body`, 0.026, dash);
@@ -1419,7 +1661,7 @@ export function createKingLongModel(body = {}) {
 
   const mounts = getVehicleMounts({ ...body, vehicleModel: KING_LONG_MICROBUS_ID });
   const ranges = [], cameras = [];
-  const sensorLens = material("sensor glass", 0x638d8d, { emissive: 0x1d3435, emissiveIntensity: 0.24 });
+  const sensorLens = material("sensor glass", 0x4ba3c7, { emissive: 0x2978a0, emissiveIntensity: 0.28 });
   const rangeHousing = softBox(0.044, 0.032, 0.033, 0.006).translate(0, 0, -0.018);
   const rangeLens = new THREE.CircleGeometry(0.011, 12);
   for (const mount of [...mounts.ranges, ...mounts.auxiliary]) {
@@ -1455,6 +1697,7 @@ export function createKingLongModel(body = {}) {
     [0, -0.013, 0], lining, 0.009);
   box(telemetry, "king-long-roof-telemetry-foot", [0.061, 0.014, 0.056],
     [0, -0.027, 0], dash, 0.004);
+  chaseHidden.push(telemetry);
 
   const crashParts = {
     mirrorLeft: mirrorRecords.left,
@@ -1479,7 +1722,7 @@ export function createKingLongModel(body = {}) {
     tailLamps: {
       left: tailLampRecords.left,
       right: tailLampRecords.right,
-      chmsl: { meshes: [centerBrake], material: lamps.high, color: 0xbd1d20, emissive: 0x8c1414, intensity: 0 },
+      chmsl: { meshes: [centerBrake], material: lamps.high, color: 0xe02424, emissive: 0xd91b1b, intensity: 0 },
     },
     cracks: {
       windshield: { line: windshieldCracks, material: windshieldCrackMat },
@@ -1491,35 +1734,38 @@ export function createKingLongModel(body = {}) {
     const b = clamp(Number.isFinite(brake) ? brake : 0, 0, 1);
     for (const [key, lamp] of lamps.head) {
       const state = states?.[key];
-      lamp.color.setHex(state === "shattered" ? 0x303435 : state === "cracked" ? 0x9aa4aa : 0xf4f9fc);
+      lamp.color.setHex(state === "shattered" ? 0x2a2d32 : state === "cracked" ? 0xa49c8e : 0xfffaf0);
       lamp.opacity = state === "shattered" ? 0.78 : state === "cracked" ? 0.56 : 0.42;
-      lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.04 : 0.08;
+      lamp.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.05 : 0.12;
+      const core = lamps.projector.get(key);
+      core.color.setHex(state === "shattered" ? 0x25282e : 0xffecc8);
+      core.emissiveIntensity = state === "shattered" ? 0 : state === "cracked" ? 0.12 : 0.71;
     }
     for (const [key, lamp] of lamps.tail) {
       const state = states?.[key];
-      lamp.color.setHex(state === "shattered" ? 0x392020 : state === "cracked" ? 0x863330 : 0xb8161d);
+      lamp.color.setHex(state === "shattered" ? 0x281c20 : state === "cracked" ? 0x8c2428 : 0xe02424);
       lamp.emissiveIntensity = state === "shattered"
         ? 0
         : state === "cracked"
-          ? 0.12 + (b > 0.03 ? b * 0.30 : 0)
+          ? 0.14 + (b > 0.03 ? b * 0.30 : 0)
           : (b > 0.03 ? 0.22 + b * 1.13 : 0.22);
     }
     for (const [key, revLamp] of lamps.reverse) {
       const state = states?.[key];
       const broken = state === "shattered";
       if (reverse && !broken) {
-        revLamp.color.setHex(0xf6fbff);
+        revLamp.color.setHex(0xf8fdff);
         revLamp.emissive.setHex(0xf2f7ff);
         revLamp.emissiveIntensity = state === "cracked" ? 0.45 : 1.35;
       } else {
-        revLamp.color.setHex(broken ? 0x303435 : 0xc3cdd0);
+        revLamp.color.setHex(broken ? 0x26292e : 0xdee4ec);
         revLamp.emissive.setHex(0x000000);
         revLamp.emissiveIntensity = 0;
       }
     }
     const chmslBroken = states?.rearWindow === "shattered";
     centerBrake.visible = b > 0.03 && !chmslBroken;
-    lamps.high.emissiveIntensity = centerBrake.visible ? 0.35 + b * 1.05 : 0;
+    lamps.high.emissiveIntensity = centerBrake.visible ? 0.38 + b * 1.08 : 0;
   }
 
   return {

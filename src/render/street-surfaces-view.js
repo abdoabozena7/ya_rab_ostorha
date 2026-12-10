@@ -15,6 +15,8 @@ import {
   puddleOrganicScale,
   resolveSurfaceZoneHalfExtents,
 } from "../core/city-surfaces.js";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { CEL_GLOBAL_UNIFORMS, applyCelMaterial } from "./cel-shader.js";
 
 const TEX_SIZE = 256;
 const FX_TEX_SIZE = 128;
@@ -152,6 +154,40 @@ function periodicFbm(px, py, basePeriod, octaves, seed, size = TEX_SIZE) {
   return sum / (norm || 1);
 }
 
+function periodicVoronoi(px, py, period, seed, size = TEX_SIZE) {
+  const mask = period - 1;
+  const u = (px / size) * period;
+  const v = (py / size) * period;
+  const ix = Math.floor(u);
+  const iy = Math.floor(v);
+  const fx = u - ix;
+  const fy = v - iy;
+  let d1 = 8;
+  let d2 = 8;
+  let cellId = 0;
+  for (let dy = -1; dy <= 1; dy++) {
+    const cy = (iy + dy) & mask;
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = (ix + dx) & mask;
+      const jx = hash2D(cx, cy, seed);
+      const jy = hash2D(cx, cy, seed + 0x517cc1);
+      const ox = dx + jx - fx;
+      const oy = dy + jy - fy;
+      const distSq = ox * ox + oy * oy;
+      if (distSq < d1) {
+        d2 = d1;
+        d1 = distSq;
+        cellId = hash2D(cx, cy, seed + 0x9e3779);
+      } else if (distSq < d2) {
+        d2 = distSq;
+      }
+    }
+  }
+  const f1 = Math.sqrt(d1);
+  const f2 = Math.sqrt(d2);
+  return { f1, edge: f2 - f1, cellId };
+}
+
 function makeDataTexture(
   data,
   name,
@@ -185,95 +221,66 @@ export function createCinematicRoadTextures() {
   const paveBump = new Uint8Array(count);
   const paveRough = new Uint8Array(count);
 
-  // 1. 512x512 Dark Weathered Cairo Bitumen Asphalt (neutral dark charcoal-basalt + warm dust specks)
+  // 1. 512x512 Clean Matte #DRIVE Charcoal-Graphite Tarmac (smooth lane-center crown, zero salt-and-pepper noise)
   for (let y = 0; y < S; y++) {
     const uRowOffset = y * S;
     for (let x = 0; x < S; x++) {
       const idx = (uRowOffset + x) * 4;
       const uNorm = x / S;
 
-      const grain1 = hash2D(x, y, 0x1a73);
-      const coarseChip = periodicNoise(x, y, 256, 0x3c95, S);
-      const macroFbm = periodicFbm(x, y, 4, 4, 0x4da6, S);
-      const mesoFbm = periodicFbm(x, y, 16, 3, 0x5eb7, S);
-      const dustFbm = periodicFbm(x, y, 8, 3, 0x6fc8, S);
+      const macroFbm = periodicFbm(x, y, 4, 3, 0x4da6, S);
+      const mesoFbm = periodicFbm(x, y, 8, 2, 0x5eb7, S);
+      const microRoll = periodicNoise(x, y, 32, 0x3c95, S);
 
-      // Symmetric longitudinal tire-wear polish bands around uNorm = 0.27 and 0.73
-      const rutWobble = (periodicNoise(x, y, 4, 0x7119, S) - 0.5) * 0.022;
+      // Smooth symmetric wheel-track polish & subtle lane-center crown
+      const rutWobble = (periodicNoise(x, y, 4, 0x7119, S) - 0.5) * 0.012;
       const dA = (uNorm - (0.27 + rutWobble)) / 0.095;
       const dB = (uNorm - (0.73 - rutWobble)) / 0.095;
-      const rutMod = 0.74 + 0.26 * periodicNoise(x, y, 8, 0x722a, S);
+      const rutMod = 0.84 + 0.16 * periodicNoise(x, y, 8, 0x722a, S);
       const rutPolish = clamp((Math.exp(-dA * dA) + Math.exp(-dB * dB)) * rutMod, 0, 1);
 
-      // Subtle lane-center oil-drip darkening
-      const dCenter = (uNorm - 0.50) / 0.072;
-      const oilPatch = smoothstep(0.60, 0.78, periodicFbm(x, y, 4, 3, 0x833b, S));
-      const oilDrip = Math.exp(-dCenter * dCenter) * oilPatch;
+      // Gentle transversal crown, warm sun-dusted shoulders & longitudinal tire-track polish (#DRIVE charcoal-taupe)
+      const centerCrown = Math.sin(clamp(uNorm, 0, 1) * Math.PI);
+      const shoulderDust = Math.pow(1 - centerCrown, 1.35);
+      const warmGrit = periodicNoise(x, y, 64, 0x3da7, S);
+      const smoothField = clamp(0.58 * macroFbm + 0.28 * mesoFbm + 0.14 * microRoll, 0, 1);
 
-      // Domain-warped irregular dark tar-sealed crack veins (#14171a)
-      const warpX = (periodicFbm(x, y, 4, 3, 0x944c, S) - 0.5) * 64;
-      const warpY = (periodicFbm(x, y, 4, 3, 0xa55d, S) - 0.5) * 64;
-      const crackField = periodicFbm(x + warpX, y + warpY, 4, 3, 0xb66e, S);
-      const crackRegion = smoothstep(0.50, 0.66, periodicFbm(x, y, 2, 2, 0xc77f, S));
-      const crackDist = Math.abs(crackField - 0.50);
-      const tarBand = (1 - smoothstep(0.004, 0.015, crackDist)) * crackRegion;
-      const crackCore = (1 - smoothstep(0.0015, 0.006, crackDist)) * crackRegion;
+      // Warm sun-dusted #DRIVE charcoal-taupe aggregate (meanRoadRgb ~0.218 in 0.20..0.225, |meanB - meanR| < 0.03)
+      const r =
+        lerp(53.5, 59.5, smoothField) +
+        centerCrown * 1.05 +
+        shoulderDust * 2.15 -
+        rutPolish * 2.75 +
+        (warmGrit - 0.5) * 1.6;
+      const g =
+        lerp(52.6, 58.4, smoothField) +
+        centerCrown * 0.98 +
+        shoulderDust * 1.65 -
+        rutPolish * 2.60 +
+        (warmGrit - 0.5) * 1.4;
+      const b =
+        lerp(51.2, 56.8, smoothField) +
+        centerCrown * 0.85 +
+        shoulderDust * 0.85 -
+        rutPolish * 2.30 +
+        (warmGrit - 0.5) * 1.1;
 
-      const agg = clamp(0.42 * macroFbm + 0.28 * mesoFbm + 0.30 * coarseChip, 0, 1);
-      let r = lerp(46, 68, agg);
-      let g = lerp(48, 70, agg);
-      let b = lerp(50, 71, agg);
-
-      const speckWeight = (1 - 0.45 * rutPolish) * (1 - 0.85 * tarBand);
-      if (grain1 > 0.945) {
-        r += 15 * speckWeight;
-        g += 14 * speckWeight;
-        b += 12 * speckWeight;
-      } else if (grain1 < 0.075) {
-        r -= 9 * speckWeight;
-        g -= 9 * speckWeight;
-        b -= 9 * speckWeight;
-      } else {
-        const delta = (grain1 - 0.5) * 10 * speckWeight;
-        r += delta;
-        g += delta;
-        b += delta;
-      }
-
-      // Subtle warm Cairo dust specks in road pores (keeps neutral charcoal with zero blue bias)
-      const dustMask = smoothstep(0.56, 0.82, dustFbm) * (1 - 0.65 * rutPolish) * (1 - tarBand);
-      const dustFleck = grain1 > 0.89 ? dustMask * 5 : 0;
-      r += dustMask * 6.5 + dustFleck;
-      g += dustMask * 4.8 + dustFleck * 0.8;
-      b += dustMask * 1.8 + dustFleck * 0.35;
-
-      const wearShade = (1 - 0.13 * rutPolish) * (1 - 0.16 * oilDrip);
-      r = lerp(r * wearShade, 0x14, tarBand * 0.92);
-      g = lerp(g * wearShade, 0x17, tarBand * 0.92);
-      b = lerp(b * wearShade, 0x1a, tarBand * 0.92);
-
-      roadColor[idx] = Math.round(clamp(r, 16, 82));
-      roadColor[idx + 1] = Math.round(clamp(g, 18, 82));
-      roadColor[idx + 2] = Math.round(clamp(b, 19, 82));
+      roadColor[idx] = Math.round(clamp(r, 48, 63));
+      roadColor[idx + 1] = Math.round(clamp(g, 47, 62));
+      roadColor[idx + 2] = Math.round(clamp(b, 46, 60));
       roadColor[idx + 3] = 255;
 
-      let aggHeight =
-        0.52 +
-        (grain1 - 0.5) * 0.34 +
-        (coarseChip - 0.5) * 0.22 +
-        (mesoFbm - 0.5) * 0.14;
-      aggHeight = lerp(aggHeight, 0.50 + (grain1 - 0.5) * 0.16, rutPolish * 0.55);
-      const bumpH = clamp(lerp(aggHeight, 0.10, crackCore * 0.92), 0, 1);
-      const bByte = Math.round(bumpH * 255);
+      let aggHeight = 0.50 + (macroFbm - 0.5) * 0.032 + (mesoFbm - 0.5) * 0.026;
+      aggHeight = lerp(aggHeight, 0.50, rutPolish * 0.74);
+      const bByte = Math.round(clamp(aggHeight, 0, 1) * 255);
       roadBump[idx] = bByte;
       roadBump[idx + 1] = bByte;
       roadBump[idx + 2] = bByte;
       roadBump[idx + 3] = 255;
 
-      const coarseRough = lerp(0.91, 0.98, 0.60 * grain1 + 0.40 * mesoFbm);
-      let rough = lerp(coarseRough, 0.70, clamp(rutPolish * 0.88, 0, 1));
-      rough = lerp(rough, 0.66, clamp(tarBand * 0.92 + oilDrip * 0.65, 0, 1));
-      const rByte = Math.round(clamp(rough, 0.58, 0.99) * 255);
+      const coarseRough = lerp(0.92, 0.97, 0.65 * mesoFbm + 0.35 * microRoll);
+      const rough = lerp(coarseRough, 0.70, clamp(rutPolish * 0.90, 0, 1));
+      const rByte = Math.round(clamp(rough, 0.64, 0.98) * 255);
       roadRough[idx] = rByte;
       roadRough[idx + 1] = rByte;
       roadRough[idx + 2] = rByte;
@@ -281,97 +288,69 @@ export function createCinematicRoadTextures() {
     }
   }
 
-  // 2. 512x512 Authentic Cairo 4x4 Scored Concrete & Interlocking Sidewalk Tiles (#66625a..#7f7a6f)
-  const tileSpan = S / 4; // 128 px per ~45x45 cm concrete flag
-  const jointHalfW = 2.1;
-  const bevelEnd = 5.6;
+  // 2. 512x512 Warm Dressed Cairo Sandstone Sidewalk Slabs with Soft Mortar Joints
+  const tileSpan = S / 4; // 128 px per ~45x45 cm sidewalk flag
+  const jointHalfW = 2.0;
+  const bevelEnd = 5.0;
 
   for (let y = 0; y < S; y++) {
     const rowOffset = y * S;
     for (let x = 0; x < S; x++) {
       const idx = (rowOffset + x) * 4;
-      const wobbleX = (periodicNoise(x, y, 32, 0xd112, S) - 0.5) * 0.82;
-      const wobbleY = (periodicNoise(x, y, 32, 0xd223, S) - 0.5) * 0.82;
-      const wx = ((x + wobbleX) % S + S) % S;
-      const wy = ((y + wobbleY) % S + S) % S;
-
-      const tileCol = Math.floor(wx / tileSpan) & 3;
-      const tileRow = Math.floor(wy / tileSpan) & 3;
-      const lx = wx - tileCol * tileSpan;
-      const ly = wy - tileRow * tileSpan;
+      const tileCol = Math.floor(x / tileSpan) & 3;
+      const tileRow = Math.floor(y / tileSpan) & 3;
+      const lx = x - tileCol * tileSpan;
+      const ly = y - tileRow * tileSpan;
       const edgeDist = Math.min(lx, tileSpan - lx, ly, tileSpan - ly);
 
       const tileShade = hash2D(tileCol, tileRow, 0xe334);
       const tileWarmth = hash2D(tileCol, tileRow, 0xe445);
-      const grimeFbm = periodicFbm(x, y, 4, 4, 0xf778, S);
-      const stoneMicro = periodicFbm(x, y, 32, 3, 0xf889, S);
-      const stoneGrit = hash2D(x, y, 0xf99a);
-      const grime = smoothstep(0.45, 0.85, grimeFbm);
-
-      // Diagonal hairline corner crack on ~18% of tiles (3 of 16 flags, away from tile center)
-      let cornerCrack = 0;
-      if (((tileCol * 3 + tileRow * 5) & 15) < 3) {
-        const cx = (tileCol & 1) ? tileSpan - lx : lx;
-        const cy = (tileRow & 1) ? tileSpan - ly : ly;
-        if (cx < 44 && cy < 44) {
-          const cWarp = (periodicNoise(x, y, 32, 0xe667, S) - 0.5) * 6.5;
-          cornerCrack = 1 - smoothstep(0.45, 1.65, Math.abs(cx + cy + cWarp - 36));
-        }
-      }
+      const brushFbm = periodicFbm(x, y, 8, 2, 0xf778, S);
+      const stoneMicro = periodicFbm(x, y, 16, 2, 0xf889, S);
+      const stoneGrit = periodicNoise(x, y, 64, 0xf99a, S);
 
       if (edgeDist < jointHalfW) {
-        // Deep recessed dark mortar joint (#3a3833)
         const jMix = clamp(edgeDist / jointHalfW, 0, 1);
-        const mBlend = 0.62 * jMix + 0.38 * stoneGrit;
-        paveColor[idx] = Math.round(lerp(50, 62, mBlend));
-        paveColor[idx + 1] = Math.round(lerp(48, 59, mBlend));
-        paveColor[idx + 2] = Math.round(lerp(43, 53, mBlend));
+        const mBlend = 0.78 * jMix + 0.22 * stoneGrit;
+        paveColor[idx] = Math.round(lerp(118, 127, mBlend));
+        paveColor[idx + 1] = Math.round(lerp(111, 120, mBlend));
+        paveColor[idx + 2] = Math.round(lerp(100, 109, mBlend));
         paveColor[idx + 3] = 255;
 
-        const jHeight = lerp(0.12, 0.18, 0.65 * jMix + 0.35 * stoneGrit);
+        const jHeight = lerp(0.11, 0.17, 0.68 * jMix + 0.32 * stoneGrit);
         const jb = Math.round(jHeight * 255);
         paveBump[idx] = jb;
         paveBump[idx + 1] = jb;
         paveBump[idx + 2] = jb;
         paveBump[idx + 3] = 255;
 
-        const jr = Math.round(lerp(0.95, 0.99, stoneGrit) * 255);
+        const jr = Math.round(lerp(0.93, 0.98, stoneGrit) * 255);
         paveRough[idx] = jr;
         paveRough[idx + 1] = jr;
         paveRough[idx + 2] = jr;
         paveRough[idx + 3] = 255;
       } else {
-        // Beveled tile edge (0.55) rising onto weathered Cairo stone face (0.78..0.92)
+        // Warm Mokattam sandstone slab face (mean RGB ~0.51 in 0.32..0.56)
         const bevelT = smoothstep(jointHalfW, bevelEnd, edgeDist);
-        const stoneMix = clamp(
-          0.52 * tileShade + 0.30 * stoneMicro + 0.18 * stoneGrit - 0.22 * grime,
-          0,
-          1,
-        );
-        const warmShift = (tileWarmth - 0.5) * 5;
-        const chamferShade = lerp(0.84, 1.0, bevelT);
-        const crestCatch = 3.5 * Math.exp(-(((edgeDist - 5.2) / 1.4) ** 2));
+        const stoneMix = clamp(0.48 * tileShade + 0.38 * brushFbm + 0.14 * stoneMicro, 0, 1);
+        const warmShift = (tileWarmth - 0.5) * 4;
+        const chamferShade = lerp(0.95, 1.0, bevelT);
 
-        let pr = (lerp(0x66, 0x7f, stoneMix) + warmShift) * chamferShade + crestCatch;
-        let pg = (lerp(0x62, 0x7a, stoneMix) + warmShift * 0.7) * chamferShade + crestCatch * 0.95;
-        let pb = (lerp(0x5a, 0x6f, stoneMix) + warmShift * 0.3) * chamferShade + crestCatch * 0.88;
+        const pr = (lerp(136, 146, stoneMix) + warmShift) * chamferShade;
+        const pg = (lerp(129, 139, stoneMix) + warmShift * 0.75) * chamferShade;
+        const pb = (lerp(117, 127, stoneMix) + warmShift * 0.35) * chamferShade;
 
-        pr = lerp(pr, 0x3c, cornerCrack * 0.85);
-        pg = lerp(pg, 0x39, cornerCrack * 0.85);
-        pb = lerp(pb, 0x33, cornerCrack * 0.85);
-
-        paveColor[idx] = Math.round(clamp(pr, 56, 142));
-        paveColor[idx + 1] = Math.round(clamp(pg, 53, 136));
-        paveColor[idx + 2] = Math.round(clamp(pb, 48, 125));
+        paveColor[idx] = Math.round(clamp(pr, 114, 154));
+        paveColor[idx + 1] = Math.round(clamp(pg, 108, 148));
+        paveColor[idx + 2] = Math.round(clamp(pb, 97, 138));
         paveColor[idx + 3] = 255;
 
         const faceHeight = clamp(
-          0.81 + 0.09 * stoneMicro + (stoneGrit - 0.5) * 0.06 + (tileShade - 0.5) * 0.04,
+          0.82 + 0.05 * stoneMicro + (stoneGrit - 0.5) * 0.03 + (tileShade - 0.5) * 0.03,
           0.78,
           0.92,
         );
-        let pHeight = lerp(0.55, faceHeight, bevelT);
-        pHeight = lerp(pHeight, 0.26, cornerCrack * 0.90);
+        const pHeight = lerp(0.55, faceHeight, bevelT);
         const pbByte = Math.round(clamp(pHeight, 0, 1) * 255);
         paveBump[idx] = pbByte;
         paveBump[idx + 1] = pbByte;
@@ -379,9 +358,9 @@ export function createCinematicRoadTextures() {
         paveBump[idx + 3] = 255;
 
         const pRough = clamp(
-          lerp(0.88, 0.98, 0.45 * grime + 0.35 * stoneGrit + 0.20 * (1 - stoneMicro)),
-          0.88,
-          0.98,
+          lerp(0.86, 0.95, 0.52 * (1 - brushFbm) + 0.28 * stoneGrit + 0.20 * (1 - stoneMicro)),
+          0.86,
+          0.96,
         );
         const prByte = Math.round(pRough * 255);
         paveRough[idx] = prByte;
@@ -444,17 +423,18 @@ function createLampPoolGlowTexture(trackTex) {
       const twinA = Math.hypot(nx * 1.02, (ny - 0.16) * 1.10);
       const twinB = Math.hypot(nx * 1.02, (ny + 0.16) * 1.10);
       const core = clamp(
-        0.58 * Math.exp(-twinA * twinA * 2.6) +
-          0.58 * Math.exp(-twinB * twinB * 2.6),
+        0.62 * Math.exp(-twinA * twinA * 2.4) +
+          0.62 * Math.exp(-twinB * twinB * 2.4),
         0,
         1,
       );
+      const celRing = 0.72 + 0.28 * smoothstep(0.42, 0.56, core);
       const intensity =
-        rad >= 0.98 ? 0 : clamp(Math.pow(edgeMask, 1.3) * (0.54 + 0.60 * core), 0, 1);
+        rad >= 0.98 ? 0 : clamp(Math.pow(edgeMask, 1.22) * (0.58 + 0.58 * core) * celRing, 0, 1);
 
-      data[idx] = intensity === 0 ? 0 : Math.round(lerp(248, 255, core));
-      data[idx + 1] = intensity === 0 ? 0 : Math.round(lerp(198, 232, core));
-      data[idx + 2] = intensity === 0 ? 0 : Math.round(lerp(126, 170, core));
+      data[idx] = intensity === 0 ? 0 : Math.round(lerp(255, 255, core));
+      data[idx + 1] = intensity === 0 ? 0 : Math.round(lerp(196, 242, core));
+      data[idx + 2] = intensity === 0 ? 0 : Math.round(lerp(68, 178, core));
       data[idx + 3] = Math.round(intensity * 255);
     }
   }
@@ -480,25 +460,30 @@ function createWaterTextures(trackTex) {
   for (let y = 0; y < TEX_SIZE; y++) {
     for (let x = 0; x < TEX_SIZE; x++) {
       const idx = (y * TEX_SIZE + x) * 4;
-      const depthFbm = periodicFbm(x, y, 4, 4, 0x1041);
-      const fineFbm = periodicFbm(x, y, 16, 3, 0x2277);
-      const warpB = periodicNoise(x, y, 32, 0x3399);
-      const wave = clamp(0.54 * fineFbm + 0.28 * warpB + 0.18 * depthFbm, 0, 1);
+      const warpX = (periodicFbm(x, y, 4, 3, 0x1041) - 0.5) * 20;
+      const warpY = (periodicFbm(x, y, 4, 3, 0x2277) - 0.5) * 20;
+      const swellA = periodicFbm(x + warpX, y + warpY, 4, 3, 0x3399);
+      const swellB = periodicFbm(x - warpY * 0.5, y + warpX * 0.5, 8, 2, 0x44aa);
+      const wave = clamp(0.62 * swellA + 0.38 * swellB, 0, 1);
 
-      // Deep dark rainwater absorption over dark bitumen (#101922 .. #1f2e3b)
-      const mix = clamp(depthFbm * 0.70 + wave * 0.30, 0, 1);
-      colorData[idx] = Math.round(lerp(0x10, 0x1f, mix));
-      colorData[idx + 1] = Math.round(lerp(0x19, 0x2e, mix));
-      colorData[idx + 2] = Math.round(lerp(0x22, 0x3b, mix));
+      // Smooth dark charcoal-slate wet reflection (#2d3a46 -> #435869 -> #5a768c, zero cyan/turquoise banding)
+      const smoothMix = smoothstep(0.14, 0.86, wave);
+      const r = lerp(0x2d, 0x5a, smoothMix);
+      const g = lerp(0x3a, 0x76, smoothMix);
+      const b = lerp(0x46, 0x8c, smoothMix);
+
+      colorData[idx] = Math.round(clamp(r, 0, 255));
+      colorData[idx + 1] = Math.round(clamp(g, 0, 255));
+      colorData[idx + 2] = Math.round(clamp(b, 0, 255));
       colorData[idx + 3] = 255;
 
-      const bumpByte = Math.round(wave * 255);
+      const bumpByte = Math.round(clamp(0.70 * wave + 0.30 * swellB, 0, 1) * 255);
       bumpData[idx] = bumpByte;
       bumpData[idx + 1] = bumpByte;
       bumpData[idx + 2] = bumpByte;
       bumpData[idx + 3] = 255;
 
-      const roughByte = Math.round(lerp(192, 255, Math.abs(wave - 0.5) * 1.35 + 0.12 * warpB));
+      const roughByte = Math.round(lerp(184, 242, clamp(Math.abs(wave - 0.5) * 1.4, 0, 1)));
       roughData[idx] = roughByte;
       roughData[idx + 1] = roughByte;
       roughData[idx + 2] = roughByte;
@@ -527,23 +512,24 @@ function createWaterRippleTexture(trackTex) {
       const isBorder = isBorderY || x === 0 || x === S - 1;
       const rad = Math.hypot(nx, ny);
 
-      const wobble = (periodicFbm(x, y, 8, 3, 0x51a3, S) - 0.5) * 0.065;
+      const angle = Math.atan2(ny, nx);
+      const wobble = (periodicFbm(x, y, 8, 2, 0x51a3, S) - 0.5) * 0.042 + Math.sin(angle * 6) * 0.012;
       const rWob = rad + wobble * smoothstep(0.16, 0.42, rad);
 
-      // 3D refractive water wave: shaded inner trough + sunlit sky-glint crest (no flat white outlines)
-      const outerCrest = Math.exp(-(((rWob - 0.70) / 0.115) ** 2));
-      const outerTrough = Math.exp(-(((rWob - 0.58) / 0.095) ** 2));
-      const innerCrest = 0.62 * Math.exp(-(((rWob - 0.41) / 0.105) ** 2));
-      const innerCut = smoothstep(0.16, 0.30, rad);
-      const outerCut = 1 - smoothstep(0.76, 0.90, rad);
+      // Soft sky-slate & ivory tire-wake rings (preserving hollow center & border=0)
+      const outerRing = 1 - smoothstep(0.032, 0.082, Math.abs(rWob - 0.72));
+      const midBand = 1 - smoothstep(0.042, 0.098, Math.abs(rWob - 0.58));
+      const innerRing = (1 - smoothstep(0.030, 0.074, Math.abs(rWob - 0.42))) * 0.80;
+      const innerCut = smoothstep(0.16, 0.28, rad);
+      const outerCut = 1 - smoothstep(0.79, 0.90, rad);
 
-      const waveEnv = clamp((outerCrest + outerTrough * 0.75 + innerCrest) * innerCut * outerCut * 0.78, 0, 1);
+      const waveEnv = clamp(Math.max(outerRing, Math.max(midBand * 0.65, innerRing)) * innerCut * outerCut * 0.88, 0, 1);
       const ringVal = isBorder || rad < 0.14 || rad >= 0.90 ? 0 : waveEnv;
 
-      const shade = clamp(0.5 + (outerCrest + innerCrest * 0.8 - outerTrough * 0.95) * 0.65, 0, 1);
-      data[idx] = Math.round(lerp(0x0c, 0x9c, shade));
-      data[idx + 1] = Math.round(lerp(0x18, 0xc2, shade));
-      data[idx + 2] = Math.round(lerp(0x26, 0xe2, shade));
+      const whiteFoam = clamp(Math.max(outerRing, innerRing * 0.85), 0, 1);
+      data[idx] = Math.round(lerp(0x7e, 0xf0, whiteFoam));
+      data[idx + 1] = Math.round(lerp(0xa4, 0xf3, whiteFoam));
+      data[idx + 2] = Math.round(lerp(0xb8, 0xf5, whiteFoam));
       data[idx + 3] = Math.round(ringVal * 255);
     }
   }
@@ -567,25 +553,25 @@ function createWaterSprayMistTexture(trackTex) {
       const isBorder = isBorderY || x === 0 || x === S - 1;
       const rad = Math.hypot(nx, ny);
 
-      const warpX = (periodicFbm(x, y, 4, 3, 0x6111, S) - 0.5) * 18;
-      const warpY = (periodicFbm(x, y, 4, 3, 0x6222, S) - 0.5) * 18;
-      // Directional radial water-sheet fan + discrete liquid droplet flecks (reads as liquid splash, not round smoke!)
-      const angle = Math.atan2(ny + 0.35, nx);
-      const rayStreaks = 0.5 + 0.5 * Math.sin(angle * 19.0 + periodicFbm(x, y, 8, 2, 0x6333, S) * 4.2);
-      const droplets = smoothstep(0.58, 0.88, periodicNoise(x * 1.8 + warpX * 0.4, y * 1.8 + warpY * 0.4, 32, 0x6444, S));
-      const sheet = periodicFbm(x + warpX, y + warpY, 8, 3, 0x6555, S);
+      const warpX = (periodicFbm(x, y, 4, 2, 0x6111, S) - 0.5) * 14;
+      const warpY = (periodicFbm(x, y, 4, 2, 0x6222, S) - 0.5) * 14;
+      const angle = Math.atan2(ny + 0.36, nx);
+      const fanWave = 0.5 + 0.5 * Math.sin(angle * 15.0 + periodicFbm(x, y, 8, 2, 0x6333, S) * 3.0);
+      const splashArc = smoothstep(0.44, 0.62, fanWave);
+      const droplets = smoothstep(0.62, 0.76, periodicNoise(x * 1.7 + warpX * 0.35, y * 1.7 + warpY * 0.35, 32, 0x6444, S));
+      const sheet = smoothstep(0.34, 0.62, periodicFbm(x + warpX, y + warpY, 8, 2, 0x6555, S));
 
-      const radialMask = 1 - smoothstep(0.16, 0.84, rad);
+      const radialMask = 1 - smoothstep(0.18, 0.84, rad);
       const borderGuard = 1 - smoothstep(0.80, 0.90, rad);
-      const splashStructure = clamp(0.46 * rayStreaks * sheet + 0.58 * droplets - 0.08, 0, 1);
+      const splashStructure = clamp(0.56 * splashArc * sheet + 0.66 * droplets, 0, 1);
       const alpha = isBorder || rad >= 0.90
         ? 0
         : clamp(radialMask * borderGuard * splashStructure * 0.94, 0, 1);
 
-      const tone = clamp(0.45 * rayStreaks + 0.55 * droplets, 0, 1);
-      data[idx] = Math.round(lerp(0xa8, 0xe4, tone));
-      data[idx + 1] = Math.round(lerp(0xc8, 0xf2, tone));
-      data[idx + 2] = Math.round(lerp(0xe2, 0xff, tone));
+      const foamPeak = smoothstep(0.42, 0.74, 0.48 * splashArc + 0.52 * droplets);
+      data[idx] = Math.round(lerp(0x7c, 0xf2, foamPeak));
+      data[idx + 1] = Math.round(lerp(0x9c, 0xf5, foamPeak));
+      data[idx + 2] = Math.round(lerp(0xb0, 0xf7, foamPeak));
       data[idx + 3] = Math.round(alpha * 255);
     }
   }
@@ -655,15 +641,15 @@ function createSandRutTextures(trackTex) {
       const grain = hash2D(x, y, 0x7331);
       const fbm = periodicFbm(x, y, 8, 3, 0x7332, S);
 
-      // Natural shaded damp compressed sand trough (#564024) flanked by warm displaced golden-ochre berms (#af8e5a) — real sand, not black ink!
-      const rimMix = clamp(ridgeCrest * 0.96 + (1 - troughMask) * 0.42, 0, 1);
-      const baseR = lerp(0x56, 0xaf, rimMix);
-      const baseG = lerp(0x40, 0x8e, rimMix);
-      const baseB = lerp(0x24, 0x5a, rimMix);
-      const lugShade = troughMask * (treadLug - 0.5) * 0.16 + (grain - 0.5) * 0.07;
-      const r = clamp(baseR + lugShade * 28, 62, 192);
-      const g = clamp(baseG + lugShade * 22, 46, 158);
-      const b = clamp(baseB + lugShade * 14, 24, 108);
+      // Natural compressed Cairo sandstone sand trough (#9e7748) flanked by sunlit golden-sand berms (#e3c08a)
+      const rimMix = clamp(ridgeCrest * 0.94 + (1 - troughMask) * 0.42, 0, 1);
+      const baseR = lerp(0x9e, 0xe3, rimMix);
+      const baseG = lerp(0x77, 0xc0, rimMix);
+      const baseB = lerp(0x48, 0x8a, rimMix);
+      const lugShade = troughMask * (treadLug - 0.5) * 0.14 + (grain - 0.5) * 0.05;
+      const r = clamp(baseR + lugShade * 24, 118, 242);
+      const g = clamp(baseG + lugShade * 20, 88, 212);
+      const b = clamp(baseB + lugShade * 14, 52, 162);
 
       const alpha = isEdge
         ? 0
@@ -731,12 +717,20 @@ function createSandDustCloudTexture(trackTex) {
         ? 0
         : clamp(radialMask * borderGuard * puffDensity * 0.94, 0, 1);
 
-      // 3D Beer-Lambert self-shadowed desert silt billows: sunlit crest (#f6e4c4) -> warm shaded belly (#7b5e3a)
-      const verticalShade = clamp(-ny * 0.58 + 0.48, 0, 1);
-      const sunLift = clamp(0.46 * billow + 0.22 * detail + 0.32 * verticalShade, 0, 1);
-      data[idx] = Math.round(lerp(0x7b, 0xf6, sunLift));
-      data[idx + 1] = Math.round(lerp(0x5e, 0xe4, sunLift));
-      data[idx + 2] = Math.round(lerp(0x3a, 0xc4, sunLift));
+      // Warm #DRIVE Cairo limestone-sand dust puffs (#a88a64 -> #d4b68c -> #ebe0ce)
+      const verticalShade = clamp(-ny * 0.58 + 0.52, 0, 1);
+      const rawLift = clamp(0.46 * billow + 0.22 * detail + 0.32 * verticalShade, 0, 1);
+      const dustMid = smoothstep(0.22, 0.56, rawLift);
+      const dustCrest = smoothstep(0.56, 0.86, rawLift);
+      let dr = lerp(0xa8, 0xd4, dustMid);
+      let dg = lerp(0x8a, 0xb6, dustMid);
+      let db = lerp(0x64, 0x8c, dustMid);
+      dr = lerp(dr, 0xeb, dustCrest);
+      dg = lerp(dg, 0xe0, dustCrest);
+      db = lerp(db, 0xce, dustCrest);
+      data[idx] = Math.round(dr);
+      data[idx + 1] = Math.round(dg);
+      data[idx + 2] = Math.round(db);
       data[idx + 3] = Math.round(alpha * 255);
     }
   }
@@ -788,9 +782,9 @@ function createSandGritTexture(trackTex) {
         }
       }
 
-      data[idx] = Math.round(lerp(0xb8, 0xea, grainTone));
-      data[idx + 1] = Math.round(lerp(0x96, 0xcb, grainTone));
-      data[idx + 2] = Math.round(lerp(0x64, 0x96, grainTone));
+      data[idx] = Math.round(lerp(0xb8, 0xe8, grainTone));
+      data[idx + 1] = Math.round(lerp(0x92, 0xd0, grainTone));
+      data[idx + 2] = Math.round(lerp(0x62, 0xa4, grainTone));
       data[idx + 3] = Math.round(clamp(maxGrain, 0, 1) * 255);
     }
   }
@@ -810,21 +804,23 @@ function createWaterHaloTextures(trackTex) {
     for (let x = 0; x < TEX_SIZE; x++) {
       const idx = (y * TEX_SIZE + x) * 4;
       const patch = periodicFbm(x, y, 8, 3, 0x4512);
-      const grit = hash2D(x, y, 0x4599);
-      const tone = clamp(0.65 * patch + 0.35 * grit, 0, 1);
+      const grit = periodicNoise(x, y, 32, 0x4599);
+      const tone = clamp(0.72 * patch + 0.28 * grit, 0, 1);
 
-      colorData[idx] = Math.round(lerp(30, 44, tone));
-      colorData[idx + 1] = Math.round(lerp(34, 48, tone));
-      colorData[idx + 2] = Math.round(lerp(37, 51, tone));
+      // Neutral damp charcoal-graphite puddle apron modulation (tinted by 0x282b32 material color)
+      const dampMod = Math.round(lerp(186, 226, tone));
+      colorData[idx] = dampMod;
+      colorData[idx + 1] = dampMod;
+      colorData[idx + 2] = Math.round(lerp(190, 230, tone));
       colorData[idx + 3] = 255;
 
-      const b = Math.round(lerp(90, 210, grit * 0.65 + patch * 0.35));
+      const b = Math.round(lerp(95, 205, grit * 0.55 + patch * 0.45));
       bumpData[idx] = b;
       bumpData[idx + 1] = b;
       bumpData[idx + 2] = b;
       bumpData[idx + 3] = 255;
 
-      const r = Math.round(lerp(185, 255, patch));
+      const r = Math.round(lerp(185, 252, patch));
       roughData[idx] = r;
       roughData[idx + 1] = r;
       roughData[idx + 2] = r;
@@ -848,73 +844,30 @@ function createSandTextures(trackTex) {
   for (let y = 0; y < TEX_SIZE; y++) {
     for (let x = 0; x < TEX_SIZE; x++) {
       const idx = (y * TEX_SIZE + x) * 4;
-      const fbm = periodicFbm(x, y, 6, 4, 0x7711);
-      const grain = hash2D(x, y, 0x7788);
-      const uNorm = x / TEX_SIZE;
+      const fbm = periodicFbm(x, y, 4, 3, 0x7711);
+      const ripple = 0.5 + 0.5 * Math.sin(((x + (fbm - 0.5) * 28) / TEX_SIZE) * TAU * 3);
+      const grain = periodicNoise(x, y, 64, 0x7788);
 
-      // Eolian wind-blown desert ripples
-      const rippleWave = 0.5 + 0.5 * Math.sin((TAU * (x * 7 + y * 2)) / TEX_SIZE + fbm * 2.6);
-      const fineRipple = 0.5 + 0.5 * Math.sin((TAU * (x * 15 - y * 3)) / TEX_SIZE + fbm * 1.4);
+      // Crisp wind-rippled #DRIVE desert sand modulation (paired with 0xd8b480 golden-ochre material tint)
+      const sandDrive = clamp(0.56 * fbm + 0.30 * ripple + 0.14 * grain, 0, 1);
+      const softTone = smoothstep(0.14, 0.86, sandDrive);
+      const sr = lerp(0xe4, 0xff, softTone);
+      const sg = lerp(0xdc, 0xfb, softTone);
+      const sb = lerp(0xcf, 0xf2, softTone);
 
-      // Dual tire-track ruts with subtle tread chevron impressions
-      const dRutA = (uNorm - 0.28) / 0.068;
-      const dRutB = (uNorm - 0.72) / 0.068;
-      const rutCore = Math.exp(-dRutA * dRutA) + Math.exp(-dRutB * dRutB);
-      const rutShoulder =
-        Math.exp(-(((Math.abs(uNorm - 0.28) - 0.085) / 0.04) ** 2)) +
-        Math.exp(-(((Math.abs(uNorm - 0.72) - 0.085) / 0.04) ** 2));
-      const tread = 0.5 + 0.5 * Math.sin((TAU * (y * 24 + (uNorm > 0.5 ? x : -x) * 4)) / TEX_SIZE);
-
-      let r;
-      let g;
-      let b;
-      if (grain > 0.968) {
-        // Coarse dusk desert pebble speckle (~12% deeper)
-        r = 91;
-        g = 73;
-        b = 49;
-      } else if (grain < 0.024) {
-        // Warm dusk quartz grain (~12% deeper)
-        r = 162;
-        g = 138;
-        b = 99;
-      } else {
-        // Deepened warm Egyptian golden-ochre sand (#745d3c .. #967c53, ~12% deeper for moody dusk contrast)
-        const sandMix = clamp(
-          0.56 * rippleWave + 0.30 * fbm + 0.14 * grain - 0.26 * rutCore + 0.10 * rutShoulder,
-          0,
-          1,
-        );
-        r = Math.round(lerp(0x74, 0x96, sandMix));
-        g = Math.round(lerp(0x5d, 0x7c, sandMix));
-        b = Math.round(lerp(0x3c, 0x53, sandMix));
-      }
-
-      colorData[idx] = r;
-      colorData[idx + 1] = g;
-      colorData[idx + 2] = b;
+      colorData[idx] = Math.round(sr);
+      colorData[idx + 1] = Math.round(sg);
+      colorData[idx + 2] = Math.round(sb);
       colorData[idx + 3] = 255;
 
-      const relief = clamp(
-        0.46 * rippleWave +
-          0.14 * fineRipple +
-          0.20 * grain +
-          0.12 * fbm -
-          0.26 * rutCore +
-          0.10 * rutCore * tread +
-          0.12 * rutShoulder,
-        0,
-        1,
-      );
+      const relief = clamp(0.68 * fbm + 0.20 * ripple + 0.12 * grain, 0, 1);
       const bumpByte = Math.round(relief * 255);
       bumpData[idx] = bumpByte;
       bumpData[idx + 1] = bumpByte;
       bumpData[idx + 2] = bumpByte;
       bumpData[idx + 3] = 255;
 
-      const roughByte = Math.round(
-        clamp(lerp(228, 255, 0.65 * grain + 0.35 * fbm) - rutCore * 16, 204, 255),
-      );
+      const roughByte = Math.round(clamp(lerp(234, 255, 0.50 * grain + 0.50 * fbm), 224, 255));
       roughData[idx] = roughByte;
       roughData[idx + 1] = roughByte;
       roughData[idx + 2] = roughByte;
@@ -940,14 +893,24 @@ function createCobbleTextures(trackTex) {
   const numRows = TEX_SIZE / courseH;
   const numCols = TEX_SIZE / stoneW;
 
+  // Historic Cairo Khan el-Khalili warm basalt, Mokattam limestone, muted terracotta & ochre setts
+  const stonePalette = [
+    [0x68, 0x65, 0x60], // Warm basalt-gray
+    [0x7e, 0x76, 0x6b], // Weathered quarry stone
+    [0xb8, 0x7d, 0x62], // Muted Cairo terracotta sett
+    [0xc8, 0xa3, 0x6e], // Warm desert ochre sett
+    [0x94, 0x88, 0x78], // Dressed Mokattam limestone
+    [0xa4, 0x84, 0x68], // Sun-baked sandstone
+  ];
+
   for (let y = 0; y < TEX_SIZE; y++) {
     for (let x = 0; x < TEX_SIZE; x++) {
       const idx = (y * TEX_SIZE + x) * 4;
-      const micro = periodicFbm(x, y, 16, 3, 0x9101);
+      const micro = periodicFbm(x, y, 16, 2, 0x9101);
       const speckle = hash2D(x, y, 0x9183);
 
-      const jitterX = (micro - 0.5) * 1.5;
-      const jitterY = (periodicNoise(x, y, 16, 0x9222) - 0.5) * 1.2;
+      const jitterX = (micro - 0.5) * 1.4;
+      const jitterY = (periodicNoise(x, y, 16, 0x9222) - 0.5) * 1.1;
       const wy = (y + jitterY + TEX_SIZE) % TEX_SIZE;
       const row = Math.floor(wy / courseH) % numRows;
       const rowOffset = (row & 1) * (stoneW * 0.5);
@@ -958,21 +921,19 @@ function createCobbleTextures(trackTex) {
       const localY = wy % courseH;
       const edgeDist = Math.min(localX, stoneW - localX, localY, courseH - localY);
 
-      const stoneTone = hash2D(col, row, 0x55aa);
-      const stoneWarmth = hash2D(col, row, 0x66bb);
+      const stonePick = Math.floor(hash2D(col, row, 0x55aa) * stonePalette.length) % stonePalette.length;
+      const stoneShade = hash2D(col, row, 0x66bb);
 
-      if (edgeDist < 1.85) {
-        // Recessed dark sandy-basalt mortar joint
-        const jointShade = clamp(edgeDist / 1.85, 0, 1);
-        const jr = Math.round(lerp(56, 78, jointShade * 0.7 + speckle * 0.3));
-        const jg = Math.round(lerp(53, 74, jointShade * 0.7 + speckle * 0.3));
-        const jb = Math.round(lerp(49, 68, jointShade * 0.7 + speckle * 0.3));
-        colorData[idx] = jr;
-        colorData[idx + 1] = jg;
-        colorData[idx + 2] = jb;
+      if (edgeDist < 2.15) {
+        // Warm dark-sandstone mortar joints (#34312e)
+        const jointShade = clamp(edgeDist / 2.15, 0, 1);
+        const jMix = jointShade * 0.72 + speckle * 0.28;
+        colorData[idx] = Math.round(lerp(46, 66, jMix));
+        colorData[idx + 1] = Math.round(lerp(44, 63, jMix));
+        colorData[idx + 2] = Math.round(lerp(41, 59, jMix));
         colorData[idx + 3] = 255;
 
-        const bByte = Math.round(lerp(20, 68, jointShade));
+        const bByte = Math.round(lerp(18, 64, jointShade));
         bumpData[idx] = bByte;
         bumpData[idx + 1] = bByte;
         bumpData[idx + 2] = bByte;
@@ -983,28 +944,26 @@ function createCobbleTextures(trackTex) {
         roughData[idx + 2] = 255;
         roughData[idx + 3] = 255;
       } else {
-        // Rounded dusk-weathered basalt-limestone crown (#6c675e .. #867e72)
-        const crownRaw = clamp((edgeDist - 1.85) / 4.8, 0, 1);
+        const [baseR, baseG, baseB] = stonePalette[stonePick];
+        const crownRaw = clamp((edgeDist - 2.15) / 4.6, 0, 1);
         const crown = crownRaw * (2 - crownRaw);
-        const mix = clamp(
-          0.58 * stoneTone + 0.24 * micro + 0.18 * crown + (speckle - 0.5) * 0.12,
-          0,
-          1,
-        );
-        const warmBias = (stoneWarmth - 0.5) * 5;
-        colorData[idx] = Math.round(clamp(lerp(0x6c, 0x86, mix) + warmBias, 92, 146));
-        colorData[idx + 1] = Math.round(clamp(lerp(0x67, 0x7e, mix) + warmBias * 0.7, 88, 138));
-        colorData[idx + 2] = Math.round(clamp(lerp(0x5e, 0x72, mix) + warmBias * 0.3, 80, 126));
+        const celBrush = smoothstep(0.32, 0.68, 0.58 * stoneShade + 0.42 * micro);
+        const shadeScale = lerp(0.88, 1.06, 0.55 * crown + 0.45 * celBrush);
+        const bevelHighlight = (localX < 5.8 || localY < 4.8) ? 12 * crown : 0;
+
+        colorData[idx] = Math.round(clamp(baseR * shadeScale + bevelHighlight, 36, 240));
+        colorData[idx + 1] = Math.round(clamp(baseG * shadeScale + bevelHighlight * 0.94, 36, 232));
+        colorData[idx + 2] = Math.round(clamp(baseB * shadeScale + bevelHighlight * 0.84, 36, 220));
         colorData[idx + 3] = 255;
 
-        const heightVal = clamp(0.36 + 0.56 * crown + (micro - 0.5) * 0.12 + (speckle - 0.5) * 0.06, 0, 1);
+        const heightVal = clamp(0.38 + 0.56 * crown + (micro - 0.5) * 0.10 + (speckle - 0.5) * 0.05, 0, 1);
         const bByte = Math.round(heightVal * 255);
         bumpData[idx] = bByte;
         bumpData[idx + 1] = bByte;
         bumpData[idx + 2] = bByte;
         bumpData[idx + 3] = 255;
 
-        const rByte = Math.round(lerp(238, 194, crown * 0.75 + (1 - speckle) * 0.25));
+        const rByte = Math.round(lerp(236, 190, crown * 0.78 + (1 - speckle) * 0.22));
         roughData[idx] = rByte;
         roughData[idx + 1] = rByte;
         roughData[idx + 2] = rByte;
@@ -1334,6 +1293,34 @@ function shapeZoneGridPoint(uNorm, vNorm, ext, fadeBand = 0.30) {
 function buildSandZonesGeometry(sandZones, world) {
   const batch = createSurfaceBatch(4);
   const cols = 8;
+  const allRoads = Array.isArray(world?.roads)
+    ? world.roads
+    : Array.isArray(world?.drivingRoads)
+      ? world.drivingRoads
+      : [];
+  const compiledRoads = allRoads
+    .filter(Boolean)
+    .map((r) => {
+      if (r.supportApron) {
+        return {
+          road: r,
+          apron: true,
+          cx: r.junctionX ?? r.fixed ?? 0,
+          cz: r.junctionZ ?? r.min ?? 0,
+          halfW: (r.width ?? 18) * 0.5,
+        };
+      }
+      if (r.parkingBay) return null;
+      const frame = roadFrame(r);
+      return {
+        road: r,
+        apron: false,
+        id: r.id,
+        halfW: (r.width ?? 10) * 0.5,
+        frame,
+      };
+    })
+    .filter(Boolean);
 
   for (let zIdx = 0; zIdx < sandZones.length; zIdx++) {
     const zone = sandZones[zIdx];
@@ -1343,36 +1330,111 @@ function buildSandZonesGeometry(sandZones, world) {
     const seed = hashString(zone.id ?? `sand-${zIdx}`);
     const phase = (seed & 0xff) * 0.0245;
 
+    // Identify host road vs intersecting cross-roads & junction aprons so sand stays off intersections & mid-avenue centers
+    const zx = Math.sin(ext.heading);
+    const zz = Math.cos(ext.heading);
+    let hostRoadEntry = null;
+    const crossRoadEntries = [];
+    for (let i = 0; i < compiledRoads.length; i++) {
+      const entry = compiledRoads[i];
+      if (entry.apron) {
+        if (
+          Math.abs(entry.cx - ext.x) <= ext.boundX + entry.halfW + 6 &&
+          Math.abs(entry.cz - ext.z) <= ext.boundZ + entry.halfW + 6
+        ) {
+          crossRoadEntries.push(entry);
+        }
+        continue;
+      }
+      const f = entry.frame;
+      const crossSin = Math.abs(-zx * f.uz + zz * f.ux);
+      if (zone.roadId && entry.id === zone.roadId) {
+        hostRoadEntry = entry;
+      } else if (crossSin > 0.22) {
+        crossRoadEntries.push(entry);
+      } else if (!hostRoadEntry && crossSin <= 0.22) {
+        const dx0 = ext.x - f.x1;
+        const dz0 = ext.z - f.z1;
+        const along0 = dx0 * f.ux + dz0 * f.uz;
+        const lat0 = Math.abs(-dx0 * f.uz + dz0 * f.ux);
+        if (along0 >= -entry.halfW && along0 <= f.length + entry.halfW && lat0 <= entry.halfW + 4) {
+          hostRoadEntry = entry;
+        }
+      }
+    }
+
     const grid = [];
     for (let r = 0; r <= rows; r++) {
       const vNorm = (r / rows) * 2 - 1; // [-1, 1] along length
       const rowVerts = [];
       for (let c = 0; c <= cols; c++) {
         const uNorm = (c / cols) * 2 - 1; // [-1, 1] across width
-        const shaped = shapeZoneGridPoint(uNorm, vNorm, ext, 0.34);
+        const shaped = shapeZoneGridPoint(uNorm, vNorm, ext, 0.36);
         const edgeFade = shaped.edgeFade;
 
         // Inward-only wind-blown contour scallop so vertices NEVER protrude outside the zone's physics boundary!
-        const inwardScallop =
-          1 -
-          (1 - edgeFade) *
-            0.06 *
-            (0.5 + 0.5 * Math.sin(vNorm * Math.PI * 2.5 + uNorm * 1.7 + phase));
+        const windTongue =
+          0.5 +
+          0.32 * Math.sin(vNorm * Math.PI * 2.5 + uNorm * 1.7 + phase) +
+          0.18 * Math.cos(vNorm * Math.PI * 4.5 - uNorm * 1.3 - phase * 1.4);
+        const inwardScallop = 1 - (1 - edgeFade) * 0.08 * windTongue;
         const lx = shaped.lx * inwardScallop;
         const lz = shaped.lz * inwardScallop;
 
         const wx = ext.x + lx * ext.cos + lz * ext.sin;
         const wz = ext.z - lx * ext.sin + lz * ext.cos;
 
-        // 3D drifted sand mounds (+0.015 m .. +0.035 m near shoulders, tapered to 0 at edges)
+        // Pull visual sand away from mid-avenue carriageway centers & intersection boxes toward curb shoulders
+        let intersectionClear = 1.0;
+        for (let k = 0; k < crossRoadEntries.length; k++) {
+          const ce = crossRoadEntries[k];
+          if (ce.apron) {
+            const dApron = Math.max(Math.abs(wx - ce.cx), Math.abs(wz - ce.cz)) - ce.halfW;
+            intersectionClear = Math.min(intersectionClear, smoothstep(-0.4, 4.4, dApron));
+          } else {
+            const cf = ce.frame;
+            const dx = wx - cf.x1;
+            const dz = wz - cf.z1;
+            const along = dx * cf.ux + dz * cf.uz;
+            if (along >= -ce.halfW - 4.5 && along <= cf.length + ce.halfW + 4.5) {
+              const dCross = Math.abs(-dx * cf.uz + dz * cf.ux) - ce.halfW;
+              intersectionClear = Math.min(intersectionClear, smoothstep(-0.2, 4.6, dCross));
+            }
+          }
+          if (intersectionClear <= 0.001) break;
+        }
+
         const absU = Math.abs(uNorm);
-        const shoulderRidge = Math.exp(-(((absU - 0.62) / 0.24) ** 2));
-        const centerSheet = 0.55 * (1 - 0.32 * Math.exp(-(((absU - 0.28) / 0.14) ** 2)));
-        const duneWave = 0.80 + 0.20 * Math.sin(vNorm * Math.PI * 3.0 + phase + uNorm * 0.8);
-        const moundH = edgeFade * (0.018 * centerSheet + 0.025 * shoulderRidge) * duneWave;
+        let centerPull = smoothstep(0.14 + 0.14 * windTongue, 0.56 + 0.10 * windTongue, absU);
+        if (hostRoadEntry) {
+          const hf = hostRoadEntry.frame;
+          const hLat = Math.abs(-(wx - hf.x1) * hf.uz + (wz - hf.z1) * hf.ux);
+          const roadShoulderT = smoothstep(
+            hostRoadEntry.halfW * 0.24,
+            hostRoadEntry.halfW * (0.62 + 0.12 * windTongue),
+            hLat,
+          );
+          centerPull = Math.max(centerPull * 0.35, roadShoulderT);
+        }
+
+        // 3D drifted sand mounds (+0.015 m .. +0.035 m near shoulders, tapered cleanly to 0 at perimeter)
+        const shoulderRidge = Math.exp(-(((absU - 0.64) / 0.23) ** 2));
+        const centerSheet = 0.24 * centerPull;
+        const duneWave = 0.82 + 0.18 * Math.sin(vNorm * Math.PI * 3.0 + phase + uNorm * 0.8);
+        const moundH =
+          edgeFade *
+          (0.25 + 0.75 * intersectionClear) *
+          (0.012 * centerSheet + 0.028 * shoulderRidge) *
+          duneWave;
 
         const wy = SAND_BASE_Y + elevAt(world, wx, wz) + moundH;
-        const shade = lerp(0.76, 0.95, clamp(edgeFade * 0.7 + shoulderRidge * 0.3, 0, 1));
+        const crestBlend = clamp(0.35 * edgeFade + 0.65 * shoulderRidge, 0, 1);
+        const shoulderFeather = 0.03 + 0.97 * clamp(0.72 * centerPull + 0.42 * shoulderRidge, 0, 1);
+        const featherAlpha = clamp(
+          Math.pow(edgeFade, 1.35) * shoulderFeather * intersectionClear * 0.86,
+          0,
+          0.86,
+        );
 
         rowVerts.push({
           x: wx,
@@ -1380,10 +1442,10 @@ function buildSandZonesGeometry(sandZones, world) {
           z: wz,
           u: (lx + ext.halfWidth) / 2.2,
           v: (lz + ext.halfLength) / 2.2,
-          r: shade,
-          g: shade * 0.98,
-          b: shade * 0.93,
-          a: clamp(edgeFade * 1.08, 0, 1),
+          r: lerp(0.92, 1.0, crestBlend),
+          g: lerp(0.90, 0.99, crestBlend),
+          b: lerp(0.85, 0.96, crestBlend),
+          a: featherAlpha,
         });
       }
       grid.push(rowVerts);
@@ -1630,11 +1692,11 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
 
   const addManholeDisc = (cx, cz, yaw, tone) => {
     const sides = 12;
-    const concreteCol = rgbOf(0x4b4943, tone);
-    const rimCol = rgbOf(0x1b1e20, tone);
-    const grooveCol = rgbOf(0x121517, 1);
-    const coverCol = rgbOf(0x2b3034, tone);
-    const ribCol = rgbOf(0x3a4045, tone);
+    const concreteCol = rgbOf(0xbab09e, tone);
+    const rimCol = rgbOf(0x2c2f35, tone);
+    const grooveCol = rgbOf(0x202227, 1);
+    const coverCol = rgbOf(0x383b42, tone);
+    const ribCol = rgbOf(0x464a52, tone);
 
     const buildRing = (radius, baseH, col) => {
       const ring = [];
@@ -1730,9 +1792,9 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
     }
   }
 
-  // Pass B: Dark Glossy Asphalt Tar Crack Snakes (0x15181b)
-  const tarRgb = rgbOf(0x15181b, 1.0);
-  const tarTipRgb = rgbOf(0x1b1f23, 1.0);
+  // Pass B: Restrained Dark-Graphite Expansion Seams (clean #DRIVE tarmac without noisy scribbles)
+  const tarRgb = rgbOf(0x32353c, 1.0);
+  const tarTipRgb = rgbOf(0x393c44, 1.0);
   for (let rIdx = 0; rIdx < candidateRoads.length; rIdx++) {
     const road = candidateRoads[rIdx];
     const frame = roadFrame(road);
@@ -1741,11 +1803,11 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
     let slot = 0;
     for (let along = frame.minAlong + startOffset; along <= frame.maxAlong - 15; along += TAR_CRACK_SPACING_M) {
       const roll = hash2D(slot, rIdx, 0x61a3);
-      const latFrac = (hash2D(slot, rIdx, 0x62b4) - 0.5) * 0.66;
-      const angleJitter = (hash2D(slot, rIdx, 0x63c5) - 0.5) * 1.85;
-      const crackLen = 2.8 + 2.4 * hash2D(slot, rIdx, 0x64d6);
+      const latFrac = (hash2D(slot, rIdx, 0x62b4) - 0.5) * 0.62;
+      const angleJitter = (hash2D(slot, rIdx, 0x63c5) - 0.5) * 0.85;
+      const crackLen = 2.2 + 1.6 * hash2D(slot, rIdx, 0x64d6);
       slot++;
-      if (roll > 0.74) continue;
+      if (roll > 0.16) continue;
 
       const anchor = roadPointAt(road, along, latFrac * road.width);
       if (
@@ -1760,21 +1822,21 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
       const uz = Math.cos(dirAngle);
       const px = uz;
       const pz = -ux;
-      const segs = 5;
+      const segs = 4;
       const pts = [];
       for (let s = 0; s <= segs; s++) {
         const t = s / segs - 0.5;
         const jag =
           s === 0 || s === segs
             ? 0
-            : (hash2D(slot * 13 + s, rIdx, 0x65e7) - 0.5) * 0.42;
+            : (hash2D(slot * 13 + s, rIdx, 0x65e7) - 0.5) * 0.16;
         const wx = anchor.x + ux * (t * crackLen) + px * jag;
         const wz = anchor.z + uz * (t * crackLen) + pz * jag;
         pts.push({ x: wx, z: wz });
       }
       for (let s = 0; s < segs; s++) {
-        const hw0 = s === 0 ? 0.008 : s === 1 || s === segs - 1 ? 0.024 : 0.032;
-        const hw1 = s + 1 === segs ? 0.008 : s + 1 === 1 || s + 1 === segs - 1 ? 0.024 : 0.032;
+        const hw0 = s === 0 ? 0.006 : 0.017;
+        const hw1 = s + 1 === segs ? 0.006 : 0.017;
         addRibbonSegment(
           pts[s].x,
           pts[s].z,
@@ -1787,21 +1849,12 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
           s + 1 === segs ? tarTipRgb : tarRgb,
         );
       }
-
-      // Secondary fork branch on half of crack veins
-      if (roll < 0.36) {
-        const mid = pts[2];
-        const forkAng = dirAngle + (roll < 0.18 ? 0.78 : -0.78);
-        const fx = mid.x + Math.sin(forkAng) * 1.15;
-        const fz = mid.z + Math.cos(forkAng) * 1.15;
-        addRibbonSegment(mid.x, mid.z, fx, fz, 0.022, 0.006, MANHOLE_BASE_Y, tarRgb, tarTipRgb);
-      }
     }
   }
 
-  // Pass C: Subtle Twin Dark Rubber Braking Tire-Skid Marks (0x181b1e) Approaching Junctions
-  const skidCoreRgb = rgbOf(0x181b1e, 1.0);
-  const skidFadeRgb = rgbOf(0x23272b, 1.0);
+  // Pass C: Subtle Tone-Matched Junction Tire Wear (neutral dark-graphite, never noisy blotches)
+  const skidCoreRgb = rgbOf(0x33363e, 1.0);
+  const skidFadeRgb = rgbOf(0x3a3d45, 1.0);
   const placedSkids = [];
   for (let i = 0; i < candidateRoads.length; i++) {
     const road = candidateRoads[i];
@@ -1815,7 +1868,7 @@ function buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZo
 
       for (const dirSign of [-1, 1]) {
         const pick = hash2D(i * 7 + (dirSign > 0 ? 1 : 0), j, 0x77d1);
-        if (pick > 0.52) continue;
+        if (pick > 0.15) continue;
 
         const skidLen = 4.6 + 2.0 * hash2D(i, j * 3 + (dirSign > 0 ? 2 : 1), 0x78e2);
         const centerAlong = inter.alongA + dirSign * ((other.width ?? 8) * 0.5 + 6.2 + skidLen * 0.5);
@@ -1955,23 +2008,23 @@ function partFacets() {
 
 function createStreetLampPoleGeometry() {
   const f = partFacets();
-  // Cast-iron Khedivial octagonal pedestal + brass collar + tapered shaft (~6.2 m)
-  f.frustumY(0, 0, 0.0, 0.22, 0.22, 0.19, 8, 0x262b2d);
-  f.frustumY(0, 0, 0.22, 0.68, 0.17, 0.13, 8, 0x2e3437);
-  f.frustumY(0, 0, 0.68, 0.78, 0.145, 0.12, 8, 0x7c6d4d);
-  f.frustumY(0, 0, 0.78, 3.40, 0.105, 0.078, 6, 0x31383b);
-  f.frustumY(0, 0, 3.40, 5.55, 0.078, 0.056, 6, 0x31383b);
-  f.frustumY(0, 0, 5.55, 6.22, 0.068, 0.022, 6, 0x7c6d4d);
+  // Khedivial Wust El-Balad cast-iron octagonal pedestal + weathered dark-bronze collars + tapered shaft (~6.26 m)
+  f.frustumY(0, 0, 0.0, 0.28, 0.245, 0.215, 8, 0x23262d);
+  f.frustumY(0, 0, 0.28, 0.82, 0.195, 0.152, 8, 0x2d3139);
+  f.frustumY(0, 0, 0.82, 0.94, 0.168, 0.138, 8, 0x6b6254);
+  f.frustumY(0, 0, 0.94, 3.42, 0.128, 0.096, 6, 0x32363e);
+  f.frustumY(0, 0, 3.42, 3.54, 0.112, 0.096, 6, 0x6b6254);
+  f.frustumY(0, 0, 3.54, 5.56, 0.094, 0.072, 6, 0x32363e);
+  f.frustumY(0, 0, 5.56, 6.26, 0.086, 0.026, 6, 0x3b3f47);
 
-  // Curved twin overhead luminaire arms branching along the boulevard (+Z / -Z)
+  // Sculpted Khedivial twin overhead luminaire arms + warm smoked-glass lantern collar (0xd8d0c2)
   for (const dir of [-1, 1]) {
-    f.box(0, 5.48, dir * 0.20, 0.06, 0.08, 0.36, 0x2b3134);
-    f.box(0, 5.74, dir * 0.48, 0.055, 0.38, 0.30, 0x2b3134);
-    f.box(0, 6.02, dir * 0.74, 0.055, 0.07, 0.34, 0x2b3134);
-    // Decorative scroll brace
-    f.box(0, 5.32, dir * 0.32, 0.04, 0.26, 0.24, 0x6c5f44);
-    // Lantern roof hood
-    f.frustumY(0, dir * 0.84, 5.96, 6.10, 0.19, 0.05, 6, 0x24292b);
+    f.box(0, 5.48, dir * 0.22, 0.078, 0.10, 0.40, 0x2a2d34);
+    f.box(0, 5.76, dir * 0.49, 0.070, 0.40, 0.32, 0x2a2d34);
+    f.box(0, 6.04, dir * 0.75, 0.070, 0.085, 0.36, 0x2a2d34);
+    f.box(0, 5.30, dir * 0.33, 0.048, 0.28, 0.26, 0x625a4e);
+    f.frustumY(0, dir * 0.84, 5.96, 6.14, 0.215, 0.055, 6, 0x202329);
+    f.frustumY(0, dir * 0.84, 5.90, 5.96, 0.188, 0.198, 6, 0xd8d0c2);
   }
   return f.build();
 }
@@ -1979,136 +2032,181 @@ function createStreetLampPoleGeometry() {
 function createStreetLampHeadsGeometry() {
   const f = partFacets();
   for (const dir of [-1, 1]) {
-    f.frustumY(0, dir * 0.84, 5.66, 5.96, 0.11, 0.17, 6, 0xfff3d6);
-    f.frustumY(0, dir * 0.84, 5.58, 5.66, 0.05, 0.11, 6, 0xffdf9e);
+    f.frustumY(0, dir * 0.84, 5.64, 5.90, 0.125, 0.185, 6, 0xd8d0c2);
+    f.frustumY(0, dir * 0.84, 5.54, 5.64, 0.058, 0.125, 6, 0xc8bfb0);
   }
   return f.build();
 }
 
 function createStreetTreeTrunkGeometry() {
   const f = partFacets();
-  // Weathered Cairo limestone curb collar (0x7d7566, 1.12 x 1.12 m outer framing 1.04 x 1.04 m grate)
+  // Dressed Cairo sandstone curb collar (1.12 x 1.12 m outer framing 1.04 x 1.04 m grate)
   const collarOuter = 1.12;
   const collarBeam = 0.06;
   const collarOffset = (collarOuter - collarBeam) * 0.5;
-  f.box(0, 0.045, -collarOffset, collarOuter, 0.09, collarBeam, 0x7d7566);
-  f.box(0, 0.045, collarOffset, collarOuter, 0.09, collarBeam, 0x7d7566);
-  f.box(-collarOffset, 0.045, 0, collarBeam, 0.09, collarOuter - collarBeam * 2, 0x7d7566);
-  f.box(collarOffset, 0.045, 0, collarBeam, 0.09, collarOuter - collarBeam * 2, 0x7d7566);
+  f.box(0, 0.045, -collarOffset, collarOuter, 0.09, collarBeam, 0xd4c5ac);
+  f.box(0, 0.045, collarOffset, collarOuter, 0.09, collarBeam, 0xd4c5ac);
+  f.box(-collarOffset, 0.045, 0, collarBeam, 0.09, collarOuter - collarBeam * 2, 0xd4c5ac);
+  f.box(collarOffset, 0.045, 0, collarBeam, 0.09, collarOuter - collarBeam * 2, 0xd4c5ac);
 
-  // Recessed dark moist soil bed (0x261f18) beneath slotted grate
-  f.box(0, 0.028, 0, 1.02, 0.056, 1.02, 0x261f18);
+  // Recessed warm earth soil bed beneath slotted grate
+  f.box(0, 0.028, 0, 1.02, 0.056, 1.02, 0x453224);
 
-  // Slotted dark cast-iron sidewalk tree grate (1.04 x 1.04 m, 0x25292b)
+  // Slotted matte cast-iron sidewalk tree grate (1.04 x 1.04 m)
   const grateSpan = 1.04;
   const barH = 0.022;
   const barY = 0.068;
   for (const pos of [-0.48, -0.34, -0.21, 0.21, 0.34, 0.48]) {
-    f.box(0, barY, pos, grateSpan, barH, 0.036, 0x25292b);
-    f.box(pos, barY, 0, 0.036, barH, grateSpan, 0x25292b);
+    f.box(0, barY, pos, grateSpan, barH, 0.036, 0x32353c);
+    f.box(pos, barY, 0, 0.036, barH, grateSpan, 0x32353c);
   }
-  // Inner cast-iron trunk guard ring
-  f.frustumY(0, 0, 0.056, 0.088, 0.245, 0.235, 8, 0x25292b);
+  f.frustumY(0, 0, 0.056, 0.088, 0.26, 0.24, 8, 0x5c5346);
 
-  // Fluted Cairo ficus / date-palm trunk rings in dusty muted bark tones
-  const ringHeights = [0.06, 0.85, 1.60, 2.35, 3.10, 3.80, 4.35];
-  const ringRadii = [0.205, 0.175, 0.155, 0.142, 0.132, 0.125, 0.15];
+  // Flared root base + tapered Cairo bark trunk splitting into 3 upper structural boughs
+  const ringHeights = [0.06, 0.52, 1.30, 2.15, 2.95, 3.62];
+  const ringRadii = [0.245, 0.195, 0.172, 0.155, 0.145, 0.138];
   for (let i = 0; i < ringHeights.length - 1; i++) {
-    const hex = i % 2 === 0 ? 0x564333 : 0x473729;
-    f.frustumY(0, 0, ringHeights[i], ringHeights[i + 1], ringRadii[i], ringRadii[i + 1], 7, hex, i * 0.22);
+    const hex = i % 2 === 0 ? CEL_PALETTE.treeTrunkWarmBark : 0x553c2b;
+    f.frustumY(0, 0, ringHeights[i], ringHeights[i + 1], ringRadii[i], ringRadii[i + 1], 7, hex, i * 0.26);
+  }
+  // 3 angled structural boughs supporting the 3D polyhedral canopy
+  for (let b = 0; b < 3; b++) {
+    const a = (b * TAU) / 3 + 0.35;
+    const dx = Math.sin(a) * 0.38;
+    const dz = Math.cos(a) * 0.38;
+    const b0 = [Math.sin(a) * 0.07, 3.45, Math.cos(a) * 0.07];
+    const b1 = [dx, 4.18, dz];
+    const nx = Math.cos(a) * 0.068;
+    const nz = -Math.sin(a) * 0.068;
+    const rx = Math.sin(a) * 0.068;
+    const rz = Math.cos(a) * 0.068;
+    const baseRing = [
+      [b0[0] - nx, b0[1], b0[2] - nz],
+      [b0[0] + rx, b0[1], b0[2] + rz],
+      [b0[0] + nx, b0[1], b0[2] + nz],
+      [b0[0] - rx, b0[1], b0[2] - rz],
+    ];
+    const topRing = [
+      [b1[0] - nx * 0.65, b1[1], b1[2] - nz * 0.65],
+      [b1[0] + rx * 0.65, b1[1], b1[2] + rz * 0.65],
+      [b1[0] + nx * 0.65, b1[1], b1[2] + nz * 0.65],
+      [b1[0] - rx * 0.65, b1[1], b1[2] - rz * 0.65],
+    ];
+    for (let k = 0; k < 4; k++) {
+      const k1 = (k + 1) % 4;
+      f.face([baseRing[k], baseRing[k1], topRing[k1], topRing[k]], k % 2 === 0 ? 0x654936 : 0x523a2a);
+    }
   }
   return f.build();
 }
 
 function createStreetTreeCanopyGeometry() {
   const f = partFacets();
-  // Muted warm date clusters tucked beneath crown (0x8f6628)
-  for (let i = 0; i < 4; i++) {
-    const a = (i * TAU) / 4 + 0.4;
-    f.frustumY(Math.sin(a) * 0.24, Math.cos(a) * 0.24, 3.92, 4.18, 0.09, 0.05, 5, 0x8f6628);
-  }
-  // Muted, dusty, cinematic Cairo olive/ficus crown tiers (within 1.24 m radius)
-  f.frustumY(0, 0, 4.05, 4.65, 0.92, 1.18, 8, 0x2b3825, 0.15);
-  f.frustumY(0, 0, 4.55, 5.18, 1.12, 0.82, 8, 0x34432d, 0.54);
-  f.frustumY(0, 0, 5.08, 5.52, 0.72, 0.22, 7, 0x3e4f36, 0.28);
+  const deepShade = 0x313d28;
+  const darkFicus = 0x414f31;
+  const midFicus = 0x4f5f39;
+  const sageCrown = 0x5d6c42;
+  const sunlitCrest = 0x6b7a48;
 
-  const frondCount = 8;
-  for (let i = 0; i < frondCount; i++) {
-    const a = (i * TAU) / frondCount;
-    const s = Math.sin(a);
-    const c = Math.cos(a);
-    const nx = c * 0.16;
-    const nz = -s * 0.16;
-    const base = [s * 0.18, 4.48, c * 0.18];
-    const midL = [s * 0.76 - nx, 4.74, c * 0.76 - nz];
-    const midR = [s * 0.76 + nx, 4.74, c * 0.76 + nz];
-    const tip = [s * 1.22, 4.24, c * 1.22];
-    const tone = i % 2 === 0 ? 0x31402b : 0x384931;
-    f.face([base, midL, tip, midR], tone);
-    f.face([base, midR, tip, midL], 0x253120);
-  }
+  // Sculpted 3D polyhedral dusty Cairo olive-sage foliage volumes (ry / rx ~ 0.68; radial <= 1.16 m)
+  const addPolyVolume = (cx, cy, cz, rx, ry, sides, yaw) => {
+    const rings = [
+      [-0.86, 0.46, deepShade],
+      [-0.32, 0.96, darkFicus],
+      [0.28, 1.00, midFicus],
+      [0.74, 0.62, sageCrown],
+    ];
+    const bot = [cx, cy - ry, cz];
+    const top = [cx, cy + ry, cz];
+    const verts = rings.map(([ny, rScale], rIdx) => {
+      const row = [];
+      for (let i = 0; i < sides; i++) {
+        const ang = yaw + (i * TAU) / sides + rIdx * 0.18;
+        const wob = 0.95 + 0.05 * Math.cos(2 * ang + rIdx);
+        row.push([
+          cx + Math.sin(ang) * rx * rScale * wob,
+          cy + ny * ry,
+          cz + Math.cos(ang) * rx * rScale * wob,
+        ]);
+      }
+      return row;
+    });
+    for (let i = 0; i < sides; i++) {
+      const n = (i + 1) % sides;
+      f.face([bot, verts[0][n], verts[0][i]], deepShade);
+      for (let r = 0; r < verts.length - 1; r++) {
+        f.face([verts[r][i], verts[r][n], verts[r + 1][n], verts[r + 1][i]], rings[r + 1][2]);
+      }
+      const last = verts[verts.length - 1];
+      f.face([top, last[i], last[n]], sunlitCrest);
+    }
+  };
+
+  addPolyVolume(-0.34, 4.36, 0.22, 0.72, 0.50, 7, 0.15);
+  addPolyVolume(0.36, 4.42, 0.18, 0.70, 0.48, 7, 0.85);
+  addPolyVolume(-0.04, 4.38, -0.36, 0.72, 0.49, 7, 1.55);
+  addPolyVolume(0.14, 4.86, -0.08, 0.76, 0.52, 7, 0.48);
+  addPolyVolume(-0.12, 5.06, 0.10, 0.68, 0.47, 7, 1.18);
+
   return f.build();
 }
 
 function createStreetFurnitureGeometry() {
   const f = partFacets();
-  // 1. Weathered muted traffic-ochre & charcoal Egyptian concrete bollard (-0.22, -0.32)
+  // All vertex XZ coordinates stay strictly inside [-0.46, +0.46] x [-0.48, +0.48]
+  // 1. Matte anthracite-charcoal & warm traffic-ochre Cairo street bollard (-0.22, -0.31) -> [-0.34, -0.10] x [-0.43, -0.19]
   const bx = -0.22;
-  const bz = -0.32;
+  const bz = -0.31;
   const stripeY = [0.0, 0.16, 0.32, 0.48, 0.64, 0.80];
   for (let i = 0; i < stripeY.length - 1; i++) {
-    const r0 = lerp(0.125, 0.105, i / 5);
-    const r1 = lerp(0.125, 0.105, (i + 1) / 5);
-    const hex = i % 2 === 0 ? 0x222629 : 0xa8842c;
+    const r0 = lerp(0.12, 0.10, i / 5);
+    const r1 = lerp(0.12, 0.10, (i + 1) / 5);
+    const hex = i % 2 === 0 ? 0x2e3137 : CEL_PALETTE.curbTrafficOchre;
     f.frustumY(bx, bz, stripeY[i], stripeY[i + 1], r0, r1, 8, hex);
   }
-  f.frustumY(bx, bz, 0.80, 0.87, 0.105, 0.03, 8, 0x222629);
+  f.frustumY(bx, bz, 0.80, 0.87, 0.10, 0.03, 8, 0xc89b48);
 
-  // 2. Cairo sidewalk cafe bistro table + muted burgundy & aged-canvas parasol (+0.06, -0.03)
-  const tx = 0.06;
+  // 2. Cairo sidewalk cafe bistro table + vintage canvas parasol (+0.05, -0.03), rOuter = 0.36 -> [-0.31, +0.41] x [-0.39, +0.33]
+  const tx = 0.05;
   const tz = -0.03;
-  f.frustumY(tx, tz, 0.0, 0.05, 0.16, 0.13, 6, 0x262b2d);
-  f.frustumY(tx, tz, 0.05, 0.72, 0.032, 0.028, 6, 0x262b2d);
-  f.frustumY(tx, tz, 0.72, 0.76, 0.26, 0.27, 8, 0xbab2a0);
-  f.frustumY(tx, tz, 0.76, 2.04, 0.022, 0.020, 6, 0x5c503c);
+  f.frustumY(tx, tz, 0.0, 0.05, 0.15, 0.125, 6, 0x2e3137);
+  f.frustumY(tx, tz, 0.05, 0.72, 0.032, 0.028, 6, 0x383b42);
+  f.frustumY(tx, tz, 0.72, 0.76, 0.25, 0.26, 8, 0xebe0cc);
+  f.frustumY(tx, tz, 0.76, 2.04, 0.022, 0.020, 6, 0x8f603c);
   const parasolSides = 8;
+  const parasolPalette = [0xc84b3c, 0xf6efe2, 0xd98a2b, 0xf6efe2];
   for (let i = 0; i < parasolSides; i++) {
     const a0 = (i * TAU) / parasolSides;
     const a1 = ((i + 1) * TAU) / parasolSides;
-    const rOuter = 0.38;
+    const rOuter = 0.36;
     const pTop = [tx, 2.24, tz];
     const p0 = [tx + Math.sin(a0) * rOuter, 1.96, tz + Math.cos(a0) * rOuter];
     const p1 = [tx + Math.sin(a1) * rOuter, 1.96, tz + Math.cos(a1) * rOuter];
-    const goreHex = i % 2 === 0 ? 0x783228 : 0xb5ab98;
+    const goreHex = parasolPalette[i % parasolPalette.length];
     f.face([pTop, p0, p1], goreHex);
-    f.face([pTop, p1, p0], 0x54231c);
+    f.face([pTop, p1, p0], 0x5c5145);
   }
 
-  // 3. Municipal sidewalk waste bin (+0.22, +0.29)
+  // 3. Muted olive-iron & brass municipal sidewalk waste bin (+0.22, +0.28) -> [+0.07, +0.37] x [+0.13, +0.43]
   const mx = 0.22;
-  const mz = 0.29;
-  f.frustumY(mx, mz, 0.0, 0.08, 0.125, 0.135, 7, 0x242827);
-  f.frustumY(mx, mz, 0.08, 0.64, 0.138, 0.150, 7, 0x2e3d33);
-  f.frustumY(mx, mz, 0.64, 0.69, 0.155, 0.150, 7, 0x7f6c43);
-  f.frustumY(mx, mz, 0.69, 0.78, 0.145, 0.07, 7, 0x25322a);
+  const mz = 0.28;
+  f.frustumY(mx, mz, 0.0, 0.08, 0.12, 0.13, 7, 0x2e3137);
+  f.frustumY(mx, mz, 0.08, 0.64, 0.132, 0.145, 7, 0x4c6254);
+  f.frustumY(mx, mz, 0.64, 0.69, 0.150, 0.145, 7, 0xc89b48);
+  f.frustumY(mx, mz, 0.69, 0.78, 0.140, 0.07, 7, 0x394a3f);
 
-  // 4. Egyptian roadside electrical/telecom feeder pillar (-0.28, +0.25)
+  // 4. Warm sandstone-gray Egyptian roadside electrical/signal feeder cabinet (-0.28, +0.25) -> [-0.40, -0.16] x [+0.07, +0.43]
   const cx = -0.28;
   const cz = 0.25;
-  // Dark concrete/iron plinth (y = 0 .. 0.12)
-  f.box(cx, 0.06, cz, 0.23, 0.12, 0.35, 0x363b3e);
-  // Weathered grey-steel cabinet body (0.22 x 0.80 x 0.34 m, y = 0.12 .. 0.92)
-  f.box(cx, 0.52, cz, 0.22, 0.80, 0.34, 0x565b5e);
-  // Overhanging rain-drip cap (y = 0.92 .. 0.96 -> total height 0.96 m)
-  f.box(cx, 0.94, cz, 0.24, 0.04, 0.36, 0x454a4d);
-  // Twin cabinet door center seam + louvered cooling vent slats (0x363b3e)
-  f.box(cx + 0.113, 0.52, cz, 0.01, 0.72, 0.018, 0x363b3e);
+  f.box(cx, 0.06, cz, 0.22, 0.12, 0.34, 0x2e3137);
+  f.box(cx, 0.52, cz, 0.21, 0.80, 0.33, 0xa89f91);
+  f.box(cx, 0.94, cz, 0.23, 0.04, 0.35, 0x787064);
+  f.box(cx + 0.108, 0.52, cz, 0.01, 0.72, 0.018, 0x34363b);
   for (const vy of [0.24, 0.29, 0.34, 0.76, 0.81]) {
-    f.box(cx + 0.113, vy, cz - 0.08, 0.012, 0.022, 0.11, 0x363b3e);
-    f.box(cx + 0.113, vy, cz + 0.08, 0.012, 0.022, 0.11, 0x363b3e);
+    f.box(cx + 0.108, vy, cz - 0.08, 0.012, 0.022, 0.11, 0x34363b);
+    f.box(cx + 0.108, vy, cz + 0.08, 0.012, 0.022, 0.11, 0x34363b);
   }
-  // Subtle faded high-voltage warning badge (0x9e7b32)
-  f.box(cx + 0.114, 0.58, cz - 0.08, 0.012, 0.065, 0.065, 0x9e7b32);
+  f.box(cx + 0.109, 0.58, cz - 0.08, 0.012, 0.065, 0.065, 0xdba23a);
 
   return f.build();
 }
@@ -2351,7 +2449,7 @@ function collectStreetPropPlacements(world) {
       const startOffset = side > 0 ? 21 : 33;
       for (let along = frame.minAlong + startOffset; along <= frame.maxAlong - 16; along += FURNITURE_SPACING_M) {
         const pt = roadPointAt(road, along, side * offset);
-        const heading = frame.heading + (side > 0 ? 0 : Math.PI);
+        const heading = frame.heading + (side < 0 ? Math.PI : 0);
         if (!canPlaceProp(road, pt.x, pt.z, heading, 0.50, 0.58, 4.5, 4.4)) continue;
         const entry = {
           x: pt.x,
@@ -2431,8 +2529,10 @@ function attachFresnelPuddleShader(material) {
     uPuddleTextureMatrix: { value: new THREE.Matrix4() },
     uPuddleCaptureTexel: { value: new THREE.Vector2() },
     uPuddlePlaneHeight: { value: 0 },
+    uCelSensorClean: CEL_GLOBAL_UNIFORMS.uCelSensorClean,
+    uPuddleSensorClean: { value: 0 },
   };
-  material.customProgramCacheKey = () => "fresnel-puddle-live-v2";
+  material.customProgramCacheKey = () => "fresnel-toon-puddle-live-v4";
   material.userData.uWaveTime = uniforms.uWaveTime;
   material.userData.uniforms = uniforms;
   material.userData.hasFresnelWaterShader = true;
@@ -2460,18 +2560,20 @@ function attachFresnelPuddleShader(material) {
         uniform mat4 uPuddleTextureMatrix;
         uniform vec2 uPuddleCaptureTexel;
         uniform float uPuddlePlaneHeight;
+        uniform float uCelSensorClean;
+        uniform float uPuddleSensorClean;
         varying vec3 vPuddleWorldPosition;
         varying float vPuddleCamDist;`,
       )
       .replace(
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
-        vec2 wWaveA = vPuddleWorldPosition.xz * 1.55 + vec2( uWaveTime * 0.24, uWaveTime * 0.16 );
-        vec2 wWaveB = vPuddleWorldPosition.xz * 2.65 + vec2( -uWaveTime * 0.19, uWaveTime * 0.22 );
-        float microDx = sin( wWaveA.x * 6.2831853 + cos( wWaveA.y * 4.712389 ) ) * 0.022
-                      + cos( wWaveB.x * 6.2831853 - sin( wWaveB.y * 5.497787 ) ) * 0.017;
-        float microDz = cos( wWaveA.y * 6.2831853 - sin( wWaveA.x * 4.712389 ) ) * 0.022
-                      + sin( wWaveB.y * 6.2831853 + cos( wWaveB.x * 5.497787 ) ) * 0.017;
+        vec2 wWaveA = vPuddleWorldPosition.xz * 0.85 + vec2( uWaveTime * 0.14, uWaveTime * 0.11 );
+        vec2 wWaveB = vPuddleWorldPosition.xz * 1.35 + vec2( -uWaveTime * 0.11, uWaveTime * 0.13 );
+        float microDx = sin( wWaveA.x * 6.2831853 ) * cos( wWaveA.y * 6.2831853 ) * 0.008
+                      + cos( wWaveB.x * 6.2831853 ) * sin( wWaveB.y * 6.2831853 ) * 0.006;
+        float microDz = cos( wWaveA.y * 6.2831853 ) * sin( wWaveA.x * 6.2831853 ) * 0.008
+                      + sin( wWaveB.y * 6.2831853 ) * cos( wWaveB.x * 6.2831853 ) * 0.006;
         normal = normalize( normal + mat3( viewMatrix ) * vec3( microDx, 0.0, microDz ) );`,
       )
       .replace(
@@ -2482,21 +2584,23 @@ function attachFresnelPuddleShader(material) {
         float waveNdotV = clamp( dot( normalize( normal ), puddleViewDir ), 0.0, 1.0 );
         float puddleFresnel = 0.045 + 0.955 * pow( 1.0 - puddleNdotV, 5.0 );
         float nearSheenMask = 1.0 - smoothstep( 18.0, 58.0, vPuddleCamDist );
-        float waveCrest = clamp( 0.48 + ( puddleNdotV - waveNdotV ) * 18.0, 0.0, 1.0 );
-        // Natural dusk slate-sky radiance multiplied by physical Schlick Fresnel F(NdotV) over wet dark asphalt
-        vec3 skyZenithHdr = mix( vec3( 0.20, 0.24, 0.29 ), vec3( 0.39, 0.45, 0.52 ), waveCrest );
-        vec3 deepRainwaterAbsorption = vec3( 0.0080, 0.0100, 0.0130 );
-        vec3 absorbedBed = mix( deepRainwaterAbsorption, totalDiffuse * 0.14, 0.22 ) * ( 1.0 - 0.78 * puddleFresnel );
-        vec3 clampedEnvSpec = min( totalSpecular * mix( 0.32, 1.0, puddleFresnel ), vec3( 0.20, 0.23, 0.27 ) ) * mix( 0.22, 1.0, nearSheenMask );
-        vec3 twilightFresnelTint = skyZenithHdr * puddleFresnel * mix( 0.20, 1.0, nearSheenMask );
-        vec3 reflection = clampedEnvSpec + twilightFresnelTint;
+        float sensorCleanGate = step( 0.5, max( uCelSensorClean, uPuddleSensorClean ) );
+
+        // Calm dark charcoal-slate wet-asphalt reflection (0x2d3a46 -> 0x5a768c; zero cyan/turquoise stripe banding)
+        vec3 charcoalSlateBed = vec3( 0.028, 0.045, 0.064 );
+        vec3 slateSkySheen = vec3( 0.102, 0.184, 0.266 );
+        vec3 absorbedBed = mix( charcoalSlateBed, diffuseColor.rgb * 0.42, 0.24 ) * ( 1.0 - 0.36 * puddleFresnel );
+        vec3 clampedEnvSpec = min( totalSpecular * mix( 0.22, 0.72, puddleFresnel ), vec3( 0.14, 0.19, 0.24 ) ) * mix( 0.24, 1.0, nearSheenMask );
+        vec3 skyReflection = mix( charcoalSlateBed, slateSkySheen, smoothstep( 0.06, 0.88, puddleFresnel ) )
+          * puddleFresnel * mix( 0.24, 0.76, nearSheenMask ) * ( 1.0 - 0.55 * sensorCleanGate );
+        vec3 reflection = clampedEnvSpec + skyReflection;
         if ( uPuddleLive > 0.5 ) {
           float planeMatch = 1.0 - smoothstep( 0.025, 0.10, abs( vPuddleWorldPosition.y - uPuddlePlaneHeight ) );
           if ( planeMatch * nearSheenMask > 0.001 ) {
             vec3 planePoint = vec3( vPuddleWorldPosition.x, uPuddlePlaneHeight, vPuddleWorldPosition.z );
             vec4 stq = uPuddleTextureMatrix * vec4( planePoint, 1.0 );
             if ( stq.w > 0.0 ) {
-              vec2 uv = stq.xy / stq.w + vec2( microDx, microDz ) * 0.12;
+              vec2 uv = stq.xy / stq.w + vec2( microDx, microDz ) * 0.08;
               vec2 border = min( uv, vec2( 1.0 ) - uv );
               float captureFade = smoothstep( 0.002, 0.035, min( border.x, border.y ) );
               if ( captureFade > 0.0 ) {
@@ -2514,7 +2618,8 @@ function attachFresnelPuddleShader(material) {
           }
         }
         outgoingLight = absorbedBed + reflection + totalEmissiveRadiance;
-        diffuseColor.a = mix( 0.56, 0.88, puddleFresnel ) * puddleEdgeMask;
+        float fresnelAlpha = mix( 0.56, 0.88, puddleFresnel );
+        diffuseColor.a = clamp( opacity * 1.38, 0.0, 1.0 ) * fresnelAlpha * puddleEdgeMask;
         #include <output_fragment>`,
       );
   };
@@ -3113,7 +3218,12 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       const t = liveWorld?.terrain ?? terrain;
       if (!terrainHasZones(t)) return null;
       const hostWorld = liveWorld ?? world;
-      promoted = createStreetSurfacesView(null, hostWorld, { root, fxGroup });
+      promoted = createStreetSurfacesView(null, hostWorld, {
+        root,
+        fxGroup,
+        lampPoolOpacity: _mountTargets?.lampPoolOpacity,
+        lampBulbOpacity: _mountTargets?.lampBulbOpacity,
+      });
       return promoted;
     };
     return {
@@ -3156,6 +3266,9 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       },
       setSensorCleanMode(clean) {
         promoted?.setSensorCleanMode?.(clean);
+      },
+      setLampGlowOpacity(poolOpacity, haloOpacity) {
+        promoted?.setLampGlowOpacity?.(poolOpacity, haloOpacity);
       },
       setPreviewThumbnailMode(thumb) {
         promoted?.setPreviewThumbnailMode?.(thumb);
@@ -3214,12 +3327,14 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     };
   }
 
-  // 1. Procedural 256x256 PBR DataTextures & Realistic Schlick-Fresnel Water Puddle Optics
+  // 1. Procedural 256x256 PBR DataTextures & #DRIVE Low-Poly Slate-Teal Schlick-Fresnel Water Puddle Optics
+  const surfaceCelSpec = { broadSurface: true, rimStrength: 0.0, creaseInk: 0.0, shadowDepth: 0.30 };
+  const propCelSpec = { broadSurface: false, rimStrength: 0.08, creaseInk: 0.0, shadowDepth: 0.34 };
   const waterMaps = createWaterTextures(trackTex);
   const waterMaterial = trackMat(
     new THREE.MeshStandardMaterial({
       name: "street-water-puddle-pbr",
-      color: 0x9aaec0,
+      color: 0xffffff,
       map: waterMaps.map,
       bumpMap: waterMaps.bumpMap,
       bumpScale: 0.012,
@@ -3229,7 +3344,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       envMapIntensity: 0.56,
       vertexColors: true,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.32,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -3250,64 +3365,74 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
 
   const haloMaps = createWaterHaloTextures(trackTex);
   const waterHaloMaterial = trackMat(
-    new THREE.MeshStandardMaterial({
-      name: "street-water-halo-pbr",
-      color: 0x14191e,
-      map: haloMaps.map,
-      bumpMap: haloMaps.bumpMap,
-      bumpScale: 0.014,
-      roughnessMap: haloMaps.roughnessMap,
-      roughness: 0.82,
-      metalness: 0.0,
-      envMapIntensity: 0.08,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.58,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
+    applyCelMaterial(
+      new THREE.MeshStandardMaterial({
+        name: "street-water-halo-pbr",
+        color: 0x282b32,
+        map: haloMaps.map,
+        bumpMap: haloMaps.bumpMap,
+        bumpScale: 0.012,
+        roughnessMap: haloMaps.roughnessMap,
+        roughness: 0.82,
+        metalness: 0.0,
+        envMapIntensity: 0.10,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+      surfaceCelSpec,
+    ),
   );
 
   const sandMaps = createSandTextures(trackTex);
   const sandMaterial = trackMat(
-    new THREE.MeshStandardMaterial({
-      name: "street-sand-drift-pbr",
-      color: 0xffffff,
-      map: sandMaps.map,
-      bumpMap: sandMaps.bumpMap,
-      bumpScale: 0.065,
-      roughnessMap: sandMaps.roughnessMap,
-      roughness: 0.94,
-      metalness: 0.0,
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
+    applyCelMaterial(
+      new THREE.MeshStandardMaterial({
+        name: "street-sand-drift-pbr",
+        color: 0x6b5d4e,
+        map: sandMaps.map,
+        bumpMap: sandMaps.bumpMap,
+        bumpScale: 0.018,
+        roughnessMap: sandMaps.roughnessMap,
+        roughness: 0.94,
+        metalness: 0.0,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+      surfaceCelSpec,
+    ),
   );
 
   const cobbleMaps = createCobbleTextures(trackTex);
   const cobbleMaterial = trackMat(
-    new THREE.MeshStandardMaterial({
-      name: "street-cobblestone-pbr",
-      color: 0xffffff,
-      map: cobbleMaps.map,
-      bumpMap: cobbleMaps.bumpMap,
-      bumpScale: 0.048,
-      roughnessMap: cobbleMaps.roughnessMap,
-      roughness: 0.86,
-      metalness: 0.04,
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
+    applyCelMaterial(
+      new THREE.MeshStandardMaterial({
+        name: "street-cobblestone-pbr",
+        color: 0xffffff,
+        map: cobbleMaps.map,
+        bumpMap: cobbleMaps.bumpMap,
+        bumpScale: 0.048,
+        roughnessMap: cobbleMaps.roughnessMap,
+        roughness: 0.86,
+        metalness: 0.04,
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+      surfaceCelSpec,
+    ),
   );
 
   root.userData.materials = {
@@ -3412,15 +3537,18 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
   } = buildManholesAndCracksGeometry(world, waterPuddles, sandZones, cobbleZones);
   if (manholesAndCracksGeo) {
     const manholesMaterial = trackMat(
-      new THREE.MeshStandardMaterial({
-        name: "street-manholes-and-cracks-pbr",
-        vertexColors: true,
-        roughness: 0.58,
-        metalness: 0.28,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -2,
-      }),
+      applyCelMaterial(
+        new THREE.MeshStandardMaterial({
+          name: "street-manholes-and-cracks-pbr",
+          vertexColors: true,
+          roughness: 0.58,
+          metalness: 0.28,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -2,
+        }),
+        surfaceCelSpec,
+      ),
     );
     root.userData.materials.manholesAndCracks = manholesMaterial;
     root.userData.manholeCenters = manholeCenters;
@@ -3449,6 +3577,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
 
   const populateStaticInstanced = (geo, mat, entries, name, castShadow = true) => {
     if (entries.length === 0) return null;
+    applyCelMaterial(mat, propCelSpec);
     const mesh = trackInstanced(new THREE.InstancedMesh(trackGeo(geo), trackMat(mat), entries.length));
     mesh.name = name;
     mesh.castShadow = castShadow;
@@ -3473,8 +3602,15 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     return mesh;
   };
 
+  let lampHeadsMesh = null;
   let lampPoolsMesh = null;
   let lampBulbHalos = null;
+
+  const daytimeLamps = Boolean(
+    _mountTargets &&
+      (_mountTargets.daytime === true ||
+        (Number.isFinite(_mountTargets.lampPoolOpacity) && _mountTargets.lampPoolOpacity <= 0.10)),
+  );
 
   if (propPlacements.lamps.length > 0) {
     populateStaticInstanced(
@@ -3489,15 +3625,15 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       "street-lamps-instanced",
       true,
     );
-    populateStaticInstanced(
+    lampHeadsMesh = populateStaticInstanced(
       createStreetLampHeadsGeometry(),
       new THREE.MeshStandardMaterial({
         name: "street-lamp-heads-emissive-material",
-        color: 0xffe6b8,
+        color: daytimeLamps ? 0xd8d0c2 : 0xffe6b8,
         vertexColors: true,
         emissive: 0xffb85c,
-        emissiveIntensity: 1.25,
-        roughness: 0.22,
+        emissiveIntensity: daytimeLamps ? 0.0 : 1.25,
+        roughness: daytimeLamps ? 0.34 : 0.22,
         metalness: 0.05,
       }),
       propPlacements.lamps,
@@ -3505,17 +3641,27 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       false,
     );
 
-    // Dusk Warm Streetlamp Ground Light Pools (1 InstancedMesh draw call in fxGroup for clean AI sensor hiding)
+    // Streetlamp Ground Light Pools (unlit 0.0 in bright daytime, warm amber in standalone dusk fixture)
     const poolGeo = new THREE.PlaneGeometry(10.2, 12.8);
     poolGeo.rotateX(-Math.PI / 2);
     const lampPoolTex = createLampPoolGlowTexture(trackTex);
+    const initialLampPoolOpacity = daytimeLamps
+      ? 0.0
+      : Number.isFinite(_mountTargets?.lampPoolOpacity)
+        ? clamp(_mountTargets.lampPoolOpacity, 0, 1)
+        : 0.34;
+    const initialLampBulbOpacity = daytimeLamps
+      ? 0.06
+      : Number.isFinite(_mountTargets?.lampBulbOpacity)
+        ? clamp(Math.min(_mountTargets.lampBulbOpacity, 0.06), 0, 1)
+        : 0.06;
     const lampPoolMat = trackMat(
       new THREE.MeshBasicMaterial({
         name: "street-lamp-light-pools-material",
         map: lampPoolTex,
         color: 0xffc270,
         transparent: true,
-        opacity: 0.34,
+        opacity: initialLampPoolOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -3594,11 +3740,11 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       new THREE.PointsMaterial({
         name: "street-lamp-bulb-halos-material",
         map: lampPoolTex,
-        color: 0xffd996,
-        size: 2.35,
+        color: daytimeLamps ? 0xd8d0c2 : 0xffd996,
+        size: daytimeLamps ? 1.15 : 1.75,
         sizeAttenuation: true,
         transparent: true,
-        opacity: 0.76,
+        opacity: initialLampBulbOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -3628,9 +3774,10 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
       createStreetTreeCanopyGeometry(),
       new THREE.MeshStandardMaterial({
         name: "street-trees-canopies-material",
+        color: 0xffffff,
         vertexColors: true,
         flatShading: true,
-        roughness: 0.86,
+        roughness: 0.80,
         metalness: 0.0,
       }),
       propPlacements.trees,
@@ -3736,29 +3883,28 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
   const wetTrackTex = createWetTrackTexture(trackTex);
   const wetTrackMaterial = new THREE.MeshStandardMaterial({
     name: "street-wet-tire-tracks-material",
-    color: 0x161a1f,
+    color: 0x282b32,
     map: wetTrackTex,
     roughness: 0.24,
     metalness: 0.04,
     envMapIntensity: 0.42,
     vertexColors: true,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.42,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  wetTrackMaterial.customProgramCacheKey = () => "fresnel-wet-track-v1";
+  wetTrackMaterial.customProgramCacheKey = () => "fresnel-wet-track-v2";
   wetTrackMaterial.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <output_fragment>",
       `float wetNdotV = clamp( dot( normalize( geometry.normal ), normalize( geometry.viewDir ) ), 0.0, 1.0 );
-      float wetFresnel = 0.04 + 0.96 * pow( 1.0 - wetNdotV, 5.0 );
-      // Dark dampened bitumen tire stain with subtle low-sheen grazing glint (never bright specular laser streaks!)
-      vec3 wetSpec = clamp( totalSpecular * 0.14, vec3( 0.0 ), vec3( 0.09 ) );
-      vec3 wetSkyHdr = vec3( 0.08, 0.10, 0.13 );
-      outgoingLight = mix( vec3( 0.004, 0.005, 0.007 ), wetSpec + wetSkyHdr * wetFresnel, 0.52 );
+      float wetFresnel = 0.08 + 0.92 * pow( 1.0 - wetNdotV, 4.2 );
+      vec3 wetSpec = clamp( totalSpecular * 0.18, vec3( 0.0 ), vec3( 0.14 ) );
+      vec3 wetSkyHdr = vec3( 0.18, 0.24, 0.30 );
+      outgoingLight = mix( vec3( 0.055, 0.058, 0.066 ), wetSpec + wetSkyHdr * wetFresnel, 0.56 );
       #include <output_fragment>`,
     );
   };
@@ -3776,22 +3922,25 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
 
   // 3D. Persistent Carved 4-Wheel Sand Ruts (street-sand-tire-ruts)
   const sandRutMaps = createSandRutTextures(trackTex);
-  const sandRutMaterial = new THREE.MeshStandardMaterial({
-    name: "street-sand-tire-ruts-material",
-    color: 0xffffff,
-    map: sandRutMaps.map,
-    bumpMap: sandRutMaps.bumpMap,
-    bumpScale: 0.048,
-    roughness: 0.93,
-    metalness: 0.0,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -3,
-    polygonOffsetUnits: -4,
-  });
+  const sandRutMaterial = applyCelMaterial(
+    new THREE.MeshStandardMaterial({
+      name: "street-sand-tire-ruts-material",
+      color: 0xffffff,
+      map: sandRutMaps.map,
+      bumpMap: sandRutMaps.bumpMap,
+      bumpScale: 0.048,
+      roughness: 0.93,
+      metalness: 0.0,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -4,
+    }),
+    surfaceCelSpec,
+  );
   const sandRutBuffer = createDynamicTrackRingBuffer({
     maxSegments: MAX_SAND_RUT_SEGMENTS,
     material: sandRutMaterial,
@@ -4301,6 +4450,36 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     }
   }
 
+  const compiledCarriageways = (
+    Array.isArray(world?.drivingRoads) && world.drivingRoads.length > 0
+      ? world.drivingRoads
+      : Array.isArray(world?.roads)
+        ? world.roads
+        : []
+  )
+    .filter((r) => r && !r.parkingBay && !r.supportApron && (r.width ?? 0) >= 5.0)
+    .map((r) => ({ halfW: (r.width ?? 10) * 0.5, frame: roadFrame(r) }));
+
+  function isWheelNearCleanUrbanCenterOrJunction(wx, wz) {
+    if (compiledCarriageways.length === 0) return { center: false, junction: false };
+    let roadHits = 0;
+    let inCleanCenter = false;
+    for (let i = 0; i < compiledCarriageways.length; i++) {
+      const { halfW, frame } = compiledCarriageways[i];
+      const dx = wx - frame.x1;
+      const dz = wz - frame.z1;
+      const along = dx * frame.ux + dz * frame.uz;
+      if (along < -halfW - 1.5 || along > frame.length + halfW + 1.5) continue;
+      const lat = Math.abs(-dx * frame.uz + dz * frame.ux);
+      if (lat <= halfW + 1.5) {
+        roadHits++;
+        if (lat <= halfW * 0.78) inCleanCenter = true;
+        if (roadHits >= 2) return { center: true, junction: true };
+      }
+    }
+    return { center: inCleanCenter, junction: false };
+  }
+
   function emitVehicleSandDust(actor, liveWorld, speed, sandWheels) {
     const absSpeed = Math.abs(speed);
     const sign = speed >= 0 ? 1 : -1;
@@ -4311,36 +4490,43 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     const steerMag = Math.abs(actor.steerAngle ?? actor.vehicle?.steerAngle ?? actor.steer ?? 0);
     const driftBoost = slip * 0.10 + steerMag * 0.55;
     const intensity = clamp(absSpeed / 12 + driftBoost, 0.68, 1.65);
+    const lowSpeedCity = absSpeed < 11.0;
 
-    // Emit dust strictly from the individual wheels actually contacting sand!
+    // Emit dust strictly from the individual wheels actually contacting sand,
+    // calming scale (* 0.45) & peakAlpha (* 0.38) at city speeds (< 11 m/s) or on clean carriageway centers/junctions!
     for (let i = 0; i < sandWheels.length; i++) {
       const wh = sandWheels[i];
       const isFront = wh.axle > 0;
       const side = wh.side;
-      const count = isFront ? 1 : absSpeed >= 7 || driftBoost >= 0.22 ? 2 : 1;
+      const { center: cleanCenter, junction: inJunction } = isWheelNearCleanUrbanCenterOrJunction(wh.x, wh.z);
+      const calmUrban = lowSpeedCity || cleanCenter || inJunction;
+      const count = isFront || calmUrban ? 1 : absSpeed >= 7 || driftBoost >= 0.22 ? 2 : 1;
       const baseElev = actorWheelBaseElevation(actor, liveWorld, wh.x, wh.z);
+      const scaleCalm = calmUrban ? (lowSpeedCity && (cleanCenter || inJunction) ? 0.30 : 0.45) : 1.0;
+      const alphaCalm = calmUrban ? (lowSpeedCity && (cleanCenter || inJunction) ? 0.22 : 0.38) : 1.0;
+      const liftCalm = calmUrban ? 0.48 : 1.0;
 
       for (let k = 0; k < count; k++) {
         const slot = allocSandSlot();
-        const trailBack = -sign * randRange(isFront ? 0.9 : 1.8, isFront ? 1.9 : 3.8) * intensity;
-        const outSpread = side * randRange(isFront ? 0.65 : 0.85, isFront ? 1.55 : 2.15) * intensity + randRange(-0.24, 0.24);
+        const trailBack = -sign * randRange(isFront ? 0.9 : 1.8, isFront ? 1.9 : 3.8) * intensity * (calmUrban ? 0.58 : 1.0);
+        const outSpread = side * randRange(isFront ? 0.65 : 0.85, isFront ? 1.55 : 2.15) * intensity * (calmUrban ? 0.55 : 1.0) + randRange(-0.18, 0.18);
         slot.active = true;
-        slot.x = wh.x + randRange(-0.16, 0.16);
-        slot.y = SAND_BASE_Y + (isFront ? 0.18 : 0.30) + baseElev + randRange(0, 0.16);
-        slot.z = wh.z + randRange(-0.16, 0.16);
+        slot.x = wh.x + randRange(-0.14, 0.14);
+        slot.y = SAND_BASE_Y + (isFront ? 0.15 : 0.24) + baseElev + randRange(0, calmUrban ? 0.08 : 0.16);
+        slot.z = wh.z + randRange(-0.14, 0.14);
         slot.vx = sin * trailBack + cos * outSpread;
-        slot.vy = randRange(isFront ? 0.75 : 1.25, isFront ? 1.45 : 2.55) * clamp(intensity, 0.82, 1.38);
+        slot.vy = randRange(isFront ? 0.75 : 1.25, isFront ? 1.45 : 2.55) * clamp(intensity, 0.82, 1.38) * liftCalm;
         slot.vz = cos * trailBack - sin * outSpread;
         slot.roll = randRange(0, TAU);
         slot.vroll = randRange(-1.8, 1.8);
         slot.curlPhase = randRange(0, TAU);
         slot.curlFreq = randRange(2.4, 4.2);
-        slot.curlAmp = randRange(0.30, 0.72) * intensity;
-        slot.startScale = randRange(isFront ? 0.32 : 0.40, isFront ? 0.42 : 0.52);
-        slot.endScale = randRange(isFront ? 1.15 : 1.75, isFront ? 1.55 : 2.35) * clamp(intensity, 0.88, 1.14);
-        slot.peakAlpha = clamp((isFront ? 0.36 : 0.48) + 0.12 * intensity, 0.34, 0.66);
+        slot.curlAmp = randRange(0.30, 0.72) * intensity * (calmUrban ? 0.45 : 1.0);
+        slot.startScale = randRange(isFront ? 0.32 : 0.40, isFront ? 0.42 : 0.52) * scaleCalm;
+        slot.endScale = randRange(isFront ? 1.15 : 1.75, isFront ? 1.55 : 2.35) * clamp(intensity, 0.88, 1.14) * scaleCalm;
+        slot.peakAlpha = clamp((isFront ? 0.36 : 0.48) + 0.12 * intensity, 0.34, 0.66) * alphaCalm;
         slot.ageS = 0;
-        slot.ttlS = randRange(isFront ? 0.85 : 1.25, isFront ? 1.25 : 1.88);
+        slot.ttlS = randRange(isFront ? 0.85 : 1.25, isFront ? 1.25 : 1.88) * (calmUrban ? 0.65 : 1.0);
       }
     }
   }
@@ -4420,8 +4606,16 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
         state.wetRemainingByWheel[w] = 0;
         state.lastWetWheelPos[w] = null;
         state.stampedDryByWheel[w] = false;
-        if (absSpeed > SAND_RUT_MIN_SPEED_MPS) {
+        const { center: cleanCenter, junction: inJunction } = isWheelNearCleanUrbanCenterOrJunction(wh.x, wh.z);
+        const explicitSurfaceOverride = typeof actor?.surfaceKind === "string" && actor.surfaceKind.length > 0;
+        const suppressUrbanSandRuts =
+          inJunction ||
+          (compiledCarriageways.length > 0 && absSpeed < 12.0) ||
+          (cleanCenter && !explicitSurfaceOverride);
+        if (absSpeed > SAND_RUT_MIN_SPEED_MPS && !suppressUrbanSandRuts) {
           stampSandSingleWheelRut(actor, state, liveWorld, speed, dt, w, wh);
+        } else {
+          state.lastSandWheelPos[w] = null;
         }
       } else {
         state.lastSandWheelPos[w] = null;
@@ -4907,9 +5101,41 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
   function setSensorCleanMode(clean) {
     if (disposed) return;
     const vis = !clean;
+    waterUniforms.uPuddleSensorClean.value = clean ? 1 : 0;
     fxGroup.visible = vis;
     if (lampPoolsMesh) lampPoolsMesh.visible = vis;
     if (lampBulbHalos) lampBulbHalos.visible = vis;
+    if (lampHeadsMesh?.material) {
+      if (clean) {
+        lampHeadsMesh.userData._savedEmissive = lampHeadsMesh.material.emissiveIntensity;
+        lampHeadsMesh.material.emissiveIntensity = 0.0;
+      } else if (Number.isFinite(lampHeadsMesh.userData._savedEmissive)) {
+        lampHeadsMesh.material.emissiveIntensity = lampHeadsMesh.userData._savedEmissive;
+      }
+    }
+  }
+
+  function setLampGlowOpacity(poolOpacity = 0.0, haloOpacity = 0.06, lampColorHex = 0xffb85c) {
+    if (disposed) return;
+    const isDaytime = Number.isFinite(poolOpacity) && poolOpacity <= 0.08;
+    if (lampPoolsMesh?.material && Number.isFinite(poolOpacity)) {
+      lampPoolsMesh.material.opacity = isDaytime ? 0.0 : clamp(poolOpacity, 0, 1);
+      if (lampColorHex !== undefined) lampPoolsMesh.material.color.setHex(lampColorHex);
+    }
+    if (lampBulbHalos?.material && Number.isFinite(haloOpacity)) {
+      lampBulbHalos.material.opacity = isDaytime
+        ? clamp(Math.min(haloOpacity, 0.05), 0, 0.05)
+        : clamp(haloOpacity, 0, 1);
+      lampBulbHalos.material.color.setHex(isDaytime ? 0xd8d0c2 : lampColorHex);
+      lampBulbHalos.material.size = isDaytime ? 1.15 : 2.15;
+    }
+    if (lampHeadsMesh?.material) {
+      lampHeadsMesh.material.color.setHex(isDaytime ? 0xd8d0c2 : 0xffeed2);
+      lampHeadsMesh.material.emissive.setHex(lampColorHex);
+      lampHeadsMesh.material.emissiveIntensity = isDaytime ? 0.0 : 2.15;
+      lampHeadsMesh.userData._savedEmissive = lampHeadsMesh.material.emissiveIntensity;
+      lampHeadsMesh.material.roughness = isDaytime ? 0.34 : 0.18;
+    }
   }
 
   function setPreviewThumbnailMode(lite) {
@@ -4984,6 +5210,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     root,
     group: root,
     fxGroup,
+    lampPlacements: propPlacements.lamps,
     lampPoolsMesh,
     lampBulbHalos,
     waterRipples: waterRippleMesh,
@@ -4996,6 +5223,7 @@ export function createStreetSurfacesView(scene, world, _mountTargets = null) {
     setLiveReflection,
     resolveSurfaceAt,
     setSensorCleanMode,
+    setLampGlowOpacity,
     setPreviewThumbnailMode,
     update,
     diagnostics,

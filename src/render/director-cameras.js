@@ -9,7 +9,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 54,
     minFov: 15,
     maxFov: 84,
-    far: 480,
+    far: 1500,
     interactiveOrbit: true,
   }),
   Object.freeze({
@@ -19,7 +19,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 38,
     minFov: 14,
     maxFov: 68,
-    far: 72,
+    far: 1500,
     interactiveOrbit: false,
   }),
   Object.freeze({
@@ -29,7 +29,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 20,
     minFov: 8,
     maxFov: 42,
-    far: 210,
+    far: 1500,
     interactiveOrbit: false,
   }),
   Object.freeze({
@@ -39,7 +39,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 76,
     minFov: 26,
     maxFov: 96,
-    far: 240,
+    far: 1500,
     interactiveOrbit: false,
   }),
   Object.freeze({
@@ -49,7 +49,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 34,
     minFov: 13,
     maxFov: 62,
-    far: 210,
+    far: 1500,
     interactiveOrbit: false,
   }),
   Object.freeze({
@@ -59,7 +59,7 @@ export const DIRECTOR_CAMERA_SPECS = Object.freeze([
     baseFov: 68,
     minFov: 24,
     maxFov: 92,
-    far: 240,
+    far: 1500,
     interactiveOrbit: false,
   }),
 ]);
@@ -80,7 +80,7 @@ export function createDirectorCameras() {
   const camerasById = new Map();
   const perCameraZoom = new Map();
   for (const spec of DIRECTOR_CAMERA_SPECS) {
-    camerasById.set(spec.id, new THREE.PerspectiveCamera(spec.baseFov, 16 / 9, 0.1, spec.far ?? 480));
+    camerasById.set(spec.id, new THREE.PerspectiveCamera(spec.baseFov, 16 / 9, 0.1, spec.far ?? 1500));
     perCameraZoom.set(spec.id, 1);
   }
 
@@ -220,15 +220,16 @@ export function createDirectorCameras() {
     }
 
     if (spec.id === "bumper-tele-zoom") {
+      // Positioned forward of A-pillar & outboard of right fender so C-pillar/roof never occlude the telephoto frame
       tmpPos
-        .set(px, py + 1.52, pz)
-        .addScaledVector(tmpForward, -3.35)
-        .addScaledVector(tmpRight, 2.35);
+        .set(px, py + 1.16, pz)
+        .addScaledVector(tmpForward, 1.18)
+        .addScaledVector(tmpRight, 1.46);
       tmpPos.y = Math.max(tmpPos.y, groundMinimumY(world, tmpPos.x, tmpPos.z, 0.45));
       tmpTarget
-        .set(px, py + 0.92, pz)
-        .addScaledVector(tmpForward, 7.6)
-        .addScaledVector(tmpRight, -0.3);
+        .set(px, py + 0.88, pz)
+        .addScaledVector(tmpForward, 14.8)
+        .addScaledVector(tmpRight, 0.22);
       cam.position.copy(tmpPos);
       cam.lookAt(tmpTarget);
       cam.updateMatrixWorld(true);
@@ -237,14 +238,22 @@ export function createDirectorCameras() {
 
     if (spec.id === "front-sensor") {
       const mount = playerRig?.getCameraPose?.("sensor");
-      if (mount) {
-        tmpPos.set(mount.position.x, mount.position.y, mount.position.z);
-        tmpTarget.set(mount.target.x, mount.target.y, mount.target.z);
+      const isCabOver = Boolean(mount && mount.position.z >= 1.25);
+      if (isCabOver && playerObj?.localToWorld) {
+        tmpPos.set(mount.position.x, 1.52, 2.24);
+        tmpTarget.set(mount.position.x, 1.04, 24.24);
+        playerObj.localToWorld(tmpPos);
+        playerObj.localToWorld(tmpTarget);
+      } else if (playerObj?.localToWorld) {
+        // Pulled back/up above the cowl (ahead of z<=0.886 windshield) so the sculpted white SUV hood
+        // and front fenders occupy the bottom ~14% of FRONT HOOD WIDE without windshield occlusion.
+        tmpPos.set(0, 1.66, 0.92);
+        tmpTarget.set(0, 1.12, 22.92);
         playerObj.localToWorld(tmpPos);
         playerObj.localToWorld(tmpTarget);
       } else {
-        tmpPos.set(px, py + 1.48, pz).addScaledVector(tmpForward, 1.55);
-        tmpTarget.copy(tmpPos).addScaledVector(tmpForward, 22);
+        tmpPos.set(px, py + 1.66, pz).addScaledVector(tmpForward, 0.92);
+        tmpTarget.set(px, py + 1.12, pz).addScaledVector(tmpForward, 22.92);
       }
       cam.position.copy(tmpPos);
       cam.lookAt(tmpTarget);
@@ -254,14 +263,14 @@ export function createDirectorCameras() {
 
     if (spec.id === "side-flank-zoom") {
       tmpPos
-        .set(px, py + 1.82, pz)
-        .addScaledVector(tmpRight, 6.85)
-        .addScaledVector(tmpForward, 1.35);
+        .set(px, py + 1.90, pz)
+        .addScaledVector(tmpRight, 7.45)
+        .addScaledVector(tmpForward, 0.85);
       tmpPos.y = Math.max(tmpPos.y, groundMinimumY(world, tmpPos.x, tmpPos.z, 0.45));
       tmpTarget
-        .set(px, py + 0.96, pz)
-        .addScaledVector(tmpForward, 0.85)
-        .addScaledVector(tmpRight, -0.6);
+        .set(px, py + 0.92, pz)
+        .addScaledVector(tmpForward, 0.35)
+        .addScaledVector(tmpRight, -0.35);
       cam.position.copy(tmpPos);
       cam.lookAt(tmpTarget);
       cam.updateMatrixWorld(true);
@@ -329,14 +338,26 @@ export function createDirectorCameras() {
     { hideRigForFrontRear, playerRigRoot, viewportWidth, viewportHeight } = {},
   ) {
     if (!preparedEntries.length) return;
-    const fullW = Math.max(1, Math.round(viewportWidth || renderer.domElement.clientWidth || 1));
-    const fullH = Math.max(1, Math.round(viewportHeight || renderer.domElement.clientHeight || 1));
+    const fullW = Math.max(1, Math.round(viewportWidth || renderer.domElement?.clientWidth || 1));
+    const fullH = Math.max(1, Math.round(viewportHeight || renderer.domElement?.clientHeight || 1));
+    const targetDpr = Math.min((typeof window !== "undefined" && window.devicePixelRatio) || 1, 2);
+    if (
+      typeof renderer.getPixelRatio === "function" &&
+      typeof renderer.setDrawingBufferSize === "function" &&
+      Math.abs(renderer.getPixelRatio() - targetDpr) > 1e-3
+    ) {
+      renderer.setDrawingBufferSize(fullW, fullH, targetDpr);
+    }
     const prevAutoClear = renderer.autoClear;
+    const prevToneMapping = renderer.toneMapping;
+    const prevToneMappingExposure = renderer.toneMappingExposure;
     renderer.getClearColor(prevClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, fullW, fullH);
-    renderer.setClearColor(0x0b1311, 1);
+    renderer.setClearColor(0x1b1917, 1);
     renderer.clear(true, true, false);
     renderer.setClearColor(prevClearColor, prevClearAlpha);
     renderer.autoClear = false;
@@ -346,13 +367,17 @@ export function createDirectorCameras() {
         const entry = preparedEntries[i];
         const { x, y, width, height } = entry.viewport;
         if (width <= 0 || height <= 0) continue;
+        if (entry.camera.far < 1200) {
+          entry.camera.far = 1500;
+          entry.camera.updateProjectionMatrix();
+        }
         renderer.setViewport(x, y, width, height);
         renderer.setScissor(x, y, width, height);
         renderer.clearDepth();
         const hideBody = Boolean(
           hideRigForFrontRear &&
             playerRigRoot &&
-            (entry.id === "front-sensor" || entry.id === "rear-tail"),
+            entry.id === "rear-tail",
         );
         const prevVis = playerRigRoot?.visible;
         if (hideBody) playerRigRoot.visible = false;
@@ -366,6 +391,8 @@ export function createDirectorCameras() {
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, fullW, fullH);
       renderer.autoClear = prevAutoClear;
+      renderer.toneMapping = prevToneMapping;
+      renderer.toneMappingExposure = prevToneMappingExposure;
     }
   }
 

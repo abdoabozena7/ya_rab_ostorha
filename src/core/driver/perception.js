@@ -50,20 +50,37 @@ export const SOLID_PROP_KINDS = Object.freeze(["city-lamp", "city-furniture", "c
 
 /* -------------------------------------------------------------- obstacles */
 
-function observedKinematics(actor) {
+const scratchByWorld = new WeakMap();
+const neverWreck = () => false;
+const laneOptions = Object.freeze({ maxPsi: 0.6 });
+const defaultPerceptionOptions = Object.freeze({});
+
+function perceptionScratch(world) {
+  let pool = scratchByWorld.get(world);
+  if (!pool) scratchByWorld.set(world, pool = { depth: 0, slots: [] });
+  return pool;
+}
+
+function borrowScratch(pool) {
+  // Wreck classifiers and injected indexes can synchronously re-enter perception.
+  return pool.slots[pool.depth++] ??= {
+    actors: [], statics: [], zoneActors: [], nearbyZones: [], keys: [], owners: [],
+    roadProbe: { x: 0, z: 0 }, zoneCenter: { x: 0, z: 0 }, seen: new WeakMap(), stamp: 0,
+  };
+}
+
+function queryNear(index, point, radius, scratch) {
+  return typeof index.nearInto === "function" ? index.nearInto(point, radius, scratch) : index.near(point, radius);
+}
+
+function predictVehicle(actor, obstacle) {
   const prev = actor.previous;
   const speed = Math.max(actor.speed ?? 0, 0);
-  let omega = 0;
-  let accel = 0;
+  let omega = 0, accel = 0;
   if (prev && Number.isFinite(prev.heading)) {
     omega = clamp(angleDelta(actor.heading, prev.heading) / STEP, -0.9, 0.9);
     accel = clamp((speed - Math.max(prev.speed ?? speed, 0)) / STEP, -8, 4);
   }
-  return { speed, omega, accel };
-}
-
-function predictVehicle(actor, obstacle) {
-  const { speed, omega, accel } = observedKinematics(actor);
   const braking = accel < -1.5;
   let x = actor.x;
   let z = actor.z;
@@ -80,28 +97,31 @@ function predictVehicle(actor, obstacle) {
     obstacle.ph[k] = actor.heading + omega * 0.8 * (1 - Math.exp(-t / 0.8));
     prevT = t;
   }
-  return { speed, omega };
+  obstacle.speed = speed;
 }
 
 // A walker on the roadway, crossing, or facing it close enough to step in keeps the full safety margin;
 // one strolling along the pavement is not a reason to swerve or stop.
-function walkerHeadsForRoadway(world, actor, speed) {
+function walkerHeadsForRoadway(world, actor, speed, probe) {
   const safeSpace = world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE;
   if (actor.crossing || pointOnRoad(actor, world.roads, 0)) return true;
   const hx = Math.sin(actor.heading ?? 0);
   const hz = Math.cos(actor.heading ?? 0);
   const horizonS = safeSpace ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
   const reach = Math.max(safeSpace ? 2.2 : 1.8, speed * horizonS);
-  for (let d = 0.6; d <= reach + 1e-6; d += 0.6)
-    if (pointOnRoad({ x: actor.x + hx * d, z: actor.z + hz * d }, world.roads, 0)) return true;
+  for (let d = 0.6; d <= reach + 1e-6; d += 0.6) {
+    probe.x = actor.x + hx * d;
+    probe.z = actor.z + hz * d;
+    if (pointOnRoad(probe, world.roads, 0)) return true;
+  }
   return speed < (safeSpace ? 0.55 : 0.3) && pointOnRoad(actor, world.roads, safeSpace ? -0.85 : -0.4);
 }
 
-function predictPedestrian(world, actor, obstacle, gaps) {
+function predictPedestrian(world, actor, obstacle, gaps, probe) {
   const speed = Math.max(actor.speed ?? 0, 0);
   const sx = Math.sin(actor.heading ?? 0) * speed;
   const sz = Math.cos(actor.heading ?? 0) * speed;
-  const roadway = walkerHeadsForRoadway(world, actor, speed);
+  const roadway = walkerHeadsForRoadway(world, actor, speed, probe);
   const pedHorizon = world?.config?.safeSpaceProfile === SAFE_SPACE_PROFILE
     ? SAFE_SPACE_PEDESTRIAN_HORIZON_S : PEDESTRIAN_HORIZON_S;
   const horizon = roadway ? pedHorizon : SIDEWALK_HORIZON_S;
@@ -132,11 +152,21 @@ function newObstacle(source, kind, gaps) {
   };
 }
 
-export function gatherObstacles(world, player, gaps = DEFAULT_GAPS, isWreckActor = () => false) {
+export function gatherObstacles(world, player, gaps = DEFAULT_GAPS, isWreckActor = neverWreck) {
+  const pool = perceptionScratch(world);
+  const scratch = borrowScratch(pool);
+  try {
+    return gatherObstaclesWithScratch(world, player, gaps, isWreckActor, scratch);
+  } finally {
+    pool.depth--;
+  }
+}
+
+function gatherObstaclesWithScratch(world, player, gaps, isWreckActor, scratch) {
   const out = [];
   const hx = Math.sin(player.heading);
   const hz = Math.cos(player.heading);
-  const near = world.actorIndex.near(player, 66);
+  const near = queryNear(world.actorIndex, player, 66, scratch.actors);
   for (let i = 0; i < near.length; i++) {
     const actor = near[i];
     if (actor === player) continue;
@@ -147,20 +177,19 @@ export function gatherObstacles(world, player, gaps = DEFAULT_GAPS, isWreckActor
     if (actor.type === "pedestrian") {
       if (forward < -4 || forward > 42 || Math.abs(lateral) > 12) continue;
       const o = newObstacle(actor, "pedestrian", gaps);
-      predictPedestrian(world, actor, o, gaps);
+      predictPedestrian(world, actor, o, gaps, scratch.roadProbe);
       out.push(o);
       continue;
     }
     if (actor.type !== "vehicle") continue;
     if (forward < -14 || forward > 66) continue;
     const o = newObstacle(actor, actor.kind === "truck" ? "truck" : "vehicle", gaps);
-    const kin = predictVehicle(actor, o);
-    o.speed = kin.speed;
+    predictVehicle(actor, o);
     o.wreck = isWreckActor(world, actor);
     if (o.wreck) { o.kind = "accident"; o.gaps = gaps.wreck; }
     // Lateral closing speed toward the ego travel line, from the actor's own heading and speed.
     const rel = angleDelta(actor.heading, player.heading);
-    const vLat = kin.speed * Math.sin(rel);
+    const vLat = o.speed * Math.sin(rel);
     o.lateralClosing = lateral > 0 ? -vLat : vLat;
     o.forward = forward;
     o.lateral = lateral;
@@ -176,7 +205,7 @@ export function gatherObstacles(world, player, gaps = DEFAULT_GAPS, isWreckActor
     o.parallelRear = o.passing && Math.abs(rel) < 0.22 && forward < length * 0.5 && bodyClear >= 0.7 && o.lateralClosing <= 0.25;
     out.push(o);
   }
-  const statics = world.staticIndex.near(player, 52);
+  const statics = queryNear(world.staticIndex, player, 52, scratch.statics);
   for (let i = 0; i < statics.length; i++) {
     const s = statics[i];
     const dx = s.x - player.x;
@@ -194,7 +223,8 @@ export function gatherObstacles(world, player, gaps = DEFAULT_GAPS, isWreckActor
     }
     out.push(o);
   }
-  for (const o of out) {
+  for (let i = 0; i < out.length; i++) {
+    const o = out[i];
     o.hard = o.gaps.hard;
     if (overlaps(player, o.source, o.gaps.hard) || o.parallelRear) o.hard = 0;
   }
@@ -224,6 +254,27 @@ function claimsZone(player, car, zone, cx, cz) {
   return toward && gap <= 2 + speed * ZONE_ENTRY_HORIZON_S;
 }
 
+function insideZone(zone, x, z, margin) {
+  return x >= zone.minX - margin && x <= zone.maxX + margin && z >= zone.minZ - margin && z <= zone.maxZ + margin;
+}
+
+function ownerOfZone(scratch, id) {
+  if (typeof id !== "string") return undefined;
+  const { keys, owners } = scratch;
+  // Later reservation entries win, as with the former insertion-ordered Map.
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i];
+    let start = 0;
+    while (start <= key.length) {
+      let end = key.indexOf("+", start);
+      if (end < 0) end = key.length;
+      if (end - start === id.length && key.startsWith(id, start)) return owners[i];
+      start = end + 1;
+    }
+  }
+  return undefined;
+}
+
 // The first conflict zone on the planned route that another car owns or sits in. The district ticket queue
 // only notices an approach a braking distance away, so the car reads the junction early and glides to its line.
 export function contestedZoneAhead(world, player) {
@@ -231,17 +282,39 @@ export function contestedZoneAhead(world, player) {
   const behavior = world.districtBehavior;
   const path = player.path;
   if (!zones?.length || !behavior || !path || path.length < 2) return null;
+  const pool = perceptionScratch(world);
+  const scratch = borrowScratch(pool);
+  try {
+    return scanContestedZones(world, player, zones, behavior, path, scratch);
+  } finally {
+    pool.depth--;
+  }
+}
+
+function scanContestedZones(world, player, zones, behavior, path, scratch) {
   const pad = (player.length ?? 4.2) / 2 + 0.3;
-  const owners = new Map();
-  for (const [key, lease] of Object.entries(behavior.reservations ?? {}))
-    for (const id of key.split("+")) owners.set(id, lease.ownerId);
+  const { keys, owners, nearbyZones, seen, zoneCenter, zoneActors } = scratch;
+  const reservations = behavior.reservations;
+  let keyCount = 0;
+  for (const key in reservations) {
+    if (!Object.hasOwn(reservations, key)) continue;
+    keys[keyCount] = key;
+    owners[keyCount++] = reservations[key].ownerId;
+  }
+  keys.length = owners.length = keyCount;
   const reach = ZONE_LOOKAHEAD_M + 14;
-  const near = zones.filter((z) => z.maxX > player.x - reach && z.minX < player.x + reach &&
-    z.maxZ > player.z - reach && z.minZ < player.z + reach);
-  if (!near.length) return null;
-  const inside = (z, x, z2, margin) => x >= z.minX - margin && x <= z.maxX + margin && z2 >= z.minZ - margin && z2 <= z.maxZ + margin;
-  const seen = new Set();
-  for (const z of near) if (inside(z, player.x, player.z, 0)) seen.add(z);
+  const stamp = ++scratch.stamp;
+  const minX = player.x - reach, maxX = player.x + reach;
+  const minZ = player.z - reach, maxZ = player.z + reach;
+  let nearCount = 0;
+  for (let i = 0; i < zones.length; i++) {
+    const zone = zones[i];
+    if (!(zone.maxX > minX && zone.minX < maxX && zone.maxZ > minZ && zone.minZ < maxZ)) continue;
+    nearbyZones[nearCount++] = zone;
+    if (insideZone(zone, player.x, player.z, 0)) seen.set(zone, stamp);
+  }
+  nearbyZones.length = nearCount;
+  if (nearCount === 0) return null;
   let dist = 0;
   let prevX = player.x;
   let prevZ = player.z;
@@ -250,16 +323,26 @@ export function contestedZoneAhead(world, player) {
     dist += Math.hypot(p.x - prevX, p.z - prevZ);
     prevX = p.x;
     prevZ = p.z;
-    for (const z of near) {
-      if (seen.has(z) || !inside(z, p.x, p.z, pad)) continue;
-      seen.add(z);
-      const owner = owners.get(z.id);
+    for (let j = 0; j < nearCount; j++) {
+      const z = nearbyZones[j];
+      if (seen.get(z) === stamp || !insideZone(z, p.x, p.z, pad)) continue;
+      seen.set(z, stamp);
+      const owner = ownerOfZone(scratch, z.id);
       let busy = owner !== undefined && owner !== player.id;
       if (!busy) {
         const cx = (z.minX + z.maxX) / 2;
         const cz = (z.minZ + z.maxZ) / 2;
-        const others = world.actorIndex.near({ x: cx, z: cz }, Math.hypot(z.maxX - z.minX, z.maxZ - z.minZ) / 2 + 14 + 2.2 * 16);
-        busy = others.some((a) => a !== player && a.type === "vehicle" && claimsZone(player, a, z, cx, cz));
+        zoneCenter.x = cx;
+        zoneCenter.z = cz;
+        const others = queryNear(world.actorIndex, zoneCenter,
+          Math.hypot(z.maxX - z.minX, z.maxZ - z.minZ) / 2 + 14 + 2.2 * 16, zoneActors);
+        for (let k = 0; k < others.length; k++) {
+          const a = others[k];
+          if (a !== player && a.type === "vehicle" && claimsZone(player, a, z, cx, cz)) {
+            busy = true;
+            break;
+          }
+        }
       }
       if (busy) {
         return {
@@ -275,7 +358,7 @@ export function contestedZoneAhead(world, player) {
 /* ------------------------------------------------------------- perception */
 
 // Junction hold/approach/contested-zone sensing. `memory` carries the throttled zone scan between ticks.
-function senseJunction(world, player, strategy, memory) {
+function senseJunction(world, player, strategy, memory, out) {
   const behavior = world.districtBehavior;
   const hold = strategy.obeyJunctionHolds ? behavior?.holds?.[player.id] : undefined;
   const approach = strategy.obeyJunctionHolds ? behavior?.approaches?.[player.id] : undefined;
@@ -291,26 +374,37 @@ function senseJunction(world, player, strategy, memory) {
     ? { distanceM: memory.zoneAhead.distanceM - ((player.distance ?? 0) - memory.zoneAhead.odometerM),
       stopBeforeM: memory.zoneAhead.stopBeforeM, zoneId: memory.zoneAhead.zoneId } : null;
   const gate = hold ?? busyApproach ?? (zoneAhead && zoneAhead.distanceM > 0 ? zoneAhead : null);
-  return { hold, busyApproach, gate, gateOnly: Boolean(gate) && gate !== hold && gate !== busyApproach };
+  out.hold = hold;
+  out.busyApproach = busyApproach;
+  out.gate = gate;
+  out.gateOnly = Boolean(gate) && gate !== hold && gate !== busyApproach;
+}
+
+function fillPerceptionObstacles(world, player, strategy, out) {
+  const obstacles = gatherObstacles(world, player, strategy.gaps ?? DEFAULT_GAPS, strategy.isWreckActor);
+  const lane = laneFrame(world, player, laneOptions);
+  out.obstacles = obstacles;
+  out.lane = lane;
+  return out;
 }
 
 // Obstacles with their predicted poses plus the lane frame, gathered on the planner's evaluation ticks.
 export function perceiveObstacles(world, player, strategy) {
-  return {
-    obstacles: gatherObstacles(world, player, strategy.gaps ?? DEFAULT_GAPS, strategy.isWreckActor),
-    lane: laneFrame(world, player, { maxPsi: 0.6 }),
-  };
+  return fillPerceptionObstacles(world, player, strategy, { obstacles: null, lane: null });
 }
 
 // The unified corridor picture: junction gate + road limit every tick, obstacles and lane when requested.
 export function perceiveCorridor(world, player, strategy, memory = { zoneTick: -99, zoneAhead: null, zoneIgnoreUntil: -1 },
-  { obstacles = true } = {}) {
-  const junction = senseJunction(world, player, strategy, memory);
+  { obstacles = true } = defaultPerceptionOptions) {
   const perception = {
-    ...junction, road: onRoadLimit(world, player), roads: world.roads, obstacles: null, lane: null,
+    hold: undefined, busyApproach: null, gate: null, gateOnly: false,
+    road: null, roads: null, obstacles: null, lane: null,
     // Lets the planner pay for obstacle gathering only on the ticks it actually evaluates.
-    refresh: () => Object.assign(perception, perceiveObstacles(world, player, strategy)),
+    refresh: () => fillPerceptionObstacles(world, player, strategy, perception),
   };
+  senseJunction(world, player, strategy, memory, perception);
+  perception.road = onRoadLimit(world, player);
+  perception.roads = world.roads;
   if (obstacles) perception.refresh();
   return perception;
 }

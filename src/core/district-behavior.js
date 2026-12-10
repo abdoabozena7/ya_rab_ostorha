@@ -14,10 +14,10 @@ import {
   roadProject,
   sweepSafe,
 } from "./geometry.js";
-import { approachingWalkVehicle, pedestrianMotion } from "./pedestrian.js";
+import { approachingWalkVehicle, isNaturalCrowd, pedestrianMotion } from "./pedestrian.js";
 import { canLeaveWalkMargin, planWalk, walkSegmentBlocker, walkSegmentClear } from "./walk-route.js";
 import {
-  followPath, hasImmutablePathPoints, integrateVehicle, markImmutablePath, nearestPathPoint, vehicleProbe,
+  createVehicleProbeScratch, followPath, hasImmutablePathPoints, integrateVehicle, markImmutablePath, nearestPathPoint, vehicleProbeInto,
 } from "./vehicle.js";
 import { planDistrictRoute } from "./district-navigation.js";
 import { SpatialIndex, acquireWorldActorIndex } from "./spatial-index.js";
@@ -177,10 +177,11 @@ function closestWalkway(world, person) {
 }
 
 function clearWalkTarget(world, person, target) {
-  const stopped = (world.actors ?? []).filter((actor) =>
-    actor.type === "vehicle" && Math.abs(actor.speed) < 0.8);
-  return walkSegmentClear(person, target, target,
-    (world.statics ?? []).concat(stopped), 0.12);
+  let count = 0;
+  for (const body of world.statics ?? []) walkTargetSolids[count++] = body;
+  for (const actor of world.actors ?? []) if (isStoppedVehicle(actor)) walkTargetSolids[count++] = actor;
+  walkTargetSolids.length = count;
+  return walkSegmentClear(person, target, target, walkTargetSolids, 0.12);
 }
 
 function clearWalkLeg(world, person, target) {
@@ -226,6 +227,16 @@ export function nextDistrictWalk(world, person) {
   const draw = world.rng.next();
   let pattern = HUMAN_PATTERNS[Math.min(HUMAN_PATTERNS.length - 1,
     Math.floor(draw * HUMAN_PATTERNS.length))];
+  const naturalCrowd = isNaturalCrowd(world, person);
+  const onDrivingAsphalt =
+    naturalCrowd &&
+    pointOnRoad(person, world.district?.drivingRoads ?? world.roads ?? []);
+  if (naturalCrowd && pattern === "hesitant") {
+    pattern = "crossing";
+  }
+  if (onDrivingAsphalt && pattern === "stationary") {
+    pattern = "parallel";
+  }
   const stride = world.rng.range(6, 14);
   const holdS = world.rng.range(0.45, 1.15);
   const isCrosswalk = walkway.crosswalk === true && world.config?.cityIntegrity === CITY_INTEGRITY_V1;
@@ -350,11 +361,40 @@ export function nextDistrictWalk(world, person) {
   return true;
 }
 
+const approachingActors = [];
+const walkPlanActors = [], walkPlanStatics = [], walkPlanObstacles = [];
+const walkCornerActors = [], walkCornerStatics = [], walkCornerObstacles = [];
+const walkTargetSolids = [];
+const stoppedWalkerBoxes = [];
+const walkGoalKeys = new WeakMap();
+const walkTargetProbe = { type: "pedestrian", radius: 0, x: 0, z: 0 };
+const walkMidpoint = { x: 0, z: 0 };
+const walkerDrafts = new WeakMap();
+
+function queryNear(index, point, radius, scratch) {
+  return typeof index.nearInto === "function" ? index.nearInto(point, radius, scratch) : index.near(point, radius);
+}
+
+function copyInto(out, source) {
+  for (const k in out) if (!Object.hasOwn(source, k)) delete out[k];
+  for (const k in source) if (Object.hasOwn(source, k)) out[k] = source[k];
+  return out;
+}
+
+function walkGoalKey(target) {
+  let entry = walkGoalKeys.get(target);
+  if (entry && Object.is(target.x, entry.x) && Object.is(target.z, entry.z)) return entry.key;
+  if (!entry) walkGoalKeys.set(target, entry = {});
+  entry.x = target.x;
+  entry.z = target.z;
+  return entry.key = `${target.x},${target.z}`;
+}
+
 function approachingVehicle(world, person, range = 15) {
   if (world.config?.cityIntegrity === CITY_INTEGRITY_V1) {
     const target = person.walkRoute?.[0] ?? person.target;
     const car = approachingWalkVehicle(person, target,
-      world.actorIndex?.near(person, range) ?? world.actors, range);
+      world.actorIndex ? queryNear(world.actorIndex, person, range, approachingActors) : world.actors, range);
     return car ? { triggerActorId: car.id, distanceM: distance(person, car), speedMps: car.speed } : null;
   }
   let nearest = null, best = range;
@@ -375,16 +415,31 @@ function approachingVehicle(world, person, range = 15) {
   return nearest ? { triggerActorId: nearest.id, distanceM: best, speedMps: nearest.speed } : null;
 }
 
-function copyWalker(person) {
-  return {
-    ...person, target: person.target ? { ...person.target } : { x: person.x, z: person.z },
-    walkRoute: person.walkRoute?.map((point) => ({ ...point })) ?? null,
-    district: {
-      ...person.district,
-      origin: person.district?.origin ? { ...person.district.origin } : null,
-      destination: person.district?.destination ? { ...person.district.destination } : null,
-    },
-  };
+function copyWalker(person, reuseProposal) {
+  if (!reuseProposal) {
+    return {
+      ...person,
+      target: person.target ? { ...person.target } : { x: person.x, z: person.z },
+      walkRoute: person.walkRoute?.map(point => ({ ...point })) ?? null,
+      district: {
+        ...person.district,
+        origin: person.district?.origin ? { ...person.district.origin } : null,
+        destination: person.district?.destination ? { ...person.district.destination } : null,
+      },
+    };
+  }
+  let draft = walkerDrafts.get(person);
+  if (!draft) walkerDrafts.set(person, draft = { working: {}, states: [{}, {}] });
+  const working = copyInto(draft.working, person);
+  // A rejected movement must leave the actor's currently accepted district state untouched.
+  const stateOut = person.district === draft.states[0] ? draft.states[1] : draft.states[0];
+  const state = copyInto(stateOut, person.district);
+  working.target = person.target || { x: person.x, z: person.z };
+  working.walkRoute = person.walkRoute ?? null;
+  state.origin = person.district?.origin || null;
+  state.destination = person.district?.destination || null;
+  working.district = state;
+  return working;
 }
 
 function escapeStoppedVehicle(person, obstacles) {
@@ -404,25 +459,36 @@ function escapeStoppedVehicle(person, obstacles) {
   return [];
 }
 
-function prepareWalkRoute(world, person) {
-  const key = `${person.target.x},${person.target.z}`;
+function prepareWalkRoute(world, person, sharedRoute) {
+  const key = walkGoalKey(person.target);
+  let obstacles = null;
+  const allowMarginExit = canLeaveWalkMargin(world, person);
   if (person.walkGoal !== key || !person.walkRoute ||
       world.tick >= (person.walkPlanTick ?? 0) + 90) {
-    const nearby = world.actorIndex.near(person, 28);
-    const obstacles = nearby.filter((actor) =>
-      actor.id !== person.id && actor.type !== "pedestrian" && Math.abs(actor.speed ?? 0) < 0.8)
-      .concat(world.staticIndex.near(person, 34));
-    // Conservative planning boxes give a stopped peer detour nodes; physical
-    // walking and World's guard still use the actual circular human bodies.
-    for (const actor of nearby)
-      if (actor.id !== person.id && actor.type === "pedestrian" &&
-          actor.speed < 0.1 && actor.wait >= 1)
-        obstacles.push({
-          id: actor.id, type: "static", x: actor.x, z: actor.z, heading: 0,
-          width: actor.radius * 2, length: actor.radius * 2,
-        });
+    const nearby = queryNear(world.actorIndex, person, 28, walkPlanActors);
+    const statics = queryNear(world.staticIndex, person, 34, walkPlanStatics);
+    obstacles = walkPlanObstacles;
+    let count = 0;
+    for (let i = 0; i < nearby.length; i++) {
+      const actor = nearby[i];
+      if (actor.id !== person.id && actor.type !== "pedestrian" && Math.abs(actor.speed ?? 0) < 0.8)
+        obstacles[count++] = actor;
+    }
+    for (let i = 0; i < statics.length; i++) obstacles[count++] = statics[i];
+    // Conservative boxes offer detour nodes; physical motion still uses circle bodies.
+    let boxCount = 0;
+    for (let i = 0; i < nearby.length; i++) {
+      const actor = nearby[i];
+      if (actor.id === person.id || actor.type !== "pedestrian" || !(actor.speed < 0.1 && actor.wait >= 1)) continue;
+      const box = stoppedWalkerBoxes[boxCount++] ??= { id: null, type: "static", x: 0, z: 0, heading: 0, width: 0, length: 0 };
+      box.id = actor.id;
+      box.x = actor.x;
+      box.z = actor.z;
+      box.width = box.length = actor.radius * 2;
+      obstacles[count++] = box;
+    }
+    obstacles.length = count;
     const first = person.walkRoute?.[0];
-    const allowMarginExit = canLeaveWalkMargin(world, person);
     if (person.walkGoal !== key || !first ||
         !walkSegmentClear(person, person, first, obstacles, 0.12, allowMarginExit)) {
       person.walkRoute = planWalk(person, person.target, obstacles, allowMarginExit);
@@ -432,8 +498,38 @@ function prepareWalkRoute(world, person) {
     person.walkGoal = key;
     person.walkPlanTick = world.tick;
   }
-  while (person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) < 0.25)
-    person.walkRoute.shift();
+  while (person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) < 0.25) {
+    if (person.walkRoute === sharedRoute) person.walkRoute = sharedRoute.slice(1);
+    else person.walkRoute.shift();
+  }
+  if (isNaturalCrowd(world, person) && person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) <= 1.15) {
+    let cornerObstacles = obstacles;
+    if (!cornerObstacles) {
+      cornerObstacles = walkCornerObstacles;
+      const statics = queryNear(world.staticIndex, person, 18, walkCornerStatics);
+      const actors = queryNear(world.actorIndex, person, 12, walkCornerActors);
+      let count = 0;
+      for (let i = 0; i < statics.length; i++) cornerObstacles[count++] = statics[i];
+      for (let i = 0; i < actors.length; i++) {
+        const actor = actors[i];
+        if (actor.id !== person.id && actor.type !== "pedestrian" && Math.abs(actor.speed ?? 0) < 0.8)
+          cornerObstacles[count++] = actor;
+      }
+      cornerObstacles.length = count;
+    }
+    const drivingRoads = world.district?.drivingRoads ?? world.roads ?? [];
+    while (person.walkRoute.length > 1 && distance(person, person.walkRoute[0]) <= 1.15) {
+      const nextPt = person.walkRoute[1];
+      if (!walkSegmentClear(person, person, nextPt, cornerObstacles, 0.12, allowMarginExit)) break;
+      if (!person.crossing && drivingRoads.length > 0 && !pointOnRoad(person, drivingRoads) && !pointOnRoad(nextPt, drivingRoads)) {
+        walkMidpoint.x = (person.x + nextPt.x) * 0.5;
+        walkMidpoint.z = (person.z + nextPt.z) * 0.5;
+        if (pointOnRoad(walkMidpoint, drivingRoads)) break;
+      }
+      if (person.walkRoute === sharedRoute) person.walkRoute = sharedRoute.slice(1);
+      else person.walkRoute.shift();
+    }
+  }
 }
 
 function isStoppedVehicle(actor) {
@@ -454,12 +550,13 @@ export function createWalkTargetQuery(actors) {
     maxRadius = Math.max(maxRadius, Math.hypot(actor.length, actor.width) / 2);
     parked.add({ x: actor.x, z: actor.z, actor, order });
   }
+  const near = [];
   return target => {
     const reach = target.radius + maxRadius + WALK_TARGET_GAP;
     if (!Number.isFinite(reach) || !Number.isFinite(target.x) || !Number.isFinite(target.z))
       return findWalkTargetBlocker(actors, target);
     let first;
-    for (const candidate of parked.near(target, reach)) {
+    for (const candidate of parked.nearInto(target, reach, near)) {
       if ((!first || candidate.order < first.order) &&
           overlaps(target, candidate.actor, WALK_TARGET_GAP)) first = candidate;
     }
@@ -468,10 +565,11 @@ export function createWalkTargetQuery(actors) {
 }
 
 /** Uses the ordinary articulated body's acceleration, turning and continuous guard. */
-export function stepDistrictPedestrian(world, person, targetBlocker) {
+export function stepDistrictPedestrian(world, person, targetBlocker, reuseProposal = false) {
   if (!isDistrict(world)) return pedestrianMotion(world, person);
   initializeDistrictActor(world, person);
-  const working = copyWalker(person), state = working.district;
+  const working = copyWalker(person, reuseProposal), state = working.district;
+  const sharedRoute = person.walkRoute;
   const behavior = stateFor(world), observations = behavior.observedPedestrians;
   const acceptedDistance = Math.max(0,
     (person.distance ?? 0) - (observations[person.id] ?? person.distance ?? 0));
@@ -480,8 +578,10 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
   state.observedDistanceM = person.distance ?? 0;
   if (!state.caseId && !person.target) nextDistrictWalk(world, working);
   if (!state.caseId && world.tick >= (state.targetRetryTick ?? 0)) {
-    const target = { type: "pedestrian", radius: working.radius,
-      x: working.target.x, z: working.target.z };
+    const target = walkTargetProbe;
+    target.radius = working.radius;
+    target.x = working.target.x;
+    target.z = working.target.z;
     const blocker = targetBlocker ? targetBlocker(target) : findWalkTargetBlocker(world.actors, target);
     if (blocker) {
       state.targetRetryTick = world.tick + 90;
@@ -491,13 +591,16 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
       state.targetRetryTick = world.tick + 12;
     }
   }
+  const naturalCrowd = isNaturalCrowd(world, person);
+  const drivingRoads = world.district?.drivingRoads ?? world.roads ?? [];
+  const onDrivingRoad = naturalCrowd && drivingRoads.length > 0 && pointOnRoad(working, drivingRoads);
   const progressed = (person.distance ?? 0) - (state.startedDistanceM ?? 0);
   let vehicle, approachChecked = false;
   let hold = false;
   if (!state.caseId && state.stage === "await-approach") {
     vehicle = approachingVehicle(world, working);
     approachChecked = true;
-    hold = !vehicle && world.tick < state.holdUntilTick;
+    hold = !onDrivingRoad && !vehicle && world.tick < state.holdUntilTick;
     if (!hold) {
       state.stage = "moving";
       working.pause = 0;
@@ -505,8 +608,15 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
         vehicle ?? {});
     }
   }
-  if (!state.caseId && state.pattern === "stationary" && world.tick < state.holdUntilTick)
-    hold = true;
+  if (!state.caseId && state.pattern === "stationary" && world.tick < state.holdUntilTick) {
+    if (onDrivingRoad) {
+      hold = false;
+      working.pause = 0;
+      nextDistrictWalk(world, working);
+    } else {
+      hold = true;
+    }
+  }
   if (!state.caseId && state.pattern === "stationary" && world.tick >= state.holdUntilTick) {
     event(world, person, "resume", "bounded-curb-hold-complete");
     nextDistrictWalk(world, working);
@@ -516,16 +626,37 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
       (world.config?.cityIntegrity !== CITY_INTEGRITY_V1 ||
         (person.crossing && person.road && state.origin &&
           !pointOnRoad(state.origin, [person.road]) && pointOnRoad(person, [person.road])))) {
-    if (!approachChecked) vehicle = approachingVehicle(world, working);
+    if (!approachChecked) {
+      vehicle = approachingVehicle(world, working);
+      approachChecked = true;
+    }
     if (vehicle) {
       state.reactionDone = true;
-      state.holdUntilTick = world.tick + Math.ceil(state.holdS / STEP);
-      state.stage = state.pattern === "retreat" ? "retreating" : "hesitating";
-      if (state.pattern === "retreat") {
-        working.target = { ...state.origin };
-        working.walkRoute = null;
-        working.crossing = false;
-        state.holdAtTarget = true;
+      if (naturalCrowd && state.pattern === "hesitant") {
+        // Under natural-crowd-v1, never freeze mid-asphalt; retreat to origin if closer, else hurry across.
+        const canRetreat =
+          state.origin &&
+          !pointOnRoad(state.origin, drivingRoads) &&
+          distance(working, state.origin) < distance(working, working.target) * 0.85;
+        if (canRetreat) {
+          state.stage = "retreating";
+          working.target = { ...state.origin };
+          working.walkRoute = null;
+          working.crossing = false;
+          state.holdAtTarget = true;
+        } else {
+          state.stage = "moving";
+        }
+        working.pause = 0;
+      } else {
+        state.holdUntilTick = world.tick + Math.ceil(state.holdS / STEP);
+        state.stage = state.pattern === "retreat" ? "retreating" : "hesitating";
+        if (state.pattern === "retreat") {
+          working.target = { ...state.origin };
+          working.walkRoute = null;
+          working.crossing = false;
+          state.holdAtTarget = true;
+        }
       }
       event(world, person, state.stage, "vehicle-approach-after-entry", {
         ...vehicle, acceptedProgressM: progressed,
@@ -533,9 +664,10 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
     }
   }
   if (!state.caseId && state.stage === "hesitating") {
-    hold = world.tick < state.holdUntilTick;
+    hold = !onDrivingRoad && world.tick < state.holdUntilTick;
     if (!hold) {
       state.stage = "moving";
+      working.pause = 0;
       event(world, person, "resume", "bounded-hesitation-complete");
     }
   }
@@ -604,7 +736,7 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
             state.stage = "retreating";
             state.holdAtTarget = true;
             hold = false;
-          } else {
+          } else if (!onDrivingRoad) {
             hold = true;
             state.stage = "yielding-manual";
             state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
@@ -613,7 +745,7 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
           const nextWp = working.walkRoute?.[0] ?? working.target;
           const movingInward = !nextWp ||
             Math.abs((nextWp.x - ego.x) * cEgo - (nextWp.z - ego.z) * sEgo) < absLatM + 0.05;
-          if (movingInward) {
+          if (movingInward && !onDrivingRoad) {
             hold = true;
             state.stage = "yielding-manual";
             state.holdUntilTick = Math.max(state.holdUntilTick ?? 0, world.tick + Math.ceil(0.5 / STEP));
@@ -623,10 +755,41 @@ export function stepDistrictPedestrian(world, person, targetBlocker) {
     }
   }
   const requestedMode = working.motionMode;
+  if (onDrivingRoad && !state.caseId && requestedMode !== "stop") {
+    const urgentApproach =
+      (approachChecked ? vehicle : approachingVehicle(world, working, 26)) ??
+      (world.player &&
+      Math.abs(world.player.speed ?? 0) > 3.5 &&
+      distance(working, world.player) < 26
+        ? { triggerActorId: world.player.id }
+        : null);
+    if (urgentApproach) {
+      hold = false;
+      working.pause = 0;
+      working.motionMode = "jog";
+      if (
+        state.origin &&
+        !pointOnRoad(state.origin, drivingRoads) &&
+        distance(working, state.origin) < distance(working, working.target) * 0.72
+      ) {
+        working.target = { ...state.origin };
+        working.walkRoute = null;
+        working.crossing = false;
+      }
+    }
+  }
   if (hold) working.motionMode = "stop";
-  if (state.routeConstrained) prepareWalkRoute(world, working);
+  if (state.routeConstrained) prepareWalkRoute(world, working, sharedRoute);
+  // The pedestrian's fallback waypoint planner can also consume a route head.
+  if (working.walkRoute === sharedRoute && sharedRoute?.length > 1 && distance(working, sharedRoute[0]) < 0.25)
+    working.walkRoute = sharedRoute.slice();
   const proposal = pedestrianMotion(world, working, true);
   proposal.motionMode = requestedMode;
+  if (naturalCrowd && Number.isFinite(person.heading) && Number.isFinite(proposal.heading)) {
+    const maxStep = 0.16;
+    proposal.heading = person.heading + clamp(angleDelta(proposal.heading, person.heading), -maxStep, maxStep);
+    proposal.turnRateRadS = angleDelta(proposal.heading, person.heading) / STEP;
+  }
   if (hold && proposal.reason !== "blocked") proposal.reason = `district-${state.stage}`;
   else if (!state.caseId && proposal.reason === "walking" && state.pattern === "parallel")
     proposal.reason = "district-parallel";
@@ -639,108 +802,166 @@ function activeVehicle(world, car) {
   return (car.path?.length ?? 0) > 1 || Math.abs(car.speed) > 0.05;
 }
 
-function pathGeometry(path) {
-  let geometry = pathGeometryCache.get(path);
-  if (geometry?.immutable) return geometry;
-  let valid = geometry?.points.length === path.length;
-  for (let i = 0; valid && i < path.length; i++)
-    valid = Object.is(path[i].x, geometry.points[i].x) &&
-      Object.is(path[i].z, geometry.points[i].z);
+function pathGeometry(path, scratch = null) {
+  let geometry = scratch ?? pathGeometryCache.get(path);
+  if (geometry?.path === path && geometry.immutable) return geometry;
+  const count = path.length;
+  let valid = geometry?.path === path && geometry.count === count;
+  for (let i = 0; valid && i < count; i++)
+    valid = Object.is(path[i].x, geometry.x[i]) && Object.is(path[i].z, geometry.z[i]);
   const immutable = hasImmutablePathPoints(path);
   if (valid) {
     geometry.immutable = immutable;
     return geometry;
   }
-  const points = immutable ? path : path.map((point) => ({ x: point.x, z: point.z }));
-  const next = new Int32Array(points.length).fill(-1);
-  const lengths = new Float64Array(points.length), samples = new Array(points.length);
-  for (let i = 0; i < points.length - 1; i++)
-    for (let j = i + 1; j < points.length; j++) {
-      const segment = distance(points[i], points[j]);
-      if (segment < 0.03) continue;
-      next[i] = j;
-      lengths[i] = segment;
-      samples[i] = {
-        x: points[j].x, z: points[j].z,
-        heading: Math.atan2(points[j].x - points[i].x, points[j].z - points[i].z),
-      };
-      break;
+  if (!geometry) {
+    geometry = makePathGeometry(false);
+    pathGeometryCache.set(path, geometry);
+  }
+  if (!immutable) {
+    if (!geometry.x || geometry.x.length < count) {
+      const capacity = Math.max(8, count, (geometry.x?.length ?? 0) * 2);
+      geometry.x = new Float64Array(capacity);
+      geometry.z = new Float64Array(capacity);
     }
-  geometry = { immutable, points, next, lengths, samples, zones: new WeakMap() };
-  pathGeometryCache.set(path, geometry);
+    for (let i = 0; i < count; i++) {
+      geometry.x[i] = path[i].x;
+      geometry.z[i] = path[i].z;
+    }
+  }
+  geometry.next?.fill(-2, 0, count);
+  geometry.path = path;
+  geometry.immutable = immutable;
+  geometry.count = count;
+  geometry.zones?.clear();
   return geometry;
+}
+
+function makePathGeometry(scratch) {
+  return { immutable: false, count: 0, path: null, x: null, z: null,
+    next: null, lengths: null, headings: null, zones: scratch ? null : new Map() };
+}
+
+function getSegment(geometry, from) {
+  const { path, count, immutable, x, z } = geometry;
+  if (!geometry.next || geometry.next.length < count) {
+    const capacity = Math.max(8, count, (geometry.next?.length ?? 0) * 2);
+    geometry.next = new Int32Array(capacity).fill(-2, 0, count);
+    geometry.lengths = new Float64Array(capacity);
+    geometry.headings = new Float64Array(capacity);
+  }
+  const next = geometry.next;
+  if (next[from] !== -2) return next[from];
+  const startX = immutable ? path[from].x : x[from], startZ = immutable ? path[from].z : z[from];
+  for (let to = from + 1; to < count; to++) {
+    const targetX = immutable ? path[to].x : x[to], targetZ = immutable ? path[to].z : z[to];
+    const dx = startX - targetX, dz = startZ - targetZ;
+    const length = dx === 0 && dz === 0 ? 0 : Math.hypot(dx, dz);
+    if (length < 0.03) continue;
+    geometry.lengths[from] = length;
+    geometry.headings[from] = Math.atan2(targetX - startX, targetZ - startZ);
+    return next[from] = to;
+  }
+  return next[from] = -1;
 }
 
 function footprintFlags(path, car, zone, geometry) {
   let cached = path.zones.get(zone);
   if (!cached || cached.geometry !== geometry) {
-    cached = { geometry, shapes: new Map() };
+    cached = { geometry, shapes: [] };
     path.zones.set(zone, cached);
   }
-  const key = `${car.length}:${car.width}`;
-  if (!cached.shapes.has(key)) {
-    if (cached.shapes.size >= 8) cached.shapes.clear();
-    cached.shapes.set(key, new Uint8Array(path.points.length));
+  const variants = cached.shapes;
+  for (let i = 0; i < variants.length; i++) {
+    const shape = variants[i];
+    if (shape.length === car.length && shape.width === car.width) return shape.flags;
   }
-  return cached.shapes.get(key);
+  if (variants.length >= 8) variants.length = 0;
+  const flags = new Uint8Array(path.count);
+  variants.push({ length: car.length, width: car.width, flags });
+  return flags;
 }
 
-function forwardPath(world, car, horizonM = 110) {
-  const result = [{ x: car.x, z: car.z, heading: car.heading }];
-  const distances = [0];
-  const fromIndices = [-1];
-  let geometry = null, tail = -1, lazyManual = null, lazyRay = null;
-  const manual = car === world.player && world.mode === "manual";
-  if (manual) {
+const trajectoryPools = new WeakMap();
+function trajectoryPool(world) {
+  let pool = trajectoryPools.get(world);
+  if (!pool) trajectoryPools.set(world, pool = { paths: [], routes: [], pathCount: 0, routeCount: 0 });
+  return pool;
+}
+
+function addTrajectoryPoint(path, x, z, heading, metres, from = -1) {
+  const index = path.count++;
+  const point = path.points[index] ??= { x: 0, z: 0, heading: 0 };
+  point.x = x;
+  point.z = z;
+  point.heading = heading;
+  path.distances[index] = metres;
+  path.fromIndices[index] = from;
+}
+
+function makeTrajectory() {
+  return {
+    points: [], distances: [], fromIndices: [], count: 0, geometry: null, tail: -1, horizonM: 0, mode: 0,
+    manual: { probe: createVehicleProbeScratch(), command: { targetSpeed: 0, steer: 0 }, step: 0, travelled: 0, maxTravelM: 0 },
+    ray: { x0: 0, z0: 0, sx: 0, cz: 0, heading: 0, d: 0, maxD: 0 },
+    pool: null, scratchGeometry: null,
+  };
+}
+
+function forwardPath(world, car, horizonM = 110, trial = false) {
+  const pool = trajectoryPool(world);
+  const path = pool.paths[pool.pathCount++] ??= makeTrajectory();
+  path.pool = pool;
+  path.count = 0;
+  path.mode = 0;
+  path.geometry = null;
+  path.tail = -1;
+  path.horizonM = horizonM;
+  addTrajectoryPoint(path, car.x, car.z, car.heading, 0);
+  if (car === world.player && world.mode === "manual") {
+    path.mode = 1;
     const sign = (world.input?.targetSpeed ?? car.speed) < 0 ? -1 : 1;
-    const probe = vehicleProbe(car, sign * Math.max(1.2, Math.abs(car.speed)));
-    lazyManual = {
-      probe,
-      command: { targetSpeed: probe.speed, steer: world.input?.steer ?? 0 },
-      step: 0,
-      travelled: 0,
-      maxTravelM: Math.min(90, horizonM),
-    };
+    const manual = path.manual;
+    const probe = vehicleProbeInto(car, sign * Math.max(1.2, Math.abs(car.speed)), manual.probe);
+    manual.command.targetSpeed = probe.speed;
+    manual.command.steer = world.input?.steer ?? 0;
+    manual.step = manual.travelled = 0;
+    manual.maxTravelM = Math.min(90, horizonM);
   } else if (car.path?.length > 1) {
-    geometry = pathGeometry(car.path);
+    const scratch = trial ? path.scratchGeometry ??= makePathGeometry(true) : null;
+    path.geometry = pathGeometry(car.path, scratch);
     const cursor = car.cursor ?? 0;
     const nearest = nearestPathPoint(car.path, car.x, car.z, cursor, Math.max(0, cursor - 2));
     for (let i = nearest; i < car.path.length && horizonM > 0; i++) {
-      const point = geometry.points[i];
-      if (i === nearest && (point.x - car.x) * Math.sin(car.heading) +
-          (point.z - car.z) * Math.cos(car.heading) < -0.05) continue;
-      const segment = distance(car, point);
+      const x = path.geometry.immutable ? car.path[i].x : path.geometry.x[i];
+      const z = path.geometry.immutable ? car.path[i].z : path.geometry.z[i];
+      const dx = x - car.x, dz = z - car.z;
+      if (i === nearest && dx * Math.sin(car.heading) + dz * Math.cos(car.heading) < -0.05) continue;
+      const segment = dx === 0 && dz === 0 ? 0 : Math.hypot(-dx, -dz);
       if (segment < 0.03) continue;
-      result.push({
-        x: point.x, z: point.z,
-        heading: Math.atan2(point.x - car.x, point.z - car.z),
-      });
-      distances.push(0 + segment);
-      fromIndices.push(-1);
-      tail = i;
+      addTrajectoryPoint(path, x, z, Math.atan2(dx, dz), 0 + segment);
+      path.tail = i;
       break;
     }
   } else {
+    path.mode = 2;
     const sign = car.speed < 0 ? -1 : 1;
-    const s = Math.sin(car.heading), c = Math.cos(car.heading);
-    lazyRay = {
-      x0: car.x,
-      z0: car.z,
-      sx: s * sign,
-      cz: c * sign,
-      heading: car.heading,
-      d: 0.5,
-      maxD: Math.min(90, horizonM),
-    };
+    const r = path.ray;
+    r.x0 = car.x;
+    r.z0 = car.z;
+    r.sx = Math.sin(car.heading) * sign;
+    r.cz = Math.cos(car.heading) * sign;
+    r.heading = car.heading;
+    r.d = 0.5;
+    r.maxD = Math.min(90, horizonM);
   }
-  return { points: result, distances, geometry, fromIndices, tail, horizonM, lazyManual, lazyRay };
+  return path;
 }
 
-// Most zones only need the approach prefix. Extend it on demand, in the same
-// addition order, and share it with the other zones for this car and tick.
+// Extend the exact prefix once per car and tick, in the original addition order.
 function extendTrajectory(path) {
-  if (path.lazyManual) {
-    const m = path.lazyManual;
+  if (path.mode === 1) {
+    const m = path.manual;
     if (m.step >= 500 || m.travelled >= m.maxTravelM) return false;
     const probe = m.probe;
     const x = probe.x, z = probe.z;
@@ -748,48 +969,59 @@ function extendTrajectory(path) {
     integrateVehicle(probe, m.command, Math.min(0.16, 0.3 / Math.abs(probe.speed)), probe);
     m.travelled += Math.hypot(x - probe.x, z - probe.z);
     m.step++;
-    path.points.push({ x: probe.x, z: probe.z, heading: probe.heading });
-    path.distances.push(m.travelled);
+    addTrajectoryPoint(path, probe.x, probe.z, probe.heading, m.travelled);
     return true;
   }
-  if (path.lazyRay) {
-    const r = path.lazyRay;
+  if (path.mode === 2) {
+    const r = path.ray;
     if (r.d > r.maxD) return false;
     const d = r.d;
     r.d += 0.5;
-    path.points.push({ x: r.x0 + r.sx * d, z: r.z0 + r.cz * d, heading: r.heading });
-    path.distances.push(d);
+    addTrajectoryPoint(path, r.x0 + r.sx * d, r.z0 + r.cz * d, r.heading, d);
     return true;
   }
-  const from = path.tail;
-  if (from < 0 || path.geometry.next[from] < 0) return false;
-  const distances = path.distances, travelled = distances[distances.length - 1];
+  const from = path.tail, geometry = path.geometry;
+  if (from < 0) return false;
+  const travelled = path.distances[path.count - 1];
   if (!(travelled < path.horizonM)) return false;
-  distances.push(travelled + path.geometry.lengths[from]);
-  path.points.push(path.geometry.samples[from]);
-  path.fromIndices.push(from);
-  path.tail = path.geometry.next[from];
+  const to = getSegment(geometry, from);
+  if (to < 0) return false;
+  const x = geometry.immutable ? geometry.path[to].x : geometry.x[to];
+  const z = geometry.immutable ? geometry.path[to].z : geometry.z[to];
+  addTrajectoryPoint(path, x, z, geometry.headings[from], travelled + geometry.lengths[from], from);
+  path.tail = to;
   return true;
 }
 
 function trajectoryLength(path) {
   while (extendTrajectory(path)) {}
-  return path.distances.at(-1);
+  return path.distances[path.count - 1];
 }
+
+const zonePose = { type: "vehicle", length: 0, width: 0, x: 0, z: 0, heading: 0 };
 
 function routeThroughZone(car, zone, path, geometry = zoneGeometry(zone), approachM = Infinity) {
   let entryM = Infinity, exitedAtM = null, entryCount = 0;
-  const exitSamples = [];
-  const flags = path.geometry ? footprintFlags(path.geometry, car, zone, geometry) : null;
+  const pool = path.pool;
+  const route = pool.routes[pool.routeCount] ??= {
+    distanceM: 0, exitDistanceM: 0, hasExit: false, entryCount: 0, entryPath: null,
+    exitIndices: [], exitCount: 0, corridor: null, corridorReady: false,
+  };
+  let exitCount = 0;
+  const exitIndices = route.exitIndices;
+  let flags = null;
   const occupied = occupies(car, zone, 0.12, geometry);
-  const pose = { type: car.type, length: car.length, width: car.width,
-    x: car.x, z: car.z, heading: car.heading };
+  const pose = zonePose;
+  pose.type = car.type;
+  pose.length = car.length;
+  pose.width = car.width;
   let entered = occupied;
   if (entered) entryM = 0;
-  for (let i = 0; i < path.points.length || extendTrajectory(path); i++) {
-    const point = path.points[i], from = path.fromIndices[i] ?? -1;
+  for (let i = 0; i < path.count || extendTrajectory(path); i++) {
+    const point = path.points[i], from = path.fromIndices[i];
     const alongM = path.distances[i];
     if (!entered && alongM > approachM) return null;
+    if (from >= 0 && path.geometry?.zones && flags === null) flags = footprintFlags(path.geometry, car, zone, geometry);
     let inside;
     if (i === 0) inside = occupied;
     else if (from >= 0 && flags?.[from]) inside = flags[from] === 2;
@@ -807,35 +1039,55 @@ function routeThroughZone(car, zone, path, geometry = zoneGeometry(zone), approa
     if (!entered) entryCount++;
     if (entered && !inside && alongM > entryM) {
       exitedAtM ??= alongM;
-      exitSamples.push({ type: car.type, length: car.length, width: car.width,
-        x: point.x, z: point.z, heading: point.heading, alongM });
+      exitIndices[exitCount++] = i;
       if (alongM - exitedAtM >= car.length + 0.5) break;
     }
   }
   if (!entered && entryM > approachM) return null;
-  return {
-    distanceM: entryM,
-    exitDistanceM: exitedAtM ?? Infinity,
-    hasExit: exitedAtM !== null && exitSamples.length > 0 &&
-      exitSamples.at(-1).alongM - exitedAtM >= car.length + 0.35,
-    entryCount, entryPath: path, exitSamples,
-  };
+  pool.routeCount++;
+  route.distanceM = entryM;
+  route.exitDistanceM = exitedAtM ?? Infinity;
+  route.hasExit = exitedAtM !== null && exitCount > 0 &&
+    path.distances[exitIndices[exitCount - 1]] - exitedAtM >= car.length + 0.35;
+  route.entryCount = entryCount;
+  route.entryPath = path;
+  route.exitCount = exitCount;
+  route.corridorReady = false;
+  return route;
 }
+
+const inactiveTrafficRoute = Object.freeze({ distanceM: 0, hasExit: false, exitCount: 0, entryCount: 0 });
+const corridorNeighbors = [];
 
 function junctionCorridor(car, route) {
   if (!route?.hasExit) return null;
-  if (route.junctionCorridor) return route.junctionCorridor;
-  const { points, distances } = route.entryPath;
-  const end = route.exitSamples.at(-1).alongM;
-  const bodies = [];
-  for (let i = 0; i < points.length && distances[i] <= end; i++)
-    bodies.push({ ...points[i], type: "vehicle", length: car.length, width: car.width });
-  return route.junctionCorridor = { bodies, index: new SpatialIndex(bodies, 6) };
+  if (route.corridorReady) return route.corridor;
+  const { points, distances, count } = route.entryPath;
+  const end = distances[route.exitIndices[route.exitCount - 1]];
+  const corridor = route.corridor ??= { bodies: [], pool: [], index: new SpatialIndex([], 6) };
+  const bodies = corridor.bodies;
+  let i = 0;
+  for (; i < count && distances[i] <= end; i++) {
+    const src = points[i];
+    const body = corridor.pool[i] ??= { x: 0, z: 0, heading: 0, type: "vehicle", length: 0, width: 0 };
+    body.x = src.x;
+    body.z = src.z;
+    body.heading = src.heading;
+    body.length = car.length;
+    body.width = car.width;
+    bodies[i] = body;
+  }
+  bodies.length = i;
+  corridor.index.rebuild(bodies, { trackSnapshot: false });
+  route.corridorReady = true;
+  return corridor;
 }
 
 function clearOfCorridor(body, corridor) {
   const radius = Math.hypot(body.length, body.width) / 2 + corridor.index.maxHalfDiag + JUNCTION_CORRIDOR_GAP;
-  return !corridor.index.near(body, radius).some(other => overlaps(body, other, JUNCTION_CORRIDOR_GAP));
+  const neighbors = corridor.index.nearInto(body, radius, corridorNeighbors);
+  for (let i = 0; i < neighbors.length; i++) if (overlaps(body, neighbors[i], JUNCTION_CORRIDOR_GAP)) return false;
+  return true;
 }
 
 function junctionQueueClearance(world, car, zone, route, corridors) {
@@ -864,28 +1116,47 @@ function compareJunctionApproaches(a, b, zone, routes) {
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+const approachPose = { type: "vehicle", length: 0, width: 0, x: 0, z: 0, heading: 0 };
+const approachActors = [], storageActors = [], storageStatics = [];
+
 function approachBlocker(world, car, route, actorIndex) {
-  const vehicles = actorIndex ? null : world.actors.filter((actor) =>
-    actor.id !== car.id && actor.type === "vehicle");
+  const pose = approachPose;
+  pose.length = car.length;
+  pose.width = car.width;
+  const reach = actorIndex ? Math.hypot(car.length, car.width) / 2 + actorIndex.maxHalfDiag + .12 : 0;
   for (let i = 0; i < route.entryCount; i++) {
     const point = route.entryPath.points[i];
-    const pose = { type: "vehicle", length: car.length, width: car.width, ...point };
-    const near = vehicles ?? actorIndex.near(pose, Math.hypot(car.length, car.width) / 2 + actorIndex.maxHalfDiag + .12);
-    const blocker = near.find(other => other !== car && other.type === "vehicle" && overlaps(pose, other, .12));
-    if (blocker) return blocker.id;
+    pose.x = point.x;
+    pose.z = point.z;
+    pose.heading = point.heading;
+    const near = actorIndex ? queryNear(actorIndex, pose, reach, approachActors) : world.actors;
+    for (let n = 0; n < near.length; n++) {
+      const other = near[n];
+      if (other !== car && (actorIndex || other.id !== car.id) && other.type === "vehicle" && overlaps(pose, other, .12))
+        return other.id;
+    }
   }
   return null;
 }
+
+const storagePose = { type: "vehicle", length: 0, width: 0, x: 0, z: 0, heading: 0 };
 
 function storageBlocker(world, car, route, zone, actorIndex) {
   if (!route.hasExit) return zone.id;
   const staticIndex = actorIndex && world.staticIndex;
   const radius = Math.hypot(car.width, car.length) / 2 + .12;
-  for (let pIdx = 0; pIdx < route.exitSamples.length; pIdx++) {
-    const pose = route.exitSamples[pIdx];
+  const pose = storagePose;
+  pose.type = car.type;
+  pose.length = car.length;
+  pose.width = car.width;
+  for (let pIdx = 0; pIdx < route.exitCount; pIdx++) {
+    const point = route.entryPath.points[route.exitIndices[pIdx]];
+    pose.x = point.x;
+    pose.z = point.z;
+    pose.heading = point.heading;
     if (!bodyOnRoad(pose, world.roads, 0.12)) return zone.id;
-    const actors = actorIndex ? actorIndex.near(pose, radius + actorIndex.maxHalfDiag) : world.actors ?? [];
-    const statics = staticIndex ? staticIndex.near(pose, radius + staticIndex.maxHalfDiag) : world.statics ?? [];
+    const actors = actorIndex ? queryNear(actorIndex, pose, radius + actorIndex.maxHalfDiag, storageActors) : world.actors ?? [];
+    const statics = staticIndex ? queryNear(staticIndex, pose, radius + staticIndex.maxHalfDiag, storageStatics) : world.statics ?? [];
     for (let aIdx = 0; aIdx < actors.length; aIdx++) {
       const other = actors[aIdx];
       if (other.id !== car.id && overlaps(pose, other, 0.12)) return other.id;
@@ -901,10 +1172,23 @@ function storageBlocker(world, car, route, zone, actorIndex) {
 export function onRoadLimit(world, car) {
   let limit = Infinity, roadId = null, width = 0;
   for (const road of world.district?.drivingRoads ?? world.drivingRoads ?? []) {
-    const proj = roadProject(road, car);
-    if (proj.along < road.min - 0.2 || proj.along > road.max + 0.2 || proj.absLateral > road.width / 2)
+    let alongM, lateralM, heading;
+    if (road.axis === "z") {
+      alongM = car.z;
+      lateralM = road.fixed - car.x;
+      heading = 0;
+    } else if (road.axis === "x") {
+      alongM = car.x;
+      lateralM = car.z - road.fixed;
+      heading = Math.PI / 2;
+    } else {
+      const dx = car.x - road.x1, dz = car.z - road.z1;
+      alongM = dx * road.ux + dz * road.uz;
+      lateralM = -dx * road.uz + dz * road.ux;
+      heading = road.heading ?? Math.atan2(road.ux, road.uz);
+    }
+    if (alongM < road.min - 0.2 || alongM > road.max + 0.2 || Math.abs(lateralM) > road.width / 2)
       continue;
-    const { heading } = roadFrame(road);
     const aligned = Math.min(Math.abs(angleDelta(car.heading, heading)),
       Math.abs(angleDelta(car.heading, heading + Math.PI))) < 0.8;
     if (!aligned) continue;
@@ -949,7 +1233,7 @@ function blockingCycles(cars) {
 }
 
 function withoutQueuedDeparture(world, route) {
-  const exit = route?.exitSamples[0];
+  const exit = route?.exitCount ? route.entryPath.points[route.exitIndices[0]] : null;
   if (!exit) return null;
   const district = world.district;
   const road = district.drivingRoads.find((item) => item.id === onRoadLimit(world, exit).roadId);
@@ -1082,7 +1366,7 @@ function replanQueuedVehicle(world, car, zone, queuedRoute, waitS = 0) {
         plannedPassageVisits(car, path, zone) >
           plannedPassageVisits(car, car.path, car.cursor)) continue;
     const proposed = { ...car, path, cursor: 0 };
-    const trajectory = forwardPath(world, proposed, car.parking ? Infinity : 110);
+    const trajectory = forwardPath(world, proposed, car.parking ? Infinity : 110, true);
     if (car.parking) {
       const speedBound = Math.min(car.maxSpeed ?? 0, onRoadLimit(world, car).limit);
       // A precise arrival should not buy more extra driving than its observed delay.
@@ -1091,7 +1375,7 @@ function replanQueuedVehicle(world, car, zone, queuedRoute, waitS = 0) {
     }
     const exit = routeThroughZone(proposed, zone, trajectory);
     if (storageBlocker(world, car, exit, zone)) continue;
-    car.path = path;
+    car.path = markImmutablePath(path);
     car.cursor = 0;
     return true;
   }
@@ -1143,15 +1427,17 @@ function routeChanged(before, after) {
 function distanceInsideZone(path, zone) {
   while (extendTrajectory(path)) {}
   let total = 0;
-  for (let i = 1; i < path.points.length; i++) {
+  for (let i = 1; i < path.count; i++) {
     const a = path.points[i - 1], b = path.points[i];
     let enter = 0, leave = 1;
-    for (const [axis, min, max] of [["x", zone.minX, zone.maxX], ["z", zone.minZ, zone.maxZ]]) {
-      const delta = b[axis] - a[axis];
+    for (let axis = 0; axis < 2; axis++) {
+      const start = axis === 0 ? a.x : a.z, end = axis === 0 ? b.x : b.z;
+      const min = axis === 0 ? zone.minX : zone.minZ, max = axis === 0 ? zone.maxX : zone.maxZ;
+      const delta = end - start;
       if (Math.abs(delta) < 1e-8) {
-        if (a[axis] < min || a[axis] > max) { enter = 2; break; }
+        if (start < min || start > max) { enter = 2; break; }
       } else {
-        const low = (min - a[axis]) / delta, high = (max - a[axis]) / delta;
+        const low = (min - start) / delta, high = (max - start) / delta;
         enter = Math.max(enter, Math.min(low, high));
         leave = Math.min(leave, Math.max(low, high));
       }
@@ -1169,8 +1455,11 @@ function divertCongestedCirculation(world, car, approachZone, approachPath) {
       world.tick < (car.district.nextCongestionPlanTick ?? 0)) return false;
   for (const zone of world.district.conflictZones) {
     if (zone.kind !== "single-lane") continue;
-    const demand = world.actors.filter((actor) => actor !== car && actor.type === "vehicle" &&
-      (occupies(actor, zone) || state.approaches[actor.id]?.zoneId === zone.id)).length;
+    let demand = 0;
+    for (const actor of world.actors) {
+      if (actor !== car && actor.type === "vehicle" &&
+          (occupies(actor, zone) || state.approaches[actor.id]?.zoneId === zone.id) && ++demand >= 2) break;
+    }
     const queued = (state.queues[zone.id] ?? []).some((entry) => entry.waitS > 6 &&
       state.approaches[entry.actorId]?.zoneId === zone.id);
     if (demand < 2 && !queued) continue;
@@ -1189,11 +1478,12 @@ function divertCongestedCirculation(world, car, approachZone, approachPath) {
           : road.fixed >= zone.minZ && road.fixed <= zone.maxZ &&
             road.min >= zone.minX && road.max <= zone.maxX;
       if (!contained) return true;
-      return !car.path.slice(Math.max(0, car.cursor - 2)).some((point) => {
-        const proj = roadProject(road, point);
-        return proj.along > road.min + car.length && proj.along < road.max - car.length &&
-          proj.absLateral < (isDiagonalRoad(road) ? 1e-3 : 1e-4);
-      });
+      for (let i = Math.trunc(Math.max(0, car.cursor - 2)) || 0; i < car.path.length; i++) {
+        const proj = roadProject(road, car.path[i]);
+        if (proj.along > road.min + car.length && proj.along < road.max - car.length &&
+            proj.absLateral < (isDiagonalRoad(road) ? 1e-3 : 1e-4)) return false;
+      }
+      return true;
     });
     if (roads.length === world.district.drivingRoads.length) continue;
     if ((world.config?.cityVersion ?? 0) >= 5 && world.pursuit?.gta?.config?.tacticalPursuit === "gta-tactical-v1") {
@@ -1211,7 +1501,7 @@ function divertCongestedCirculation(world, car, approachZone, approachPath) {
     };
     const path = planDistrictRoute({ ...world.district, drivingRoads: roads }, car, goal, world.actors, navOptionsFor(world));
     if (path.length <= 10 || !routeChanged(car.path, path)) continue;
-    const proposed = { ...car, path, cursor: 0 }, future = forwardPath(world, proposed, Infinity);
+    const proposed = { ...car, path, cursor: 0 }, future = forwardPath(world, proposed, Infinity, true);
     const exit = routeThroughZone(proposed, approachZone, future);
     if (!Number.isFinite(exit.distanceM) || storageBlocker(world, car, exit, approachZone)) continue;
     const oldTransitM = distanceInsideZone(forwardPath(world, car, Infinity), zone);
@@ -1243,7 +1533,7 @@ function trafficApproach(world, car, zoneRows, paths, routes) {
     }
     const threshold = Math.max(zone.approachM, car.length + 1, car.speed ** 2 / (2 * 3.5) + 2);
     const route = active ? routeThroughZone(car, zone, path, geometry, threshold)
-      : { distanceM: 0, hasExit: false, exitSamples: [], entryCount: 0 };
+      : inactiveTrafficRoute;
     if (!route) continue;
     routes.set(`${zone.id}:${car.id}`, route);
     if (!closest || route.distanceM < closest.distanceM)
@@ -1378,6 +1668,8 @@ export function updateDistrictTraffic(world) {
     return;
   }
   state.lastTick = world.tick;
+  const trajectories = trajectoryPool(world);
+  trajectories.pathCount = trajectories.routeCount = 0;
   const integrity = world.config?.cityIntegrity === CITY_INTEGRITY_V1;
   const liveManualPlayer =
     world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && world.mode === "manual"
@@ -1705,6 +1997,10 @@ export function updateDistrictTraffic(world) {
   }
 }
 
+const bypassActorQuery = [], bypassStaticQuery = [], bypassActors = [];
+const bypassProbe = createVehicleProbeScratch();
+const bypassCommand = { steer: 0, targetSpeed: 0 };
+
 function constructMidBlockBypass(world, car, blocker, road) {
   const drivingRoads = world.district?.drivingRoads ?? world.drivingRoads ?? [];
   const roadObj = drivingRoads.find((r) => r.id === road.roadId);
@@ -1755,9 +2051,15 @@ function constructMidBlockBypass(world, car, blocker, road) {
   }
   if (!candidateSignedLats.length) return null;
 
-  const nearActors = (world.actorIndex ? world.actorIndex.near(blocker, 38) : world.actors)
-    .filter((a) => a !== car && a !== blocker);
-  const nearStatics = world.staticIndex ? world.staticIndex.near(blocker, 34) : (world.statics ?? []);
+  const candidates = world.actorIndex ? queryNear(world.actorIndex, blocker, 38, bypassActorQuery) : world.actors;
+  const nearActors = bypassActors;
+  let nearbyCount = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    const actor = candidates[i];
+    if (actor !== car && actor !== blocker) nearActors[nearbyCount++] = actor;
+  }
+  nearActors.length = nearbyCount;
+  const nearStatics = world.staticIndex ? queryNear(world.staticIndex, blocker, 34, bypassStaticQuery) : (world.statics ?? []);
   const smoothstep = (u) => {
     const t = clamp(u, 0, 1);
     return t * t * (3 - 2 * t);
@@ -1821,7 +2123,7 @@ function constructMidBlockBypass(world, car, blocker, road) {
       bypassPts.push({ x: p.x, z: p.z });
     }
 
-    const probe = vehicleProbe(car, Math.max(car.speed ?? 0, 2.4));
+    const probe = vehicleProbeInto(car, Math.max(car.speed ?? 0, 2.4), bypassProbe);
     let pCursor = 0;
     let valid = true;
     const speedCap = Math.min(road.limit, car.maxSpeed ?? 8, 7.5);
@@ -1832,7 +2134,9 @@ function constructMidBlockBypass(world, car, blocker, road) {
       };
       const fCmd = followPath(probe, bypassPts, pCursor, true);
       pCursor = fCmd.cursor ?? pCursor;
-      integrateVehicle(probe, { steer: fCmd.steer, targetSpeed: Math.min(fCmd.targetSpeed, speedCap) }, 0.12, probe);
+      bypassCommand.steer = fCmd.steer;
+      bypassCommand.targetSpeed = Math.min(fCmd.targetSpeed, speedCap);
+      integrateVehicle(probe, bypassCommand, 0.12, probe);
       if (!bodyOnRoad(probe, world.roads, 0.12) || overlaps(probe, blocker, 0.34)) {
         valid = false;
         break;
@@ -1865,6 +2169,9 @@ function constructMidBlockBypass(world, car, blocker, road) {
   }
   return null;
 }
+
+const commandLeads = [], commandEgoNeighbors = [];
+const noTraffic = Object.freeze([]);
 
 export function districtTrafficCommand(world, car, command) {
   if (!isDistrict(world)) return command;
@@ -1915,10 +2222,10 @@ export function districtTrafficCommand(world, car, command) {
     }
     const s = Math.sin(car.heading), c = Math.cos(car.heading);
     const usualHeadway = fleet ? .65 : car.district.headwayS ?? 1.6;
-    const leads = world.config?.densityProfile && world.actorIndex ? world.actorIndex.near(car, 42) : world.actors;
+    const leads = world.config?.densityProfile && world.actorIndex ? queryNear(world.actorIndex, car, 42, commandLeads) : world.actors;
     let stationaryLead = null;
     let stationaryLeadGap = Infinity;
-    for (const other of reversingHunt ? [] : leads) {
+    for (const other of reversingHunt ? noTraffic : leads) {
       if (other === car || other.type !== "vehicle") continue;
       if (arcadePatrol && (other === world.player || (survival && world.pursuit.patrols.has(other)))) continue;
       if (command.reason === "accident-bypass" && world.streetChaos?.active &&
@@ -1999,7 +2306,7 @@ export function districtTrafficCommand(world, car, command) {
             result.targetSpeed = originalSign * speed;
             cap(roadCap, "district-road-limit", road.roadId);
             cap(profileCap, "district-profile", null);
-            for (const other of reversingHunt ? [] : leads) {
+            for (const other of reversingHunt ? noTraffic : leads) {
               if (other === car || other === stationaryLead || other.type !== "vehicle") continue;
               const dx = other.x - car.x, dz = other.z - car.z;
               const halfLength = (car.length + other.length) / 2;
@@ -2037,7 +2344,7 @@ export function districtTrafficCommand(world, car, command) {
     const egoHeadwayS = 1.75;
     const egoVehStandoffM = 2.8;
     const egoPedStandoffM = 2.85;
-    const nearActors = world.actorIndex ? world.actorIndex.near(car, 38) : world.actors;
+    const nearActors = world.actorIndex ? queryNear(world.actorIndex, car, 38, commandEgoNeighbors) : world.actors;
     const canBypassStopped = world.config?.unifiedDriver !== false && (road.width ?? 0) >= 10;
     for (let i = 0; i < nearActors.length; i++) {
       const other = nearActors[i];

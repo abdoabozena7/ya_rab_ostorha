@@ -157,6 +157,24 @@ function checkActual(episode) {
   assert.ok(Math.hypot(trajectory.at(-1)[1] - trajectory[0][1], trajectory.at(-1)[2] - trajectory[0][2]) > .01);
 }
 
+test("the AI Survive worker evaluates a frozen policy on a separate encirclement seed", { timeout: 210_000 }, async t => {
+  const manifest = await load("../config/pursuit-rl-ai-survive.json");
+  const [stage] = manifest.stages;
+  const checkpoint = {
+    ...await load("../public/threejs/pako-chase-ppo.json"),
+    development: { stage: stage.id, curriculumSha256: digest(manifest), rewardProfile: stage.rewardProfile },
+  };
+  const worker = connect(t);
+  worker.send(begin("survive-evaluate", { stage: stage.id, mode: "evaluate", checkpoint, maxEpisodes: 1, maxSeconds: 180 }));
+  const done = await worker.read(row => row.sessionId === "survive-evaluate" && isTerminal(row));
+  assert.equal(done.status, "completed");
+  assert.ok(manifest.validationSeeds.includes(done.lastEpisode.seed));
+  assert.ok(!manifest.trainingSeeds.includes(done.lastEpisode.seed));
+  assert.ok(done.lastEpisode.breakout.initialEncirclers >= 8);
+  checkActual(done.lastEpisode);
+  assert.deepEqual(done.checkpoint, checkpoint);
+});
+
 test("the focused worker selects clean scoring for new sessions and preserves legacy resume", { timeout: 20_000 }, async t => {
   const worker = connect(t);
   const stage = chaseCurriculum.stages[0];

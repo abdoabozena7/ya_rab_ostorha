@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "at": "2026-12-09T18:33:26.031678+00:00",
+  "status": "UNVERIFIED",
+  "passed": false,
+  "errors": [
+    "Cannot read valid JSON: D:\\projects\\Ai\\ya_rab_ostorha\\decision-testing-training-v1-777eec79\\contract.json: [Errno 2] No such file or directory: 'D:\\\\projects\\\\Ai\\\\ya_rab_ostorha\\\\decision-testing-training-v1-777eec79\\\\contract.json'"
+  ]
+}

@@ -1,23 +1,31 @@
 .camera-screen {
   position: fixed;
   z-index: 8;
-  top: 90px;
-  left: 24px;
-  right: 24px;
-  max-height: calc(100vh - 248px);
-  max-height: calc(100dvh - 248px);
+  top: 76px;
+  left: 18px;
+  right: 18px;
+  max-width: 960px;
+  margin-inline: auto;
+  max-height: calc(100vh - 242px);
+  max-height: calc(100dvh - 242px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 14px 16px;
-  color: #eef2e9;
-  background: var(--panel, #1b2420);
-  border: 1px solid #7c897366;
-  border-radius: 9px;
-  box-shadow: 0 12px 32px #14271c59;
-  font: 12px/1.5 Tahoma, Arial, sans-serif;
+  padding: 12px 14px;
+  color: #f6efe2;
+  background-color: #181614;
+  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
+  border: 1px solid rgba(216, 202, 178, 0.28);
+  border-top: 2px solid #eba438;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 3px 0 #0d0b0a,
+    0 12px 26px rgba(8, 7, 6, 0.56);
+  font: 12px/1.45 var(--font-ui, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   text-shadow: none;
   scrollbar-width: thin;
-  scrollbar-color: #789c84 #23372b;
+  scrollbar-color: #6b6154 #11100e;
 }
 .camera-screen,
 .camera-screen * {
@@ -28,81 +36,105 @@
   display: none;
 }
 .camera-screen ::selection {
-  color: #17271e;
-  background: #b6dfc3;
+  color: #181410;
+  background-color: #eba438;
 }
 .camera-screen-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 8px 16px;
 }
 .camera-screen h2 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 600;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
+  font-size: 18px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
 }
 .camera-screen-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 .camera-screen button {
-  min-height: 34px;
-  padding: 6px 10px;
-  color: #eef2e9;
-  background: #2a3c30;
-  border: 1px solid #8ca39280;
+  min-height: 30px;
+  padding: 5px 10px;
+  color: #f6efe2;
+  background-color: #282420;
+  background-image: linear-gradient(180deg, #2e2924 0%, #221e1a 100%);
+  border: 1px solid rgba(216, 202, 178, 0.28);
   border-radius: 5px;
-  font: inherit;
+  box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.06);
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .camera-screen button:not(:disabled):hover {
-  background: #3a5141;
+  background-color: #332e28;
+  border-color: rgba(216, 202, 178, 0.48);
 }
 .camera-screen button:not(:disabled):active {
-  background: #41634d;
+  background-color: #e05528;
+  background-image: none;
+  color: #16110d;
 }
 .camera-screen button:disabled {
-  color: #a9b5ab;
-  background: #ffffff04;
-  border-color: #8ca39238;
+  color: #8c806d;
+  background-color: #161412;
+  background-image: none;
+  box-shadow: none;
+  border-color: rgba(216, 202, 178, 0.14);
   cursor: not-allowed;
 }
 .camera-screen button:focus-visible,
 .camera-screen summary:focus-visible {
-  outline: 2px solid #b6dfc3;
-  outline-offset: 3px;
+  outline: 2px solid #eba438;
+  outline-offset: 2px;
 }
 .camera-screen-status {
-  margin: 8px 0 10px;
-  color: #ecd5b4;
+  margin: 7px 0 9px;
+  color: #f5bf64;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .camera-screen-status[data-state="matched"] {
-  color: #d7eddd;
+  color: #7cdbc5;
 }
 .camera-screen-images {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 .camera-screen-image {
   min-width: 0;
   margin: 0;
 }
 .camera-screen-image figcaption {
-  margin-bottom: 5px;
-  color: #d7eddd;
-  font-size: 11px;
+  margin-bottom: 4px;
+  color: #ede4d3;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 .camera-screen-image-host {
   position: relative;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background: #101914;
-  border: 1px solid #a5d8ba33;
+  background-color: #11100e;
+  border: 1px solid rgba(216, 202, 178, 0.26);
+  border-radius: 5px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65);
 }
 .camera-screen-image canvas {
   display: block;
@@ -116,54 +148,70 @@
   display: grid;
   align-content: center;
   margin: 0;
-  padding: 20px;
-  color: #bdcdbf;
+  padding: 16px;
+  color: #bcae98;
   text-align: center;
 }
 .camera-screen-legend,
 .camera-screen-note,
 .camera-screen-help {
-  margin: 8px 0;
-  color: #bdcdbf;
-  font-size: 11px;
+  margin: 6px 0;
+  color: #bcae98;
+  font-size: 11.5px;
 }
 .camera-screen-meta {
-  margin: 5px 0;
-  color: #cad9cc;
-  font-size: 11px;
+  margin: 4px 0;
+  color: #dfd2bc;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .camera-screen-recognition {
-  margin: 9px 0 6px;
-  color: #d7eddd;
+  margin: 7px 0 5px;
+  color: #7cdbc5;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .camera-screen-applied {
   margin: 6px 0;
-  padding: 6px 0;
-  color: #eef2e9;
-  border-block: 1px solid #a5d8ba33;
+  padding: 6px 9px;
+  color: #f6efe2;
+  background-color: #11100e;
+  border: 1px solid rgba(216, 202, 178, 0.18);
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .camera-screen-detail summary {
-  min-height: 30px;
-  color: #d7eddd;
+  min-height: 28px;
+  color: #f5bf64;
+  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .camera-screen-evidence-list {
-  margin: 4px 0 12px;
-  padding-left: 18px;
-  color: #cad9cc;
-  font-size: 11px;
+  margin: 4px 0 10px;
+  padding: 6px 10px 6px 24px;
+  background-color: #11100e;
+  border: 1px solid rgba(216, 202, 178, 0.16);
+  border-radius: 4px;
+  color: #dfd2bc;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .camera-screen-evidence-list li + li {
-  margin-top: 5px;
+  margin-top: 4px;
 }
 .camera-screen-error {
-  margin: 8px 0;
-  color: #ffd2be;
+  margin: 7px 0;
+  padding: 6px 9px;
+  background-color: #291311;
+  border: 1px solid rgba(217, 59, 46, 0.58);
+  border-radius: 4px;
+  color: #ffd4cc;
   overflow-wrap: anywhere;
 }
 .camera-screen-help {
@@ -171,34 +219,34 @@
 }
 @media (max-width: 1000px) {
   .camera-screen {
-    top: 112px;
+    top: 104px;
     left: 12px;
     right: 12px;
-    max-height: calc(100vh - 245px);
-    max-height: calc(100dvh - 245px);
-    padding: 11px 12px;
+    max-height: calc(100vh - 238px);
+    max-height: calc(100dvh - 238px);
+    padding: 10px 12px;
   }
   .camera-screen-images {
-    gap: 9px;
+    gap: 8px;
   }
 }
 @media (max-width: 650px) {
   .camera-screen {
-    top: 112px;
-    max-height: calc(100vh - 230px);
-    max-height: calc(100dvh - 230px);
+    top: 104px;
+    max-height: calc(100vh - 224px);
+    max-height: calc(100dvh - 224px);
   }
   .camera-screen-head {
-    gap: 8px;
+    gap: 7px;
   }
   .camera-screen h2 {
-    font-size: 17px;
+    font-size: 16.5px;
   }
   .camera-screen-images {
     grid-template-columns: minmax(0, 1fr);
   }
   .camera-screen button {
-    min-height: 36px;
-    padding: 6px 9px;
+    min-height: 34px;
+    padding: 5px 8px;
   }
 }

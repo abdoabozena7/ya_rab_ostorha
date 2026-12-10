@@ -167,6 +167,24 @@ test("accepted NN results remain exactly pairable while a newer result awaits th
   assert.equal(h.client.status.result, null);
 });
 
+test("transport freshness for driving expires even if the UI timer has not run", async (t) => {
+  let time = 500, h;
+  t.mock.method(performance, "now", () => time);
+  h = harness(t, (url, options) => url.startsWith("/api/vision/state")
+    ? ready({ streamId: h.client.streamId, frameId: 1, simulationTimeS: .1 })
+    : responseFor(url, options));
+  assert.equal((await h.client.start()).ok, true);
+  h.capture(.1);
+  await until(() => h.client.status.result?.frameId === 1);
+  const { streamId } = h.client;
+  assert.equal(h.client.getFreshResult(streamId, 1).frameId, 1);
+  assert.equal(h.client.getFreshResult("previous-stream", 1), null);
+  time += 751;
+  assert.equal(h.client.status.status, "ready", "no wall timer callback has run in this turn");
+  assert.equal(h.client.getResult(streamId, 1).frameId, 1, "read-only display can still retrieve the exact pair");
+  assert.equal(h.client.getFreshResult(streamId, 1), null);
+});
+
 test("model stop failure is explicit while locally revoking visual evidence", async (t) => {
   const h = harness(t, (url, options) => {
     if (url === "/api/vision/stop") throw new Error("Owned camera service unreachable");

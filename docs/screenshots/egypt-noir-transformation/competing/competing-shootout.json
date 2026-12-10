@@ -1,0 +1,119 @@
+{
+  "evaluatedAt": "2026-12-10T16:56:24.578Z",
+  "candidatesEvaluated": 3,
+  "totalProfilesRendered": 5,
+  "selectedWinner": "cairo-noir-rain-2am",
+  "selectionRationale": "Candidate A (cairo-noir-rain-2am) achieves the strongest balance of humid 2200K Cairo sodium street atmosphere, readable #182438 slate-blue architectural shadows, non-mirror dual-roughness GGX wet asphalt reflections, and clear obstacle/pedestrian separation without Candidate B's heavy fog occlusion or Candidate C's cooler clinical cast.",
+  "pairwiseGridMae": {
+    "maeAB": 0.0492,
+    "maeAC": 0.0405,
+    "maeBC": 0.0514,
+    "maeADay": 0.2352
+  },
+  "distinctVisualSignatures": true,
+  "heroReadable": true,
+  "pageErrorCount": 0,
+  "consoleErrorCount": 0,
+  "candidates": [
+    {
+      "id": "cairo-noir-rain-2am",
+      "fileName": "candidate-A-cairo-noir-rain-2am.png",
+      "bytes": 874217,
+      "styleMode": 2,
+      "rainRate": 0.55,
+      "wetness": 0.68,
+      "meanLuma": 0.1739,
+      "lumaP10": 0.0567,
+      "lumaP50": 0.1531,
+      "lumaP90": 0.3192,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.425,
+      "meanRgb": [
+        0.1657,
+        0.1741,
+        0.196
+      ]
+    },
+    {
+      "id": "giza-sodium-downpour",
+      "fileName": "candidate-B-giza-sodium-downpour.png",
+      "bytes": 864563,
+      "styleMode": 3,
+      "rainRate": 0.82,
+      "wetness": 0.86,
+      "meanLuma": 0.1981,
+      "lumaP10": 0.077,
+      "lumaP50": 0.1689,
+      "lumaP90": 0.3482,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.796,
+      "meanRgb": [
+        0.2193,
+        0.1927,
+        0.1888
+      ]
+    },
+    {
+      "id": "downtown-wet-cinema",
+      "fileName": "candidate-C-downtown-wet-cinema.png",
+      "bytes": 884103,
+      "styleMode": 4,
+      "rainRate": 0.42,
+      "wetness": 0.58,
+      "meanLuma": 0.2023,
+      "lumaP10": 0.0888,
+      "lumaP50": 0.18,
+      "lumaP90": 0.3337,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.249,
+      "meanRgb": [
+        0.1874,
+        0.2039,
+        0.2307
+      ]
+    },
+    {
+      "id": "giza-dusk-damp",
+      "fileName": "candidate-D-giza-dusk-damp.png",
+      "bytes": 979946,
+      "styleMode": 1,
+      "rainRate": 0.16,
+      "wetness": 0.38,
+      "meanLuma": 0.3132,
+      "lumaP10": 0.1306,
+      "lumaP50": 0.2833,
+      "lumaP90": 0.5353,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.688,
+      "meanRgb": [
+        0.3312,
+        0.3074,
+        0.3179
+      ]
+    },
+    {
+      "id": "cairo-golden-drive",
+      "fileName": "candidate-E-cairo-golden-daylight.png",
+      "bytes": 1049675,
+      "styleMode": 0,
+      "rainRate": 0,
+      "wetness": 0,
+      "meanLuma": 0.4401,
+      "lumaP10": 0.1571,
+      "lumaP50": 0.3789,
+      "lumaP90": 0.8065,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.666,
+      "meanRgb": [
+        0.4881,
+        0.4318,
+        0.3809
+      ]
+    }
+  ]
+}

@@ -73,7 +73,8 @@ function extractHudSources(first = null, second = null) {
   const secondObj = second && typeof second === "object" ? second : null;
   const nestedPursuit = firstObj?.pursuitStatus ?? firstObj?.pursuit ?? secondObj?.pursuitStatus ?? secondObj?.pursuit ?? null;
   const firstHasPhase = Boolean(firstObj && (Object.hasOwn(PHASES, firstObj.phase) || firstObj.phase === "active"));
-  const status = firstHasPhase || !nestedPursuit ? firstObj : nestedPursuit;
+  const secondHasPhase = Boolean(secondObj && (Object.hasOwn(PHASES, secondObj.phase) || secondObj.phase === "active"));
+  const status = firstHasPhase ? firstObj : nestedPursuit ?? (secondHasPhase ? secondObj : firstObj);
   const player = firstObj?.player ?? secondObj?.player ?? status?.player ?? null;
   return { status, player, rawPrimary: firstObj, rawSecondary: secondObj };
 }
@@ -282,6 +283,16 @@ function buildChaseBarStatusText(status) {
     return status.statusText.trim();
   }
   const running = status.phase === "running" || status.phase === "active";
+  if (running && status.survive && typeof status.survive === "object") {
+    if (status.survive.brokenOut && finite(status.survive.breakoutTimeS)) {
+      return `Broke out in ${status.survive.breakoutTimeS.toFixed(1)}s · Evading`;
+    }
+    if (finite(status.survive.initialEncirclers) && status.survive.initialEncirclers > 0) {
+      const dispM = finite(status.survive.maxDisplacementM) ? Math.round(status.survive.maxDisplacementM) : 0;
+      const radiusM = finite(status.survive.pocketRadiusM) ? Math.round(status.survive.pocketRadiusM) : 36;
+      return `Siege · ${status.survive.initialEncirclers} cars · ${dispM}/${radiusM} m`;
+    }
+  }
   const cooling = isCoolingDownState(running, status.response);
   const guidance = running ? dispatchEscapeGuidance(status.response, cooling) : "";
   if (guidance) return guidance;
@@ -649,7 +660,7 @@ function bindChaseBarController({
 }
 
 export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase, onStyle, onCheckpoint, onUse, onSound,
-  onExportTrace, onOpenLab, onEvasion, onCurbSupport, onDriverMode, onCameraStyle,
+  onExportTrace, onOpenLab, onEvasion, onCurbSupport, onDriverMode, onCameraStyle, onSurvive,
   onSpawnCrowdAhead, onStopChase, onNitro, chaseBarHost, ensureChaseBar = false,
   crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS, now = Date.now }) {
   if (!container?.ownerDocument || ![onRun, onRestart, onLevel].every((fn) => typeof fn === "function"))
@@ -785,11 +796,31 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   fifthLevel.hidden = fifthLevel.disabled = true;
   levelLabel.append(level);
   const run = node("button", "pursuitRunBtn", "Run pursuit");
+  const surviveScenarioLabel = node("label", "", "AI Survive scenario");
+  surviveScenarioLabel.className = "pursuit-style";
+  surviveScenarioLabel.hidden = true;
+  const surviveScenarioSelect = node("select", "pursuitSurviveScenario");
+  for (const [value, label] of [
+    ["", "Auto Mix · Random Crisis"],
+    ["pincer-crossfire", "Pincer Crossfire · 4-Way"],
+    ["rolling-box-trap", "Rolling Box Trap · High-Speed"],
+    ["cul-de-sac-trap", "Sealed Cul-de-Sac · J-Turn"],
+    ["crosswalk-split-hazard", "Crosswalk Split · Ped Safe"],
+    ["alley-chicane-ambush", "Alley Chicane · 2-Gate Weave"],
+    ["relentless-gauntlet", "Relentless Gauntlet · Crazy+Police"],
+  ]) {
+    const option = node("option", "", label);
+    option.value = value;
+    surviveScenarioSelect.append(option);
+  }
+  surviveScenarioLabel.append(surviveScenarioSelect);
   const crazyRun = node("button", "pursuitCrazyBtn", "Crazy Mode");
+  const surviveRun = node("button", "pursuitSurviveBtn", "AI Survive");
   const restart = node("button", "pursuitRestartBtn", "Restart");
-  run.type = crazyRun.type = restart.type = "button";
-  crazyRun.hidden = true;
-  crazyRun.title = "Traffic pursues you, parked cars pull out, and pedestrians run to intercept";
+  run.type = crazyRun.type = surviveRun.type = restart.type = "button";
+  crazyRun.hidden = surviveRun.hidden = true;
+  crazyRun.title = "The City fleet joins the chase, including cars pulling out from the curb";
+  surviveRun.title = "Start in a moving encirclement and watch PPO try to break out";
   const evasionChoice = node("label", "", "Predictive recovery (experimental)");
   evasionChoice.className = "pursuit-style pursuit-evasion-choice";
   const evasionToggle = node("input", "pursuitEvasion");
@@ -811,7 +842,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   const driverManual = node("button", "pakoDriverManual", "Manual");
   driverRl.type = driverManual.type = "button";
   driverToggle.append(driverRl, driverManual);
-  controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, crazyRun, restart);
+  controls.append(caseField, styleLabel, modelField, evasionChoice, curbChoice, driverToggle, levelLabel, run, surviveScenarioLabel, crazyRun, surviveRun, restart);
   const workflows = node("div", "pakoWorkflows");
   workflows.className = "pursuit-controls";
   const trainAndTest = node("button", "pako-training", "Train & test");
@@ -880,6 +911,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     };
   }
   const showAction = reading("Action", "Applied");
+  const showRecognition = reading("Recognition", "Env recognition");
   const showPlanner = reading("Decision", "Planner");
   const showPatrol = reading("Patrols", "Patrols");
   const showThreats = reading("Threats", "Threats");
@@ -927,6 +959,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   container.append(panel);
 
   let latest = null;
+  let latestWorldState = null;
   let pending = null;
   let closed = false;
   let compact = false;
@@ -954,6 +987,8 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     );
     run.disabled = busy || (street ? running || (latest.pack === true && latest.review === true) : latest.phase !== "ready");
     crazyRun.disabled = busy || running || !latest?.crazyAvailable;
+    surviveRun.disabled = busy || running || !latest?.surviveAvailable || !latest?.checkpointReady;
+    surviveScenarioSelect.disabled = busy || running || surviveScenarioLabel.hidden;
     if (!latest?.pako && latest?.cityPursuitStyle === "dispatch-ppo" && !latest.checkpointReady) run.disabled = true;
     restart.disabled = busy || (street && !running) || curbLocksStop;
     level.disabled = busy || (street && running);
@@ -1006,6 +1041,22 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     learning.hidden = !driver;
   }
 
+  function formatRecognitionReading(state) {
+    if (!state || state.phase === "ready") return "";
+    const driver = state.frozenDriver;
+    if (!driver || (driver.status && driver.status !== "active")) return "";
+    const rawHazard = driver.recognizedHazard ?? driver.lastDecision?.planner?.recognizedHazard ?? "";
+    const rawMode = driver.tacticalMode ?? driver.lastDecision?.planner?.tacticalMode ?? "";
+    const hazardText = words(rawHazard);
+    const modeText = typeof rawMode === "string" && rawMode.trim()
+      ? rawMode.trim().replaceAll("_", " ").toLowerCase()
+      : "";
+    return [
+      hazardText ? sentence(hazardText) : "",
+      modeText && modeText !== hazardText.toLowerCase() ? sentence(modeText) : "",
+    ].filter(Boolean).join(" · ");
+  }
+
   function renderDiagnostics(state) {
     const { metrics, decision, events, response } = state;
     const active = state.phase !== "ready";
@@ -1014,6 +1065,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       ? `${(state.appliedSpeedMps ?? state.appliedCommand.targetSpeed).toFixed(1)} m/s target${
           state.appliedSource ? ` · ${sentence(state.appliedSource)}` : ""}`
       : applied);
+    showRecognition(formatRecognitionReading(state));
     showPlanner(active ? describeDecision(decision) : "");
     const patrol = state.patrolStatus;
     showPatrol(patrol && finite(patrol.nearestM)
@@ -1045,12 +1097,14 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     if (closed) return;
     if (!state || !Object.hasOwn(PHASES, state.phase)) {
       latest = null;
+      latestWorldState = worldState ?? null;
       pending = null;
       panel.hidden = true;
       panel.dataset.cooling = "false";
       stars.dataset.cooling = "false";
       learning.hidden = true;
       text(learning, "");
+      showRecognition("");
       diagnostics.open = false;
       error.hidden = true;
       disabled();
@@ -1060,6 +1114,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     }
     if (latest && state.level !== latest.level) error.hidden = true;
     latest = state;
+    latestWorldState = worldState ?? null;
     const cinematic = state.cinematic === true, running = state.phase === "running";
     const pack = state.pack === true, packLab = pack && state.packLab === true;
     const patrol = state.patrolStatus;
@@ -1101,7 +1156,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       Number.isFinite(crazy.parked)
         ? `Fleet ${crazy.cars} · Curb starts ${crazy.launched}/${crazy.parked}`
         : `${crazy.cars} cars pursuing`,
-      `${crazy.people} runners`,
+      `${crazy.people} ${crazy.mode === "metro-crazy-v3" ? "people" : "runners"}`,
     ] : [];
     if (compact !== collapsed) {
       compact = collapsed;
@@ -1118,7 +1173,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     panel.dataset.response = paused ? "" : stage;
     panel.dataset.cooling = coolingDown ? "true" : "false";
     const pakoResult = { busted: "Captured", wrecked: "Crashed", timeout: "Timed out" };
-    text(title, state.crazy ? "Crazy Mode" : pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit"
+    text(title, state.survive ? "AI Survive" : state.crazy ? "Crazy Mode" : pako ? "Chase" : packLab ? "Pursuit Lab" : showArcade ? "Arcade pursuit"
       : showDispatch ? "Metro Dispatch" : showGta ? "GTA Chase" : "Pursuit");
     text(phase, survival?.review ? "Impact replay" : paused ? "Paused" : running && noPatrolDrill ? "In progress"
       : pako && !running && pakoResult[state.phase] ? pakoResult[state.phase]
@@ -1126,7 +1181,12 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     text(scene, packLab
       ? running ? cases.find(({ id }) => id === state.caseId)?.label ?? "" : ""
       : pako
-      ? running ? [...(crazy ? crazyStatus : [escapeGuidance]),
+      ? running ? [...(state.survive ? [
+        state.survive.scenarioId || "",
+        state.survive.brokenOut ? `Breakout · ${state.survive.breakoutTimeS.toFixed(1)} s`
+          : `Encircled · ${state.survive.initialEncirclers} vehicles`,
+        `Seed ${state.survive.seed}`,
+      ] : crazy ? crazyStatus : [escapeGuidance]),
         escapeGoalText, civilianContacts].filter(Boolean).join(" · ")
         : rlMode && state.checkpointReady
           ? state.customCheckpoint === true && !state.pakoAvailable
@@ -1155,6 +1215,8 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     }
     driverToggle.hidden = !pako || running;
     crazyRun.hidden = !state.crazyAvailable || running;
+    surviveRun.hidden = !state.surviveAvailable || running;
+    surviveScenarioLabel.hidden = surviveRun.hidden;
     driverRl.setAttribute("aria-pressed", String(rlMode));
     driverManual.setAttribute("aria-pressed", String(!rlMode));
     const liveSummary = collapsed && running;
@@ -1298,6 +1360,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
       const reason = lastDecision.stopReason ?? lastDecision.planner?.reason;
       text(traceReason, `Tick ${lastDecision.endTick} · ${reason?.replaceAll("_", " ").toLowerCase() ?? "movement accepted"}`);
     }
+    showRecognition(formatRecognitionReading(state));
     if (!collapsed || (!diagnostics.hidden && diagnostics.open)) renderDiagnostics(state);
     disabled();
     chaseBarHud.sync(state, worldState);
@@ -1343,7 +1406,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     } finally {
       if (pending === request) {
         pending = null;
-        if (!closed) update(latest);
+        if (!closed) update(latest, latestWorldState);
       }
     }
   }
@@ -1352,6 +1415,18 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     return perform(run, onRun, !imported && !practice.hidden && learn.checked, imported);
   };
   const restartClick = () => perform(restart, onRestart);
+  const surviveClick = () => {
+    const selectedScenario = surviveScenarioSelect.value || "auto-mix";
+    return typeof onSurvive === "function"
+      ? perform(surviveRun, onSurvive, selectedScenario)
+      : perform(
+          surviveRun,
+          onRun,
+          learn.checked,
+          useLabPolicy.checked,
+          { mode: "survive", scenario: selectedScenario },
+        );
+  };
   const levelChange = () => {
     const requested = Number(level.value);
     if (Number.isInteger(requested) && requested >= 1 && requested <= (fifthLevel.disabled ? 4 : 5))
@@ -1378,6 +1453,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   };
   run.addEventListener("click", runClick);
   crazyRun.addEventListener("click", () => perform(crazyRun, onRun, false, false, true));
+  surviveRun.addEventListener("click", surviveClick);
   restart.addEventListener("click", restartClick);
   level.addEventListener("change", levelChange);
   style.addEventListener("change", () => onStyle?.(style.value));
@@ -1396,6 +1472,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     closed = true;
     chaseBarHud.destroy();
     run.removeEventListener("click", runClick);
+    surviveRun.removeEventListener("click", surviveClick);
     restart.removeEventListener("click", restartClick);
     level.removeEventListener("change", levelChange);
     caseSelect.removeEventListener("change", caseChange);
@@ -1405,7 +1482,7 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
     driverRl.removeEventListener("click", driverRlClick);
     driverManual.removeEventListener("click", driverManualClick);
     panel.remove();
-    latest = pending = null;
+    latest = latestWorldState = pending = null;
   }
 
   return {

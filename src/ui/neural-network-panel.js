@@ -6,7 +6,15 @@ const TAB_SPECS = Object.freeze([
   { id: "q-policy", label: "RL · Q-Policy" },
   { id: "cv-vision", label: "CV · Vision Net" },
 ]);
-const COL_X = Object.freeze([122, 208, 290, 366]);
+const COL_X = Object.freeze([132, 214, 294, 366]);
+const FONT_CONDENSED_BOLD =
+  '700 13.5px "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Franklin Gothic Medium", "Segoe UI", sans-serif';
+const FONT_CONDENSED_REG =
+  '600 13px "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Segoe UI", sans-serif';
+const FONT_HEADER =
+  '700 14px "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Franklin Gothic Medium", "Segoe UI", sans-serif';
+const FONT_MONO_BOLD = '700 12.5px "Cascadia Mono", Consolas, monospace';
+const FONT_MONO_REG = '600 12px "Cascadia Mono", Consolas, monospace';
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
@@ -47,16 +55,37 @@ function authorityBadgeText(frame) {
   }
 }
 
+function resolvePpoHeadCount(frame) {
+  const meta = frame?.meta;
+  if (Number.isFinite(meta?.headCount) && meta.headCount > 0) return meta.headCount;
+  const layers = frame?.layers;
+  if (!Array.isArray(layers)) return 4;
+  const namedHeads = layers.find((layer) => layer?.id === "heads" || /^Heads\b/i.test(layer?.title ?? ""));
+  if (namedHeads?.nodes?.length > 0) return namedHeads.nodes.length;
+  if (layers[3]?.id !== "output" && layers[3]?.nodes?.length > 0 && layers[3].nodes.length <= 6) {
+    return layers[3].nodes.length;
+  }
+  if (layers[2]?.nodes?.length > 0 && layers[2]?.id !== "output") return layers[2].nodes.length;
+  return 4;
+}
+
 function defaultSummaryText(frame) {
   if (!frame) return "Waiting for live telemetry frame…";
   const meta = frame.meta ?? {};
   if (frame.kind === "ppo") {
+    const headCount = resolvePpoHeadCount(frame);
+    const hiddenCount = Number.isFinite(meta.hiddenCount) && meta.hiddenCount > 0
+      ? meta.hiddenCount
+      : 24;
     const params = Number.isFinite(meta.parameterCount)
       ? meta.parameterCount.toLocaleString("en-US")
-      : "13,708";
+      : "14,116";
     const updates = Number.isFinite(meta.updates) ? `${meta.updates} upd` : "";
+    const tactical = typeof meta.tacticalMode === "string" && meta.tacticalMode
+      ? ` · ${meta.tacticalMode}`
+      : "";
     const extra = meta.checkpointLabel ? ` · ${meta.checkpointLabel}` : "";
-    return `${meta.inputCount ?? 567} obs → 24 tanh → 4 heads · ${params} params${updates ? ` · ${updates}` : ""}${extra} · Hover or click any neuron`;
+    return `${meta.inputCount ?? 583} obs → ${hiddenCount} tanh → ${headCount} heads · ${params} params${updates ? ` · ${updates}` : ""}${tactical}${extra} · Hover or click any neuron`;
   }
   if (frame.kind === "q-policy") {
     return `${meta.stateCount ?? 135} states × ${meta.actionCount ?? 14} maneuvers · Chosen: ${meta.selectedAction ?? "follow"} · Hover or click any node`;
@@ -71,24 +100,32 @@ function defaultSummaryText(frame) {
 }
 
 function computeLayerLayout(layers) {
-  const bandTop = 44;
-  const bandBottom = LOGICAL_HEIGHT - 18;
+  const bandTop = 50;
+  const bandBottom = LOGICAL_HEIGHT - 16;
   const bandHeight = bandBottom - bandTop;
 
   return layers.map((layer, layerIndex) => {
     const nodes = layer?.nodes ?? [];
     const count = nodes.length;
-    const x = COL_X[layerIndex] ?? (120 + layerIndex * 88);
-    const minR = count >= 20 ? 3.3 : count >= 12 ? 3.9 : 4.6;
-    const maxR = count >= 20 ? 6.8 : count >= 12 ? 7.8 : 9.2;
+    const x = COL_X[layerIndex] ?? (128 + layerIndex * 82);
+    const minR = count >= 20 ? 3.2 : count >= 12 ? 3.8 : 4.8;
+    const maxR = count >= 20 ? 6.4 : count >= 12 ? 7.4 : 9.0;
 
     if (count === 0) return [];
     if (count === 1) {
       const act = clamp(nodes[0].activation ?? 0, 0, 1);
-      return [{ x, y: bandTop + bandHeight * 0.5, r: minR + (maxR - minR) * act ** 0.72, node: nodes[0] }];
+      return [{
+        x,
+        y: bandTop + bandHeight * 0.5,
+        r: minR + (maxR - minR) * act ** 0.72,
+        maxR,
+        node: nodes[0],
+        layerIndex,
+        nodeIndex: 0,
+      }];
     }
 
-    const maxStep = count <= 5 ? 74 : count <= 9 ? 50 : 38;
+    const maxStep = count <= 5 ? 92 : count <= 9 ? 54 : 38;
     const rawStep = bandHeight / (count - 1);
     const step = count >= 14 ? rawStep : Math.min(maxStep, rawStep);
     const totalSpan = step * (count - 1);
@@ -110,40 +147,49 @@ function computeLayerLayout(layers) {
   });
 }
 
-function selectEdgesForDrawing(edges, layerCount, focusNode) {
-  const buckets = Array.from({ length: Math.max(0, layerCount - 1) }, () => []);
+function edgeRankScore(edge) {
+  const absFlux = Math.abs(edge?.flux ?? 0);
+  const absWeight = Math.abs(edge?.weight ?? 0);
+  if (absFlux <= 1e-6) return 0;
+  return absFlux * (1 + 0.14 * Math.min(2.5, absWeight));
+}
+
+function resolveBucketBudgets(bucketCount) {
+  // Keep total active pathways across the entire network in ~44-52 range (strictly within 40-56)
+  if (bucketCount <= 0) return [];
+  if (bucketCount === 1) return [46];
+  if (bucketCount === 2) return [28, 20];
+  if (bucketCount === 3) return [24, 14, 10];
+  const base = Math.max(8, Math.floor(48 / bucketCount));
+  return Array.from({ length: bucketCount }, (_, idx) => (idx === 0 ? base + 6 : base));
+}
+
+function selectEdgesForDrawing(edges, layers, focusNode) {
+  const layerCount = layers.length;
+  const bucketCount = Math.max(0, layerCount - 1);
+  const buckets = Array.from({ length: bucketCount }, () => []);
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];
     if (
       edge &&
       Number.isInteger(edge.fromLayer) &&
       edge.fromLayer >= 0 &&
-      edge.fromLayer < buckets.length &&
+      edge.fromLayer < bucketCount &&
       Number.isFinite(edge.flux)
     ) {
       buckets[edge.fromLayer].push(edge);
     }
   }
 
-  const drawList = [];
-  for (let l = 0; l < buckets.length; l++) {
-    const group = buckets[l];
-    if (!group.length) continue;
-
-    const sortedDesc = group
-      .filter((e) => Math.abs(e.flux) > 1e-6)
-      .sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
-    if (!sortedDesc.length) continue;
-
-    const peakFlux = Math.abs(sortedDesc[0].flux);
-    const refIndex = Math.min(3, sortedDesc.length - 1);
-    const refFlux = Math.max(1e-6, Math.abs(sortedDesc[refIndex].flux), peakFlux * 0.35);
-
-    const maxVisible = l === 0 ? 132 : 96;
-    const minRatio = l === 0 ? 0.045 : 0.025;
-
-    let chosen;
-    if (focusNode) {
+  if (focusNode) {
+    const focusedDraw = [];
+    for (let l = 0; l < bucketCount; l++) {
+      const sortedDesc = buckets[l]
+        .filter((e) => Math.abs(e.flux) > 1e-6)
+        .sort((a, b) => edgeRankScore(b) - edgeRankScore(a));
+      if (!sortedDesc.length) continue;
+      const peakFlux = Math.abs(sortedDesc[0].flux);
+      const refFlux = Math.max(1e-6, Math.abs(sortedDesc[Math.min(3, sortedDesc.length - 1)].flux), peakFlux * 0.35);
       const incident = [];
       const context = [];
       for (let i = 0; i < sortedDesc.length; i++) {
@@ -152,26 +198,162 @@ function selectEdgesForDrawing(edges, layerCount, focusNode) {
           (e.fromLayer === focusNode.layerIndex && e.fromIndex === focusNode.nodeIndex) ||
           (e.toLayer === focusNode.layerIndex && e.toIndex === focusNode.nodeIndex);
         if (isConnected) incident.push(e);
-        else if (context.length < 48 && Math.abs(e.flux) / peakFlux >= 0.08) context.push(e);
+        else if (context.length < 10 && Math.abs(e.flux) / peakFlux >= 0.14) context.push(e);
       }
-      chosen = [
-        ...context.reverse().map((edge) => ({ edge, refFlux, spotlight: "dim" })),
-        ...incident.reverse().map((edge) => ({ edge, refFlux, spotlight: "focus" })),
-      ];
-    } else {
-      const top = [];
-      for (let i = 0; i < sortedDesc.length && top.length < maxVisible; i++) {
-        const e = sortedDesc[i];
-        if (top.length < 18 || Math.abs(e.flux) / peakFlux >= minRatio) {
-          top.push(e);
-        }
-      }
-      chosen = top.reverse().map((edge) => ({ edge, refFlux, spotlight: "normal" }));
+      for (const edge of context.reverse()) focusedDraw.push({ edge, refFlux, spotlight: "ghost" });
+      for (const edge of incident.slice(0, 18).reverse()) focusedDraw.push({ edge, refFlux, spotlight: "focus" });
+    }
+    return focusedDraw;
+  }
+
+  // Backward-coherent pathway pruning: guarantee top 2-3 incoming edges per active head/hidden/output node
+  const budgets = resolveBucketBudgets(bucketCount);
+  const priorityTargets = Array.from({ length: layerCount }, () => new Set());
+  const outNodes = layers[layerCount - 1]?.nodes ?? [];
+  const rankedOutputs = outNodes
+    .map((node, idx) => ({ idx, node, score: (node.selected ? 2 : 0) + (node.activation ?? 0) }))
+    .filter((item) => item.node.selected || (item.node.activation ?? 0) > 0.05)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6);
+  for (const item of rankedOutputs) priorityTargets[layerCount - 1].add(item.idx);
+
+  const perBucketChosen = Array.from({ length: bucketCount }, () => ({ active: [], ghost: [], refFlux: 1 }));
+  for (let l = bucketCount - 1; l >= 0; l--) {
+    const sortedDesc = buckets[l]
+      .filter((e) => Math.abs(e.flux) > 1e-6)
+      .sort((a, b) => edgeRankScore(b) - edgeRankScore(a));
+    if (!sortedDesc.length) continue;
+
+    const peakFlux = Math.abs(sortedDesc[0].flux);
+    const refIndex = Math.min(3, sortedDesc.length - 1);
+    const refFlux = Math.max(1e-6, Math.abs(sortedDesc[refIndex].flux), peakFlux * 0.35);
+    const maxActive = budgets[l] ?? 16;
+    const minRatio = l === 0 ? 0.09 : 0.06;
+
+    const targetNodes = layers[l + 1]?.nodes ?? [];
+    if (priorityTargets[l + 1].size === 0 || targetNodes.length <= 6) {
+      const topTargetCap = targetNodes.length <= 6 ? targetNodes.length : 8;
+      const activeTargets = targetNodes
+        .map((node, idx) => ({ idx, act: node.selected ? 2 : (node.activation ?? 0) }))
+        .filter((t) => t.act > 0.04)
+        .sort((a, b) => b.act - a.act)
+        .slice(0, topTargetCap);
+      for (const t of activeTargets) priorityTargets[l + 1].add(t.idx);
     }
 
-    for (const item of chosen) drawList.push(item);
+    const pickedSet = new Set();
+    const activeEdges = [];
+    const incomingQuota = targetNodes.length <= 6 ? 3 : 2;
+    const incomingCounts = new Map();
+
+    // Pass 1: top 2-3 incoming edges for each active target neuron/head
+    for (let i = 0; i < sortedDesc.length && activeEdges.length < maxActive; i++) {
+      const e = sortedDesc[i];
+      if (!priorityTargets[l + 1].has(e.toIndex)) continue;
+      const used = incomingCounts.get(e.toIndex) ?? 0;
+      if (used >= incomingQuota) continue;
+      if (used > 0 && Math.abs(e.flux) / peakFlux < minRatio * 0.65) continue;
+      pickedSet.add(e);
+      activeEdges.push(e);
+      incomingCounts.set(e.toIndex, used + 1);
+      priorityTargets[l].add(e.fromIndex);
+    }
+
+    // Pass 2: fill remaining layer budget with strongest global pathways
+    for (let i = 0; i < sortedDesc.length && activeEdges.length < maxActive; i++) {
+      const e = sortedDesc[i];
+      if (pickedSet.has(e)) continue;
+      if (activeEdges.length >= 6 && Math.abs(e.flux) / peakFlux < minRatio) continue;
+      pickedSet.add(e);
+      activeEdges.push(e);
+      priorityTargets[l].add(e.fromIndex);
+    }
+
+    // Pass 3: keep only a few ultra-faint background structural edges (alpha <= 0.04); cull the rest
+    const ghostEdges = [];
+    const maxGhost = l === 0 ? 6 : 4;
+    for (let i = 0; i < sortedDesc.length && ghostEdges.length < maxGhost; i++) {
+      const e = sortedDesc[i];
+      if (!pickedSet.has(e)) ghostEdges.push(e);
+    }
+
+    activeEdges.sort((a, b) => edgeRankScore(a) - edgeRankScore(b));
+    perBucketChosen[l] = { active: activeEdges, ghost: ghostEdges, refFlux };
+  }
+
+  const drawList = [];
+  for (let l = 0; l < bucketCount; l++) {
+    const { active, ghost, refFlux } = perBucketChosen[l];
+    for (const edge of ghost) drawList.push({ edge, refFlux, spotlight: "ghost" });
+    for (const edge of active) drawList.push({ edge, refFlux, spotlight: "normal" });
   }
   return drawList;
+}
+
+function traceSynapticCurve(ctx, x0, y0, x1, y1) {
+  const dx = x1 - x0;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  if (typeof ctx.bezierCurveTo === "function") {
+    const ctrl = dx * 0.48;
+    ctx.bezierCurveTo(x0 + ctrl, y0, x1 - ctrl, y1, x1, y1);
+  } else {
+    const stub = Math.min(14, Math.abs(dx) * 0.22) * Math.sign(dx || 1);
+    ctx.lineTo(x0 + stub, y0);
+    ctx.lineTo(x1 - stub, y1);
+    ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+}
+
+function drawHaloText(ctx, text, x, y, {
+  font = FONT_CONDENSED_BOLD,
+  color = "#ede4d3",
+  align = "left",
+  baseline = "middle",
+  maxWidth = undefined,
+  pill = false,
+  pillBorder = null,
+} = {}) {
+  if (!text) return;
+  ctx.font = font;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+
+  const measured = ctx.measureText(text).width;
+  const drawW = maxWidth !== undefined ? Math.min(maxWidth, measured) : measured;
+
+  if (pill) {
+    const padX = 5;
+    const pillH = 15.5;
+    let rx = x - padX;
+    if (align === "center") rx = x - drawW * 0.5 - padX;
+    else if (align === "right") rx = x - drawW - padX;
+    let ry = y - pillH * 0.5;
+    if (baseline === "bottom") ry = y - pillH + 1;
+    else if (baseline === "top") ry = y - 1;
+
+    ctx.fillStyle = "rgba(17, 15, 13, 0.94)";
+    ctx.fillRect(rx, ry, drawW + padX * 2, pillH);
+    if (pillBorder) {
+      ctx.strokeStyle = pillBorder;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx, ry, drawW + padX * 2, pillH);
+    }
+  }
+
+  if (typeof ctx.strokeText === "function") {
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    ctx.strokeStyle = "rgba(15, 13, 11, 0.96)";
+    ctx.lineWidth = 3.2;
+    if (maxWidth !== undefined) ctx.strokeText(text, x, y, maxWidth);
+    else ctx.strokeText(text, x, y);
+  }
+
+  ctx.fillStyle = color;
+  if (maxWidth !== undefined) ctx.fillText(text, x, y, maxWidth);
+  else ctx.fillText(text, x, y);
 }
 
 export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {}) {
@@ -187,13 +369,22 @@ export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {})
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // Deep obsidian-slate telemetry backdrop
+  // Matte warm-espresso instrument well backdrop + dedicated top column header bar
   const bg = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
-  bg.addColorStop(0, "#0a1012");
-  bg.addColorStop(0.5, "#0d1518");
-  bg.addColorStop(1, "#090f11");
+  bg.addColorStop(0, "#151311");
+  bg.addColorStop(0.5, "#191714");
+  bg.addColorStop(1, "#131110");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+  ctx.fillStyle = "rgba(14, 12, 10, 0.72)";
+  ctx.fillRect(0, 0, LOGICAL_WIDTH, 34);
+  ctx.strokeStyle = "rgba(216, 202, 178, 0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(8, 34);
+  ctx.lineTo(LOGICAL_WIDTH - 8, 34);
+  ctx.stroke();
 
   const layers = frame?.layers ?? [];
   if (!layers.length) {
@@ -203,25 +394,19 @@ export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {})
 
   const layout = computeLayerLayout(layers);
 
-  // Subtle vertical axis hairlines & column headers
-  ctx.font = "600 11.5px Tahoma, Arial, sans-serif";
-  ctx.textBaseline = "middle";
+  // Crisp sandstone instrument axis hairlines (strictly below header bar)
   for (let l = 0; l < layers.length; l++) {
-    const x = COL_X[l] ?? (120 + l * 88);
-    ctx.strokeStyle = "rgba(154, 198, 186, 0.05)";
+    const x = COL_X[l] ?? (128 + l * 82);
+    ctx.strokeStyle = "rgba(216, 202, 178, 0.11)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x, 34);
-    ctx.lineTo(x, LOGICAL_HEIGHT - 12);
+    ctx.moveTo(x, 38);
+    ctx.lineTo(x, LOGICAL_HEIGHT - 10);
     ctx.stroke();
-
-    ctx.fillStyle = "#bfd5ce";
-    ctx.textAlign = "center";
-    ctx.fillText(layers[l].title ?? "", x, 19, l === 0 || l === layers.length - 1 ? 92 : 76);
   }
 
-  // Synaptic edges (excitatory emerald +w·a, inhibitory amber -w·a)
-  const edgesToDraw = selectEdgesForDrawing(frame.edges ?? [], layers.length, focusNode);
+  // Ranked synaptic pathways (top ~48 active Bezier traces; background capped at alpha <= 0.034)
+  const edgesToDraw = selectEdgesForDrawing(frame.edges ?? [], layers, focusNode);
   ctx.lineCap = "round";
   for (let i = 0; i < edgesToDraw.length; i++) {
     const { edge, refFlux, spotlight } = edgesToDraw[i];
@@ -230,31 +415,33 @@ export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {})
     if (!fromPos || !toPos) continue;
 
     const norm = clamp(Math.abs(edge.flux) / refFlux, 0, 1);
-    const curvedNorm = Math.pow(norm, 0.74);
-    let alpha = 0.16 + 0.72 * curvedNorm;
-    let width = 0.55 + 1.95 * curvedNorm;
+    const curvedNorm = Math.pow(norm, 0.78);
+    let alpha;
+    let width;
 
-    if (spotlight === "dim") {
-      alpha *= 0.17;
-      width *= 0.75;
+    if (spotlight === "ghost") {
+      alpha = clamp(0.018 + 0.016 * curvedNorm, 0.018, 0.034);
+      width = 0.55;
     } else if (spotlight === "focus") {
-      alpha = clamp(0.34 + 0.62 * curvedNorm, 0.34, 0.96);
-      width = 0.95 + 2.15 * curvedNorm;
+      alpha = clamp(0.38 + 0.58 * curvedNorm, 0.38, 0.96);
+      width = 0.95 + 2.20 * curvedNorm;
+    } else {
+      alpha = 0.18 + 0.72 * curvedNorm;
+      width = 0.65 + 2.05 * curvedNorm;
     }
 
     if (edge.flux >= 0) {
-      ctx.strokeStyle = `rgba(44, 236, 134, ${alpha.toFixed(3)})`;
+      ctx.strokeStyle = `rgba(240, 168, 48, ${alpha.toFixed(3)})`;
     } else {
-      ctx.strokeStyle = `rgba(238, 138, 52, ${alpha.toFixed(3)})`;
+      ctx.strokeStyle = `rgba(116, 162, 214, ${alpha.toFixed(3)})`;
     }
     ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(fromPos.x, fromPos.y);
-    ctx.lineTo(toPos.x, toPos.y);
-    ctx.stroke();
+    const xStart = fromPos.x + fromPos.r * 0.85;
+    const xEnd = toPos.x - toPos.r * 0.85;
+    traceSynapticCurve(ctx, xStart, fromPos.y, xEnd, toPos.y);
   }
 
-  // Neuron nodes + outer glow + labels
+  // Pass 3: Neuron node cores, warm instrument auras & Signal Orange winning output rings
   const lastLayerIdx = layers.length - 1;
   for (let l = 0; l < layout.length; l++) {
     const col = layout[l];
@@ -262,7 +449,7 @@ export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {})
 
     for (let n = 0; n < col.length; n++) {
       const item = col[n];
-      const { x, y, r, maxR, node } = item;
+      const { x, y, r, node } = item;
       const act = clamp(node.activation ?? 0, 0, 1);
       const rawVal = Number.isFinite(node.rawValue) ? node.rawValue : 0;
       const isSelected = Boolean(node.selected);
@@ -270,113 +457,150 @@ export function renderNeuralNetworkCanvas(ctx, frame, { focusNode = null } = {})
         focusNode && focusNode.layerIndex === l && focusNode.nodeIndex === n;
 
       const isPositiveOutput = isSelected || (act > 0.08 && rawVal > 0);
-      const isCyanActive = isOutput ? isPositiveOutput : act > 0.045;
+      const isActiveNode = isOutput ? isPositiveOutput : act > 0.045;
 
-      // Soft cyan radial bloom for active neurons
-      if (isCyanActive && act > 0.1) {
-        const glowRadius = r * (2.05 + act * 0.75);
-        const grad = ctx.createRadialGradient(x, y, r * 0.35, x, y, glowRadius);
-        grad.addColorStop(0, `rgba(62, 234, 252, ${(0.18 + 0.24 * act).toFixed(3)})`);
-        grad.addColorStop(1, "rgba(62, 234, 252, 0)");
+      if (isActiveNode && act > 0.18) {
+        const glowRadius = r * (1.70 + act * 0.50);
+        const grad = ctx.createRadialGradient(x, y, r * 0.4, x, y, glowRadius);
+        grad.addColorStop(0, `rgba(240, 168, 48, ${(0.11 + 0.16 * act).toFixed(3)})`);
+        grad.addColorStop(1, "rgba(240, 168, 48, 0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(x, y, glowRadius, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Winning / Active output emerald halo ring
       if (isSelected) {
-        const ringR = r + 4.2;
-        const ringGlow = ctx.createRadialGradient(x, y, r, x, y, ringR + 4.5);
-        ringGlow.addColorStop(0, "rgba(50, 242, 146, 0.32)");
-        ringGlow.addColorStop(1, "rgba(50, 242, 146, 0)");
+        const ringR = r + 3.8;
+        const ringGlow = ctx.createRadialGradient(x, y, r, x, y, ringR + 3.8);
+        ringGlow.addColorStop(0, "rgba(232, 93, 42, 0.28)");
+        ringGlow.addColorStop(1, "rgba(232, 93, 42, 0)");
         ctx.fillStyle = ringGlow;
         ctx.beginPath();
-        ctx.arc(x, y, ringR + 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, ringR + 3.8, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = "#32f292";
-        ctx.lineWidth = 2.3;
+        ctx.strokeStyle = "#e85d2a";
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(x, y, ringR, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Neuron core body
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      if (isCyanActive) {
-        ctx.fillStyle = "#143740";
+      if (isActiveNode) {
+        ctx.fillStyle = "#2b2620";
         ctx.fill();
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
-        const cyanAlpha = isOutput ? 0.96 : clamp(0.55 + act * 0.45, 0.58, 1);
-        ctx.fillStyle = `rgba(62, 234, 252, ${cyanAlpha.toFixed(3)})`;
+        const ivoryAlpha = isOutput ? 0.98 : clamp(0.56 + act * 0.44, 0.56, 1);
+        ctx.fillStyle = `rgba(246, 239, 226, ${ivoryAlpha.toFixed(3)})`;
         ctx.fill();
 
-        if (act > 0.55 || isSelected) {
+        if (act > 0.6 || isSelected) {
           ctx.beginPath();
-          ctx.arc(x - r * 0.22, y - r * 0.22, Math.max(1.1, r * 0.34), 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(210, 253, 255, 0.55)";
-          ctx.fill();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.strokeStyle = isSelected ? "#f0a830" : "rgba(240, 168, 48, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
         }
       } else {
-        ctx.fillStyle = "#3c484d";
+        ctx.fillStyle = "#25211d";
         ctx.fill();
-        ctx.strokeStyle = "#56676e";
+        ctx.strokeStyle = "#595044";
         ctx.lineWidth = 1;
         ctx.stroke();
       }
 
       if (isFocused) {
-        ctx.strokeStyle = "#eefbf8";
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "#f6efe2";
+        ctx.lineWidth = 1.7;
         ctx.beginPath();
-        ctx.arc(x, y, r + (isSelected ? 7 : 3.2), 0, Math.PI * 2);
+        ctx.arc(x, y, r + (isSelected ? 6.6 : 3.2), 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+  }
 
-      // Layer-specific labels & numeric readouts
+  // Pass 4: Dedicated Top-Most Column Headers & Halo-Backed Node Labels (zero wire strike-through!)
+  for (let l = 0; l < layers.length; l++) {
+    const x = COL_X[l] ?? (128 + l * 82);
+    const headerAlign = l === 0 ? "right" : l === lastLayerIdx ? "left" : "center";
+    const headerX = l === 0 ? x + 6 : l === lastLayerIdx ? x - 6 : x;
+    drawHaloText(ctx, layers[l].title ?? "", headerX, 17.5, {
+      font: FONT_HEADER,
+      color: "#dfd2bc",
+      align: headerAlign,
+      baseline: "middle",
+      maxWidth: l === 0 ? 126 : l === lastLayerIdx ? 136 : 80,
+    });
+  }
+
+  for (let l = 0; l < layout.length; l++) {
+    const col = layout[l];
+    const isOutput = l === lastLayerIdx;
+
+    for (let n = 0; n < col.length; n++) {
+      const { x, y, maxR, node } = col[n];
+      const act = clamp(node.activation ?? 0, 0, 1);
+      const rawVal = Number.isFinite(node.rawValue) ? node.rawValue : 0;
+      const isSelected = Boolean(node.selected);
+      const isFocused =
+        focusNode && focusNode.layerIndex === l && focusNode.nodeIndex === n;
+      const isPositiveOutput = isSelected || (act > 0.08 && rawVal > 0);
+      const isActiveNode = isOutput ? isPositiveOutput : act > 0.045;
+
       if (l === 0) {
-        ctx.font = "11px Tahoma, Arial, sans-serif";
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = isFocused ? "#f2fbf8" : act > 0.14 ? "#d7eae4" : "#9ab0a9";
-        ctx.fillText(node.label ?? "", x - maxR - 7, y, x - maxR - 11);
-      } else if (l === 2 && col.length <= 6) {
+        const labelX = x - maxR - 8;
+        drawHaloText(ctx, node.label ?? "", labelX, y, {
+          font: isFocused || act > 0.22 ? FONT_CONDENSED_BOLD : FONT_CONDENSED_REG,
+          color: isFocused ? "#fff8ec" : act > 0.14 ? "#f3ead9" : "#c2b39b",
+          align: "right",
+          baseline: "middle",
+          maxWidth: Math.max(64, labelX - 6),
+        });
+      } else if (!isOutput && col.length <= 6) {
         const caption = node.label ?? "";
         if (caption) {
-          ctx.font = "10px Tahoma, Arial, sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          const tw = Math.min(76, ctx.measureText(caption).width);
-          const pillY = y - r - 15;
-          ctx.fillStyle = "rgba(10, 16, 18, 0.82)";
-          ctx.fillRect(x - tw * 0.5 - 3, pillY, tw + 6, 12);
-          ctx.fillStyle = isFocused ? "#eef9f5" : "#b5cdc6";
-          ctx.fillText(caption, x, y - r - 4, 76);
+          drawHaloText(ctx, caption, x, y - maxR - 6, {
+            font: FONT_CONDENSED_BOLD,
+            color: isFocused ? "#fff8ec" : act > 0.12 ? "#f6efe2" : "#d8cab2",
+            align: "center",
+            baseline: "bottom",
+            maxWidth: 74,
+            pill: true,
+            pillBorder: isFocused
+              ? "rgba(235, 164, 56, 0.62)"
+              : "rgba(216, 202, 178, 0.28)",
+          });
         }
       } else if (isOutput) {
         const labelX = x + maxR + 8;
         const numDigits = Math.abs(rawVal) >= 10 ? 1 : 2;
         const valStr = formatSigned(rawVal, numDigits);
-        ctx.font = `${isSelected ? "700 " : ""}11px Consolas, "Courier New", monospace`;
+        ctx.font = isSelected ? FONT_MONO_BOLD : FONT_MONO_REG;
         const valWidth = ctx.measureText(valStr).width;
-        const maxLabelW = Math.max(44, LOGICAL_WIDTH - 12 - valWidth - labelX);
+        const maxLabelW = Math.max(48, LOGICAL_WIDTH - 12 - valWidth - labelX);
 
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = isSelected
-          ? "#5cf5a8"
-          : rawVal < -0.02
-            ? "#e29a5c"
-            : "#9db3ac";
-        ctx.fillText(valStr, LOGICAL_WIDTH - 7, y);
+        drawHaloText(ctx, valStr, LOGICAL_WIDTH - 6, y, {
+          font: isSelected ? FONT_MONO_BOLD : FONT_MONO_REG,
+          color: isSelected
+            ? "#f7c568"
+            : rawVal < -0.02
+              ? "#94bef0"
+              : "#cfc1aa",
+          align: "right",
+          baseline: "middle",
+        });
 
-        ctx.font = `${isSelected ? "600 " : ""}11px Tahoma, Arial, sans-serif`;
-        ctx.textAlign = "left";
-        ctx.fillStyle = isSelected ? "#eef9f4" : isCyanActive ? "#cfe2dc" : "#97aba4";
-        ctx.fillText(node.label ?? "", labelX, y, maxLabelW);
+        drawHaloText(ctx, node.label ?? "", labelX, y, {
+          font: isSelected || isActiveNode ? FONT_CONDENSED_BOLD : FONT_CONDENSED_REG,
+          color: isSelected ? "#fff8ec" : isActiveNode ? "#f3ead9" : "#c2b39b",
+          align: "left",
+          baseline: "middle",
+          maxWidth: maxLabelW,
+        });
       }
     }
   }

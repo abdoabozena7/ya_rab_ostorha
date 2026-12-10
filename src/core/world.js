@@ -37,6 +37,8 @@ import {
   resolveVehicleContact,
   copyVehicleMotion,
   clearVehicleMotion,
+  vehicleProbeInto,
+  createVehicleProbeScratch,
   vehicleVelocity,
 } from "./vehicle.js";
 import { createVehicleState, advanceVehicleState } from "./vehicle-state.js";
@@ -88,11 +90,17 @@ import {
   beginStreetChaos, continueStreetChaosTruck, endStreetChaos, setStreetChaosDriver, stepStreetChaos, streetChaosActorNeedsCommand,
   streetChaosSnapshot, streetChaosTrafficCommand, triggerStreetChaosEvent,
 } from "./street-chaos.js";
-import { crazyPedestrianMotion, crazyTrafficResumeDue, crazyVehicleCommand } from "./metro-crazy.js";
+import { METRO_CRAZY_ASSAULT, crazyPedestrianMotion, crazyTrafficResumeDue, crazyVehicleCommand } from "./metro-crazy.js";
 import { stepCrazyParkingReturns } from "./crazy-fleet-parking.js";
 import { defensiveAutoCommand } from "./defensive-driver.js";
 import { CITY_CRUISE_STRATEGY } from "./driver/strategies.js";
 import { stepUnifiedDriver } from "./driver/unified-driver.js";
+import {
+  SEQUENTIAL_COPILOT_PROFILE,
+  getHighwayFollowerCommand,
+  recordHighwayFollowerGuardImpact,
+  stepSequentialDecisionCoPilot,
+} from "../reinforcement/sequential-copilot.js";
 import {
   METRO_CITY_CURBS,
   acceptCurbPose,
@@ -198,6 +206,50 @@ const copyPose = (a) => ({
   } : {}),
   ...(a.ground ? { ground: a.ground, y: a.y ?? 0 } : {}),
 });
+const stepPreviousPoses = new WeakSet();
+const legacyStepPoses = new WeakMap();
+
+function copyStepPoseInto(a, out) {
+  out.id = a.id;
+  out.type = a.type;
+  out.kind = a.kind;
+  out.vehicleKind = a.vehicleKind;
+  out.spec = a.spec;
+  out.x = a.x;
+  out.z = a.z;
+  out.heading = a.heading;
+  out.speed = a.speed;
+  out.length = a.length;
+  out.width = a.width;
+  out.radius = a.radius;
+  if (a.spec?.cityIntegrity === CITY_INTEGRITY_V1) {
+    out.steer = a.steer;
+    out.vehicleModel = a.vehicleModel;
+    out.giantScale = a.giantScale;
+  } else if (Object.hasOwn(out, "steer")) {
+    delete out.steer;
+    delete out.vehicleModel;
+    delete out.giantScale;
+  }
+  if (a.ground) {
+    out.ground = a.ground;
+    out.y = a.y ?? 0;
+  } else if (Object.hasOwn(out, "ground")) {
+    delete out.ground;
+    delete out.y;
+  }
+  return out;
+}
+
+function saveStepPreviousPose(actor) {
+  if (stepPreviousPoses.has(actor.previous)) {
+    copyStepPoseInto(actor, actor.previous);
+  } else {
+    actor.previous = copyPose(actor);
+    stepPreviousPoses.add(actor.previous);
+  }
+}
+
 function freezePath(path) {
   if (Array.isArray(path) && !Object.isFrozen(path)) {
     markImmutablePath(path);
@@ -216,8 +268,91 @@ const worldMovedPosePool = new WeakMap();
 const worldWalkTargetPool = new WeakMap();
 const _emptyArray = Object.freeze([]);
 const _reservedNearScratch = [];
+const _contactStaticsScratch = [], _guardNearbyScratch = [], _nonTouchingScratch = [];
+const _safetyActorsScratch = [], _safetyPedsScratch = [], _safetyStaticsScratch = [];
+const assaultProbe = createVehicleProbeScratch();
+const assaultSlow = { steer: 0, targetSpeed: 0, decelerationMps2: 0 };
+const assaultTrial = { steer: 0, targetSpeed: 0 };
+const assaultPedProbe = { type: "pedestrian", radius: 0.34, x: 0, z: 0 };
+const assaultFractions = [0, 0.5, 1];
+const _staticClearProbe = { type: "pedestrian", x: 0, z: 0, radius: 0 };
+const _pedStartProbe = { type: "pedestrian", x: 0, z: 0, radius: 0 };
+const _pedEndProbe = { type: "pedestrian", x: 0, z: 0, radius: 0 };
+const _pedGuardDraft = {
+  id: undefined, type: "pedestrian", radius: undefined, width: undefined, length: undefined,
+  x: 0, z: 0, heading: 0, speed: 0, turnRateRadS: 0, steer: undefined,
+};
+const coarsePursuitPedPoses = new WeakMap();
+const previewWorldPoses = new WeakMap();
+const worldGuardClear = Object.freeze({ safe: true });
+
+function coarsePursuitPedPose(actor, resting, x, z, heading, speed, accel, turn) {
+  let poses = coarsePursuitPedPoses.get(actor);
+  if (!poses) coarsePursuitPedPoses.set(actor, poses = {
+    moving: { id: null, type: "pedestrian", kind: null, x: 0, z: 0, heading: 0, speed: 0, radius: 0,
+      accelerationMps2: 0, turnRateRadS: 0 },
+    resting: { id: null, type: "pedestrian", kind: null, x: 0, z: 0, heading: 0, speed: 0, radius: 0,
+      pause: 0, accelerationMps2: 0, turnRateRadS: 0 },
+  });
+  const next = resting ? poses.resting : poses.moving;
+  next.id = actor.id;
+  next.type = actor.type;
+  next.kind = actor.kind;
+  next.x = x; next.z = z; next.heading = heading; next.speed = speed;
+  next.radius = actor.radius;
+  next.accelerationMps2 = accel;
+  next.turnRateRadS = turn;
+  // Contact and commit can extend these drafts. Restore the original key presence.
+  if (Object.hasOwn(next, "reason")) delete next.reason;
+  if (Object.hasOwn(next, "blockedBy")) delete next.blockedBy;
+  if (Object.hasOwn(next, "motionTimeS")) delete next.motionTimeS;
+  if (resting) next.pause = (actor.pause ?? 0) > 0 ? Math.max(0, actor.pause - STEP) : 0;
+  return next;
+}
+
+function seedPreviewWorldPose(source, actor = source) {
+  let draft = previewWorldPoses.get(actor);
+  if (!draft) previewWorldPoses.set(actor, draft = { ...source });
+  else {
+    for (const key in draft) if (!Object.hasOwn(source, key)) delete draft[key];
+    for (const key in source) if (Object.hasOwn(source, key)) draft[key] = source[key];
+    clearVehicleMotion(draft);
+  }
+  return draft;
+}
+
+const _shovedPose = {
+  id: undefined, type: undefined, kind: undefined, vehicleKind: undefined,
+  x: 0, z: 0, heading: 0, length: 0, width: 0, radius: undefined,
+  steer: undefined, spec: undefined, vehicleModel: undefined, giantScale: undefined,
+};
+
+function collisionPoseInto(pose) {
+  const out = _shovedPose;
+  out.id = pose.id;
+  out.type = pose.type;
+  out.kind = pose.kind;
+  out.vehicleKind = pose.vehicleKind;
+  out.length = pose.length;
+  out.width = pose.width;
+  out.radius = pose.radius;
+  out.steer = pose.steer;
+  out.spec = pose.spec;
+  out.vehicleModel = pose.vehicleModel;
+  out.giantScale = pose.giantScale;
+  out.x = pose.x;
+  out.z = pose.z;
+  out.heading = pose.heading;
+  return out;
+}
 const _stoppedVehiclesScratch = [];
 const _stepNearbyScratch = [];
+function limitStepNearby(count) {
+  if (count === 0) return _emptyArray;
+  _stepNearbyScratch.length = count;
+  return _stepNearbyScratch;
+}
+
 const _walkTargetNearScratch = [];
 const _stepCtx = {
   nowS: 0,
@@ -286,31 +421,10 @@ function queryPooledWalkTargetBlocker(world, actors, target) {
   }
   return first?.actor;
 }
-const _ambientVehicleNextScratch = {
-  id: "",
-  type: "vehicle",
-  kind: undefined,
-  vehicleKind: undefined,
-  spec: undefined,
-  x: 0,
-  z: 0,
-  heading: 0,
-  speed: 0,
-  steer: 0,
-  maxSpeed: 0,
-  length: 0,
-  width: 0,
-  radius: undefined,
-  vehicleModel: undefined,
-  giantScale: undefined,
-  arcadeSlip: undefined,
-  realisticDynamics: undefined,
-  wheelInteractionPhysics: undefined,
-  chaseSlipRad: undefined,
-  reason: undefined,
-  blockedBy: null,
-  districtSources: undefined,
-};
+const _ambientVehicleNextScratch = Object.assign(createVehicleProbeScratch(), {
+  id: "", kind: undefined, vehicleKind: undefined, giantScale: undefined,
+  reason: undefined, blockedBy: null, districtSources: undefined,
+});
 
 function acquireMovedPose(pool, index) {
   if (index < pool.length) return pool[index];
@@ -430,8 +544,33 @@ function cityPlayerSpec(config, model) {
 
 function contactStatics(world, point, reach) {
   return world.config.cityIntegrity === CITY_INTEGRITY_V1
-    ? world.staticIndex.nearFootprints(point, reach)
-    : world.staticIndex.near(point, 11);
+    ? world.staticIndex.nearFootprintsInto(point, reach, _contactStaticsScratch)
+    : world.staticIndex.nearInto(point, 11, _contactStaticsScratch);
+}
+
+function cachedContactStatics(world, actor, key, radius, pad) {
+  let entry = distantStaticClearCache.get(key);
+  if (entry && entry.staticIndex === world.staticIndex &&
+      !((actor.x - entry.x) ** 2 + (actor.z - entry.z) ** 2 > 1.44)) return entry;
+  if (!entry) {
+    entry = { staticIndex: null, x: 0, z: 0, statics: [] };
+    distantStaticClearCache.set(key, entry);
+  }
+  const probe = _staticClearProbe;
+  probe.x = actor.x;
+  probe.z = actor.z;
+  probe.radius = radius;
+  const cand = contactStatics(world, actor, probe.radius + pad);
+  const close = entry.statics;
+  let count = 0;
+  for (let i = 0; i < cand.length; i++) {
+    if (overlaps(probe, cand[i], pad)) close[count++] = cand[i];
+  }
+  close.length = count;
+  entry.staticIndex = world.staticIndex;
+  entry.x = actor.x;
+  entry.z = actor.z;
+  return entry;
 }
 
 const surfacePriority = { asphalt: 0, cobble: 1, sand: 2, water: 3 };
@@ -603,6 +742,16 @@ export class World {
       if (options.safeSpaceProfile !== SAFE_SPACE_PROFILE)
         throw new Error("Unsupported safe space profile");
       this.config.safeSpaceProfile = SAFE_SPACE_PROFILE;
+    }
+    if (options.decisionCoPilot !== undefined) {
+      if (options.decisionCoPilot !== SEQUENTIAL_COPILOT_PROFILE)
+        throw new Error("Unsupported decision co-pilot profile");
+      this.config.decisionCoPilot = SEQUENTIAL_COPILOT_PROFILE;
+    }
+    if (options.pedestrianRealism !== undefined) {
+      if (options.pedestrianRealism !== "natural-crowd-v1")
+        throw new Error("Unsupported pedestrian realism profile");
+      this.config.pedestrianRealism = "natural-crowd-v1";
     }
     if (environment === "vehicle" && options.playerVehicleModel !== undefined) {
       if (!isPlayerVehicleModel(options.playerVehicleModel))
@@ -1324,7 +1473,18 @@ export class World {
         }
         this.pursuit.phase = "running";
       } else if (command.type === "pursuit-drive") {
-        const action = validatePursuitAction(command.action);
+        const rawAction = command.action !== undefined
+          ? command.action
+          : Object.hasOwn(command, "steer")
+            ? {
+                steer: command.steer,
+                throttle: command.throttle,
+                brake: command.brake,
+                gear: command.gear,
+                ...(Object.hasOwn(command, "nitro") ? { nitro: command.nitro } : {}),
+              }
+            : undefined;
+        const action = validatePursuitAction(rawAction);
         const hasGoal = Object.hasOwn(command, "sensorEscapeGoal");
         const hasHold = Object.hasOwn(command, "pedestrianNitroHold");
         if (hasGoal || hasHold) {
@@ -1781,6 +1941,134 @@ export class World {
     }
     return command;
   }
+  assaultCrazySafetyCommand(actor, requested) {
+    const command = requested ?? { steer: 0, targetSpeed: 0 };
+    const speed = command.targetSpeed ?? 0;
+    const braking = actor.spec?.braking ?? VEHICLE.braking;
+    const maxSteer = actor.spec?.maxSteer ?? VEHICLE.maxSteer;
+    if (speed < 0) {
+      const revProbe = vehicleProbeInto(actor, Math.min(-1.5, actor.speed ?? 0), assaultProbe);
+      assaultTrial.steer = command.steer;
+      assaultTrial.targetSpeed = speed;
+      const nearActors = this.actorIndex.nearInto(actor, 6.5, _safetyActorsScratch);
+      for (let step = 1; step <= 4; step++) {
+        integrateVehicle(revProbe, assaultTrial, 0.10, revProbe);
+        for (let i = 0; i < nearActors.length; i++) {
+          const other = nearActors[i];
+          if (other !== actor && other.type === "pedestrian" && overlaps(revProbe, other, 0.55)) {
+            return { ...command, targetSpeed: 0, decelerationMps2: braking, reason: "pedestrian-aeb", blockedBy: other.id };
+          }
+        }
+      }
+      return command;
+    }
+    if (speed <= 0) return command;
+
+    const curSpeed = Math.max(0, actor.speed ?? 0);
+    const checkSpeed = Math.max(curSpeed, Math.min(speed, curSpeed + 0.16 * (actor.spec?.acceleration ?? VEHICLE.acceleration)));
+    const stopReach = actor.length * 0.5 + checkSpeed * 0.16 + (checkSpeed * checkSpeed) / (2 * braking) + 3.6;
+    const nearActors = this.actorIndex.nearInto(actor, stopReach + 4, _safetyActorsScratch);
+    const nearPeds = _safetyPedsScratch;
+    nearPeds.length = 0;
+    for (let i = 0; i < nearActors.length; i++) {
+      const body = nearActors[i];
+      if (body && body !== actor && body.type === "pedestrian") nearPeds.push(body);
+    }
+    if (nearPeds.length > 0) {
+      const pedProbe = vehicleProbeInto(actor, curSpeed, assaultProbe);
+      const horizonS = Math.min(2.2, 0.22 + checkSpeed / braking);
+      const slowCmd = assaultSlow;
+      slowCmd.steer = command.steer;
+      slowCmd.decelerationMps2 = braking;
+      const pedPose = assaultPedProbe;
+      for (let t = 0.10; t <= horizonS; t += 0.10) {
+        integrateVehicle(pedProbe, t <= 0.12 ? command : slowCmd, 0.10, pedProbe);
+        const lookT = Math.min(t, 1.25);
+        for (let p = 0; p < nearPeds.length; p++) {
+          const ped = nearPeds[p];
+          if (Math.abs(ped.x - pedProbe.x) > 7.5 || Math.abs(ped.z - pedProbe.z) > 7.5) continue;
+          pedPose.radius = ped.radius ?? 0.34;
+          const pdx = Math.sin(ped.heading ?? 0) * (ped.speed ?? 0) * lookT;
+          const pdz = Math.cos(ped.heading ?? 0) * (ped.speed ?? 0) * lookT;
+          for (const frac of assaultFractions) {
+            pedPose.x = ped.x + pdx * frac;
+            pedPose.z = ped.z + pdz * frac;
+            if (overlaps(pedProbe, pedPose, 0.55)) {
+              return {
+                ...command,
+                targetSpeed: 0,
+                decelerationMps2: braking,
+                reason: "pedestrian-aeb",
+                blockedBy: ped.id,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    const staticLook = Math.max(12, checkSpeed * 0.85);
+    const nearStatics = this.staticIndex.nearInto(actor, staticLook + (this.staticIndex.maxHalfDiag || 24) + 4, _safetyStaticsScratch);
+    const curb = this.pursuit?.gta?.curb;
+    const supported = pose => bodyOnRoad(pose, this.roads, 0.18) ||
+      (curb && isPoseSupportedWithCurbs(curb, this.roads, pose));
+    const stProbe = vehicleProbeInto(actor, Math.max(curSpeed, 8), assaultProbe);
+    let hitStaticAt = Infinity;
+    let travelM = 0;
+    for (let step = 1; step <= 6; step++) {
+      const prevX = stProbe.x, prevZ = stProbe.z;
+      integrateVehicle(stProbe, command, 0.13, stProbe);
+      travelM += Math.hypot(stProbe.x - prevX, stProbe.z - prevZ);
+      let hit = !supported(stProbe);
+      if (!hit) {
+        for (let s = 0; s < nearStatics.length; s++) {
+          const st = nearStatics[s];
+          if (!st.propImpact && overlaps(stProbe, st, 0.16)) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        hitStaticAt = travelM;
+        break;
+      }
+    }
+
+    if (hitStaticAt < Infinity) {
+      const offsets = [-0.22, 0.22, -0.42, 0.42, -command.steer];
+      for (let o = 0; o < offsets.length; o++) {
+        const altSteer = clamp(command.steer + offsets[o], -maxSteer, maxSteer);
+        const altSpeed = Math.min(speed, 19);
+        const altProbe = vehicleProbeInto(actor, Math.max(curSpeed, 8), assaultProbe);
+        assaultTrial.steer = altSteer;
+        assaultTrial.targetSpeed = altSpeed;
+        let altClear = true;
+        for (let step = 1; step <= 6; step++) {
+          integrateVehicle(altProbe, assaultTrial, 0.13, altProbe);
+          if (!supported(altProbe)) { altClear = false; break; }
+          for (let s = 0; s < nearStatics.length; s++) {
+            const st = nearStatics[s];
+            if (!st.propImpact && overlaps(altProbe, st, 0.16)) { altClear = false; break; }
+          }
+          if (!altClear) break;
+          for (let p = 0; p < nearPeds.length; p++) {
+            if (overlaps(altProbe, nearPeds[p], 0.85)) { altClear = false; break; }
+          }
+          if (!altClear) break;
+        }
+        if (altClear) {
+          return { ...command, steer: altSteer, targetSpeed: altSpeed };
+        }
+      }
+      const safeWallSpeed = Math.sqrt(Math.max(0, (hitStaticAt - 1.2) * 2 * braking));
+      if (safeWallSpeed < speed) {
+        return { ...command, targetSpeed: safeWallSpeed, decelerationMps2: braking, reason: "wall-guard" };
+      }
+    }
+
+    return command;
+  }
   stepPursuitMode(ownMotion = null, nowS = null) {
     const pursuit = this.pursuit;
     const street = this.environment === "metro";
@@ -1856,19 +2144,7 @@ export class World {
                 actor.reason !== "blocked" && (!cityIntegrity || actor.reason !== "occupied") &&
                 (walkRef.x - actor.x) ** 2 + (walkRef.z - actor.z) ** 2 > 0.64;
               if (!canAdvance && actor.speed === 0) {
-                return {
-                  id: actor.id,
-                  type: actor.type,
-                  kind: actor.kind,
-                  x: actor.x,
-                  z: actor.z,
-                  heading: actor.heading,
-                  speed: 0,
-                  radius: actor.radius,
-                  pause: (actor.pause ?? 0) > 0 ? Math.max(0, actor.pause - STEP) : 0,
-                  accelerationMps2: 0,
-                  turnRateRadS: 0,
-                };
+                return coarsePursuitPedPose(actor, true, actor.x, actor.z, actor.heading, 0, 0, 0);
               }
               if (canAdvance) {
                 const body = actor.body;
@@ -1894,23 +2170,14 @@ export class World {
                   );
                 }
                 const stepM = nextSpeed * STEP;
-                return {
-                  id: actor.id,
-                  type: actor.type,
-                  kind: actor.kind,
-                  x: actor.x + Math.sin(nextH) * stepM,
-                  z: actor.z + Math.cos(nextH) * stepM,
-                  heading: nextH,
-                  speed: nextSpeed,
-                  radius: actor.radius,
-                  accelerationMps2: (nextSpeed - actor.speed) / STEP,
-                  turnRateRadS: angleDelta(nextH, actor.heading) / STEP,
-                };
+                return coarsePursuitPedPose(actor, false,
+                  actor.x + Math.sin(nextH) * stepM, actor.z + Math.cos(nextH) * stepM, nextH, nextSpeed,
+                  (nextSpeed - actor.speed) / STEP, angleDelta(nextH, actor.heading) / STEP);
               }
             }
           }
         }
-        return stepDistrictPedestrian(this, actor, targetBlocker);
+        return stepDistrictPedestrian(this, actor, targetBlocker, true);
       },
       vehicleCommand: (actor, requested) => {
         if (pursuit.gta && (pursuit.patrols.has(actor) ||
@@ -1918,6 +2185,9 @@ export class World {
           return requested;
         if (actor.pursuitRole === "police") return districtTrafficCommand(this, actor, requested);
         const command = requested ?? crazyVehicleCommand(this, actor) ?? this.followTrafficTrip(actor);
+        if (pursuit.crazy?.mode === METRO_CRAZY_ASSAULT && pursuit.crazy.cars.has(actor)) {
+          return this.assaultCrazySafetyCommand(actor, command);
+        }
         return this.districtDrivingCommand(actor, command, ownMotion, nowS,
           actor !== this.player && command.reason !== "crazy-tail");
       },
@@ -1959,12 +2229,10 @@ export class World {
           const nextH = (jolted.heading ?? 0) + res.yawPushRadS * STEP;
           const sH = Math.sin(nextH);
           const cH = Math.cos(nextH);
-          const cand = {
-            ...jolted,
-            x: jolted.x + (cH * res.lateralPushMps + sH * res.longitudinalPushMps) * STEP,
-            z: jolted.z + (-sH * res.lateralPushMps + cH * res.longitudinalPushMps) * STEP,
-            heading: nextH,
-          };
+          const cand = collisionPoseInto(jolted);
+          cand.x = jolted.x + (cH * res.lateralPushMps + sH * res.longitudinalPushMps) * STEP;
+          cand.z = jolted.z + (-sH * res.lateralPushMps + cH * res.longitudinalPushMps) * STEP;
+          cand.heading = nextH;
           const movesAwayOrClear =
             !overlaps(cand, this.player, 0.13) ||
             (distance(cand, this.player) >= distance(jolted, this.player) && !overlaps(cand, this.player, 0.01));
@@ -2065,7 +2333,12 @@ export class World {
       }
       reservedInput = pool;
     } else {
-      reservedInput = this.actors.map(copyPose);
+      let legacy = legacyStepPoses.get(this);
+      if (!legacy) legacyStepPoses.set(this, legacy = { starting: [], moved: [] });
+      reservedInput = legacy.starting;
+      movedPosePool = legacy.moved;
+      for (let i = 0; i < this.actors.length; i++) copyStepPoseInto(this.actors[i], reservedInput[i] ??= {});
+      reservedInput.length = this.actors.length;
     }
     const reserved = acquireWorldReservedIndex(this, reservedInput);
     _stepCtx.nowS = nowS;
@@ -2116,7 +2389,7 @@ export class World {
       actor.previous.heading = actor.heading;
       actor.previous.speed = actor.speed;
     } else {
-      actor.previous = copyPose(actor);
+      saveStepPreviousPose(actor);
     }
     const actorDistSq = ambientMetroV5
       ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2
@@ -2210,33 +2483,12 @@ export class World {
     const stationary =
       actor.x === next.x && actor.z === next.z && actor.heading === next.heading;
     if (!stationary) {
-      let stCache = distantStaticClearCache.get(actor);
       const aw = actor.width ?? 1.9, al = actor.length ?? 4.5;
       const selfHalfDiag = Math.sqrt((aw * aw + al * al) * 0.25);
-      if (
-        !stCache ||
-        stCache.staticIndex !== this.staticIndex ||
-        (actor.x - stCache.x) ** 2 + (actor.z - stCache.z) ** 2 > 1.44
-      ) {
-        const probe = {
-          type: "pedestrian",
-          x: actor.x,
-          z: actor.z,
-          radius: selfHalfDiag + 1.45,
-        };
-        const candStatics = contactStatics(this, actor, probe.radius + 0.14);
-        const closeStatics = [];
-        for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
-          if (overlaps(probe, candStatics[sIdx], 0.14)) {
-            closeStatics.push(candStatics[sIdx]);
-          }
-        }
-        stCache = { staticIndex: this.staticIndex, x: actor.x, z: actor.z, statics: closeStatics };
-        distantStaticClearCache.set(actor, stCache);
-      }
+      const stCache = cachedContactStatics(this, actor, actor, selfHalfDiag + 1.45, 0.14);
       const nearRes = reserved.nearInto(actor, 6, _reservedNearScratch);
-      const nearby = _stepNearbyScratch;
-      nearby.length = 0;
+      let nearby = _stepNearbyScratch;
+      let nearbyCount = 0;
       for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
         const other = nearRes[rIdx];
         if (other.id === actor.id) continue;
@@ -2246,7 +2498,7 @@ export class World {
           ? selfHalfDiag + (other.radius ?? 0.38) + 0.35
           : selfHalfDiag + 3.25;
         if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
-          nearby.push(other);
+          nearby[nearbyCount++] = other;
         }
       }
       const vMinX = actor.x < next.x ? actor.x : next.x;
@@ -2265,8 +2517,9 @@ export class World {
         ) {
           continue;
         }
-        nearby.push(st);
+        nearby[nearbyCount++] = st;
       }
+      nearby = limitStepNearby(nearbyCount);
       let guardRoads = this.roads;
       let entry = vehicleSingleRoadCache.get(actor);
       if (
@@ -2379,7 +2632,7 @@ export class World {
       actor.previous.heading = actor.heading;
       actor.previous.speed = actor.speed;
     } else {
-      actor.previous = copyPose(actor);
+      saveStepPreviousPose(actor);
     }
     const isExplicitMotionActor =
       cityIntegrity && Boolean(actor.motionMode && actor.motionMode !== "ambient");
@@ -2447,28 +2700,7 @@ export class World {
             const candX = actor.x + Math.sin(nextH) * stepM;
             const candZ = actor.z + Math.cos(nextH) * stepM;
             const cacheKey = actor.body ?? actor;
-            let stCache = distantStaticClearCache.get(cacheKey);
-            if (
-              !stCache ||
-              stCache.staticIndex !== this.staticIndex ||
-              (actor.x - stCache.x) ** 2 + (actor.z - stCache.z) ** 2 > 1.44
-            ) {
-              const probe = {
-                type: "pedestrian",
-                x: actor.x,
-                z: actor.z,
-                radius: (actor.radius ?? 0.38) + 1.38,
-              };
-              const candStatics = contactStatics(this, actor, probe.radius + 0.12);
-              const closeStatics = [];
-              for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
-                if (overlaps(probe, candStatics[sIdx], 0.12)) {
-                  closeStatics.push(candStatics[sIdx]);
-                }
-              }
-              stCache = { staticIndex: this.staticIndex, x: actor.x, z: actor.z, statics: closeStatics };
-              distantStaticClearCache.set(cacheKey, stCache);
-            }
+            const stCache = cachedContactStatics(this, actor, cacheKey, (actor.radius ?? 0.38) + 1.38, 0.12);
             const nearRes = reserved.nearInto(actor, chaosOn ? 6.5 : 4, _reservedNearScratch);
             const rSelf = actor.radius ?? 0.38;
             let hasCloseBody = false;
@@ -2478,8 +2710,9 @@ export class World {
               const pedMinZ = actor.z < candZ ? actor.z : candZ;
               const pedMaxZ = actor.z > candZ ? actor.z : candZ;
               const pedPadBase = Math.abs(rSelf) + 0.12 + 1e-5;
-              const candProbe = { type: "pedestrian", x: candX, z: candZ, radius: rSelf };
-              const startProbe = { type: "pedestrian", x: actor.x, z: actor.z, radius: rSelf };
+              const candProbe = _pedEndProbe, startProbe = _pedStartProbe;
+              candProbe.x = candX; candProbe.z = candZ; candProbe.radius = rSelf;
+              startProbe.x = actor.x; startProbe.z = actor.z; startProbe.radius = rSelf;
               for (let sIdx = 0; sIdx < stCache.statics.length; sIdx++) {
                 const st = stCache.statics[sIdx];
                 const stSpan = (Math.abs(st.length ?? 0) + Math.abs(st.width ?? 0)) * 0.5 + pedPadBase;
@@ -2552,24 +2785,26 @@ export class World {
               }
               return;
             }
-            next = {
-              ...actor,
-              x: candX,
-              z: candZ,
-              heading: nextH,
-              speed: nextSpeed,
-              accelerationMps2: (nextSpeed - actor.speed) / STEP,
-              turnRateRadS: angleDelta(nextH, actor.heading) / STEP,
-            };
+            next = _pedGuardDraft;
+            next.id = actor.id;
+            next.radius = actor.radius;
+            next.width = actor.width;
+            next.length = actor.length;
+            next.x = candX;
+            next.z = candZ;
+            next.heading = nextH;
+            next.speed = nextSpeed;
+            next.steer = actor.steer;
+            next.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
           } else {
-            next = stepDistrictPedestrian(this, actor, targetBlocker);
+            next = stepDistrictPedestrian(this, actor, targetBlocker, true);
           }
         } else {
           next = isCrowdAheadPedestrian(actor)
             ? this.pedestrianMotion(actor)
             : this.district
               ? this.districtCase && this.districtCase.id !== "ambient"
-                ? advanceDistrictCase(this, actor) : stepDistrictPedestrian(this, actor, targetBlocker)
+                ? advanceDistrictCase(this, actor) : stepDistrictPedestrian(this, actor, targetBlocker, true)
               : this.visionLab
               ? advanceVisionActor(actor, STEP, {
                   timeS: (this.tick - this.visionLab.startedTick) * STEP,
@@ -2577,40 +2812,13 @@ export class World {
                 })
               : this.pedestrianMotion(actor);
         }
-      let nearby;
+      let nearby = _stepNearbyScratch;
+      let nearbyCount = 0;
       if (metroV5) {
         const cacheKey = actor.body ?? actor;
-        let stCache = distantStaticClearCache.get(cacheKey);
-        if (
-          !stCache ||
-          stCache.staticIndex !== this.staticIndex ||
-          (actor.x - stCache.x) ** 2 + (actor.z - stCache.z) ** 2 > 1.44
-        ) {
-          const probe = {
-            type: "pedestrian",
-            x: actor.x,
-            z: actor.z,
-            radius: (actor.radius ?? 0.38) + 1.38,
-          };
-          const candStatics = contactStatics(this, actor, probe.radius + 0.12);
-          const closeStatics = [];
-          for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
-            if (overlaps(probe, candStatics[sIdx], 0.12)) {
-              closeStatics.push(candStatics[sIdx]);
-            }
-          }
-          stCache = {
-            staticIndex: this.staticIndex,
-            x: actor.x,
-            z: actor.z,
-            statics: closeStatics,
-          };
-          distantStaticClearCache.set(cacheKey, stCache);
-        }
+        const stCache = cachedContactStatics(this, actor, cacheKey, (actor.radius ?? 0.38) + 1.38, 0.12);
         const nearRes = reserved.nearInto(actor, chaosOn ? 6.5 : 4, _reservedNearScratch);
         const rSelf = actor.radius ?? 0.38;
-        nearby = _stepNearbyScratch;
-        nearby.length = 0;
         for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
           const other = nearRes[rIdx];
           if (other.id === actor.id) continue;
@@ -2619,12 +2827,12 @@ export class World {
           if (other.type === "pedestrian") {
             const lim = rSelf + (other.radius ?? 0.38) + 0.16;
             if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
-              nearby.push(other);
+              nearby[nearbyCount++] = other;
             }
           } else {
             const vReach = chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65;
             if (Math.abs(dx) <= vReach && Math.abs(dz) <= vReach) {
-              nearby.push(other);
+              nearby[nearbyCount++] = other;
             }
           }
         }
@@ -2644,15 +2852,13 @@ export class World {
           ) {
             continue;
           }
-          nearby.push(st);
+          nearby[nearbyCount++] = st;
         }
       } else {
         const nearRes = reserved.nearInto(actor, 8, _reservedNearScratch);
-        nearby = _stepNearbyScratch;
-        nearby.length = 0;
         for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
           const a = nearRes[rIdx];
-          if (a.id !== actor.id) nearby.push(a);
+          if (a.id !== actor.id) nearby[nearbyCount++] = a;
         }
         const cStatics = contactStatics(
           this,
@@ -2660,30 +2866,45 @@ export class World {
           Math.hypot(actor.width, actor.length) / 2 + distance(actor, next) + 0.3,
         );
         for (let sIdx = 0; sIdx < cStatics.length; sIdx++) {
-          nearby.push(cStatics[sIdx]);
+          nearby[nearbyCount++] = cStatics[sIdx];
         }
       }
+      nearby = limitStepNearby(nearbyCount);
       const guard = metroV5 && nearby.length === 0
-        ? { safe: true }
+        ? worldGuardClear
         : sweepSafe(actor, next, nearby, null);
+      let moved;
       if (!guard.safe) {
-        next = {
-          ...actor,
-          heading: next.heading,
-          speed: 0,
-          steer: next.steer ?? actor.steer,
-          reason: guard.reason,
-          blockedBy: guard.actor,
-        };
+        moved = distance(actor, actor);
+        const accel = (0 - actor.speed) / STEP;
+        actor.heading = next.heading;
+        actor.speed = 0;
+        actor.steer = next.steer ?? actor.steer;
+        actor.reason = guard.reason;
+        actor.blockedBy = guard.actor;
         if (this.district && actor.districtSources)
-          next.districtSources = { ...actor.districtSources, finalMps: 0, appliedSource: "physical-guard" };
+          actor.districtSources = { ...actor.districtSources, finalMps: 0, appliedSource: "physical-guard" };
+        actor.accelerationMps2 = accel;
+        actor.motionTimeS = (this.tick + 1) * STEP;
+      } else {
+        moved = distance(actor, next);
+        const accel = (next.speed - actor.speed) / STEP;
+        if (next === _pedGuardDraft) {
+          actor.x = next.x;
+          actor.z = next.z;
+          actor.heading = next.heading;
+          actor.speed = next.speed;
+          actor.accelerationMps2 = accel;
+          actor.turnRateRadS = next.turnRateRadS;
+          actor.motionTimeS = (this.tick + 1) * STEP;
+        } else {
+          next.accelerationMps2 = accel;
+          next.motionTimeS = (this.tick + 1) * STEP;
+          const oldPrevious = actor.previous;
+          Object.assign(actor, next);
+          actor.previous = oldPrevious;
+        }
       }
-      const moved = distance(actor, next);
-      next.accelerationMps2 = (next.speed - actor.speed) / STEP;
-      next.motionTimeS = (this.tick + 1) * STEP;
-      const oldPrevious = actor.previous;
-      Object.assign(actor, next);
-      actor.previous = oldPrevious;
       actor.distance += moved;
       actor.wait = moved < 0.001 ? actor.wait + STEP : 0;
       if (moved > 0) {
@@ -2706,7 +2927,7 @@ export class World {
           mp.giantScale = undefined;
           reserved.add(mp);
         } else {
-          reserved.add(copyPose(actor));
+          reserved.add(copyStepPoseInto(actor, movedPosePool[ctx.movedPoseIdx++] ??= {}));
         }
       }
   }
@@ -2730,7 +2951,7 @@ export class World {
       actor.previous.heading = actor.heading;
       actor.previous.speed = actor.speed;
     } else {
-      actor.previous = copyPose(actor);
+      saveStepPreviousPose(actor);
     }
     let next;
     let appliedCommand;
@@ -2786,7 +3007,7 @@ export class World {
           }
           next = useAmbientScratch
             ? integrateVehicle(actor, appliedCommand, STEP, seedAmbientVehicleScratch(actor))
-            : integrateVehicle(actor, appliedCommand, STEP);
+            : integrateVehicle(actor, appliedCommand, STEP, seedPreviewWorldPose(actor));
           next.reason = appliedCommand.reason;
           next.blockedBy = appliedCommand.blockedBy;
         } else {
@@ -2938,6 +3159,15 @@ export class World {
           };
           usePlannedPath = unified.usePlannedPath !== false;
         }
+        const highwayFollowerCmd =
+          actor !== this.player && this.config?.decisionCoPilot === SEQUENTIAL_COPILOT_PROFILE
+            ? getHighwayFollowerCommand(this, actor)
+            : null;
+        if (highwayFollowerCmd) {
+          command = highwayFollowerCmd;
+          chaosPipeline = "direct";
+          usePlannedPath = false;
+        }
         if (this.district) {
           if (chaosPipeline === "direct") command = { ...command, reason: command.reason ?? "driving", blockedBy: command.blockedBy ?? null };
           else if (chaosPipeline === "safe") command = this.safeSpeed(actor, command, false);
@@ -2959,6 +3189,15 @@ export class World {
           : reactiveCommand;
         if (appliedVisualBrake && this.visionLab?.firstVisualBrakeS === null)
           this.visionLab.firstVisualBrakeS = nowS;
+        }
+        if (
+          actor === this.player &&
+          this.mode === "manual" &&
+          !controlledTest &&
+          !this.pursuit &&
+          this.config?.decisionCoPilot === SEQUENTIAL_COPILOT_PROFILE
+        ) {
+          command = stepSequentialDecisionCoPilot(this, actor, command);
         }
         if (actor === this.player && preAccelMult > 1) {
           const blockedPed = command.blockedBy && this.actors.some(
@@ -3009,7 +3248,7 @@ export class World {
           : null;
         next = useAmbientScratch
           ? integrateVehicle(actor, command, STEP, seedAmbientVehicleScratch(actor))
-          : integrateVehicle(nitroPose ?? actor, command, STEP);
+          : integrateVehicle(nitroPose ?? actor, command, STEP, seedPreviewWorldPose(nitroPose ?? actor, actor));
         if (nitroPose) {
           next.maxSpeed = actor.maxSpeed;
           next.spec = actor.spec;
@@ -3040,7 +3279,8 @@ export class World {
         actor.x === next.x &&
         actor.z === next.z &&
         actor.heading === next.heading;
-      let nearby;
+      let nearby = _stepNearbyScratch;
+      let nearbyCount = 0;
       if (
         stationaryAmbientVehicle &&
         !actor.spec?.contactResponse &&
@@ -3049,37 +3289,9 @@ export class World {
         nearby = _emptyArray;
       } else if (metroV5 && actor.type === "pedestrian") {
         const cacheKey = actor.body ?? actor;
-        let stCache = distantStaticClearCache.get(cacheKey);
-        if (
-          !stCache ||
-          stCache.staticIndex !== this.staticIndex ||
-          (actor.x - stCache.x) ** 2 + (actor.z - stCache.z) ** 2 > 1.44
-        ) {
-          const probe = {
-            type: "pedestrian",
-            x: actor.x,
-            z: actor.z,
-            radius: (actor.radius ?? 0.38) + 1.38,
-          };
-          const candStatics = contactStatics(this, actor, probe.radius + 0.12);
-          const closeStatics = [];
-          for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
-            if (overlaps(probe, candStatics[sIdx], 0.12)) {
-              closeStatics.push(candStatics[sIdx]);
-            }
-          }
-          stCache = {
-            staticIndex: this.staticIndex,
-            x: actor.x,
-            z: actor.z,
-            statics: closeStatics,
-          };
-          distantStaticClearCache.set(cacheKey, stCache);
-        }
+        const stCache = cachedContactStatics(this, actor, cacheKey, (actor.radius ?? 0.38) + 1.38, 0.12);
         const nearRes = reserved.nearInto(actor, chaosOn ? 6.5 : 4, _reservedNearScratch);
         const rSelf = actor.radius ?? 0.38;
-        nearby = _stepNearbyScratch;
-        nearby.length = 0;
         for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
           const other = nearRes[rIdx];
           if (other.id === actor.id) continue;
@@ -3088,12 +3300,12 @@ export class World {
           if (other.type === "pedestrian") {
             const lim = rSelf + (other.radius ?? 0.38) + 0.16;
             if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
-              nearby.push(other);
+              nearby[nearbyCount++] = other;
             }
           } else {
             const vReach = chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65;
             if (Math.abs(dx) <= vReach && Math.abs(dz) <= vReach) {
-              nearby.push(other);
+              nearby[nearbyCount++] = other;
             }
           }
         }
@@ -3113,36 +3325,13 @@ export class World {
           ) {
             continue;
           }
-          nearby.push(st);
+          nearby[nearbyCount++] = st;
         }
       } else if (metroV5 && actor !== this.player && actor.type === "vehicle") {
-        let stCache = distantStaticClearCache.get(actor);
         const aw = actor.width ?? 1.9, al = actor.length ?? 4.5;
         const selfHalfDiag = Math.sqrt((aw * aw + al * al) * 0.25);
-        if (
-          !stCache ||
-          stCache.staticIndex !== this.staticIndex ||
-          (actor.x - stCache.x) ** 2 + (actor.z - stCache.z) ** 2 > 1.44
-        ) {
-          const probe = {
-            type: "pedestrian",
-            x: actor.x,
-            z: actor.z,
-            radius: selfHalfDiag + 1.45,
-          };
-          const candStatics = contactStatics(this, actor, probe.radius + 0.14);
-          const closeStatics = [];
-          for (let sIdx = 0; sIdx < candStatics.length; sIdx++) {
-            if (overlaps(probe, candStatics[sIdx], 0.14)) {
-              closeStatics.push(candStatics[sIdx]);
-            }
-          }
-          stCache = { staticIndex: this.staticIndex, x: actor.x, z: actor.z, statics: closeStatics };
-          distantStaticClearCache.set(actor, stCache);
-        }
+        const stCache = cachedContactStatics(this, actor, actor, selfHalfDiag + 1.45, 0.14);
         const nearRes = reserved.nearInto(actor, chaosOn ? Math.max(8, selfHalfDiag + 6) : 6, _reservedNearScratch);
-        nearby = _stepNearbyScratch;
-        nearby.length = 0;
         for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
           const other = nearRes[rIdx];
           if (other.id === actor.id) continue;
@@ -3154,7 +3343,7 @@ export class World {
               ? selfHalfDiag + Math.max(3.25, Math.hypot(other.width ?? 1.9, other.length ?? 4.5) * 0.5 + 0.5)
               : selfHalfDiag + 3.25;
           if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
-            nearby.push(other);
+            nearby[nearbyCount++] = other;
           }
         }
         const vMinX = actor.x < next.x ? actor.x : next.x;
@@ -3173,17 +3362,15 @@ export class World {
           ) {
             continue;
           }
-          nearby.push(st);
+          nearby[nearbyCount++] = st;
         }
       } else {
         const nearRes = reserved.nearInto(actor, 8, _reservedNearScratch);
-        nearby = _stepNearbyScratch;
-        nearby.length = 0;
         for (let rIdx = 0; rIdx < nearRes.length; rIdx++) {
           const a = nearRes[rIdx];
           if (a.id === actor.id) continue;
           if (physicalBarrier && a.id === this.vehicleTest.barrierId) continue;
-          nearby.push(a);
+          nearby[nearbyCount++] = a;
         }
         const cStatics = contactStatics(
           this,
@@ -3193,9 +3380,10 @@ export class World {
         for (let sIdx = 0; sIdx < cStatics.length; sIdx++) {
           const s = cStatics[sIdx];
           if (physicalBarrier && s.id === this.vehicleTest.barrierId) continue;
-          nearby.push(s);
+          nearby[nearbyCount++] = s;
         }
       }
+      nearby = limitStepNearby(nearbyCount);
       if (actor === this.player && actor.spec?.contactResponse === "inelastic-slide-v1") {
         let firstFraction = Infinity;
         let hitObstacle = null;
@@ -3254,30 +3442,34 @@ export class World {
           }
         }
       }
-      const filteredNearby = (actor.type === "pedestrian" || (metroV5 && actor !== this.player && !actor.spec?.contactResponse)) && contact === null
-        ? nearby
-        : nearby.filter(a => {
-        if (a.id === contact?.hitId) return false;
-        if (actor.spec?.contactResponse === "inelastic-slide-v1" && a.type !== "pedestrian" &&
-            overlaps(actor, a, .12) && distance(next, a) > distance(actor, a) + 1e-10 &&
-            !overlaps(next, a)) return false;
-        if (
-          actor.spec?.contactResponse === "inelastic-slide-v1" &&
-          actor.spec?.wheelInteractionPhysics === WHEEL_SCRUB_MODE &&
-          a.type !== "pedestrian" &&
-          (overlaps(actor, a, 0.12) || (this.mode === "manual" && overlaps(next, a, 0.12))) &&
-          !overlaps(actor, a) &&
-          !overlaps(next, a) &&
-          resolveVehicleContact(actor, next, a, STEP) === null
-        ) {
-          return false;
+      let filteredNearby = nearby;
+      if (contact !== null || (actor.type !== "pedestrian" && (!metroV5 || actor === this.player || actor.spec?.contactResponse))) {
+        filteredNearby = _guardNearbyScratch;
+        filteredNearby.length = 0;
+        for (const a of nearby) {
+          if (a.id === contact?.hitId) continue;
+          if (actor.spec?.contactResponse === "inelastic-slide-v1" && a.type !== "pedestrian" &&
+              overlaps(actor, a, .12) && distance(next, a) > distance(actor, a) + 1e-10 &&
+              !overlaps(next, a)) continue;
+          if (
+            actor.spec?.contactResponse === "inelastic-slide-v1" &&
+            actor.spec?.wheelInteractionPhysics === WHEEL_SCRUB_MODE &&
+            a.type !== "pedestrian" &&
+            (overlaps(actor, a, 0.12) || (this.mode === "manual" && overlaps(next, a, 0.12))) &&
+            !overlaps(actor, a) &&
+            !overlaps(next, a) &&
+            resolveVehicleContact(actor, next, a, STEP) === null
+          ) {
+            continue;
+          }
+          const latched = actor.spec?.contactResponse === "inelastic-slide-v1"
+            ? actor.vehicle?.contact : null;
+          if (a.id === latched?.hitId && latched.normal &&
+              (next.x - actor.x) * latched.normal.x + (next.z - actor.z) * latched.normal.z <= 1e-10 &&
+              !overlaps(next, a)) continue;
+          filteredNearby.push(a);
         }
-        const latched = actor.spec?.contactResponse === "inelastic-slide-v1"
-          ? actor.vehicle?.contact : null;
-        return !(a.id === latched?.hitId && latched.normal &&
-          (next.x - actor.x) * latched.normal.x + (next.z - actor.z) * latched.normal.z <= 1e-10 &&
-          !overlaps(next, a));
-      });
+      }
       const allowCityCurb = Boolean(actor === this.player && this.curbs && this.mode === "manual" && !physicalBarrier);
       let guardRoads = actor.type === "vehicle" ? this.roads : null;
       if (metroV5 && !stationaryAmbientVehicle && actor !== this.player && actor.type === "vehicle") {
@@ -3310,7 +3502,7 @@ export class World {
         stationaryAmbientVehicle ||
         (metroV5 && actor.type === "pedestrian" && filteredNearby.length === 0) ||
         (metroV5 && actor !== this.player && actor.type === "vehicle" && guardRoads?.length === 1 && filteredNearby.length === 0)
-          ? { safe: true }
+          ? worldGuardClear
           : allowCityCurb
             ? sweepSafeWithCurbs(actor, next, filteredNearby, this.roads, this.curbs)
             : sweepSafe(
@@ -3320,6 +3512,9 @@ export class World {
                 guardRoads,
               );
       if (!guard.safe) {
+        if (actor !== this.player && this.config?.decisionCoPilot === SEQUENTIAL_COPILOT_PROFILE) {
+          recordHighwayFollowerGuardImpact(this, actor, guard, actor.speed ?? 0);
+        }
         contact = null;
         // Stopping is the sole fallback. No positional correction or in-place yaw.
         if (next === _ambientVehicleNextScratch) {
@@ -3369,14 +3564,13 @@ export class World {
             -Math.max(4, (actor.maxSpeed ?? 16) * 0.35),
             Math.max(actor.maxSpeed ?? 16, Math.abs(actor.speed ?? 0)) * 1.25,
           );
-          const shovedCandidate = {
-            ...basePose,
-            x: basePose.x + shC * rx.lateralPushMps * STEP + shS * rx.longitudinalPushMps * STEP,
-            z: basePose.z - shS * rx.lateralPushMps * STEP + shC * rx.longitudinalPushMps * STEP,
-            heading: shovedHeading,
-            speed: nextSpeedVal,
-          };
-          const nonTouchingNearby = filteredNearby.filter((a) => !overlaps(actor, a, 0.12));
+          const shovedCandidate = collisionPoseInto(basePose);
+          shovedCandidate.x = basePose.x + shC * rx.lateralPushMps * STEP + shS * rx.longitudinalPushMps * STEP;
+          shovedCandidate.z = basePose.z - shS * rx.lateralPushMps * STEP + shC * rx.longitudinalPushMps * STEP;
+          shovedCandidate.heading = shovedHeading;
+          const nonTouchingNearby = _nonTouchingScratch;
+          nonTouchingNearby.length = 0;
+          for (const a of filteredNearby) if (!overlaps(actor, a, 0.12)) nonTouchingNearby.push(a);
           const zeroGapClear = !filteredNearby.some((a) =>
             overlaps(shovedCandidate, a, a.type === "pedestrian" ? 0.35 : 0),
           ) && !overlaps(shovedCandidate, this.player);
@@ -3385,7 +3579,8 @@ export class World {
             (!this.roads?.length || bodyOnRoad(shovedCandidate, this.roads)) &&
             sweepSafe(actor, shovedCandidate, nonTouchingNearby, this.roads).safe
           ) {
-            next = shovedCandidate;
+            // Accepted poses retain the source state; rejected probes never need a full copy.
+            next = { ...basePose, x: shovedCandidate.x, z: shovedCandidate.z, heading: shovedHeading, speed: nextSpeedVal };
           }
         }
       }
@@ -3412,7 +3607,8 @@ export class World {
         }
         if (cityIntegrity && next.steer !== actor.steer) {
           // A stopped chassis can still sweep a steerable tyre into a nearby solid.
-          const withoutSteering = { ...next, steer: actor.steer };
+          const withoutSteering = collisionPoseInto(next);
+          withoutSteering.steer = actor.steer;
           if (nearby.some(body => overlaps(next, body) && !overlaps(withoutSteering, body)))
             next.steer = actor.steer;
         }
@@ -3545,7 +3741,7 @@ export class World {
           }
           reserved.add(mp);
         } else {
-          reserved.add(copyPose(actor));
+          reserved.add(copyStepPoseInto(actor, movedPosePool[ctx.movedPoseIdx++] ??= {}));
         }
       }
       if (actor === this.player) {
@@ -3617,8 +3813,7 @@ export class World {
         state.firstLaneEntryS = elapsedS;
       if (this.destination && !this.player.path.length && this.player.speed === 0
           && distance(this.player, state.goal) <= 0.8
-          && this.actors.filter((actor) => actor.type === "vehicle" && actor !== this.player)
-            .every((actor) => actor.districtTripCompleted)) {
+          && this.actors.every((actor) => actor.type !== "vehicle" || actor === this.player || actor.districtTripCompleted)) {
         state.phase = "complete";
         state.completedAtS = elapsedS;
       }

@@ -5,6 +5,32 @@
       "sha256": "181705df35baa1c9cee3a9b78a2ab231c5c25123deb1a1aa76c171486a148608",
       "observation": "dispatch-route-v2",
       "evasionProfile": "bounded-recovery-v1"
+    },
+    {
+      "sha256": "9b917daf56d1741f8ad5f36a77202bf9c61b32a870cdcc368c093bc3bde10656",
+      "observation": "dispatch-route-v2",
+      "evasionProfile": "bounded-recovery-v1"
+    },
+    {
+      "sha256": "9d4276099a372ecc82866b5473b9302365292fce44007e1c606a84e9502486c5",
+      "observation": "dispatch-route-v2",
+      "evasionProfile": "bounded-recovery-v1"
+    },
+    {
+      "sha256": "c8aa05a061d1ce4f763018c22432ea7e9b2b6f494720dbc2dd71bade352be1ce",
+      "observation": "dispatch-route-v2",
+      "evasionProfile": "bounded-recovery-v1"
+    },
+    {
+      "sha256": "4383457b1bde028091166df501645b4a66a312c790c344a2668c55231ab77606",
+      "observation": "dispatch-route-v2",
+      "evasionProfile": "bounded-recovery-v1"
+    },
+    {
+      "sha256": "305c7d2e1c9a8e862f34cf4db44f0ee67692ed34bc22bdda98657d939df4de55",
+      "observation": "dispatch-route-v2",
+      "evasionProfile": "bounded-recovery-v1",
+      "label": "no-touch-self-damage-chase-max-v1"
     }
   ]
 }

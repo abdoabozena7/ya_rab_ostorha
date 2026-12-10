@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { createSurvivalEffects } from "./pursuit-survival-effects.js";
-import { applyTrafficCrashDamage } from "./unified-traffic-model.js";
+import { applyTrafficCrashDamage, prewarmTrafficCrashDamage } from "./unified-traffic-model.js";
+import { DRIVE_PALETTE } from "./cel-art-direction.js";
+import { applyCelMaterial, applyCelHierarchy } from "./cel-shader.js";
 import { getPatrolVisualDamage } from "../core/pursuit-world.js";
 import { roadRect } from "../core/geometry.js";
 
@@ -8,10 +10,21 @@ const ROAD_TOP = 0.115; // WorldView's shared asphalt surface.
 const LIGHTBAR_HOLD_TICKS = 20; // At 60 Hz each lens pulses 1.5 times per second.
 const BOUNCE_LIGHT_RANGE_M = 48;
 const BOUNCE_LIGHT_HEIGHT_M = 2.35;
+const PURSUIT_CEL_OPTIONS = Object.freeze({
+  broadSurface: false,
+  rimStrength: 0.12,
+  creaseInk: 0,
+  shadowDepth: 0.30,
+});
 const finite = Number.isFinite;
+const PRISTINE_DAMAGE = Object.freeze({ front: 0, rear: 0, left: 0, right: 0, wrecked: false });
+const EMPTY = Object.freeze([]);
 const positive = (n) => finite(n) && n > 0;
-const matte = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
-const accent = (color) => new THREE.MeshBasicMaterial({ color });
+const matte = (color, roughness = 0.82) =>
+  applyCelMaterial(new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.06, shadowSide: THREE.DoubleSide }), PURSUIT_CEL_OPTIONS);
+const satinMetal = (color, roughness = 0.32, metalness = 0.56) =>
+  applyCelMaterial(new THREE.MeshStandardMaterial({ color, roughness, metalness, shadowSide: THREE.DoubleSide }), PURSUIT_CEL_OPTIONS);
+const accent = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
 function createRadialGlowTexture() {
   const size = 64;
@@ -102,7 +115,7 @@ function splitPaint(points, signedDistance) {
   return [forward, back];
 }
 
-function twoToneShell(source) {
+function twoToneShell(source, unitType = "cruiser") {
   // The procedural traffic shell is a non-indexed, flat-normal color buffer.
   // Substitute a patrol-only buffer; the residency pool keeps its exact source.
   const { position, normal, color } = source.attributes;
@@ -110,12 +123,28 @@ function twoToneShell(source) {
   const { min, max } = source.boundingBox;
   const height = max.y - min.y, length = max.z - min.z;
   const centerZ = (max.z + min.z) / 2;
-  let top = 0;
-  while (top < position.count && (position.getY(top) <= max.y - 0.003 || normal.getY(top) <= 0.75)) top++;
-  if (top === position.count || !positive(height) || !positive(length)) return null;
+  if (!positive(height) || !positive(length)) return null;
   const read = (attribute, i) => [attribute.getX(i), attribute.getY(i), attribute.getZ(i)];
+  // Find highest upward-facing painted body vertex, skipping dark TRIM roof rails (linear maxRGB < 0.05) on SUVs!
+  let top = -1;
+  let bestY = -Infinity;
+  for (let idx = 0; idx < position.count; idx++) {
+    const py = position.getY(idx);
+    if (py <= min.y + height * 0.74 || normal.getY(idx) <= 0.65) continue;
+    const rgb = read(color, idx);
+    if (Math.max(rgb[0], rgb[1], rgb[2]) < 0.05) continue;
+    if (py > bestY) {
+      bestY = py;
+      top = idx;
+    }
+  }
+  if (top < 0) return null;
   const base = read(color, top);
-  const ink = new THREE.Color(0x263e49).toArray(), chalk = new THREE.Color(0xd8d7c6).toArray();
+  const colorsMatch = (a, b) =>
+    Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4 && Math.abs(a[2] - b[2]) < 1e-4;
+  const isSwat = unitType === "swat";
+  const ink = new THREE.Color(isSwat ? 0x263a56 : 0x2b4263).toArray();
+  const chalk = new THREE.Color(DRIVE_PALETTE.policeCrispWhite).toArray();
   const positions = [], normals = [], colors = [];
   const emit = (points, n, rgb) => {
     for (let i = 1; i < points.length - 1; i++)
@@ -128,16 +157,26 @@ function twoToneShell(source) {
   for (let i = 0; i < position.count; i += 3) {
     const points = [read(position, i), read(position, i + 1), read(position, i + 2)];
     const n = read(normal, i), rgb = read(color, i);
-    if (!rgb.every((v, k) => v === base[k])) {
-      emit(points, n, rgb); // Retain windows, running gear, handles, and lamps.
+    if (!colorsMatch(rgb, base)) {
+      emit(points, n, rgb); // Retain windows, roof rails, running gear, handles, and lamps.
       continue;
     }
     const y = (points.reduce((sum, p) => sum + p[1], 0) / 3 - min.y) / height;
-    if (y > 0.82 && n[1] > 0.45) {
+    if (isSwat) {
+      // Tactical SWAT armored dark navy hull with crisp white command roof crown & upper waist band
+      if (y > 0.88 && n[1] > 0.45) {
+        emit(points, n, chalk);
+      } else if (y >= 0.44 && y <= 0.56 && Math.abs(n[0]) > 0.5) {
+        emit(points, n, chalk);
+      } else {
+        emit(points, n, ink);
+      }
+      continue;
+    }
+    if (y > 0.80 && n[1] > 0.45) {
       emit(points, n, chalk);
-    } else if (y < 0.61 && Math.abs(n[0]) > 0.5) {
-      // Angled lacquer seams stay on the original sheet metal, including its
-      // shoulder bevel and cut wheel arches; no floating box over the doors.
+    } else if (y < 0.64 && Math.abs(n[0]) > 0.5) {
+      // Angled #DRIVE interceptor seams across sheet metal doors while hood/fenders/quarters stay deep police ink.
       const z = p => (p[2] - centerZ) / length;
       const down = p => 0.55 - (p[1] - min.y) / height;
       const [inFront, front] = splitPaint(points, p => 0.22 - z(p) - 0.23 * down(p));
@@ -198,22 +237,41 @@ function fitPatrolKit(kit, source, actorRoot, actor, style) {
   if (!positive(width) || !positive(length) || !positive(size.y)) return false;
 
   const rush = style === "rush", cinematic = style === "cinematic";
-  const barWidth = width * 0.72;
-  const barDepth = length * (cinematic ? 0.057 : rush ? 0.103 : 0.075);
-  const barHeight = size.y * (cinematic ? 0.026 : 0.065);
-  const lensHeight = size.y * (cinematic ? 0.047 : rush ? 0.126 : 0.09);
+  const barWidth = width * (cinematic ? 0.58 : 0.68);
+  const barDepth = length * (cinematic ? 0.056 : rush ? 0.095 : 0.072);
+  const barHeight = size.y * (cinematic ? 0.026 : 0.055);
+  const lensHeight = size.y * (cinematic ? 0.052 : rush ? 0.112 : 0.084);
   const barZ = center.z - length * 0.055;
-  kit.housing.scale.set(barWidth, barHeight, barDepth);
-  kit.housing.position.set(center.x, bounds.max.y + barHeight * 0.5, barZ);
-  for (let i = 0; i < kit.lenses.length; i++) {
-    const lens = kit.lenses[i];
-    lens.scale.set(barWidth * (rush || cinematic ? 0.44 : 0.395), lensHeight,
-      barDepth * (cinematic ? 0.92 : rush ? 0.89 : 0.78));
-    lens.position.set(center.x + (i ? 1 : -1) * barWidth * (cinematic ? 0.245 : rush ? 0.25 : 0.27),
-      bounds.max.y + barHeight + lensHeight * 0.5, barZ);
+
+  // Measure actual centerline roof height so SUV roof rails never float the lightbar in mid-air!
+  let roofTopY = bounds.max.y;
+  const roofRay = new THREE.Raycaster(
+    new THREE.Vector3(center.x, bounds.max.y + 0.6, barZ).applyMatrix4(actorRoot.matrixWorld),
+    new THREE.Vector3(0, -1, 0).transformDirection(actorRoot.matrixWorld).normalize(),
+    0.01,
+    1.4,
+  );
+  const roofHit = roofRay.intersectObjects(pick, false)[0];
+  if (roofHit) {
+    const localHitY = roofHit.point.clone().applyMatrix4(toLocal).y;
+    if (localHitY > bounds.min.y + size.y * 0.72) roofTopY = localHitY;
   }
 
-  if (kit.livery && !actor.unitType) {
+  kit.housing.scale.set(barWidth, barHeight, barDepth);
+  kit.housing.position.set(center.x, roofTopY + barHeight * 0.5, barZ);
+  if (kit.centerMount) {
+    kit.centerMount.scale.set(barWidth * 0.14, lensHeight * 1.18, barDepth * 1.05);
+    kit.centerMount.position.set(center.x, roofTopY + barHeight + lensHeight * 0.54, barZ);
+  }
+  for (let i = 0; i < kit.lenses.length; i++) {
+    const lens = kit.lenses[i];
+    lens.scale.set(barWidth * (rush || cinematic ? 0.39 : 0.37), lensHeight,
+      barDepth * (cinematic ? 0.90 : rush ? 0.88 : 0.78));
+    lens.position.set(center.x + (i ? 1 : -1) * barWidth * (cinematic ? 0.275 : rush ? 0.275 : 0.28),
+      roofTopY + barHeight + lensHeight * 0.5, barZ);
+  }
+
+  if (kit.liveryShell) {
     kit.stripe.visible = false;
     return true;
   }
@@ -259,32 +317,39 @@ export function createPursuitView(scene, world) {
   scene.add(layer);
   let survivalEffects;
 
+  const BEACON_CRIMSON_HEX = 0xff221c;
+  const BEACON_COBALT_HEX = 0x2888ff;
   const box = new THREE.BoxGeometry(1, 1, 1);
   const warningStripes = reflectors();
   const contactCircle = new THREE.RingGeometry(1.34, 1.44, 24);
   const paints = {
-    casing: matte(0x2d3a40),
-    coolLens: accent(0xa6d7f2),
-    warmLens: accent(0xf18a71),
-    trim: new THREE.MeshBasicMaterial({ color: 0xe7e6d8, side: THREE.DoubleSide }),
-    shoulder: matte(0x98998a),
-    closure: matte(0x8e552f),
-    reflector: new THREE.MeshBasicMaterial({ color: 0xf3cb8b, side: THREE.DoubleSide }),
-    contact: new THREE.MeshBasicMaterial({ color: 0xe89680, depthWrite: false }),
-    gtaPatrol: matte(0xe4f0ff),
-    gtaInterceptor: matte(0x58c9ff),
-    gtaSwat: matte(0x82985a),
-    gtaRoadblock: matte(0xf0af32),
-    gtaWrecked: matte(0x302b28),
+    casing: matte(0x22262e, 0.68),
+    centerMount: satinMetal(0xd0d6df, 0.32, 0.56),
+    coolLens: accent(BEACON_COBALT_HEX),
+    warmLens: accent(BEACON_CRIMSON_HEX),
+    trim: new THREE.MeshBasicMaterial({ color: 0xe8ad3a, side: THREE.DoubleSide }),
+    shoulder: matte(0x484c56, 0.84),
+    closure: matte(0xd95f2b, 0.76),
+    reflector: new THREE.MeshBasicMaterial({ color: DRIVE_PALETTE.policeCrispWhite, side: THREE.DoubleSide }),
+    contact: new THREE.MeshBasicMaterial({ color: 0xe8502a, depthWrite: false }),
+    gtaPatrol: matte(DRIVE_PALETTE.policeCrispWhite, 0.42),
+    gtaInterceptor: matte(0x386fa4, 0.38),
+    gtaSwat: matte(DRIVE_PALETTE.policeNavyLivery, 0.48),
+    gtaRoadblock: matte(0xe07a2c, 0.68),
+    gtaWrecked: matte(0x2c3038, 0.88),
   };
   const patrols = new Map(), barriers = new Map(), shoulders = new Map(), activePolice = new Map();
   const patrolShells = new Map();
   const staticLenses = [paints.coolLens, paints.warmLens];
+  const wreckLenses = [paints.gtaWrecked, paints.gtaWrecked];
+  const roadblockLenses = [paints.gtaRoadblock, paints.gtaRoadblock];
+  const bounceA = {}, bounceB = {};
+  const activeShoulders = new Set(), activeBarriers = new Set();
   const tiltEuler = new THREE.Euler(), tiltQuat = new THREE.Quaternion(), haloPos = new THREE.Vector3();
-  const redBounceLight = new THREE.PointLight(0xff2442, 0, 13.5, 2.2);
+  const redBounceLight = new THREE.PointLight(BEACON_CRIMSON_HEX, 0, 13.5, 2.2);
   redBounceLight.name = "pursuit-bounce-red";
   redBounceLight.castShadow = false;
-  const blueBounceLight = new THREE.PointLight(0x2484ff, 0, 13.5, 2.2);
+  const blueBounceLight = new THREE.PointLight(BEACON_COBALT_HEX, 0, 13.5, 2.2);
   blueBounceLight.name = "pursuit-bounce-blue";
   blueBounceLight.castShadow = false;
   const haloGroup = new THREE.Group();
@@ -299,7 +364,7 @@ export function createPursuitView(scene, world) {
   }
   function createHaloSprites(id) {
     const map = sharedGlowTexture();
-    return [0x3b9eff, 0xff2e4c].map((color, i) => {
+    return [BEACON_COBALT_HEX, BEACON_CRIMSON_HEX].map((color, i) => {
       const mat = new THREE.SpriteMaterial({
         map,
         color,
@@ -320,14 +385,14 @@ export function createPursuitView(scene, world) {
     if (!rushLenses) {
       // These small opaque lenses are their own visible pixels; they light no surfaces.
       const lens = color => new THREE.MeshBasicMaterial({ color, toneMapped: false });
-      rushLenses = [[lens(0x5ca7ff), lens(0x682b2c)], [lens(0x233d61), lens(0xff5151)]];
+      rushLenses = [[lens(BEACON_COBALT_HEX), lens(0x521717)], [lens(0x143359), lens(BEACON_CRIMSON_HEX)]];
     }
     return rushLenses;
   }
   function cinematicPalette() {
     if (!cinematicLenses) {
-      const blue = matte(0x344b55), red = matte(0x5c403c);
-      cinematicLenses = [[accent(0x82bdde), red], [blue, accent(0xd9806c)], [blue, red]];
+      const blue = matte(0x143359, 0.58), red = matte(0x521717, 0.58);
+      cinematicLenses = [[accent(BEACON_COBALT_HEX), red], [blue, accent(BEACON_CRIMSON_HEX)], [blue, red]];
     }
     return cinematicLenses;
   }
@@ -338,35 +403,34 @@ export function createPursuitView(scene, world) {
   layer.add(contact);
   let disposed = false;
 
-  function setPatrolShell(kit, source) {
-    const shell = source.getObjectByName("traffic-shell");
+  function liveryFor(original, unitType = "cruiser") {
+    const key = `${unitType}:${original.uuid}`;
+    if (patrolShells.has(key)) return patrolShells.get(key);
+    if (!original.boundingBox) original.computeBoundingBox();
+    const paint = twoToneShell(original, unitType);
+    patrolShells.set(key, paint);
+    return paint;
+  }
+
+  function setPatrolShell(kit, source, actor) {
+    const shell = source.userData.trafficShell ?? source.getObjectByName("traffic-shell");
     if (!shell?.isMesh) return;
     const original = shell.geometry;
-    let paint = patrolShells.get(original);
-    if (!paint) {
-      if (!original.boundingBox) original.computeBoundingBox();
-      const geometry = twoToneShell(original);
-      if (!geometry) return;
-      paint = { geometry, users: 0 };
-      patrolShells.set(original, paint);
-    }
-    paint.users++;
-    shell.geometry = paint.geometry;
-    kit.livery = { shell, original, paint };
+    const paint = liveryFor(original, actor?.unitType || "cruiser");
+    if (!paint) return;
+    shell.geometry = paint;
+    prewarmTrafficCrashDamage(shell);
+    kit.liveryShell = shell;
+    kit.originalShell = original;
   }
 
   function restorePatrolShell(kit) {
-    if (kit.source) {
-      applyTrafficCrashDamage(kit.source, { front: 0, rear: 0, left: 0, right: 0, wrecked: false });
-    }
-    if (!kit.livery) return;
-    const { shell, original, paint } = kit.livery;
-    shell.geometry = original;
-    if (--paint.users === 0) {
-      paint.geometry.dispose();
-      patrolShells.delete(original);
-    }
-    kit.livery = null;
+    if (kit.source) applyTrafficCrashDamage(kit.source, PRISTINE_DAMAGE);
+    kit.damage.front = kit.damage.rear = kit.damage.left = kit.damage.right = -1;
+    if (!kit.liveryShell) return;
+    kit.liveryShell.geometry = kit.originalShell;
+    prewarmTrafficCrashDamage(kit.liveryShell);
+    kit.liveryShell = kit.originalShell = null;
   }
 
   function hideHalos(kit) {
@@ -400,40 +464,47 @@ export function createPursuitView(scene, world) {
     root.visible = false;
     const housing = new THREE.Mesh(box, paints.casing);
     housing.name = "pursuit-lightbar-housing";
+    housing.castShadow = true;
     const lenses = staticLenses.map(material => new THREE.Mesh(box, material));
     for (const [i, lens] of lenses.entries())
       lens.name = i ? "pursuit-lightbar-red" : "pursuit-lightbar-blue";
     const stripe = new THREE.Mesh(new THREE.BufferGeometry(), paints.trim);
     root.add(housing, ...lenses, stripe);
     layer.add(root);
-    patrols.set(actor.id, { root, record, housing, lenses, stripe, source: null, fitted: false,
-      bank: patrolBank(actor.id), style: "legacy", livery: null,
+    patrols.set(actor.id, { root, record, housing, centerMount: null, lenses, stripe, source: null, fitted: false,
+      bank: patrolBank(actor.id), style: "legacy", liveryShell: null, originalShell: null, damage: { ...PRISTINE_DAMAGE, front: -1 },
       halos: world?.player ? createHaloSprites(actor.id) : null });
   }
 
   function syncRoads(current) {
     const roads = current.roads ?? null;
-    let active = null;
-    for (const road of roads ?? []) {
+    activeShoulders.clear();
+    for (const road of roads ?? EMPTY) {
       if (road.pursuitShoulder !== true || !positive(road.supportHeightM) ||
           !positive(road.width) || !finite(road.fixed) || !(road.max >= road.min)) continue;
-      (active ??= new Set()).add(road);
+      activeShoulders.add(road);
       let slab = shoulders.get(road);
       if (!slab) {
         const mesh = new THREE.Mesh(box, paints.shoulder);
         mesh.name = "pursuit-supported-shoulder";
         mesh.receiveShadow = true;
         layer.add(mesh);
-        slab = { mesh };
+        slab = { mesh, rect: null, axis: null, fixed: NaN, min: NaN, max: NaN, width: NaN };
         shoulders.set(road, slab);
       }
-      const r = slab.rect = roadRect(road);
+      if (slab.axis !== road.axis || slab.fixed !== road.fixed || slab.min !== road.min ||
+          slab.max !== road.max || slab.width !== road.width) {
+        slab.axis = road.axis; slab.fixed = road.fixed; slab.min = road.min;
+        slab.max = road.max; slab.width = road.width;
+        slab.rect = roadRect(road);
+      }
+      const r = slab.rect;
       slab.mesh.position.set((r.minX + r.maxX) / 2, ROAD_TOP + road.supportHeightM / 2,
         (r.minZ + r.maxZ) / 2);
       slab.mesh.scale.set(r.maxX - r.minX, road.supportHeightM, r.maxZ - r.minZ);
     }
     if (shoulders.size) {
-      for (const [road, { mesh }] of shoulders) if (!active?.has(road)) {
+      for (const [road, { mesh }] of shoulders) if (!activeShoulders.has(road)) {
         mesh.removeFromParent();
         shoulders.delete(road);
       }
@@ -442,12 +513,12 @@ export function createPursuitView(scene, world) {
 
   function syncBarriers(current) {
     const statics = current.statics ?? null;
-    let active = null;
+    activeBarriers.clear();
     for (let i = 0; i < (statics?.length ?? 0); i++) {
       const site = statics[i];
       if (!site || site.kind !== "barrier" || !positive(site.width) || !positive(site.length) ||
           !finite(site.x) || !finite(site.z)) continue;
-      (active ??= new Set()).add(site.id);
+      activeBarriers.add(site.id);
       const isGtaRb = Boolean(site.gtaRoadblock);
       let root = barriers.get(site.id);
       if (!root) {
@@ -457,6 +528,7 @@ export function createPursuitView(scene, world) {
         const shell = new THREE.Mesh(box, isGtaRb ? paints.gtaRoadblock : paints.closure);
         shell.castShadow = shell.receiveShadow = true;
         root.add(shell, new THREE.Mesh(warningStripes, paints.reflector));
+        applyCelHierarchy(root, PURSUIT_CEL_OPTIONS);
         layer.add(root);
         barriers.set(site.id, root);
       } else if (root.userData.gtaRoadblock !== isGtaRb) {
@@ -472,7 +544,7 @@ export function createPursuitView(scene, world) {
       root.scale.set(site.width, height, site.length);
     }
     if (barriers.size) {
-      for (const [id, root] of barriers) if (!active?.has(id)) {
+      for (const [id, root] of barriers) if (!activeBarriers.has(id)) {
         root.removeFromParent();
         barriers.delete(id);
       }
@@ -510,7 +582,7 @@ export function createPursuitView(scene, world) {
     const px = finite(player.x) ? player.x : 0;
     const pz = finite(player.z) ? player.z : 0;
     let near1 = null, near2 = null;
-    for (const actor of current.actors ?? []) {
+    for (const actor of current.actors ?? EMPTY) {
       if (actor.pursuitRole !== "police" || isPatrolWrecked(actor, current)) continue;
       const kit = patrols.get(actor.id);
       const resident = kit?.record?.root?.visible && kit.record.root.parent === scene
@@ -525,13 +597,18 @@ export function createPursuitView(scene, world) {
       if (!finite(ax) || !finite(az)) continue;
       const dist = Math.hypot(ax - px, az - pz);
       if (!(dist < BOUNCE_LIGHT_RANGE_M)) continue;
-      const candidate = { x: ax, y: ay, z: az, heading, dist, bank: kit?.bank ?? patrolBank(actor.id) };
+      let candidate;
       if (!near1 || dist < near1.dist) {
+        candidate = near1 === bounceA ? bounceB : bounceA;
         near2 = near1;
         near1 = candidate;
       } else if (!near2 || dist < near2.dist) {
+        candidate = near1 === bounceA ? bounceB : bounceA;
         near2 = candidate;
-      }
+      } else continue;
+      candidate.x = ax; candidate.y = ay; candidate.z = az;
+      candidate.heading = heading; candidate.dist = dist;
+      candidate.bank = kit?.bank ?? patrolBank(actor.id);
     }
     if (!near1) return;
     const halfCycle = tickNow / LIGHTBAR_HOLD_TICKS;
@@ -603,7 +680,7 @@ export function createPursuitView(scene, world) {
       root.visible = false;
       if (!record.root.visible || record.root.parent !== scene) {
         hideHalos(kit);
-        if (kit.livery) {
+        if (kit.source) {
           restorePatrolShell(kit);
           kit.source = null;
         }
@@ -613,10 +690,11 @@ export function createPursuitView(scene, world) {
       if (kit.source !== source || kit.style !== style) {
         restorePatrolShell(kit);
         kit.housing.geometry = cinematic ? (diffuser ??= diffuserProfile()) : box;
+        if (kit.centerMount) kit.centerMount.geometry = kit.housing.geometry;
         for (const lens of kit.lenses) lens.geometry = kit.housing.geometry;
         kit.source = source;
         kit.style = style;
-        if (source && cinematic) setPatrolShell(kit, source);
+        if (source && cinematic) setPatrolShell(kit, source, actor);
         const savedRx = source ? source.rotation.x : 0;
         const savedRz = source ? source.rotation.z : 0;
         if (source && (savedRx || savedRz)) {
@@ -645,17 +723,22 @@ export function createPursuitView(scene, world) {
         const rearDmg = hitSpec?.rear ?? 0;
         const leftDmg = hitSpec?.left ?? 0;
         const rightDmg = hitSpec?.right ?? 0;
-        const dmgKey = `${frontDmg.toFixed(3)}:${rearDmg.toFixed(3)}:${leftDmg.toFixed(3)}:${rightDmg.toFixed(3)}:${wrecked ? 1 : 0}`;
-        if (kit.lastDmgKey !== dmgKey || kit.lastDmgSource !== source) {
-          applyTrafficCrashDamage(source, { front: frontDmg, rear: rearDmg, left: leftDmg, right: rightDmg, wrecked });
-          kit.lastDmgKey = dmgKey;
-          kit.lastDmgSource = source;
+        const damage = kit.damage;
+        if (damage.front !== frontDmg || damage.rear !== rearDmg || damage.left !== leftDmg ||
+            damage.right !== rightDmg || damage.wrecked !== wrecked) {
+          damage.front = frontDmg; damage.rear = rearDmg; damage.left = leftDmg;
+          damage.right = rightDmg; damage.wrecked = wrecked;
+          applyTrafficCrashDamage(source, damage);
         }
         if (frontDmg > 0.05 || rearDmg > 0.05 || leftDmg > 0.05 || rightDmg > 0.05 || wrecked) {
           lastCrumpledPatrols++;
         }
       }
       kit.housing.rotation.z = wrecked ? (kit.bank ? 0.22 : -0.22) : 0;
+      if (kit.centerMount) {
+        kit.centerMount.rotation.z = kit.housing.rotation.z;
+        kit.centerMount.visible = !wrecked;
+      }
       kit.lenses[0].rotation.z = kit.housing.rotation.z;
       kit.lenses[1].visible = !wrecked;
       const dim = wrecked || !running || current.tick % LIGHTBAR_HOLD_TICKS < 5;
@@ -665,10 +748,11 @@ export function createPursuitView(scene, world) {
         root.userData.gtaAppearance = gtaAppearance;
         const paint = gtaAppearance ? paints[`gta${gtaAppearance[0].toUpperCase()}${gtaAppearance.slice(1)}`] : null;
         kit.housing.material = paint ?? paints.casing;
+        if (kit.centerMount) kit.centerMount.material = gtaAppearance === "wrecked" ? paints.gtaWrecked : paints.centerMount;
         kit.stripe.material = paint ?? paints.trim;
       }
-      const lenses = gtaAppearance === "wrecked" ? [paints.gtaWrecked, paints.gtaWrecked]
-        : gtaAppearance === "roadblock" ? [paints.gtaRoadblock, paints.gtaRoadblock]
+      const lenses = gtaAppearance === "wrecked" ? wreckLenses
+        : gtaAppearance === "roadblock" ? roadblockLenses
         : current.pursuit?.survival && !dim ? rushPalette()[phase ^ kit.bank]
         : cinematic ? cinematicPalette()[dim ? 2 : phase ^ kit.bank]
         : rush ? rushPalette()[phase ^ kit.bank] : staticLenses;
@@ -732,13 +816,8 @@ export function createPursuitView(scene, world) {
     lastActiveHalos = 0;
     for (const kit of patrols.values()) removePatrol(kit);
     patrols.clear();
-    for (const [origGeo, paint] of prewarmedShellPins) {
-      if (--paint.users <= 0) {
-        paint.geometry.dispose();
-        patrolShells.delete(origGeo);
-      }
-    }
-    prewarmedShellPins.length = 0;
+    for (const paint of patrolShells.values()) paint?.dispose();
+    patrolShells.clear();
     activePolice.clear();
     barriers.clear();
     shoulders.clear();
@@ -756,32 +835,14 @@ export function createPursuitView(scene, world) {
     for (const lens of new Set(cinematicLenses?.flat())) lens.dispose();
   }
 
-  const prewarmedShellPins = [];
+  let prewarmedDefaultShells = false;
   function prewarmMaterials(targetGroup, metroModels = null) {
     if (disposed || !targetGroup) return () => {};
-    if (metroModels?.acquire && prewarmedShellPins.length === 0) {
+    if (metroModels?.acquire && !prewarmedDefaultShells) {
+      prewarmedDefaultShells = true;
       for (const [kind, width, length, height] of [
-        ["sedan", 1.9, 4.5, 1.47],
-        ["suv", 2.0, 4.7, 1.84],
-        ["van", 2.05, 5.1, 2.05],
-      ]) {
-        try {
-          const sample = metroModels.acquire({ kind, phase: 0, width, length, height });
-          const shell = sample?.visual?.getObjectByName?.("traffic-shell");
-          if (shell?.isMesh && shell.geometry && !patrolShells.has(shell.geometry)) {
-            if (!shell.geometry.boundingBox) shell.geometry.computeBoundingBox();
-            const twoTone = twoToneShell(shell.geometry);
-            if (twoTone) {
-              const paint = { geometry: twoTone, users: 1 };
-              patrolShells.set(shell.geometry, paint);
-              prewarmedShellPins.push([shell.geometry, paint]);
-            }
-          }
-          if (sample?.entry) metroModels.release(sample.entry);
-        } catch {
-          // ignore fallback mock models
-        }
-      }
+        ["sedan", 1.9, 4.5, 1.47], ["suv", 2.0, 4.7, 1.84], ["van", 2.05, 5.1, 2.05],
+      ]) prewarmActorShell({ kind, phase: 0, width, length, height }, metroModels);
     }
     const tempDisposables = [];
     const haloMat = new THREE.SpriteMaterial({
@@ -798,6 +859,7 @@ export function createPursuitView(scene, world) {
     targetGroup.add(haloSprite);
     for (const mat of [
       paints.casing,
+      paints.centerMount,
       paints.coolLens,
       paints.warmLens,
       paints.trim,
@@ -831,15 +893,7 @@ export function createPursuitView(scene, world) {
     try {
       const sample = metroModels.acquire(actor);
       const shell = sample?.visual?.getObjectByName?.("traffic-shell");
-      if (shell?.isMesh && shell.geometry && !patrolShells.has(shell.geometry)) {
-        if (!shell.geometry.boundingBox) shell.geometry.computeBoundingBox();
-        const twoTone = twoToneShell(shell.geometry);
-        if (twoTone) {
-          const paint = { geometry: twoTone, users: 1 };
-          patrolShells.set(shell.geometry, paint);
-          prewarmedShellPins.push([shell.geometry, paint]);
-        }
-      }
+      if (shell?.isMesh && shell.geometry) liveryFor(shell.geometry);
       if (sample?.entry) metroModels.release(sample.entry);
     } catch {
       // ignore fallback mock models

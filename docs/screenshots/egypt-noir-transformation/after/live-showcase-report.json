@@ -1,0 +1,1657 @@
+{
+  "capturedAt": "2026-12-10T16:57:48.075Z",
+  "heroProfile": "cairo-noir-rain-2am",
+  "pageErrorCount": 0,
+  "consoleErrorCount": 0,
+  "goldenCameraCount": 7,
+  "totalScreenshots": 16,
+  "districtsVisited": 8,
+  "visitedDistrictIds": [
+    "historic-quarter",
+    "tahrir-plaza",
+    "qasr-west",
+    "citadel-approach",
+    "talaat-corridor",
+    "khan-bazaar",
+    "ramses-approach",
+    "garden-south"
+  ],
+  "sensorCleanProtected": true,
+  "withinGpuBudget": true,
+  "performance": {
+    "medianFrameMs": 26.6,
+    "p95FrameMs": 35.5,
+    "lastFrameWorkMs": 26.19999998807907,
+    "mainDrawCalls": 323,
+    "mainTriangles": 958760
+  },
+  "worldSummary": {
+    "activeCandidate": "cairo-noir-rain-2am",
+    "rainRate": 0.55,
+    "wetness": 0.68,
+    "district": {
+      "id": "tahrir-plaza",
+      "nameAr": "ميدان التحرير – وسط البلد",
+      "nameEn": "Tahrir Plaza · Wust El-Balad"
+    },
+    "road": {
+      "id": "civic-avenue",
+      "nameAr": "شارع مجلس الشعب",
+      "nameEn": "Maglis El-Shaab St"
+    },
+    "totalDistricts": 8,
+    "totalNamedRoads": 32,
+    "totalStorefrontSigns": 32,
+    "totalNavigationPlaces": 19,
+    "atmosphere": {
+      "styleId": "drive-cinematic-lowpoly-v1",
+      "activeCandidateId": "cairo-noir-rain-2am",
+      "grandCity": true,
+      "skyBackgroundHex": 1252395,
+      "fogColorHex": 1252395,
+      "hemiIntensity": 0.58,
+      "sunIntensity": 0.34,
+      "rimIntensity": 0.72,
+      "streetFillIntensity": 0.54,
+      "playerStreetKeyIntensity": 3.8,
+      "sunElevationDeg": 29.05,
+      "hasSkyDome": true,
+      "contactShadowCount": 42,
+      "hasCinematicRoadPbr": true,
+      "hasCinematicSidewalkPbr": true,
+      "roadColorHex": 14209736,
+      "pavementColorHex": 14864566,
+      "skylineLandmarks": {
+        "triangles": 5450,
+        "drawCalls": 5,
+        "pointLights": 0,
+        "maxTriangles": 6500,
+        "landmarks": [
+          {
+            "id": "cairo-tower",
+            "nameAr": "برج القاهرة",
+            "x": -690,
+            "z": 40,
+            "heightM": 176
+          },
+          {
+            "id": "citadel-skyline",
+            "nameAr": "قلعة صلاح الدين وجامع محمد علي",
+            "x": 575,
+            "z": -210,
+            "heightM": 136
+          },
+          {
+            "id": "nile-cable-stayed-bridge",
+            "nameAr": "محور روض الفرج",
+            "x": -640,
+            "z": 245,
+            "heightM": 64
+          },
+          {
+            "id": "qasr-el-nil-bridgehead",
+            "nameAr": "كوبري قصر النيل",
+            "x": -538,
+            "z": 188,
+            "heightM": 14
+          }
+        ],
+        "river": {
+          "x0": -860,
+          "x1": -542,
+          "z0": -420,
+          "z1": 420,
+          "y": -0.03,
+          "triangles": 168,
+          "shimmerStreaks": 88
+        },
+        "corridor": {
+          "clearOutsideX": [
+            -538,
+            475
+          ],
+          "verticesInside": 0
+        },
+        "maxHeightM": 176,
+        "visible": true,
+        "nightWeight": 1,
+        "beaconOn": true,
+        "beamAngle": 3.499891295731728,
+        "disposed": false,
+        "withinBudget": true,
+        "world": true
+      },
+      "streetStorytelling": {
+        "triangles": 22604,
+        "drawCalls": 6,
+        "groups": {
+          "cables": 5196,
+          "bulbs": 728,
+          "plates": 584,
+          "props": 13884,
+          "glow": 1504,
+          "flicker": 708
+        },
+        "counts": {
+          "cableSpans": 49,
+          "bulbStrings": 26,
+          "laundryLines": 29,
+          "plates": 146,
+          "ahwa": 18,
+          "ahwaSeatedPatrons": 49,
+          "workshop": 14,
+          "pharmacy": 14,
+          "bakery": 12,
+          "bakeryQueue": 18,
+          "kiosk": 18,
+          "minarets": 3,
+          "tvScreens": 18,
+          "shishaCoals": 18
+        },
+        "practicalAnchors": 102,
+        "anchorKinds": {
+          "ahwa": 18,
+          "bakery": 12,
+          "kiosk": 18,
+          "pharmacy": 14,
+          "workshop": 14,
+          "alley-bulbs": 26
+        },
+        "minarets": [
+          {
+            "id": "haret-el-nour",
+            "nameAr": "جامع الحارة",
+            "x": 40,
+            "z": 26,
+            "groundY": 0,
+            "heightM": 38,
+            "district": "historic-quarter"
+          },
+          {
+            "id": "khan-el-khalili",
+            "nameAr": "جامع الخان",
+            "x": 168,
+            "z": 16.54,
+            "groundY": 1.57,
+            "heightM": 46,
+            "district": "khan-bazaar"
+          },
+          {
+            "id": "el-herafieen",
+            "nameAr": "جامع الحرفيين",
+            "x": 390.82,
+            "z": -184.73,
+            "groundY": 3.69,
+            "heightM": 42,
+            "district": "citadel-approach"
+          }
+        ],
+        "spanStats": {
+          "candidates": 149,
+          "nearJunction": 27,
+          "bracketBlocked": 18
+        },
+        "spanList": [
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 5.98,
+            "az": -294.33,
+            "bx": -24.5,
+            "by": 5.63,
+            "bz": -294.33
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 5.98,
+            "az": -257.84,
+            "bx": -24.5,
+            "by": 6.05,
+            "bz": -257.84
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 5.82,
+            "az": -221.66,
+            "bx": -24.5,
+            "by": 5.68,
+            "bz": -221.66
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 6.04,
+            "az": -189.25,
+            "bx": -24.5,
+            "by": 5.66,
+            "bz": -189.25
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 5.9,
+            "az": -155.63,
+            "bx": -24.5,
+            "by": 5.7,
+            "bz": -155.63
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -39.5,
+            "ay": 6.06,
+            "az": -125.42,
+            "bx": -24.5,
+            "by": 6.67,
+            "bz": -125.42
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": -39.5,
+            "ay": 5.11,
+            "az": -81.86,
+            "bx": -24.5,
+            "by": 5.55,
+            "bz": -81.86
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -39.5,
+            "ay": 5.72,
+            "az": -67.86,
+            "bx": -24.5,
+            "by": 5.83,
+            "bz": -67.86
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -39.5,
+            "ay": 5.32,
+            "az": -53.8,
+            "bx": -24.5,
+            "by": 5.88,
+            "bz": -53.8
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.66,
+            "az": -100.01,
+            "bx": 132.6,
+            "by": 5.67,
+            "bz": -100.01
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.83,
+            "az": -86.72,
+            "bx": 132.6,
+            "by": 5.52,
+            "bz": -86.72
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.44,
+            "az": -74.36,
+            "bx": 132.6,
+            "by": 5.83,
+            "bz": -74.36
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.06,
+            "az": -59.71,
+            "bx": 132.6,
+            "by": 5.67,
+            "bz": -59.71
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.36,
+            "az": -18.66,
+            "bx": 132.6,
+            "by": 5.59,
+            "bz": -18.66
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.54,
+            "az": -6.06,
+            "bx": 132.6,
+            "by": 5.56,
+            "bz": -6.06
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.4,
+            "az": 8.79,
+            "bx": 132.6,
+            "by": 5.66,
+            "bz": 8.79
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.3,
+            "az": 22.2,
+            "bx": 132.6,
+            "by": 4.99,
+            "bz": 22.2
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.5,
+            "az": 49.9,
+            "bx": 132.6,
+            "by": 5.91,
+            "bz": 49.9
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 115.4,
+            "ay": 5.76,
+            "az": 64.17,
+            "bx": 132.6,
+            "by": 5.14,
+            "bz": 64.17
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 115.4,
+            "ay": 5.53,
+            "az": 124.1,
+            "bx": 132.6,
+            "by": 6.03,
+            "bz": 124.1
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 115.4,
+            "ay": 5.68,
+            "az": 190.03,
+            "bx": 132.6,
+            "by": 5.32,
+            "bz": 190.03
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 115.4,
+            "ay": 5.61,
+            "az": 221.54,
+            "bx": 132.6,
+            "by": 5.9,
+            "bz": 221.54
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -363.67,
+            "ay": 6.19,
+            "az": -194.2,
+            "bx": -363.67,
+            "by": 6.58,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -332.82,
+            "ay": 5.88,
+            "az": -194.2,
+            "bx": -332.82,
+            "by": 5.73,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -299.74,
+            "ay": 5.31,
+            "az": -194.2,
+            "bx": -299.74,
+            "by": 5.8,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -201.81,
+            "ay": 6.05,
+            "az": -194.2,
+            "bx": -201.81,
+            "by": 6.1,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -163.9,
+            "ay": 5.57,
+            "az": -194.2,
+            "bx": -163.9,
+            "by": 5.47,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "garden-south",
+            "ax": -129.57,
+            "ay": 5.94,
+            "az": -194.2,
+            "bx": -129.57,
+            "by": 5.48,
+            "bz": -177.8
+          },
+          {
+            "kind": "bundle",
+            "district": "qasr-west",
+            "ax": -364.75,
+            "ay": 6.07,
+            "az": -0.6,
+            "bx": -364.75,
+            "by": 6.19,
+            "bz": 16.6
+          },
+          {
+            "kind": "bundle",
+            "district": "qasr-west",
+            "ax": -233.52,
+            "ay": 6.09,
+            "az": -0.6,
+            "bx": -233.52,
+            "by": 5.59,
+            "bz": 16.6
+          },
+          {
+            "kind": "bundle",
+            "district": "talaat-corridor",
+            "ax": -196.81,
+            "ay": 5.8,
+            "az": -0.6,
+            "bx": -196.81,
+            "by": 5.53,
+            "bz": 16.6
+          },
+          {
+            "kind": "bundle",
+            "district": "talaat-corridor",
+            "ax": -132.9,
+            "ay": 5.59,
+            "az": -0.6,
+            "bx": -132.9,
+            "by": 6.11,
+            "bz": 16.6
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 137.62,
+            "ay": 5.65,
+            "az": 149.8,
+            "bx": 137.62,
+            "by": 5.87,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 174.33,
+            "ay": 5.71,
+            "az": 149.8,
+            "bx": 174.33,
+            "by": 5.66,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 204.97,
+            "ay": 5.82,
+            "az": 149.8,
+            "bx": 204.97,
+            "by": 5.59,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "ramses-approach",
+            "ax": 238.13,
+            "ay": 5.76,
+            "az": 149.8,
+            "bx": 238.13,
+            "by": 6.14,
+            "bz": 166.2
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 270.54,
+            "ay": 5.51,
+            "az": 149.8,
+            "bx": 270.54,
+            "by": 6.02,
+            "bz": 166.2
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 312.12,
+            "ay": 5.65,
+            "az": 149.8,
+            "bx": 312.12,
+            "by": 6.11,
+            "bz": 166.2
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 325.46,
+            "ay": 5.61,
+            "az": 149.8,
+            "bx": 325.46,
+            "by": 5.36,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 338.47,
+            "ay": 5.95,
+            "az": 149.8,
+            "bx": 338.47,
+            "by": 5.64,
+            "bz": 166.2
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 351.95,
+            "ay": 5.45,
+            "az": 149.8,
+            "bx": 351.95,
+            "by": 6,
+            "bz": 166.2
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 364.9,
+            "ay": 4.99,
+            "az": 149.8,
+            "bx": 364.9,
+            "by": 5.73,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 378.71,
+            "ay": 6,
+            "az": 149.8,
+            "bx": 378.71,
+            "by": 5.31,
+            "bz": 166.2
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 392.13,
+            "ay": 5.58,
+            "az": 149.8,
+            "bx": 392.13,
+            "by": 5.76,
+            "bz": 166.2
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 405.38,
+            "ay": 5.59,
+            "az": 149.8,
+            "bx": 405.38,
+            "by": 5.58,
+            "bz": 166.2
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 275.42,
+            "ay": 6.02,
+            "az": -95.51,
+            "bx": 287.03,
+            "by": 6,
+            "bz": -85.4
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 266.51,
+            "ay": 6.1,
+            "az": -85.28,
+            "bx": 278.12,
+            "by": 5.41,
+            "bz": -75.17
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 256.95,
+            "ay": 5.76,
+            "az": -74.31,
+            "bx": 268.56,
+            "by": 5.61,
+            "bz": -64.19
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 247.14,
+            "ay": 5.63,
+            "az": -63.06,
+            "bx": 258.75,
+            "by": 5.43,
+            "bz": -52.94
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 238.7,
+            "ay": 5.73,
+            "az": -53.37,
+            "bx": 250.31,
+            "by": 5.87,
+            "bz": -43.25
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 230.37,
+            "ay": 4.95,
+            "az": -43.81,
+            "bx": 241.98,
+            "by": 5.24,
+            "bz": -33.69
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 222.29,
+            "ay": 5.61,
+            "az": -34.54,
+            "bx": 233.91,
+            "by": 5.74,
+            "bz": -24.42
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 213.05,
+            "ay": 5.91,
+            "az": -23.93,
+            "bx": 224.66,
+            "by": 5.93,
+            "bz": -13.81
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 205.15,
+            "ay": 6.36,
+            "az": -14.86,
+            "bx": 216.77,
+            "by": 6.19,
+            "bz": -4.75
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 161.9,
+            "ay": 6.95,
+            "az": 34.78,
+            "bx": 173.51,
+            "by": 7.3,
+            "bz": 44.9
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 152.61,
+            "ay": 5.71,
+            "az": 45.44,
+            "bx": 164.22,
+            "by": 5.96,
+            "bz": 55.56
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 144.68,
+            "ay": 5.92,
+            "az": 54.55,
+            "bx": 156.29,
+            "by": 5.86,
+            "bz": 64.67
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 134.83,
+            "ay": 5.9,
+            "az": 65.85,
+            "bx": 146.44,
+            "by": 5.72,
+            "bz": 75.97
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": -20.05,
+            "ay": 5.01,
+            "az": -48.1,
+            "bx": -20.05,
+            "by": 5.4,
+            "bz": -35.9
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -0.83,
+            "ay": 5.66,
+            "az": -48.1,
+            "bx": -0.83,
+            "by": 5.67,
+            "bz": -35.9
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 6.46,
+            "ay": 5.7,
+            "az": -48.1,
+            "bx": 6.46,
+            "by": 5.04,
+            "bz": -35.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 15.62,
+            "ay": 5.64,
+            "az": -48.1,
+            "bx": 15.62,
+            "by": 6.17,
+            "bz": -35.9
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 23.79,
+            "ay": 5.41,
+            "az": -48.1,
+            "bx": 23.79,
+            "by": 5.66,
+            "bz": -35.9
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 31.67,
+            "ay": 5.14,
+            "az": -48.1,
+            "bx": 31.67,
+            "by": 5.36,
+            "bz": -35.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 40.89,
+            "ay": 5.39,
+            "az": -48.1,
+            "bx": 40.89,
+            "by": 5.7,
+            "bz": -35.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 68.92,
+            "ay": 6.17,
+            "az": -48.1,
+            "bx": 68.92,
+            "by": 6.08,
+            "bz": -35.9
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 76.41,
+            "ay": 5.76,
+            "az": -48.1,
+            "bx": 76.41,
+            "by": 5.98,
+            "bz": -35.9
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 83.93,
+            "ay": 5.77,
+            "az": -48.1,
+            "bx": 83.93,
+            "by": 5.26,
+            "bz": -35.9
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 92.36,
+            "ay": 6.09,
+            "az": -48.1,
+            "bx": 92.36,
+            "by": 5.84,
+            "bz": -35.9
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 109.18,
+            "ay": 5.26,
+            "az": -48.1,
+            "bx": 109.18,
+            "by": 5.35,
+            "bz": -35.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -52,
+            "ay": 5.8,
+            "az": -29.92,
+            "bx": -40,
+            "by": 5.85,
+            "bz": -29.92
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": -52,
+            "ay": 5.06,
+            "az": -13.71,
+            "bx": -40,
+            "by": 4.92,
+            "bz": -13.71
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": -52,
+            "ay": 4.91,
+            "az": 12.05,
+            "bx": -40,
+            "by": 5.45,
+            "bz": 12.05
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -52,
+            "ay": 5.71,
+            "az": 19.95,
+            "bx": -40,
+            "by": 5.72,
+            "bz": 19.95
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -52,
+            "ay": 5.59,
+            "az": 27.77,
+            "bx": -40,
+            "by": 6.11,
+            "bz": 27.77
+          },
+          {
+            "kind": "bundle",
+            "district": "talaat-corridor",
+            "ax": -80.82,
+            "ay": 5.85,
+            "az": 32,
+            "bx": -80.82,
+            "by": 5.71,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": -64.43,
+            "ay": 5.19,
+            "az": 32,
+            "bx": -64.43,
+            "by": 5.22,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -55.02,
+            "ay": 5.99,
+            "az": 32,
+            "bx": -55.02,
+            "by": 5.72,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -32.2,
+            "ay": 5.36,
+            "az": 32,
+            "bx": -32.2,
+            "by": 5.44,
+            "bz": 44
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -23.92,
+            "ay": 5.62,
+            "az": 32,
+            "bx": -23.92,
+            "by": 6.05,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": -9.64,
+            "ay": 5.31,
+            "az": 32,
+            "bx": -9.64,
+            "by": 5.52,
+            "bz": 44
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -1.62,
+            "ay": 5.74,
+            "az": 32,
+            "bx": -1.62,
+            "by": 6.01,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 7.79,
+            "ay": 4.94,
+            "az": 32,
+            "bx": 7.79,
+            "by": 5.73,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 32.48,
+            "ay": 5.69,
+            "az": 32,
+            "bx": 32.48,
+            "by": 5.28,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 41.3,
+            "ay": 5.8,
+            "az": 32,
+            "bx": 41.3,
+            "by": 5.74,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 68.97,
+            "ay": 5.34,
+            "az": 32,
+            "bx": 68.97,
+            "by": 6.15,
+            "bz": 44
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 76.74,
+            "ay": 6.12,
+            "az": 32,
+            "bx": 76.74,
+            "by": 5.92,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 85.46,
+            "ay": 5.25,
+            "az": 32,
+            "bx": 85.46,
+            "by": 5.21,
+            "bz": 44
+          },
+          {
+            "kind": "bundle",
+            "district": "khan-bazaar",
+            "ax": 92.93,
+            "ay": 5.55,
+            "az": 32,
+            "bx": 92.93,
+            "by": 5.43,
+            "bz": 44
+          },
+          {
+            "kind": "festoon",
+            "district": "khan-bazaar",
+            "ax": 102.89,
+            "ay": 5.72,
+            "az": 32,
+            "bx": 102.89,
+            "by": 5.36,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "khan-bazaar",
+            "ax": 110.78,
+            "ay": 4.99,
+            "az": 32,
+            "bx": 110.78,
+            "by": 5.34,
+            "bz": 44
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 47.9,
+            "ay": 5.67,
+            "az": -26.04,
+            "bx": 60.1,
+            "by": 5.64,
+            "bz": -26.04
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 47.9,
+            "ay": 6.03,
+            "az": -16.7,
+            "bx": 60.1,
+            "by": 5.43,
+            "bz": -16.7
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 47.9,
+            "ay": 5.72,
+            "az": -7.97,
+            "bx": 60.1,
+            "by": 5.99,
+            "bz": -7.97
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 47.9,
+            "ay": 5.52,
+            "az": 17.82,
+            "bx": 60.1,
+            "by": 5.42,
+            "bz": 17.82
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 47.9,
+            "ay": 5.29,
+            "az": 27.02,
+            "bx": 60.1,
+            "by": 5.07,
+            "bz": 27.02
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -31.61,
+            "ay": 6.19,
+            "az": -5.9,
+            "bx": -31.61,
+            "by": 6.03,
+            "bz": 5.9
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 1.4,
+            "ay": 5.11,
+            "az": -5.9,
+            "bx": 1.4,
+            "by": 5.14,
+            "bz": 5.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 10.26,
+            "ay": 6.1,
+            "az": -5.9,
+            "bx": 10.26,
+            "by": 5.98,
+            "bz": 5.9
+          },
+          {
+            "kind": "laundry",
+            "district": "historic-quarter",
+            "ax": 30.07,
+            "ay": 5.71,
+            "az": -5.9,
+            "bx": 30.07,
+            "by": 5.1,
+            "bz": 5.9
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 38.96,
+            "ay": 5.64,
+            "az": -5.9,
+            "bx": 38.96,
+            "by": 5.58,
+            "bz": 5.9
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": -16.8,
+            "ay": 5.93,
+            "az": -25.44,
+            "bx": -7.2,
+            "by": 5.52,
+            "bz": -25.44
+          },
+          {
+            "kind": "bundle",
+            "district": "historic-quarter",
+            "ax": 15.3,
+            "ay": 5.31,
+            "az": 13.92,
+            "bx": 24.7,
+            "by": 5.47,
+            "bz": 13.92
+          },
+          {
+            "kind": "festoon",
+            "district": "historic-quarter",
+            "ax": 15.3,
+            "ay": 5.85,
+            "az": 21.65,
+            "bx": 24.7,
+            "by": 6.12,
+            "bz": 21.65
+          }
+        ],
+        "infillHosts": 119,
+        "hostCount": 350,
+        "maxTriangles": 32000,
+        "maxDrawCalls": 8,
+        "visual": true,
+        "visible": true,
+        "nightWeight": 1,
+        "disposed": false,
+        "plateAtlas": true,
+        "withinBudget": true,
+        "camera": null
+      },
+      "rainAtmosphere": {
+        "rainRate": 0.55,
+        "wetness": 0.68,
+        "streaksVisible": true,
+        "splashesVisible": true,
+        "activeLampCones": 13,
+        "activeWetReflections": 28,
+        "activeMistHalos": 18,
+        "streakCapacity": 2800,
+        "splashCapacity": 260,
+        "reflectionCapacity": 180,
+        "sensorHidden": false
+      }
+    },
+    "shader": {
+      "active": true,
+      "styleId": "drive-cinematic-lowpoly-v1",
+      "lightingMode": "egypt-noir-wet-pbr",
+      "styleMode": 2,
+      "nightWeight": 1,
+      "wetness": 0.68,
+      "rainRate": 0.55,
+      "lightingBands": 0,
+      "patchedMaterials": 595,
+      "outlinedMeshes": 0,
+      "sensorCleanMode": false,
+      "sensorCleanTransitions": 24,
+      "sensorCleanVerified": true
+    },
+    "audio": {
+      "available": true,
+      "state": "running",
+      "audible": true,
+      "rolling": true,
+      "muted": false,
+      "error": "",
+      "volumes": {
+        "master": 0.8,
+        "ambience": 0.68,
+        "engines": 0.74,
+        "traffic": 0.55,
+        "pursuit": 0.58
+      },
+      "gains": {
+        "master": 0.6400000000000001,
+        "ambience": 0.4624000000000001,
+        "engines": 0.5476,
+        "traffic": 0.30250000000000005,
+        "pursuit": 0.3364
+      },
+      "exteriorCutoffHz": 860,
+      "rainRate": 0.55,
+      "wetness": 0.68,
+      "cameraMode": "chase",
+      "tireGain": 0,
+      "depthM": 0,
+      "playerEngine": {
+        "kind": "microbus",
+        "rpm": 770,
+        "load": 0
+      },
+      "trafficEngines": [
+        {
+          "id": "traffic-60",
+          "kind": "car",
+          "distance": 5.765586620770783,
+          "gain": 0.4852832226196116
+        },
+        {
+          "id": "traffic-43",
+          "kind": "car",
+          "distance": 12.65228506422868,
+          "gain": 0.24519790178735795
+        },
+        {
+          "id": "traffic-101",
+          "kind": "tuktuk-4t",
+          "distance": 12.85748119852717,
+          "gain": 0.19820503492849745
+        },
+        {
+          "id": "traffic-11",
+          "kind": "tuktuk-4t",
+          "distance": 13.246545743144699,
+          "gain": 0.19260264617138262
+        }
+      ],
+      "sirens": [],
+      "venues": [],
+      "listener": {
+        "x": -183,
+        "y": 3.8800000000000026,
+        "z": -99.13905555555206,
+        "heading": 0
+      },
+      "scheduled": {
+        "roof": 88,
+        "pavement": 62,
+        "splash": 0,
+        "horn": 0,
+        "workshop": 0
+      },
+      "horns": {
+        "recent": 0,
+        "last": null,
+        "minInterval": 3.2,
+        "window": 24,
+        "limit": 3
+      },
+      "cues": {
+        "beat": 0,
+        "pickup": 0,
+        "crash": 0,
+        "use": 0
+      }
+    }
+  },
+  "shots": [
+    {
+      "fileName": "01-golden-chase-camera.png",
+      "bytes": 857169,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.171,
+      "meanRgb": [
+        0.1617,
+        0.1715,
+        0.1933
+      ],
+      "lumaP10": 0.0564,
+      "lumaP50": 0.147,
+      "lumaP90": 0.3042,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.245
+    },
+    {
+      "fileName": "02-golden-driver-camera.png",
+      "bytes": 821640,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1859,
+      "meanRgb": [
+        0.1855,
+        0.1859,
+        0.1874
+      ],
+      "lumaP10": 0.0518,
+      "lumaP50": 0.1454,
+      "lumaP90": 0.3853,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 5.642
+    },
+    {
+      "fileName": "03-golden-street-level.png",
+      "bytes": 860596,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.164,
+      "meanRgb": [
+        0.1552,
+        0.1642,
+        0.1879
+      ],
+      "lumaP10": 0.0533,
+      "lumaP50": 0.1449,
+      "lumaP90": 0.2928,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.269
+    },
+    {
+      "fileName": "04-golden-vehicle-closeup.png",
+      "bytes": 788054,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.195,
+      "meanRgb": [
+        0.2124,
+        0.1905,
+        0.1882
+      ],
+      "lumaP10": 0.0664,
+      "lumaP50": 0.1763,
+      "lumaP90": 0.3564,
+      "crushedDarkRatio": 0.0003,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.356
+    },
+    {
+      "fileName": "05-golden-elevated-neighborhood.png",
+      "bytes": 1019850,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1559,
+      "meanRgb": [
+        0.1452,
+        0.157,
+        0.1762
+      ],
+      "lumaP10": 0.0687,
+      "lumaP50": 0.1481,
+      "lumaP90": 0.234,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.863
+    },
+    {
+      "fileName": "06-golden-wide-intersection.png",
+      "bytes": 1048430,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.167,
+      "meanRgb": [
+        0.1592,
+        0.1674,
+        0.1865
+      ],
+      "lumaP10": 0.0693,
+      "lumaP50": 0.1525,
+      "lumaP90": 0.273,
+      "crushedDarkRatio": 0.0001,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.283
+    },
+    {
+      "fileName": "07-golden-director-view.png",
+      "bytes": 863005,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1229,
+      "meanRgb": [
+        0.1205,
+        0.1213,
+        0.1462
+      ],
+      "lumaP10": 0.0236,
+      "lumaP50": 0.0853,
+      "lumaP90": 0.2642,
+      "crushedDarkRatio": 0.0474,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 6.525
+    },
+    {
+      "fileName": "05-elevated-neighborhood.png",
+      "bytes": 737595,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1523,
+      "meanRgb": [
+        0.1391,
+        0.154,
+        0.1747
+      ],
+      "lumaP10": 0.0906,
+      "lumaP50": 0.1194,
+      "lumaP90": 0.246,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.405
+    },
+    {
+      "fileName": "01-chase-camera.png",
+      "bytes": 982586,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1758,
+      "meanRgb": [
+        0.1684,
+        0.1758,
+        0.1983
+      ],
+      "lumaP10": 0.0718,
+      "lumaP50": 0.15,
+      "lumaP90": 0.2936,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.417
+    },
+    {
+      "fileName": "09-skyline-cairo-tower-corniche.png",
+      "bytes": 822131,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.2341,
+      "meanRgb": [
+        0.2511,
+        0.2299,
+        0.226
+      ],
+      "lumaP10": 0.1151,
+      "lumaP50": 0.1943,
+      "lumaP90": 0.4045,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.142
+    },
+    {
+      "fileName": "10-skyline-citadel-workshops.png",
+      "bytes": 776140,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1495,
+      "meanRgb": [
+        0.1642,
+        0.1454,
+        0.1475
+      ],
+      "lumaP10": 0.0429,
+      "lumaP50": 0.0718,
+      "lumaP90": 0.3794,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 6.35
+    },
+    {
+      "fileName": "11-king-long-microbus-rain.png",
+      "bytes": 988448,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1687,
+      "meanRgb": [
+        0.1577,
+        0.1695,
+        0.1935
+      ],
+      "lumaP10": 0.069,
+      "lumaP50": 0.1418,
+      "lumaP90": 0.2804,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.377
+    },
+    {
+      "fileName": "12-daylight-preserved-cairo.png",
+      "bytes": 1142032,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.3435,
+      "meanRgb": [
+        0.3746,
+        0.3385,
+        0.3015
+      ],
+      "lumaP10": 0.1804,
+      "lumaP50": 0.2361,
+      "lumaP90": 0.6731,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.458
+    },
+    {
+      "fileName": "08-ui-phone-minimap.png",
+      "bytes": 882673,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1677,
+      "meanRgb": [
+        0.1548,
+        0.1689,
+        0.1933
+      ],
+      "lumaP10": 0.0757,
+      "lumaP50": 0.1416,
+      "lumaP90": 0.2653,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.981
+    },
+    {
+      "fileName": "13-cars-view-drive-sense.png",
+      "bytes": 860605,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1628,
+      "meanRgb": [
+        0.1463,
+        0.1647,
+        0.1926
+      ],
+      "lumaP10": 0.0745,
+      "lumaP50": 0.1383,
+      "lumaP90": 0.2642,
+      "crushedDarkRatio": 0.0006,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.007
+    },
+    {
+      "fileName": "14-neural-net-and-cars-view.png",
+      "bytes": 850159,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1572,
+      "meanRgb": [
+        0.1456,
+        0.1585,
+        0.1783
+      ],
+      "lumaP10": 0.0742,
+      "lumaP50": 0.1256,
+      "lumaP90": 0.2606,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.977
+    }
+  ],
+  "videoFile": "gameplay-cairo-2am-noir.webm",
+  "videoBytes": 7692361
+}

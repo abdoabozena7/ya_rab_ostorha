@@ -50,7 +50,9 @@ fails visibly; the launcher never reuses or stops somebody else's server.
 | Camera | Inspect the actual vehicle-front pixels, exact-frame recognition and observed-motion forecast |
 | People | Inspect real human bodies and explicit world-reference walk/jog/stop controls |
 | Self Driving / Chase | Drive autonomously with a cursor-trimmed 3D route ribbon, dynamic ego avoidance arc, and forward-ranked 3-horizon pedestrian forecast silhouettes (automatically falling back to virtual sensors when the optional local CV worker is absent), or pick a pursuit difficulty (`Level 1` to `5 · Max`) and watch the preloaded RL PPO driver evade visible police across roads and clear curbs (press `I` to toggle between manual takeover and RL PPO) |
-| Chase → Crazy Mode | Start City-wide pursuit: traffic and tuktuks follow you, curbside vehicles pull out when clear, and runners converge ahead. Choose `RL AI` or `Manual` before starting. |
+| Chase → Crazy Mode | Nearby traffic and tuk-tuks actively pursue the car with velocity-lead interception, including parked vehicles that physically pull out when clear. Pursuers can make contact with the player car and still yield to pedestrians. Choose `RL AI` or `Manual`. |
+| Chase → AI Survive | Opens with a 2.65 s 360° 3-Act Cinematic Establishing Camera Orbit (`Aerial Siege Scan → Hero Orbit → Elevated Chasing Cam`, skippable with `Space` / `Skip intro`) while physics holds and the new episode's elapsed time stays at `0`, revealing **19–20 smartly arranged 3-layer police/SWAT siege vehicles** (`<= 8.1 m` inner box + staggered middle & outer gates). Pick **Auto Mix** or any of the 6 hard survival scenarios (`Pincer Crossfire`, `Rolling Box Trap`, `Sealed Cul-de-Sac · J-Turn`, `Crosswalk Split · Ped Safe`, `Alley Chicane · 2-Gate Weave`, `Relentless Gauntlet`); repeated runs advance to fresh seeds on the same live City without rewinding its clock or earlier commands. |
+| Tools → Lab → Preview AI Survive | Preview any of the 6 hard survival scenarios in the **AI Survive · Multi-Seed Crisis Arena** (**Settings → Test scenarios**) without changing the live City, with **Physics speed** (`1×` / `0.5×` / `0.25×`), **Step +1 Tick**, **Replay Same Seed**, **Next seed**, `window.sim.scenarioControl`, and **AI Survive** PPO training/evaluation under **Train & test in Metro**. |
 | Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, live cut-in hazard trajectory ribbons, dynamic accidents ahead, and Defensive AI avoidance. Use `I` or WASD to take over, or select `Manual` to show the touch driving controls on touch-sized layouts. |
 | Car's view | Inspect all-around virtual range returns and exact front-camera recognition alongside the live 3D pedestrian forecast silhouettes (retained across Pause and hidden from clean sensor passes) |
 | Neural Net / U | Inspect the live neural network activation and synaptic-flux graph (`RL · PPO Network` 24-`tanh` hidden layer, `RL · Q-Policy` 14-action Q-table, and `CV · Vision Net` YOLOX-Tiny FPN + Kalman crossing pipeline) in real time without altering vehicle physics or camera inputs |
@@ -68,6 +70,64 @@ training process is started by the default server. Microphone input is not
 needed. The game is an unfinished prototype, not a validated physical simulator
 or a road-safety guarantee.
 
+The high-tempo Chase driver (`hybrid-escape-planner-v2`) makes a PPO proposal every 10 Hz range scan, performs spatiotemporal environment recognition from legal ego sensors and road geometry (oriented vehicle footprints, arrival-time lateral corridor slices, early wall-to-wall sealed-barricade detection, 2-stage staggered chicane gates, closing TTCs, and fresh crossing forecasts when the optional local camera detector is ready), selects a tactical mode (`OPEN_SPRINT`, `GAP_THREAD`, `CHICANE_WEAVE`, `ENCIRCLEMENT_BREAKOUT`, `LOS_EVASIVE_TURN`, `PEDESTRIAN_SAFE_BYPASS`), searches kinodynamic trajectories (including 2-stage S-doublet chicanes, slip-gap timing, and early K-turn/J-turn breakouts), and applies the independent shield. Scenario seeds and unobserved actor positions never enter PPO or the planner.
+
+To train a local candidate and compare it with the shipped PPO without changing
+the default checkpoint, run
+`node tools/train-ai-survive-ppo.mjs --output NEW_DIRECTORY`. The run saves its
+checkpoint, training-seed demonstrations and separate validation results.
+Select the **AI Survive** workload in the Lab and import `candidate.json`
+with **Resume from checkpoint** to evaluate the frozen candidate there.
+These comparisons are development evidence, not release admission.
+
+### Diagnosing a driving decision
+
+Use **Director View** to inspect the available space and rewind the observed
+movement, then **Tools -> Settings -> Export replay** to retain the actual
+commands. City events keep the existing World clock and earlier command history.
+The cinematic intro freezes physics; it does not reset ambient actors' timers.
+Recorded frozen-actuator ownership selects the same physics during playback,
+even though a replay does not contain a live PPO object. Manual takeover retains
+its separate coasting and reverse behavior.
+
+An aged range return remains at its last observed world position, not at the old
+ego-relative coordinates projected from the car's new pose. The optional
+`PursuitScanner({ egoCompensated: true })` tracking candidate compensates ego
+translation during association and rebases occluded history without renewing
+its age. It is not enabled for the released checkpoint: changing its numeric
+input distribution requires separate candidate evaluation.
+An unresolved vehicle surface-motion fit is not classified as known stationary
+traffic; the v2 planner still searches and independently shields its maneuver.
+These corrections do not replace the PPO checkpoint or start training.
+Crazy Mode's escape goal includes the observed attacking fleet as well as police.
+When a safe retreat is selected, the hybrid search scores real movement and
+turning setup toward that goal instead of always rewarding forward road progress.
+The shield still decides whether each submitted movement is admissible.
+Decision traces separate the tactical progress score, predicted free movement,
+and movement actually accepted by the World.
+An odometry-preserving shield sweep candidate exposed a prediction mismatch
+while turning: resetting its buffers discards copied physical velocity/contact
+slide. It reduced the dense-suite worst stall from 574 to 144 ticks, but raised
+civilian contacts from 3 to 5. It was rejected, not promoted to the live driver;
+the released guard still needs further calibrated recovery/safety evaluation.
+
+The history check verifies every actor and pursuit metric using the game's
+actual browser replay engine, at the same strict pose tolerance. It retains
+Node-vs-browser discrepancies separately in `crossRuntimeMaxPoseErrorM` and the
+bounded difference records; it does not claim cross-runtime bit identity.
+Only the original ambient IDs are required across retries: earlier event patrols
+may be released, but the live World and its City population must remain.
+The dense Crazy Mode check is a stress acceptance target, not a verified human
+teacher. A successful same-plant counterfactual is needed before using a failed
+opening as evidence that retraining alone will solve it.
+
+With the current browser assets built and the standalone server running, use
+`node .\tools\verify-city-driving-history.mjs` for repeated City starts and actual
+actor-pose replay parity, and `node .\tools\verify-city-driving-recovery.mjs --assert`
+for the bounded 40-second dense Crazy Mode recovery check. The latter is offline
+engine evidence, not a GUI run or a training result; failed runs retain their
+decision samples and recordings under `.runtime-proof/`.
+
 ### Graphics settings
 
 Open **Tools → Settings → Graphics** in Grand Metro City. Changes apply
@@ -83,15 +143,22 @@ front-camera RGB input to the driver do not change.
 | Ultra | Higher render scale, edge smoothing, fine materials and live puddle reflections on supported GPUs |
 
 Change **Render scale**, **Surface detail**, **Water reflections**, **Color**,
-**Exposure**, **Edge smoothing**, or **Lens effects** to make your own preset. Render scale is
-relative to the capped device pixel ratio; the backing buffer is limited
-by the GPU and a 4K pixel budget. Natural color uses the scene's
-lighting with filmic tone mapping; Cinematic adds the original City color
-grade. Edge smoothing softens jagged geometry edges without changing render
-resolution. Fine detail adds fine grit, larger wear patterns and roughness
-variation to the existing road, sidewalk and facade materials.
-The same City also has rounded, varied tree crowns and refined vehicle finishes
-without changing vehicle or tree collision shapes.
+**Exposure**, **Edge smoothing**, or **Lens effects** to make your own preset, and open
+**Cairo Atmosphere & Rain** and **Egyptian Soundscape Mixer** in **Tools → Settings** to switch
+time-of-day/weather profiles and mix spatial audio layers in real time.
+
+### Egyptian Cinematic World Transformation (`cairo-noir-rain-2am`)
+
+Grand Metro City v5 now defaults to **Cinematic Egyptian Urban Realism × Gritty Automotive Neo-Noir**
+(`docs/EGYPT_NOIR_ART_BIBLE.md`, `src/core/cairo-districts.js`), set in Greater Cairo / Giza at **2:00 AM during rainfall**
+(`cairo-noir-rain-2am`), alongside competing night/dusk/daylight presets (`giza-sodium-downpour`,
+`downtown-wet-cinema`, `giza-dusk-damp`, `cairo-golden-drive`, `zamalek-crisp-morning`, and `mokattam-sunset-contra`):
+
+- **8 Greater Cairo / Giza districts & 32 RTL Arabic roads:** Zero-gap tiling across `733,200 m²` (`حارة النور`, `ميدان التحرير`, `كورنيش قصر النيل`, `شارع طلعت حرب`, `خان الخليلي`, `رمسيس والعباسية`, `جاردن سيتي`, `الحرفيين وسفح القلعة`), 32 joined RTL Arabic storefront signs (`2048×4096` lit/shutter + `1024×2048` night emissive atlases), 119 visual urban infill buildings, 19 bilingual Phone destinations (`NLP` + voice/typed routing), and distant Cairo Tower, Nile River, Saladin Citadel, Cable-Stayed Bridge, Qasr El-Nil Bridgehead, and neighborhood mosque minarets (`src/render/cairo-skyline-landmarks.js`, `src/render/cairo-street-storytelling.js`).
+- **Wet-asphalt BRDF, practical light field & 3D rain:** Dual-roughness GGX/anisotropic/Beckmann wet road shading (`src/render/cel-shader.js`), instanced emerald-pharmacy/ahwa/sodium wet-road reflection streaks & mist halos, 2,800 stratified 3D rain streaks, 260 ground splash rings (`src/render/cairo-rain-atmosphere.js`), and driver-cockpit windshield rain droplets + wiper sweep (`src/render/cinematic-post.js`), while `WorldView.setSensorObservationMode(true)` keeps YOLOX-Tiny `visionCamera` frames 100% clean calibrated daylight.
+- **Egyptian vehicle fleet, winter pedestrians & spatial WebAudio:** Retroreflective `مصر` license plates (`src/render/cairo-vehicle-plates.js`), 3-wheel Bajaj-style Tuk-Tuks, illuminated `أجرة · TAXI` Cairo/Alexandria taxis, microbus roof racks & Arabic visors, 10 Cairo winter-rain pedestrian profiles (`حجاب`, `جلابية بلدي`, hooded winter coats, rain umbrellas; `src/render/pedestrian-rig.js`), and a 5-channel procedural WebAudio city soundscape with 860 Hz driver-cabin muffler and polite horn cooldowns (`src/ui/egyptian-city-audio.js`).
+
+Verify with `node tools/verify-egypt-noir-transformation.mjs --mode competing` and `--mode live-showcase`.
 
 Live reflections mirror nearby rendered City geometry in visible,
 nearly flat puddles. A bounded, lower-resolution reflection pass uses
@@ -100,6 +167,17 @@ angle affect the result. Steep, distant or unsupported puddles use
 environment reflections instead. This is a planar approximation, not
 ray tracing or a change to tire grip. Select **Balanced** or
 **Performance** if Ultra slows your browser.
+
+### High-VRAM GPU residency, crash pooling & RAM streaming
+
+On discrete GPUs (`gpuTier: "high-vram"`, surfaced at the top of **Tools → Settings → Graphics** and via `window.sim.renderDiagnostics()` / `window.sim.fastFrameMetrics()`), the standalone launcher (`Start-YA-RAB-OSTORHA.ps1` / `python -m backend.threejs.server --open-browser`) passes `--force_high_performance_gpu` to bind WebGL2 to the dedicated adapter and activates a high-headroom memory and GPU pipeline:
+
+- **Persistent VRAM residency cache:** Grand Metro v5 street cells (`src/render/egypt-streets.js`, up to 128 cells on high-VRAM GPUs) and built city-prop sites (`src/render/city-props-view.js`, up to 512 sites) stay resident in an off-scene LRU cache instead of disposing buffers on boundary crossings, eliminating geometry rebuilds and GPU re-uploads during high-speed chases.
+- **Multi-pass shader & texture pre-warming:** Startup pre-uploads procedural textures (`renderer.initTexture`) and compiles graded display, clean sensor (`uCelSensorClean = 1`), live puddle reflection, survival siege, and instanced crash/FX shader variants upfront so mid-chase and mid-crash transitions avoid WebGL compilation stalls.
+- **Heavy crash & pileup pooling:** Deformable vehicle shells (`src/render/unified-traffic-model.js`, `src/render/player-vehicle.js`, `src/render/pursuit-view.js`), Cairo accident flashers/smoke, and instanced detached debris (`src/render/crash-effects.js`) pre-warm in VRAM/RAM, use localized impact-zone normal updates with conservative bounds, and coalesce multi-burst GPU uploads per frame while resetting pooled shells cleanly on release.
+- **Zero-GC RAM arenas & binned 10 Hz scanner:** `DirectorTimeline` (`src/core/director-timeline.js`) records into a pre-allocated 3,600-slot circular ring buffer without `shift()` or per-tick object churn; `PursuitScanner` (`src/signal_processing/pursuit-scanner.js`) pairs TypedArray SoA candidates with a 144-sector angular index; and `SpatialIndex` / `geometry.js` reuse bucket arrays and spatial road-grid lookups while preserving 100% deterministic simulation and replay parity.
+
+Run `node .\tools\verify-performance-overhaul.mjs --mode verify-cpu-and-determinism` for offline determinism and CPU/RAM arena checks, or `--mode verify-live-rtx` for the 5-scenario live WebGL2 GPU benchmark.
 
 ## Player car
 
@@ -548,6 +626,8 @@ the discrete NVIDIA RTX GPU without changing global Windows settings.
 npm ci
 npm run build:dashboard
 npm run check:dashboard
+npm run test:decisions
+npm run train:decisions
 npm test
 python -S -m unittest discover -s tests -p 'test_threejs_*.py' -v
 node tools/evaluate-core.mjs
@@ -568,6 +648,7 @@ python scripts\verify_camera_people.py --browser
 The compatible `build:dashboard` command regenerates
 `public/threejs/game.bundle.js` and `public/threejs/game.styles.css`.
 `check:dashboard` checks bundle parity without writing the files.
+`npm run test:decisions` executes 192 domain-randomized scenarios (`2,304` counterfactual branch rollouts across 12 tactical decisions and explicit rules `H1–H4` / `S1–S5`) in `< 1 s`, and `npm run train:decisions` runs closed-loop per-decision counterfactual training for the 3-specialist `TacticalDecisionEnsemble` (documented in [docs/DECISION_TESTING_AND_TRAINING.md](./docs/DECISION_TESTING_AND_TRAINING.md)).
 Three.js **0.152.2** is pinned locally; the game needs no CDN. `npm run build`
 is an alias for the same build.
 

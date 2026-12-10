@@ -759,10 +759,20 @@ function hasCameraCrossingConflict(visualState) {
   return false;
 }
 
-function buildScanModel(scan, start, ignorePedCollision = false) {
+function buildScanModel(scan, start, ignorePedCollision = false, drivingRoads = null) {
   const startBox = { x: 0, z: 0, heading: 0, width: start.width, length: start.length };
   const w0 = start.width / 2;
   const l0 = start.length / 2;
+  const c0 = Math.cos(start.heading);
+  const s0 = Math.sin(start.heading);
+  const localPedOnAsphalt = (rx, rz) => {
+    if (!drivingRoads?.length) return true;
+    return pointOnRoad(
+      { x: start.x + rx * c0 + rz * s0, z: start.z - rx * s0 + rz * c0 },
+      drivingRoads,
+      -0.05,
+    );
+  };
 
   const surfacePoints = [];
   const hitPoints = [];
@@ -784,18 +794,19 @@ function buildScanModel(scan, start, ignorePedCollision = false) {
 
     const rx = bx * ray.rangeM;
     const rz = bz * ray.rangeM;
+    const pedOnAsphalt = ray.kind === "pedestrian" ? localPedOnAsphalt(rx, rz) : false;
     if (ray.kind === "none") {
       rayPoints[i] = null;
     } else {
       const initialBoxDist = pointToBoxDistance(rx, rz, startBox);
-      const pt = { x: rx, z: rz, kind: ray.kind, rangeM: ray.rangeM, initialBoxDist };
+      const pt = { x: rx, z: rz, kind: ray.kind, rangeM: ray.rangeM, initialBoxDist, onAsphalt: pedOnAsphalt };
       rayPoints[i] = pt;
       hitPoints.push(pt);
       surfacePoints.push(pt);
     }
 
     if (ray.kind === "pedestrian" && ray.rangeM <= PED_RAY_RANGE_M) {
-      pedRays.push({ x: rx, z: rz, rangeM: ray.rangeM });
+      pedRays.push({ x: rx, z: rz, rangeM: ray.rangeM, onAsphalt: pedOnAsphalt });
     }
 
     if (ray.kind === "none") {
@@ -865,11 +876,10 @@ function buildScanModel(scan, start, ignorePedCollision = false) {
       kind: isPed ? "pedestrian" : pA.kind,
       rangeM: Math.hypot(mx, mz),
       initialBoxDist: initD,
+      onAsphalt: isPed ? Boolean(pA.onAsphalt || pB.onAsphalt) : false,
       faceMinDist: isPed ? initD : Math.min(initD, pA.faceMinDist ?? initD, pB.faceMinDist ?? initD),
     });
   }
-  const c0 = Math.cos(start.heading);
-  const s0 = Math.sin(start.heading);
   const elapsedS = PURSUIT_SCAN_TICKS * STEP;
   const freshTracks = [];
   for (const track of scan.tracks) {
@@ -926,6 +936,11 @@ function buildScanModel(scan, start, ignorePedCollision = false) {
       track.motionKnown && rangeM > 1e-3
         ? -(track.rightM * track.rightMps + track.forwardM * track.forwardMps) / rangeM
         : 0;
+    const trOnAsphalt =
+      track.kind === "pedestrian"
+        ? localPedOnAsphalt(track.rightM, track.forwardM) ||
+          (Math.hypot(vx, vz) > 0.2 && localPedOnAsphalt(track.rightM + vx * 0.85, track.forwardM + vz * 0.85))
+        : false;
     freshTracks.push({
       kind: track.kind,
       rightM: track.rightM,
@@ -939,6 +954,7 @@ function buildScanModel(scan, start, ignorePedCollision = false) {
       forecastConfirmed,
       motionKnown: track.motionKnown,
       rangeM,
+      onAsphalt: trOnAsphalt,
       initialGap: pointToBoxDistance(track.rightM, track.forwardM, startBox),
     });
   }
@@ -1811,6 +1827,7 @@ function checkRayClearance(
   checkDrivenBumper = false,
   gear = 1,
   minClearanceCap = 3.05,
+  egoOnAsphalt = false,
 ) {
   let minClearance = minClearanceCap < 3.05 ? minClearanceCap : 3.05;
   const c = Math.cos(local.heading);
@@ -2005,26 +2022,30 @@ function checkRayClearance(
   const maxPedMargin = bodyMargin > PED_RAY_CORNER_MARGIN_M ? bodyMargin : PED_RAY_CORNER_MARGIN_M;
   for (let i = 0; i < scanModel.pedRays.length; i++) {
     const ped = scanModel.pedRays[i];
-    const pedReach = bodyDiagHalf + maxPedMargin + minClearance;
+    const sidewalkSafe = egoOnAsphalt && ped.onAsphalt === false;
+    const effCornerMargin = sidewalkSafe ? 0.38 : (inActionWindow && egoOnAsphalt ? 1.15 : PED_RAY_CORNER_MARGIN_M);
+    const effBodyMargin = sidewalkSafe ? 0.38 : (inActionWindow && egoOnAsphalt ? 1.15 : bodyMargin);
+    const effMaxPedMargin = effBodyMargin > effCornerMargin ? effBodyMargin : effCornerMargin;
+    const pedReach = bodyDiagHalf + effMaxPedMargin + minClearance;
     if (Math.abs(ped.x - lx) >= pedReach || Math.abs(ped.z - lz) >= pedReach) continue;
     for (let cIdx = 0; cIdx < 4; cIdx++) {
-      const cornerGap = Math.hypot(_localCornerX[cIdx] - ped.x, _localCornerZ[cIdx] - ped.z) - PED_RAY_CORNER_MARGIN_M;
+      const cornerGap = Math.hypot(_localCornerX[cIdx] - ped.x, _localCornerZ[cIdx] - ped.z) - effCornerMargin;
       if (cornerGap < 0) {
         _rayResult.ok = false;
         _rayResult.reason = "pedestrian-ray-clearance";
         _rayResult.clearance = cornerGap;
         return _rayResult;
       }
-      if (cornerGap < minClearance) minClearance = cornerGap;
+      if (!sidewalkSafe && cornerGap < minClearance) minClearance = cornerGap;
     }
-    const bodyGap = pointToBoxDistPrecomputed(ped.x, ped.z, lx, lz, c, s, w, l) - bodyMargin;
+    const bodyGap = pointToBoxDistPrecomputed(ped.x, ped.z, lx, lz, c, s, w, l) - effBodyMargin;
     if (bodyGap < 0) {
       _rayResult.ok = false;
       _rayResult.reason = "pedestrian-ray-clearance";
       _rayResult.clearance = bodyGap;
       return _rayResult;
     }
-    if (bodyGap < minClearance) minClearance = bodyGap;
+    if (!sidewalkSafe && bodyGap < minClearance) minClearance = bodyGap;
   }
 
   _rayResult.ok = true;
@@ -2835,18 +2856,32 @@ export function evaluateNitroSafetyAndOpportunity(
 
   let pedestrianAheadHazard = hasCameraCrossingConflict(world?.visualState);
   let nearestPedForwardM = Infinity;
+  let nearestOnRoadPedForwardM = Infinity;
   let nearestPedEuclideanM = Infinity;
   let leftCorridorWeight = 0;
   let rightCorridorWeight = 0;
+  let leftOnRoadWeight = 0;
+  let rightOnRoadWeight = 0;
+  const drivingRoads = world?.drivingRoads ?? world?.roads ?? localGeometry?.roads ?? null;
+  const egoOnDrivingAsphalt = Boolean(drivingRoads?.length && bodyOnRoad(start, drivingRoads));
+  const cStart = Math.cos(start?.heading ?? 0);
+  const sStart = Math.sin(start?.heading ?? 0);
 
   for (let i = 0; i < pedPoints.length; i++) {
     const { right, forward } = pedPoints[i];
     const euclid = Math.hypot(right, forward);
     if (euclid < nearestPedEuclideanM) nearestPedEuclideanM = euclid;
+    const onAsphalt =
+      !drivingRoads?.length ||
+      pointOnRoad(
+        { x: start.x + right * cStart + forward * sStart, z: start.z - right * sStart + forward * cStart },
+        drivingRoads,
+        -0.05,
+      );
     const corridorHalfW = halfW + 2.8 + Math.max(0, forward) * 0.06;
     const inWideForwardCorridor =
       forward >= -1.0 && forward <= 42.0 && Math.abs(right) <= corridorHalfW;
-    if (inWideForwardCorridor || euclid <= 8.5) {
+    if ((inWideForwardCorridor || euclid <= 8.5) && (!egoOnDrivingAsphalt || onAsphalt || euclid <= halfW + 1.25)) {
       pedestrianAheadHazard = true;
     }
     if (forward >= -0.5 && forward <= 42.0 && Math.abs(right) <= corridorHalfW) {
@@ -2854,23 +2889,39 @@ export function evaluateNitroSafetyAndOpportunity(
       const w = 1 / Math.max(3.5, Math.hypot(right, Math.max(0, forward) * 0.65));
       if (right <= 0.35) leftCorridorWeight += w;
       if (right >= -0.35) rightCorridorWeight += w;
+      if (onAsphalt && forward <= 38.0) {
+        if (forward < nearestOnRoadPedForwardM) nearestOnRoadPedForwardM = Math.max(0, forward);
+        if (right <= 0.35) leftOnRoadWeight += w;
+        if (right >= -0.35) rightOnRoadWeight += w;
+      }
     }
   }
 
+  const preferredOnRoadWeaveSign =
+    Math.abs(leftOnRoadWeight - rightOnRoadWeight) > 0.02
+      ? leftOnRoadWeight < rightOnRoadWeight
+        ? -1
+        : 1
+      : 0;
+
   if (pedestrianAheadHazard && !world?.pursuit?.frozenDriver?._faultIgnorePedestrianNitroOnly) {
     const preferredWeaveSign =
-      Math.abs(leftCorridorWeight - rightCorridorWeight) > 0.02
-        ? leftCorridorWeight < rightCorridorWeight
-          ? -1
-          : 1
-        : 0;
+      preferredOnRoadWeaveSign !== 0
+        ? preferredOnRoadWeaveSign
+        : Math.abs(leftCorridorWeight - rightCorridorWeight) > 0.02
+          ? leftCorridorWeight < rightCorridorWeight
+            ? -1
+            : 1
+          : 0;
     return {
       engageNitro: false,
       pedestrianAheadHazard: true,
       nitroSuppressedByPedestrian: true,
       nearestPedForwardM,
+      nearestOnRoadPedForwardM,
       nearestPedEuclideanM,
       preferredWeaveSign,
+      preferredOnRoadWeaveSign,
       clearForwardM: 0,
     };
   }
@@ -2886,18 +2937,40 @@ export function evaluateNitroSafetyAndOpportunity(
         );
   const onCurbOrAlley =
     Boolean(extra?.usesCurbBypass) || Boolean(start?.curbSupportId) || !startOnRoad;
+  const rawScan = world?.pursuit?.gta?.scan ?? null;
+  const closePincerPolice =
+    Boolean(pursuerPressure?.active && (pursuerPressure.minTtcS ?? Infinity) <= 2.6) ||
+    Boolean(
+      scanModel?.freshTracks?.some(
+        (t) => t && t.kind === "police" && t.forwardM <= 6.0 && Math.hypot(t.rightM, t.forwardM) <= 16.0,
+      ),
+    ) ||
+    Boolean(
+      rawScan?.tracks?.some(
+        (t) => t && t.kind === "police" && t.forwardM <= 6.0 && Math.hypot(t.rightM, t.forwardM) <= 16.0,
+      ),
+    ) ||
+    Boolean(
+      scanModel?.rays?.some((r, idx) => {
+        if (!r || r.kind !== "police" || r.rangeM > 15.5) return false;
+        const fwd = BEAMS[idx][1] * r.rangeM;
+        return fwd <= 6.0;
+      }),
+    );
+  const maxAllowedNitroSteer = closePincerPolice && (start?.speed ?? 0) <= 18.5 ? 0.48 : 0.32;
+  const minAllowedNitroThrottle = closePincerPolice ? 0.38 : 0.45;
   const inSharpTacticalHook =
     (extra?.tacticalTag === "los-break" || Boolean(extra?.inLosBreakCommit)) &&
-    Math.abs(action?.steer ?? 0) > 0.32;
+    Math.abs(action?.steer ?? 0) > maxAllowedNitroSteer;
 
   if (
     !action ||
     charge < minCharge ||
     action.gear !== 1 ||
     action.brake !== 0 ||
-    action.throttle < 0.45 ||
-    Math.abs(action.steer) > 0.32 ||
-    onCurbOrAlley ||
+    action.throttle < minAllowedNitroThrottle ||
+    Math.abs(action.steer) > maxAllowedNitroSteer ||
+    (onCurbOrAlley && !closePincerPolice) ||
     inSharpTacticalHook
   ) {
     return {
@@ -2905,8 +2978,10 @@ export function evaluateNitroSafetyAndOpportunity(
       pedestrianAheadHazard: false,
       nitroSuppressedByPedestrian: false,
       nearestPedForwardM,
+      nearestOnRoadPedForwardM,
       nearestPedEuclideanM,
       preferredWeaveSign: 0,
+      preferredOnRoadWeaveSign: 0,
       clearForwardM: 0,
     };
   }
@@ -2982,7 +3057,6 @@ export function evaluateNitroSafetyAndOpportunity(
   }
   const clearForwardM = Math.min(detectedObstacleForwardM, PURSUIT_SCAN_RANGE_M);
 
-  const rawScan = world?.pursuit?.gta?.scan ?? null;
   const longRangeRadar = rawScan?.longRangeForward ?? null;
   const anyPursuerInScan =
     Boolean(pursuerPressure?.anyPursuer || pursuerPressure?.active) ||
@@ -3014,14 +3088,17 @@ export function evaluateNitroSafetyAndOpportunity(
   const observedSafeHorizonM = Math.min(detectedObstacleForwardM, longRangeClearM);
   const withinSensorStoppingHorizon = boostStopDistM <= observedSafeHorizonM - 1.5;
 
-  const engageNitro = clearForwardM >= 25.0 && withinSensorStoppingHorizon && pursuitOpportunity;
+  const minClearForNitroM = closePincerPolice && curSpeed <= 18.5 ? 14.5 : 25.0;
+  const engageNitro = clearForwardM >= minClearForNitroM && withinSensorStoppingHorizon && pursuitOpportunity;
   return {
     engageNitro,
     pedestrianAheadHazard: false,
     nitroSuppressedByPedestrian: false,
     nearestPedForwardM,
+    nearestOnRoadPedForwardM,
     nearestPedEuclideanM,
     preferredWeaveSign: 0,
+    preferredOnRoadWeaveSign: 0,
     clearForwardM,
   };
 }
@@ -3143,7 +3220,7 @@ function analyzeProactiveEvasionThreats(start, localGeometry, scanModel, localRo
         for (let i = 0; i < scanModel.hitPoints.length; i++) {
           const pt = scanModel.hitPoints[i];
           if (Math.abs(pt.z - lbz) > 4.0 || Math.abs(pt.x - lbx) > 3.5) continue;
-          const margin = pt.kind === "pedestrian" ? 1.45 : 0.32;
+          const margin = pt.kind === "pedestrian" ? (pt.onAsphalt === false ? 0.38 : 1.45) : 0.32;
           if (pointToBoxDistPrecomputed(pt.x, pt.z, lbx, lbz, lpc, lps, halfW, halfL) < margin) {
             blocked = true;
             break;
@@ -3155,7 +3232,7 @@ function analyzeProactiveEvasionThreats(start, localGeometry, scanModel, localRo
           const tr = scanModel.freshTracks[i];
           const tx = tr.rightM + (tr.motionKnown ? tr.vx * estT : 0);
           const tz = tr.forwardM + (tr.motionKnown ? tr.vz * estT : 0);
-          const margin = tr.kind === "pedestrian" ? 1.55 : 0.55;
+          const margin = tr.kind === "pedestrian" ? (tr.onAsphalt === false ? 0.38 : 1.55) : 0.55;
           if (pointToBoxDistPrecomputed(tx, tz, lbx, lbz, lpc, lps, halfW, halfL) < margin) {
             blocked = true;
             break;
@@ -3453,7 +3530,7 @@ function analyzeAsphaltAhead(
       let hitRay = false;
       for (let i = 0; i < scanModel.hitPoints.length; i++) {
         const pt = scanModel.hitPoints[i];
-        const margin = pt.kind === "pedestrian" ? PED_RAY_CORNER_MARGIN_M : 0.24;
+        const margin = pt.kind === "pedestrian" ? (pt.onAsphalt === false ? 0.38 : PED_TRACK_ACTION_MARGIN_M) : 0.24;
         if (pointToBoxDistPrecomputed(pt.x, pt.z, lbx, lbz, lpc, lps, halfW, halfL) < margin) {
           hitRay = true;
           break;
@@ -3466,7 +3543,12 @@ function analyzeAsphaltAhead(
       let hitTrack = false;
       for (let i = 0; i < scanModel.freshTracks.length; i++) {
         const tr = scanModel.freshTracks[i];
-        const req = tr.kind === "pedestrian" ? PED_TRACK_ACTION_MARGIN_M : VEH_TRACK_ACTION_MARGIN_M + (asphaltWeave ? 0.38 : 0.85);
+        const req =
+          tr.kind === "pedestrian"
+            ? tr.onAsphalt === false
+              ? 0.38
+              : PED_TRACK_ACTION_MARGIN_M
+            : VEH_TRACK_ACTION_MARGIN_M + (asphaltWeave ? 0.38 : 0.85);
         if (pointToBoxDistPrecomputed(tr.rightM, tr.forwardM, lbx, lbz, lpc, lps, halfW, halfL) < req) {
           hitTrack = true;
           break;
@@ -4705,6 +4787,12 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
         actionLocalZ = _localBox.z;
       }
 
+      const egoOnAsphaltNow =
+        !usesCurb &&
+        !swept.usesCurb &&
+        startOnRoad &&
+        localGeometry.roads.length > 0 &&
+        poseOnRoadFast(next, localGeometry.roads, localGeometry.roadRects);
       const sheddingOppositeSpeed =
         start.speed * action.gear < 0 && (pose.speed * start.speed > 0 || next.speed * start.speed > 0);
       const rayCheck = checkRayClearance(
@@ -4716,6 +4804,7 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
         tick === actionTicks,
         action.gear,
         minClearanceM,
+        egoOnAsphaltNow,
       );
       if (!rayCheck.ok) return { feasible: false, rejectReason: rayCheck.reason, usesCurb };
       if (rayCheck.clearance < minClearanceM) minClearanceM = rayCheck.clearance;
@@ -4734,6 +4823,7 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
         const pedSpan = boxHalfDiag + (minPedGapM < 6.55 ? minPedGapM : 6.55);
         for (let i = 0; i < scanModel.pedRays.length; i++) {
           const pr = scanModel.pedRays[i];
+          if (egoOnAsphaltNow && pr.onAsphalt === false) continue;
           if (Math.abs(pr.x - _localBox.x) >= pedSpan || Math.abs(pr.z - _localBox.z) >= pedSpan) continue;
           const pDist = pointToBoxDistPrecomputed(pr.x, pr.z, _localBox.x, _localBox.z, lc, ls, hw, hl);
           if (pDist < minPedGapM) minPedGapM = pDist;
@@ -4742,7 +4832,8 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
 
       for (let i = 0; i < nTrk; i++) {
         const tr = scanModel.freshTracks[i];
-        const reqMargin = tr.kind === "pedestrian" ? pedMargin : vehMargin;
+        const sidewalkSafeTr = tr.kind === "pedestrian" && egoOnAsphaltNow && tr.onAsphalt === false;
+        const reqMargin = tr.kind === "pedestrian" ? (sidewalkSafeTr ? 0.38 : pedMargin) : vehMargin;
         const closeTrackedNonPed = tr.kind !== "pedestrian" && tr.initialGap < reqMargin;
         const alreadyCloseNonPed = tr.kind !== "pedestrian" && tr.initialGap < VEH_TRACK_ACTION_MARGIN_M;
         const isRearFollower = tr.kind !== "pedestrian" && direction * tr.forwardM < 0 && direction * tr.vz > 0;
@@ -4756,13 +4847,13 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
           const pedCap = minPedGapM < 6.55 ? minPedGapM : 6.55;
           const trkReach =
             boxHalfDiag +
-            (inActionWindow && tr.kind === "pedestrian"
+            (inActionWindow && tr.kind === "pedestrian" && !sidewalkSafeTr
               ? Math.max(pedCap, reqMargin + minClearanceM)
               : reqMargin + minClearanceM);
           if (Math.abs(tx - _localBox.x) >= trkReach || Math.abs(tz - _localBox.z) >= trkReach) continue;
         }
         const boxDist = pointToBoxDistPrecomputed(tx, tz, _localBox.x, _localBox.z, lc, ls, hw, hl);
-        if (inActionWindow && tr.kind === "pedestrian" && boxDist < minPedGapM) {
+        if (inActionWindow && tr.kind === "pedestrian" && !sidewalkSafeTr && boxDist < minPedGapM) {
           minPedGapM = boxDist;
         }
 
@@ -5229,25 +5320,25 @@ function assessTrajectory(ctx, action, allowCurb, options = null) {
     proactiveEvadeBonus = clamp(proactiveEvadeBonus, -7.5, 7.5);
   }
 
-  // Proactive pedestrian corridor weave & high-speed cruise moderation when pedestrians are detected ahead.
+  // Proactive pedestrian corridor weave & high-speed cruise moderation when on-road pedestrians are detected ahead.
   let pedestrianWeaveBonus = 0;
-  if (action.gear === 1 && ctx.pedSafetyCtx?.pedestrianAheadHazard && !usesCurb && !curbGuide && !alleyGuide) {
-    const nearPedFwdM = ctx.pedSafetyCtx.nearestPedForwardM;
-    const weaveSign = ctx.pedSafetyCtx.preferredWeaveSign ?? 0;
-    if (nearPedFwdM >= 8.0 && Math.abs(start.speed) >= 3.5) {
-      pedestrianWeaveBonus += 0.55 * Math.min(4.2, minPedGapM);
-      if (weaveSign !== 0 && minPedGapM >= 1.8) {
+  const nearOnRoadPedFwdM = ctx.pedSafetyCtx?.nearestOnRoadPedForwardM ?? Infinity;
+  if (action.gear === 1 && Number.isFinite(nearOnRoadPedFwdM) && !usesCurb && !curbGuide && !alleyGuide) {
+    const weaveSign = ctx.pedSafetyCtx.preferredOnRoadWeaveSign || ctx.pedSafetyCtx.preferredWeaveSign || 0;
+    if (nearOnRoadPedFwdM <= 38.0) {
+      pedestrianWeaveBonus += 1.45 * Math.min(3.8, minPedGapM) - (minPedGapM < 2.2 ? (2.2 - minPedGapM) * 4.5 : 0);
+      if (weaveSign !== 0 && minPedGapM >= 1.15) {
         if (action.steer * weaveSign > 0.05) {
-          pedestrianWeaveBonus += 1.8 * Math.min(1, Math.abs(action.steer) / 0.32);
+          pedestrianWeaveBonus += 3.4 * Math.min(1, Math.abs(action.steer) / 0.34);
         } else if (action.steer * weaveSign < -0.08) {
-          pedestrianWeaveBonus -= 1.4;
+          pedestrianWeaveBonus -= 2.4;
         }
       }
     }
-    if (nearPedFwdM < 26.0 && action.brake === 0 && start.speed > 6.5) {
-      const safePedCruiseMps = clamp(5.2 + 0.32 * nearPedFwdM, 6.2, 12.8);
+    if (nearOnRoadPedFwdM < 22.0 && minPedGapM < 2.4 && action.brake === 0 && start.speed > 7.5) {
+      const safePedCruiseMps = clamp(6.0 + 0.42 * nearOnRoadPedFwdM, 7.2, 15.0);
       if (actionPose.speed > safePedCruiseMps) {
-        pedestrianWeaveBonus -= (actionPose.speed - safePedCruiseMps) * 1.5;
+        pedestrianWeaveBonus -= (actionPose.speed - safePedCruiseMps) * 1.4;
       }
     }
   }
@@ -5681,8 +5772,10 @@ export function planPakoEvasiveAction(world, requestedAction) {
   }
 
   const ignorePedCollision = Boolean(world?.pursuit?.frozenDriver?._faultIgnorePedestrianCollisionOnly);
+  const asphaltWeave = isAsphaltWeaveActive(world);
   const localGeometry = filterLocalGeometry(world, start);
-  const scanModel = buildScanModel(scan, start, ignorePedCollision);
+  const drivingRoads = world.drivingRoads ?? world.district?.drivingRoads ?? localGeometry.roads;
+  const scanModel = buildScanModel(scan, start, ignorePedCollision, drivingRoads);
   const visualPoints = ignorePedCollision ? [] : extractVisualForecastPoints(world.visualState, start);
   const cameraConflict = ignorePedCollision ? false : hasCameraCrossingConflict(world.visualState);
   const farRouteCtx = buildFarEscapeRouteContext(world, start);
@@ -5976,7 +6069,16 @@ export function planPakoEvasiveAction(world, requestedAction) {
   const pursuerPressure = detectClosingPursuersFromScan(scanModel, start.heading);
   const losBuildings = pursuerPressure.active ? collectNearbyLosBuildings(localGeometry, start) : [];
   const pedProximity = inspectPedestrianProximity(start, scanModel, visualPoints);
-  const asphaltAhead = analyzeAsphaltAhead(start, start, referenceForwardHeading, localGeometry, scanModel);
+  const asphaltAhead = analyzeAsphaltAhead(
+    start,
+    start,
+    referenceForwardHeading,
+    localGeometry,
+    scanModel,
+    asphaltWeave,
+    hasCrossRoadAhead,
+    visualPoints,
+  );
   const crowdCtx = detectCrowdContext(
     start,
     localRoadHeading,
@@ -6019,6 +6121,7 @@ export function planPakoEvasiveAction(world, requestedAction) {
         scanModel,
         visualPoints,
         asphaltAhead,
+        asphaltWeave,
       );
   const continuingAlley = world.tick - (escapeState.lastAlleyShortcutTick ?? -9999) <= 24;
   const alleyShortcutGuide = suppressCurbForCrowdWait
@@ -6149,6 +6252,7 @@ export function planPakoEvasiveAction(world, requestedAction) {
     activeEscape,
     blockedZones: escapeState.blockedZones,
     pursuerPressure,
+    asphaltWeave,
     losBuildings,
     pedProximity,
     tick: world.tick,
@@ -6220,11 +6324,14 @@ export function planPakoEvasiveAction(world, requestedAction) {
     : Math.max(8.0, Math.min(frontConeMinM, PURSUIT_SCAN_RANGE_M - 4.5) - 5.2);
   const maxHorizonSafeSpeedMps = Math.sqrt(2 * horizonBraking * usableHorizonM);
   const overHorizonSpeed = start.speed > maxHorizonSafeSpeedMps + 0.4;
+  const effectivePedFwdM =
+    startOnRoad && !onCurbNow
+      ? (pedSafetyCtx.nearestOnRoadPedForwardM ?? Infinity)
+      : (pedSafetyCtx.nearestPedForwardM ?? Infinity);
   const pedAheadNeedsWeaveOrModeration =
     !ignorePedCollision &&
     pedSafetyCtx.pedestrianAheadHazard &&
-    start.speed > 6.5 &&
-    pedSafetyCtx.nearestPedForwardM < 26.0;
+    effectivePedFwdM < 34.0;
   let directPassThroughAction = null;
 
   const rawCurbEarly = localGeometry.rawCurb;
@@ -6311,15 +6418,15 @@ export function planPakoEvasiveAction(world, requestedAction) {
   if (
     !activeEscape &&
     pedSafetyCtx.pedestrianAheadHazard &&
-    pedSafetyCtx.nearestPedForwardM < 26.0 &&
-    start.speed > 6.5
+    effectivePedFwdM < 20.0 &&
+    start.speed > 8.5
   ) {
-    const targetPedCruiseMps = clamp(5.2 + 0.32 * pedSafetyCtx.nearestPedForwardM, 6.2, 12.8);
+    const targetPedCruiseMps = clamp(6.4 + 0.42 * effectivePedFwdM, 7.5, 16.0);
     if (start.speed > targetPedCruiseMps) {
       const pedModThrottle =
-        start.speed > targetPedCruiseMps + 1.5
-          ? 0.28
-          : clamp(0.42 + 0.018 * pedSafetyCtx.nearestPedForwardM, 0.42, 0.85);
+        start.speed > targetPedCruiseMps + 2.0
+          ? 0.35
+          : clamp(0.50 + 0.02 * effectivePedFwdM, 0.50, 0.90);
       fastThrottle = Math.min(fastThrottle, pedModThrottle);
     }
   }

@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
 
 export const DEFAULT_CINEMATIC_GRADE = Object.freeze({
   exposure: 0.82,
@@ -71,20 +73,24 @@ function resolveGradeConfig(config = DEFAULT_CINEMATIC_GRADE) {
       2,
     ),
     saturation: clamp(config.saturation ?? DEFAULT_CINEMATIC_GRADE.saturation, 0, 2),
+    warmSplit: clamp(config.warmSplit ?? 0.08, 0, 1),
+    coolShadows: clamp(config.coolShadows ?? 0.06, 0, 1),
     shadowTint: sanitizeTint(config.shadowTint, DEFAULT_CINEMATIC_GRADE.shadowTint),
     highlightTint: sanitizeTint(config.highlightTint, DEFAULT_CINEMATIC_GRADE.highlightTint),
     vignette: clamp(config.vignette ?? DEFAULT_CINEMATIC_GRADE.vignette, 0, 1),
     grain: clamp(config.grain ?? DEFAULT_CINEMATIC_GRADE.grain, 0, 0.25),
     maxSpeedStreak: clamp(
-      config.maxSpeedStreak ?? DEFAULT_CINEMATIC_GRADE.maxSpeedStreak,
+      config.maxSpeedStreak ?? config.streak ?? DEFAULT_CINEMATIC_GRADE.maxSpeedStreak,
       0,
       0.2,
     ),
     maxChromaticFringe: clamp(
-      config.maxChromaticFringe ?? DEFAULT_CINEMATIC_GRADE.maxChromaticFringe,
+      config.maxChromaticFringe ?? config.fringe ?? DEFAULT_CINEMATIC_GRADE.maxChromaticFringe,
       0,
       0.05,
     ),
+    glowGain: clamp(config.glowGain ?? 0.0, 0, 0.12),
+    rainDrops: clamp(config.rainDrops ?? 0.0, 0, 1.0),
   };
 }
 
@@ -219,11 +225,18 @@ void main() {
 
 const FRAGMENT_SHADER = /* glsl */ `
 uniform sampler2D tDiffuse;
+uniform sampler2D tDepth;
+uniform float uHasDepth;
+uniform float uCameraNear;
+uniform float uCameraFar;
+uniform float uIsOrthographic;
 uniform float uExposure;
 uniform float uContrast;
 uniform float uShadowToe;
 uniform float uHighlightShoulder;
 uniform float uSaturation;
+uniform float uWarmSplit;
+uniform float uCoolShadows;
 uniform vec3 uShadowTint;
 uniform vec3 uHighlightTint;
 uniform float uVignette;
@@ -236,6 +249,16 @@ uniform float uLinearInput;
 uniform float uFilmGrade;
 uniform float uEdgeSmoothing;
 uniform vec2 uTexelSize;
+uniform float uCelMode;
+uniform float uOutlineStrength;
+uniform vec3 uInkColor;
+uniform vec3 uCelShadowTint;
+uniform vec3 uCelHighlightTint;
+uniform float uSpeedLines;
+uniform float uNitroBoost;
+uniform float uImpactFlash;
+uniform float uGlowGain;
+uniform float uDriverRain;
 
 varying vec2 vUv;
 
@@ -249,10 +272,28 @@ vec3 linearToSrgbSafe(vec3 c) {
   return clamp(mix(hi, lo, vec3(lessThanEqual(safe, vec3(0.0031308)))), 0.0, 1.0);
 }
 
+vec3 quickPerceptualRgb(vec3 rawColor) {
+  vec3 c = max(rawColor, vec3(0.0));
+  if (uLinearInput > 0.5) {
+    return clamp(sqrt(c / (vec3(1.0) + c)), 0.0, 1.0);
+  }
+  return clamp(c, 0.0, 1.0);
+}
+
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+float linearizeDepthSample(float depthSample) {
+  float d = clamp(depthSample, 0.0, 1.0);
+  if (uIsOrthographic > 0.5) {
+    return mix(uCameraNear, uCameraFar, d);
+  }
+  float zNdc = d * 2.0 - 1.0;
+  float denom = max(uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear), 1e-5);
+  return (2.0 * uCameraNear * uCameraFar) / denom;
 }
 
 float evaluateFilmicToneScalar(float v) {
@@ -282,8 +323,8 @@ float evaluateFilmicToneScalar(float v) {
 }
 
 float edgeLuma(vec3 color) {
-  float luma = clamp(dot(color, LUMA_WEIGHTS), 0.0, 1.0);
-  return uLinearInput > 0.5 ? sqrt(luma) : luma;
+  float luma = max(dot(max(color, vec3(0.0)), LUMA_WEIGHTS), 0.0);
+  return uLinearInput > 0.5 ? sqrt(luma / (1.0 + luma)) : clamp(luma, 0.0, 1.0);
 }
 
 vec2 edgeSmoothingOffset(vec2 uv, vec3 center) {
@@ -370,8 +411,10 @@ vec3 sampleSceneRadial(vec2 uv) {
   vec2 radialVec = uCenter - uv;
   float radialDist = length(radialVec);
   float edgeWeight = smoothstep(0.30, 0.96, radialDist);
-  float streakAmt = uStreak * edgeWeight;
-  float fringeAmt = uFringe * edgeWeight;
+  float streakScale = uCelMode > 0.5 ? 0.78 : 1.0;
+  float fringeScale = uCelMode > 0.5 ? 0.30 : 1.0;
+  float streakAmt = uStreak * streakScale * edgeWeight;
+  float fringeAmt = uFringe * fringeScale * edgeWeight;
   bool noLensShift = streakAmt <= 1e-5 && fringeAmt <= 1e-5;
 
   if (uEdgeSmoothing > 0.5) {
@@ -407,9 +450,325 @@ vec3 sampleSceneRadial(vec2 uv) {
   return c0 * 0.30 + c1 * 0.24 + c2 * 0.20 + c3 * 0.15 + c4 * 0.11;
 }
 
+float evaluateGraphicNovelOutline(vec2 uv) {
+  if (uOutlineStrength <= 0.001) return 0.0;
+
+  vec2 tx = uTexelSize;
+  vec2 uvNW = clamp(uv + vec2(-tx.x,  tx.y), 0.0005, 0.9995);
+  vec2 uvN  = clamp(uv + vec2( 0.0,   tx.y), 0.0005, 0.9995);
+  vec2 uvNE = clamp(uv + vec2( tx.x,  tx.y), 0.0005, 0.9995);
+  vec2 uvW  = clamp(uv + vec2(-tx.x,  0.0 ), 0.0005, 0.9995);
+  vec2 uvE  = clamp(uv + vec2( tx.x,  0.0 ), 0.0005, 0.9995);
+  vec2 uvSW = clamp(uv + vec2(-tx.x, -tx.y), 0.0005, 0.9995);
+  vec2 uvS  = clamp(uv + vec2( 0.0,  -tx.y), 0.0005, 0.9995);
+  vec2 uvSE = clamp(uv + vec2( tx.x, -tx.y), 0.0005, 0.9995);
+
+  // 3x3 Sobel luma + chroma discontinuities for crisp architectural/window/panel ink lines
+  vec3 cNW = quickPerceptualRgb(texture2D(tDiffuse, uvNW).rgb);
+  vec3 cN  = quickPerceptualRgb(texture2D(tDiffuse, uvN ).rgb);
+  vec3 cNE = quickPerceptualRgb(texture2D(tDiffuse, uvNE).rgb);
+  vec3 cW  = quickPerceptualRgb(texture2D(tDiffuse, uvW ).rgb);
+  vec3 cE  = quickPerceptualRgb(texture2D(tDiffuse, uvE ).rgb);
+  vec3 cSW = quickPerceptualRgb(texture2D(tDiffuse, uvSW).rgb);
+  vec3 cS  = quickPerceptualRgb(texture2D(tDiffuse, uvS ).rgb);
+  vec3 cSE = quickPerceptualRgb(texture2D(tDiffuse, uvSE).rgb);
+
+  vec3 gxRgb = ((cNE + 2.0 * cE + cSE) - (cNW + 2.0 * cW + cSW)) * 0.25;
+  vec3 gyRgb = ((cNW + 2.0 * cN + cNE) - (cSW + 2.0 * cS + cSE)) * 0.25;
+  float lumaSobel = length(vec2(dot(gxRgb, LUMA_WEIGHTS), dot(gyRgb, LUMA_WEIGHTS)));
+  float chromaSobel = length(vec2(length(gxRgb), length(gyRgb))) * 0.52;
+  float colorMetric = max(lumaSobel, chromaSobel);
+
+  if (uHasDepth < 0.5) {
+    return clamp(smoothstep(0.20, 0.48, colorMetric) * uOutlineStrength * 0.84, 0.0, 0.92);
+  }
+
+  // 3x3 Sobel + perspective-affine 1/viewZ Laplacian so silhouettes ink boldly while flat grazing roads stay clean
+  float zM  = linearizeDepthSample(texture2D(tDepth, uv  ).x);
+  float zNW = linearizeDepthSample(texture2D(tDepth, uvNW).x);
+  float zN  = linearizeDepthSample(texture2D(tDepth, uvN ).x);
+  float zNE = linearizeDepthSample(texture2D(tDepth, uvNE).x);
+  float zW  = linearizeDepthSample(texture2D(tDepth, uvW ).x);
+  float zE  = linearizeDepthSample(texture2D(tDepth, uvE ).x);
+  float zSW = linearizeDepthSample(texture2D(tDepth, uvSW).x);
+  float zS  = linearizeDepthSample(texture2D(tDepth, uvS ).x);
+  float zSE = linearizeDepthSample(texture2D(tDepth, uvSE).x);
+
+  float zNear = min(
+    zM,
+    min(min(min(zNW, zN), min(zNE, zW)), min(min(zE, zSW), min(zS, zSE)))
+  );
+
+  float iM  = 1.0 / max(zM,  1e-3);
+  float iNW = 1.0 / max(zNW, 1e-3);
+  float iN  = 1.0 / max(zN,  1e-3);
+  float iNE = 1.0 / max(zNE, 1e-3);
+  float iW  = 1.0 / max(zW,  1e-3);
+  float iE  = 1.0 / max(zE,  1e-3);
+  float iSW = 1.0 / max(zSW, 1e-3);
+  float iS  = 1.0 / max(zS,  1e-3);
+  float iSE = 1.0 / max(zSE, 1e-3);
+
+  float dGx = ((iNE + 2.0 * iE + iSE) - (iNW + 2.0 * iW + iSW)) * 0.25;
+  float dGy = ((iNW + 2.0 * iN + iNE) - (iSW + 2.0 * iS + iSE)) * 0.25;
+  float depthSobel = zNear * length(vec2(dGx, dGy));
+
+  float lapX = abs((iNW + 2.0 * iW + iSW) + (iNE + 2.0 * iE + iSE) - 2.0 * (iN + 2.0 * iM + iS)) * 0.25;
+  float lapY = abs((iNW + 2.0 * iN + iNE) + (iSW + 2.0 * iS + iSE) - 2.0 * (iW + 2.0 * iM + iE)) * 0.25;
+  float lapDiag = max(abs(iNW + iSE - 2.0 * iM), abs(iNE + iSW - 2.0 * iM)) * 0.65;
+  float planeBreak = zNear * max(length(vec2(lapX, lapY)), lapDiag);
+
+  float silhouetteMetric = min(depthSobel, planeBreak * 1.35);
+  // Strongest silhouette outlines on foreground/midground gameplay actors; softer recession on distant background blocks
+  float distWeight = mix(1.0, 0.26, smoothstep(42.0, 155.0, zNear));
+  float depthEdge = smoothstep(0.082, 0.195, silhouetteMetric) * distWeight;
+
+  // Suppress internal color-Sobel clutter on flat roads, ground shadows, crosswalks, and distant building facades
+  float nearEntityFocus = 1.0 - smoothstep(10.0, 26.0, zNear);
+  float internalEdge = smoothstep(0.54, 0.88, colorMetric) * nearEntityFocus * 0.15;
+  return clamp(max(depthEdge * 0.88, internalEdge) * uOutlineStrength, 0.0, 0.86);
+}
+
+vec3 evaluateNeutralLinearToSrgb(vec3 rawSample) {
+  if (uLinearInput <= 0.5) {
+    return clamp(rawSample, 0.0, 1.0);
+  }
+  vec3 x = max(rawSample * uExposure, vec3(0.0));
+  const float knee = 0.72;
+  vec3 over = max(x - vec3(knee), vec3(0.0));
+  vec3 compressed = min(x, vec3(knee)) + (0.40 * over * 1.35) / (vec3(0.40) + over * 1.35);
+  return linearToSrgbSafe(compressed);
+}
+
+vec3 evaluateVibrantCelGrade(vec3 rawSample) {
+  // Single-pass #DRIVE HDR filmic tone curve + split-toning + restrained vignette.
+  // Protects saturated red (R > 2*G) & blue (B > 1.8*G) emergency lightbars from orange shoulder wash,
+  // and keeps 0.06..0.12 linear road values open with crisp >=2.4:1 cast-shadow contrast.
+  float redEmergency = smoothstep(0.0, 0.25, rawSample.r - 2.0 * rawSample.g) * smoothstep(0.16, 0.55, rawSample.r);
+  float blueEmergency = smoothstep(0.0, 0.25, rawSample.b - 1.8 * rawSample.g) * smoothstep(0.16, 0.55, rawSample.b);
+  float strobeGuard = clamp(max(redEmergency, blueEmergency), 0.0, 1.0);
+
+  vec3 srgb;
+  if (uLinearInput > 0.5) {
+    vec3 x = max(rawSample * uExposure, vec3(0.0));
+    float shK = 0.75 + max(0.15, uHighlightShoulder) * 1.8;
+    const float knee = 0.72;
+    vec3 over = max(x - vec3(knee), vec3(0.0));
+    vec3 compPerCh = min(x, vec3(knee)) + (0.40 * over * shK) / (vec3(0.40) + over * shK);
+    float peakX = max(max(x.r, x.g), max(x.b, 1e-5));
+    float peakOver = max(peakX - knee, 0.0);
+    float peakComp = min(peakX, knee) + (0.40 * peakOver * shK) / (0.40 + peakOver * shK);
+    float ratioScale = peakComp / peakX;
+    vec3 compStrobe = vec3(
+      redEmergency > blueEmergency ? peakComp : x.r * ratioScale * 0.55,
+      x.g * ratioScale * (redEmergency > blueEmergency ? 0.45 : 0.72),
+      blueEmergency >= redEmergency ? peakComp : x.b * ratioScale * 0.55
+    );
+    vec3 compressedLin = mix(compPerCh, compStrobe, strobeGuard * 0.90);
+    srgb = linearToSrgbSafe(compressedLin);
+  } else {
+    srgb = clamp(rawSample * uExposure, 0.0, 1.0);
+  }
+
+  float Y0 = clamp(dot(srgb, LUMA_WEIGHTS), 0.0, 1.0);
+  float chromaBoost = clamp(max(srgb.r - srgb.g, srgb.b - srgb.g) * 1.2, 0.0, 1.0);
+  float effSat = mix(clamp(uSaturation + 0.08 * chromaBoost, 0.72, 1.06), 1.08, strobeGuard);
+  vec3 c = clamp(mix(vec3(Y0), srgb, effSat), 0.0, 1.0);
+
+  const float pivot = 0.45;
+  float gamma = max(0.65, 1.0 + (uContrast - 1.0) * 1.02);
+  float Y1 = clamp(dot(c, LUMA_WEIGHTS), 0.0, 1.0);
+  float curvedY = Y1;
+  if (Y1 > 1e-5 && Y1 < 0.99999) {
+    float up = pow(Y1 / pivot, gamma);
+    float dn = pow((1.0 - Y1) / (1.0 - pivot), gamma);
+    curvedY = (pivot * up) / max(pivot * up + (1.0 - pivot) * dn, 1e-6);
+  }
+  if (uShadowToe > 0.0) {
+    float tm = 1.0 - smoothstep(0.0, 0.16, curvedY);
+    float softToe = uShadowToe * 0.35;
+    curvedY = mix(curvedY, (curvedY * curvedY) / max(curvedY + softToe, 1e-5), tm * 0.22);
+  }
+  float gain = Y1 > 1e-5 ? (curvedY / Y1) : 1.0;
+  c = clamp(c * gain, 0.0, 1.08);
+
+  float Y2 = clamp(dot(c, LUMA_WEIGHTS), 0.0, 1.0);
+  float shWeight = pow(1.0 - Y2, 3.0) * (0.03 + uCoolShadows * 0.55) * (1.0 - strobeGuard);
+  float hiWeight = smoothstep(0.42, 0.94, Y2) * (0.06 + uWarmSplit * 0.95) * (1.0 - strobeGuard);
+  vec3 shadowTarget = max(uShadowTint * 1.15, uCelShadowTint * 0.15);
+  c = mix(c, shadowTarget, shWeight);
+  c *= mix(vec3(1.0), mix(uHighlightTint, uCelHighlightTint, 0.12), hiWeight);
+
+  vec3 hiOver = max(c - vec3(0.85), vec3(0.0));
+  vec3 rolledHi = min(c, vec3(0.85)) + (0.115 * hiOver * 2.0) / (vec3(0.115) + hiOver * 2.0);
+  c = mix(rolledHi, min(c, vec3(0.99)), strobeGuard * 0.88);
+
+  vec2 d = (vUv - 0.5) * vec2(1.12, 0.96) * 2.0;
+  float vigMask = smoothstep(0.32, 1.26, length(d));
+  vec3 warmDarkFrame = vec3(0.052, 0.040, 0.033);
+  c = mix(c, warmDarkFrame * (0.20 + 0.72 * Y2), clamp(uVignette * 1.55 * vigMask, 0.0, 0.52));
+
+  if (uGrain > 0.0) {
+    float t = mod(uTime, 120.0);
+    float n = hash12(vUv * vec2(1920.0, 1080.0) + vec2(t * 71.7, t * 37.3)) - 0.5;
+    float envelope = smoothstep(0.01, 0.22, Y2) * (1.0 - 0.35 * Y2);
+    c += vec3(n * uGrain * envelope);
+  }
+
+  return clamp(c, 0.0, 1.0);
+}
+
+vec3 applyAnimeActionOverlays(vec3 baseCol) {
+  vec3 col = baseCol;
+  vec2 polarVec = (vUv - uCenter) * vec2(1.65, 1.45);
+  float radialDist = length(polarVec);
+
+  // Subtle #DRIVE peripheral air-stream velocity streaks above 55 km/h (strictly radialDist > 0.62)
+  if (uSpeedLines > 0.001 && radialDist > 0.62) {
+    float theta = atan(polarVec.y, polarVec.x);
+    const float SECTORS = 112.0;
+    float normAngle = (theta + 3.14159265) / 6.28318530;
+    float sectorIdx = floor(normAngle * SECTORS);
+    float sectorFrac = fract(normAngle * SECTORS);
+    float animTick = floor(uTime * 20.0);
+
+    float h1 = hash12(vec2(sectorIdx, animTick));
+    float h2 = hash12(vec2(sectorIdx * 1.73 + 19.0, animTick));
+    float activeThreshold = mix(0.90, 0.74, clamp(uSpeedLines, 0.0, 1.0));
+
+    if (h1 > activeThreshold) {
+      float tipRadius = mix(0.62, 0.84, h2);
+      if (radialDist > tipRadius) {
+        float radialProg = clamp((radialDist - tipRadius) / max(1.10 - tipRadius, 0.12), 0.0, 1.0);
+        float halfWidth = mix(0.014, 0.068, radialProg);
+        float angularProfile = 1.0 - smoothstep(halfWidth * 0.45, halfWidth, abs(sectorFrac - 0.5));
+        float radialFade = smoothstep(0.0, 0.22, radialProg) * (1.0 - smoothstep(0.82, 1.0, radialProg) * 0.35);
+        float lineAlpha = angularProfile * radialFade * (0.07 + 0.16 * uSpeedLines);
+
+        vec3 warmAirStreak = vec3(1.0, 0.96, 0.86);
+        vec3 nitroGold = mix(vec3(1.0, 0.80, 0.36), vec3(1.0, 0.98, 0.90), step(0.55, h2));
+        vec3 lineColor = mix(warmAirStreak, nitroGold, clamp(uNitroBoost * 0.85, 0.0, 1.0));
+        col = mix(col, lineColor, clamp(lineAlpha, 0.0, 0.24));
+      }
+    }
+  }
+
+  // Expressive Impact Comic Flash (subtle crisp rimmed radial burst on impactPulse > 0.15)
+  if (uImpactFlash > 0.001 && radialDist > 0.60) {
+    float theta = atan(polarVec.y, polarVec.x);
+    float burstIdx = floor(((theta + 3.14159265) / 6.28318530) * 52.0);
+    float burstTick = floor(uTime * 24.0);
+    float burstRadius = mix(0.66, 0.85, hash12(vec2(burstIdx, burstTick)));
+    float rimStep = smoothstep(burstRadius - 0.045, burstRadius + 0.025, radialDist);
+    vec3 impactHue = mix(
+      vec3(1.0, 0.33, 0.27),
+      vec3(1.0, 0.93, 0.64),
+      smoothstep(burstRadius, 1.05, radialDist)
+    );
+    col = mix(col, impactHue, clamp(rimStep * uImpactFlash * 0.46, 0.0, 0.55));
+  }
+
+  return clamp(col, 0.0, 1.0);
+}
+
+vec3 evaluateFiveTapHighlightGlow(vec2 uv, vec3 centerRaw) {
+  if (uGlowGain <= 0.0005) return vec3(0.0);
+  vec2 stepUv = uTexelSize * 2.5;
+  vec3 c0 = centerRaw;
+  vec3 c1 = texture2D(tDiffuse, clamp(uv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb;
+  vec3 c2 = texture2D(tDiffuse, clamp(uv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb;
+  vec3 c3 = texture2D(tDiffuse, clamp(uv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb;
+  vec3 c4 = texture2D(tDiffuse, clamp(uv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb;
+
+  float y0 = dot(max(c0, vec3(0.0)), LUMA_WEIGHTS);
+  float y1 = dot(max(c1, vec3(0.0)), LUMA_WEIGHTS);
+  float y2 = dot(max(c2, vec3(0.0)), LUMA_WEIGHTS);
+  float y3 = dot(max(c3, vec3(0.0)), LUMA_WEIGHTS);
+  float y4 = dot(max(c4, vec3(0.0)), LUMA_WEIGHTS);
+
+  vec3 g0 = c0 * smoothstep(0.68, 1.35, y0);
+  vec3 g1 = c1 * smoothstep(0.68, 1.35, y1);
+  vec3 g2 = c2 * smoothstep(0.68, 1.35, y2);
+  vec3 g3 = c3 * smoothstep(0.68, 1.35, y3);
+  vec3 g4 = c4 * smoothstep(0.68, 1.35, y4);
+
+  vec3 sum = g0 * 0.36 + (g1 + g2 + g3 + g4) * 0.16;
+  return min(sum * (uGlowGain * 2.4), vec3(0.085));
+}
+
 void main() {
-  vec3 rawSample = sampleSceneRadial(vUv);
-  vec3 col = uLinearInput > 0.5 ? linearToSrgbSafe(rawSample) : clamp(rawSample, 0.0, 1.0);
+  vec2 sampleUv = vUv;
+  vec3 dropAdd = vec3(0.0);
+  // Crisp multi-scale windshield rain droplets, sliding rivulets & curved wiper sweep arc in driver cockpit view
+  if (uDriverRain > 0.02 && vUv.y > 0.34 && vUv.y < 0.95 && vUv.x > 0.04 && vUv.x < 0.96) {
+    vec2 wiperPivot = vec2(0.48, 0.28);
+    vec2 wRel = (vUv - wiperPivot) * vec2(1.55, 1.0);
+    float wRad = length(wRel);
+    float wAng = atan(wRel.y, wRel.x);
+    float sweepPhase = sin(uTime * 1.65) * 0.5 + 0.5;
+    float bladeAng = mix(0.42, 2.68, sweepPhase);
+    float sweptMask = step(0.18, wRad) * step(wRad, 0.66) * step(0.36, wAng) * step(wAng, 2.74);
+    float arcRim = exp(-pow((wRad - 0.655) / 0.0045, 2.0)) * step(0.36, wAng) * step(wAng, 2.74);
+    float bladeLine = exp(-pow((wAng - bladeAng) / 0.014, 2.0)) * sweptMask;
+    dropAdd += vec3(0.10, 0.12, 0.15) * arcRim * uDriverRain + vec3(0.05, 0.06, 0.07) * bladeLine * uDriverRain;
+
+    vec2 grid1 = vec2(26.0, 16.0);
+    vec2 gUv1 = vUv * grid1;
+    vec2 cell1 = floor(gUv1);
+    float rnd1 = hash12(cell1 + vec2(17.1, 41.3));
+    float density1 = uDriverRain * mix(0.68, 0.42, sweptMask * 0.55);
+    if (rnd1 < density1) {
+      float life = 2.6 + 2.2 * hash12(cell1 + vec2(5.7, 9.2));
+      float ph = fract(uTime / life + rnd1 * 6.1);
+      vec2 center = vec2(0.24 + 0.52 * hash12(cell1 + 3.1), 0.78 - ph * 0.52);
+      vec2 rel = (fract(gUv1) - center) / vec2(0.16, 0.22);
+      float r2 = dot(rel, rel);
+      if (r2 < 1.0) {
+        float q = 1.0 - r2;
+        float rim = smoothstep(0.35, 0.88, r2) * (1.0 - smoothstep(0.88, 1.0, r2));
+        float specTop = smoothstep(0.0, 0.65, rel.y) * q;
+        float fade = smoothstep(0.0, 0.10, ph) * (1.0 - smoothstep(0.82, 1.0, ph));
+        sampleUv = clamp(sampleUv - rel * (q * fade * 0.0065), 0.002, 0.998);
+        dropAdd += (vec3(0.22, 0.25, 0.30) * rim + vec3(0.34, 0.28, 0.20) * specTop) * fade;
+      }
+    }
+
+    vec2 grid2 = vec2(46.0, 28.0);
+    vec2 gUv2 = vUv * grid2;
+    vec2 cell2 = floor(gUv2);
+    float rnd2 = hash12(cell2 + vec2(73.4, 19.8));
+    if (rnd2 < uDriverRain * 0.52) {
+      vec2 center2 = vec2(0.25 + 0.50 * hash12(cell2 + 8.3), 0.25 + 0.50 * hash12(cell2 + 14.9));
+      vec2 rel2 = (fract(gUv2) - center2) / vec2(0.18, 0.28);
+      float q2 = max(0.0, 1.0 - dot(rel2, rel2));
+      sampleUv = clamp(sampleUv - rel2 * (q2 * 0.0032), 0.002, 0.998);
+      dropAdd += vec3(0.16, 0.18, 0.22) * (q2 * q2);
+    }
+  }
+
+  vec3 rawSample = sampleSceneRadial(sampleUv);
+  rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample) + dropAdd;
+
+  if (uCelMode > 0.5) {
+    float sparkProbeR = uLinearInput > 0.5 ? rawSample.r : smoothstep(0.92, 1.0, rawSample.r) * 1.8;
+    float sparkProbeG = uLinearInput > 0.5 ? rawSample.g : smoothstep(0.80, 1.0, rawSample.g) * 1.5;
+    float incandescentSpark = smoothstep(1.08, 1.75, sparkProbeR) * smoothstep(0.82, 1.45, sparkProbeG);
+    vec3 col = uFilmGrade >= 0.5
+      ? evaluateVibrantCelGrade(rawSample)
+      : evaluateNeutralLinearToSrgb(rawSample);
+    float outline = evaluateGraphicNovelOutline(vUv);
+    if (outline > 0.001) {
+      col = mix(col, uInkColor, outline * (1.0 - incandescentSpark * 0.78));
+    }
+    if (incandescentSpark > 0.001) {
+      col = mix(col, vec3(1.0, 0.96, 0.82), incandescentSpark * 0.80);
+    }
+    col = applyAnimeActionOverlays(col);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  vec3 col = uLinearInput > 0.5 ? evaluateNeutralLinearToSrgb(rawSample) : clamp(rawSample, 0.0, 1.0);
   if (uFilmGrade < 0.5) {
     gl_FragColor = vec4(col, 1.0);
     return;
@@ -432,8 +791,8 @@ void main() {
 
   // 3. Split-toning + soft per-channel highlight shoulder guard
   float Y1 = clamp(dot(col, LUMA_WEIGHTS), 0.0, 1.0);
-  float shadowWeight = (1.0 - Y1) * (1.0 - Y1) * 0.22;
-  float hiMask = smoothstep(0.45, 0.95, Y1) * 0.12;
+  float shadowWeight = (1.0 - Y1) * (1.0 - Y1) * 0.28;
+  float hiMask = smoothstep(0.26, 0.92, Y1) * 0.36;
   col = mix(col, uShadowTint, shadowWeight) * mix(vec3(1.0), uHighlightTint, hiMask);
 
   vec3 ex = max(col - vec3(0.78), vec3(0.0));
@@ -475,9 +834,24 @@ void main() {
  *   the canvas with `material.toneMapped = false` (zero double-ACES and no double gamma).
  */
 export function createCinematicPost(renderer, options = {}) {
-  const gradeConfig = resolveGradeConfig(options.grade ?? options.config ?? options);
+  let gradeConfig = resolveGradeConfig(options.grade ?? options.config ?? options);
   const isWebGL2 = Boolean(renderer?.capabilities?.isWebGL2);
-  const samples = isWebGL2 ? Math.max(0, Math.floor(options.samples ?? 4)) : 0;
+  const defaultCelMode = options.celMode !== undefined ? Boolean(options.celMode) : false;
+  const defaultOutlineStrength = Number.isFinite(options.outlineStrength)
+    ? clamp(options.outlineStrength, 0, 2)
+    : 0.0;
+  const wantsOutlineDepth = Boolean(defaultCelMode && defaultOutlineStrength > 0.001);
+  const hasDepthTexture = Boolean(
+    wantsOutlineDepth && isWebGL2 && typeof renderer?.getContext === "function",
+  );
+  const requestedSamples = isWebGL2 ? Math.max(0, Math.floor(options.samples ?? 4)) : 0;
+  // Large supersampled passes with post edge smoothing resolve fewer MSAA samples:
+  // supersampling plus the smoothing shader covers the edge quality for half the bandwidth.
+  const highResSamples = Number.isFinite(options.highResSamples)
+    ? Math.min(requestedSamples, Math.max(0, Math.floor(options.highResSamples)))
+    : requestedSamples;
+  const highResPixels = Number.isFinite(options.highResPixels) ? options.highResPixels : 1.15 ** 2 * 1920 * 1080;
+  let samples = requestedSamples;
 
   const sizeProbe = new THREE.Vector2(1, 1);
   if (typeof renderer?.getSize === "function") {
@@ -492,14 +866,32 @@ export function createCinematicPost(renderer, options = {}) {
   let width = Math.max(1, Math.floor((Number(initialWidthCss) || 1) * (Number(initialPixelRatio) || 1)));
   let height = Math.max(1, Math.floor((Number(initialHeightCss) || 1) * (Number(initialPixelRatio) || 1)));
 
+  let depthTexture = null;
+  if (hasDepthTexture) {
+    depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
+    depthTexture.format = THREE.DepthFormat;
+    depthTexture.minFilter = THREE.NearestFilter;
+    depthTexture.magFilter = THREE.NearestFilter;
+    depthTexture.generateMipmaps = false;
+    depthTexture.name = "cinematic-post-tDepth";
+  }
+
+  const canUseHalfFloat =
+    isWebGL2 &&
+    (!renderer?.extensions ||
+      typeof renderer.extensions.has !== "function" ||
+      renderer.extensions.has("EXT_color_buffer_float"));
+
   const target = new THREE.WebGLRenderTarget(width, height, {
     samples,
+    type: canUseHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     depthBuffer: true,
     stencilBuffer: false,
     colorSpace: THREE.SRGBColorSpace,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
+    ...(depthTexture ? { depthTexture } : {}),
   });
   target.texture.name = "cinematic-post-tDiffuse";
 
@@ -517,11 +909,18 @@ export function createCinematicPost(renderer, options = {}) {
   const outputColorSpace = renderer?.outputColorSpace ?? THREE.SRGBColorSpace;
   const uniforms = {
     tDiffuse: { value: target.texture },
+    tDepth: { value: depthTexture },
+    uHasDepth: { value: hasDepthTexture ? 1.0 : 0.0 },
+    uCameraNear: { value: 0.15 },
+    uCameraFar: { value: 950.0 },
+    uIsOrthographic: { value: 0.0 },
     uExposure: { value: gradeConfig.exposure },
     uContrast: { value: gradeConfig.contrast },
     uShadowToe: { value: gradeConfig.shadowToe },
     uHighlightShoulder: { value: gradeConfig.highlightShoulder },
     uSaturation: { value: gradeConfig.saturation },
+    uWarmSplit: { value: gradeConfig.warmSplit ?? 0.08 },
+    uCoolShadows: { value: gradeConfig.coolShadows ?? 0.06 },
     uShadowTint: { value: new THREE.Vector3(...gradeConfig.shadowTint) },
     uHighlightTint: { value: new THREE.Vector3(...gradeConfig.highlightTint) },
     uVignette: { value: gradeConfig.vignette },
@@ -534,6 +933,16 @@ export function createCinematicPost(renderer, options = {}) {
     uFilmGrade: { value: 1 },
     uEdgeSmoothing: { value: 0 },
     uTexelSize: { value: new THREE.Vector2(1 / width, 1 / height) },
+    uCelMode: { value: defaultCelMode ? 1.0 : 0.0 },
+    uOutlineStrength: { value: defaultCelMode ? defaultOutlineStrength : 0.0 },
+    uInkColor: { value: new THREE.Vector3(...CEL_PALETTE.inkOutlineRgb) },
+    uCelShadowTint: { value: new THREE.Vector3(...CEL_PALETTE.shadowNavyRgb) },
+    uCelHighlightTint: { value: new THREE.Vector3(...CEL_PALETTE.highlightIvoryRgb) },
+    uSpeedLines: { value: 0 },
+    uNitroBoost: { value: 0 },
+    uImpactFlash: { value: 0 },
+    uGlowGain: { value: gradeConfig.glowGain ?? 0 },
+    uDriverRain: { value: 0 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -566,6 +975,9 @@ export function createCinematicPost(renderer, options = {}) {
 
   const defaultEnabled = options.enabled !== undefined ? Boolean(options.enabled) : true;
   let enabled = defaultEnabled;
+  let celMode = defaultCelMode;
+  let outlineStrength = defaultOutlineStrength;
+  let speedLinesStrength = 0;
   let disposed = false;
   let sceneCalls = 0;
   let sceneTriangles = 0;
@@ -574,11 +986,70 @@ export function createCinematicPost(renderer, options = {}) {
     speedNorm: 0,
     turnNorm: 0,
     impactPulse: 0,
+    nitroIntensity: 0,
     timeS: 0,
     reducedMotion: false,
     enabled,
+    celMode,
+    outlineStrength,
+    color: "cinematic",
+    lensEffects: true,
     edgeSmoothing: false,
   };
+
+  function setGrade(nextGrade) {
+    if (disposed || !nextGrade) return gradeConfig;
+    gradeConfig = resolveGradeConfig(nextGrade);
+    const expScale =
+      Number.isFinite(lastState.exposureScale) && lastState.exposureScale > 0
+        ? clamp(lastState.exposureScale, 0.5, 2.0)
+        : 1.0;
+    uniforms.uExposure.value = gradeConfig.exposure * expScale;
+    uniforms.uContrast.value = gradeConfig.contrast;
+    uniforms.uShadowToe.value = gradeConfig.shadowToe;
+    uniforms.uHighlightShoulder.value = gradeConfig.highlightShoulder;
+    uniforms.uSaturation.value = gradeConfig.saturation;
+    uniforms.uWarmSplit.value = gradeConfig.warmSplit ?? 0.08;
+    uniforms.uCoolShadows.value = gradeConfig.coolShadows ?? 0.06;
+    uniforms.uShadowTint.value.set(
+      gradeConfig.shadowTint[0],
+      gradeConfig.shadowTint[1],
+      gradeConfig.shadowTint[2],
+    );
+    uniforms.uHighlightTint.value.set(
+      gradeConfig.highlightTint[0],
+      gradeConfig.highlightTint[1],
+      gradeConfig.highlightTint[2],
+    );
+    uniforms.uCelShadowTint.value.set(
+      clamp(gradeConfig.shadowTint[0] * 2.6, 0, 1),
+      clamp(gradeConfig.shadowTint[1] * 2.6, 0, 1),
+      clamp(gradeConfig.shadowTint[2] * 2.6, 0, 1),
+    );
+    uniforms.uCelHighlightTint.value.set(
+      gradeConfig.highlightTint[0],
+      gradeConfig.highlightTint[1],
+      gradeConfig.highlightTint[2],
+    );
+    uniforms.uVignette.value = gradeConfig.vignette;
+    const lensActive = !lastState.reducedMotion && lastState.lensEffects !== false;
+    const naturalColor = lastState.color === "natural";
+    uniforms.uGrain.value = lensActive && !naturalColor ? gradeConfig.grain : 0;
+    const speedNorm = clamp(Number.isFinite(lastState.speedNorm) ? lastState.speedNorm : 0, 0, 1);
+    const impactPulse = clamp(
+      Number.isFinite(lastState.impactPulse) ? lastState.impactPulse : 0,
+      0,
+      1,
+    );
+    const speedRamp = lastState.celMode
+      ? smoothstep(0.45, 1.0, speedNorm)
+      : smoothstep(0.18, 1.0, speedNorm);
+    uniforms.uStreak.value = lensActive ? gradeConfig.maxSpeedStreak * speedRamp : 0;
+    uniforms.uFringe.value = lensActive
+      ? gradeConfig.maxChromaticFringe * clamp(speedNorm * 0.75 + impactPulse * 0.85, 0, 1.5)
+      : 0;
+    return gradeConfig;
+  }
 
   function setSize(nextWidthCss, nextHeightCss, pixelRatio = 1) {
     if (disposed) return;
@@ -590,6 +1061,9 @@ export function createCinematicPost(renderer, options = {}) {
     height = nextH;
     target.setSize(width, height);
     uniforms.tDiffuse.value = target.texture;
+    if (target.depthTexture) {
+      uniforms.tDepth.value = target.depthTexture;
+    }
     uniforms.uTexelSize.value.set(1 / width, 1 / height);
   }
 
@@ -607,6 +1081,14 @@ export function createCinematicPost(renderer, options = {}) {
     sceneTriangles = autoReset || trisAfter < trisBefore ? trisAfter : trisAfter - trisBefore;
   }
 
+  function applySampleBudget(edgeSmoothing) {
+    const wanted = edgeSmoothing && width * height >= highResPixels ? highResSamples : requestedSamples;
+    if (wanted === samples) return;
+    samples = wanted;
+    target.samples = samples;
+    target.dispose(); // Recreates the multisampled attachments on the next bound render.
+  }
+
   function render(scene, camera, state = {}) {
     if (disposed) return;
 
@@ -615,25 +1097,36 @@ export function createCinematicPost(renderer, options = {}) {
     const speedNorm = clamp(Number.isFinite(state.speedNorm) ? state.speedNorm : 0, 0, 1);
     const turnNorm = clamp(Number.isFinite(state.turnNorm) ? state.turnNorm : 0, -1, 1);
     const impactPulse = clamp(Number.isFinite(state.impactPulse) ? state.impactPulse : 0, 0, 1);
+    const nitroIntensity = clamp(
+      Number.isFinite(state.nitroIntensity) ? state.nitroIntensity : 0,
+      0,
+      1,
+    );
     const timeS = Number.isFinite(state.timeS) ? state.timeS : 0;
     const naturalColor = state.color === "natural";
     const lensEffects = !reducedMotion && state.lensEffects !== false;
     const edgeSmoothing = state.edgeSmoothing === true;
+    const nextCelMode = state.celMode !== undefined ? Boolean(state.celMode) : defaultCelMode;
+    const nextOutlineStrength = Number.isFinite(state.outlineStrength)
+      ? clamp(state.outlineStrength, 0, 2)
+      : defaultOutlineStrength;
+    const sensorClean =
+      Boolean(state.sensorClean) || CEL_GLOBAL_UNIFORMS.uCelSensorClean.value > 0.5;
 
     enabled = nextEnabled;
-    lastState = {
-      speedNorm,
-      turnNorm,
-      impactPulse,
-      timeS,
-      reducedMotion,
-      enabled,
-      color: naturalColor ? "natural" : "cinematic",
-      lensEffects,
-      edgeSmoothing,
-    };
+    celMode = nextCelMode;
+    outlineStrength = sensorClean ? 0 : nextOutlineStrength;
 
-    const speedRamp = smoothstep(0.18, 1.0, speedNorm);
+    const camNear = Number.isFinite(camera?.near) && camera.near > 1e-4 ? camera.near : 0.15;
+    const camFar =
+      Number.isFinite(camera?.far) && camera.far > camNear + 0.1 ? camera.far : 950.0;
+    uniforms.uCameraNear.value = camNear;
+    uniforms.uCameraFar.value = camFar;
+    uniforms.uIsOrthographic.value = camera?.isOrthographicCamera ? 1.0 : 0.0;
+
+    const speedRamp = celMode
+      ? smoothstep(0.45, 1.0, speedNorm)
+      : smoothstep(0.18, 1.0, speedNorm);
     uniforms.uStreak.value = lensEffects ? gradeConfig.maxSpeedStreak * speedRamp : 0;
     uniforms.uGrain.value = lensEffects && !naturalColor ? gradeConfig.grain : 0;
     uniforms.uFringe.value = lensEffects
@@ -645,7 +1138,60 @@ export function createCinematicPost(renderer, options = {}) {
     uniforms.uLinearInput.value =
       (renderer?.outputColorSpace ?? THREE.SRGBColorSpace) === THREE.SRGBColorSpace ? 1.0 : 0.0;
 
-    if (!enabled) {
+    const exposureScale =
+      Number.isFinite(state.exposureScale) && state.exposureScale > 0
+        ? clamp(state.exposureScale, 0.5, 2.0)
+        : 1.0;
+    uniforms.uExposure.value = gradeConfig.exposure * exposureScale;
+    uniforms.uCelMode.value = celMode ? 1.0 : 0.0;
+    uniforms.uOutlineStrength.value = celMode ? outlineStrength : 0.0;
+    uniforms.uGlowGain.value = sensorClean || naturalColor ? 0.0 : (gradeConfig.glowGain ?? 0.0);
+    uniforms.uDriverRain.value =
+      sensorClean || reducedMotion
+        ? 0.0
+        : clamp(Number.isFinite(state.driverRain) ? state.driverRain : 0.0, 0.0, 1.0);
+
+    const allowActionOverlays = state.speedLines !== 0;
+    const triggerSpeedLines =
+      allowActionOverlays &&
+      !reducedMotion &&
+      !sensorClean &&
+      celMode &&
+      (speedNorm > 0.30 || nitroIntensity > 0.08);
+    speedLinesStrength = triggerSpeedLines
+      ? clamp(
+          smoothstep(0.30, 0.95, speedNorm) * 0.62 +
+            smoothstep(0.08, 0.88, nitroIntensity) * 0.48 +
+            Math.abs(turnNorm) * smoothstep(0.35, 0.88, speedNorm) * 0.16,
+          0,
+          1,
+        )
+      : 0;
+    uniforms.uSpeedLines.value = speedLinesStrength;
+    uniforms.uNitroBoost.value = allowActionOverlays && lensEffects && !sensorClean ? nitroIntensity : 0;
+    uniforms.uImpactFlash.value =
+      allowActionOverlays && lensEffects && !sensorClean && celMode && impactPulse > 0.15
+        ? smoothstep(0.15, 1.0, impactPulse)
+        : 0;
+
+    lastState = {
+      speedNorm,
+      turnNorm,
+      impactPulse,
+      nitroIntensity,
+      timeS,
+      reducedMotion,
+      enabled,
+      celMode,
+      outlineStrength,
+      speedLinesStrength,
+      exposureScale,
+      color: naturalColor ? "natural" : "cinematic",
+      lensEffects,
+      edgeSmoothing,
+    };
+
+    if (!enabled || sensorClean) {
       postCalls = 0;
       renderer.setRenderTarget(null);
       measureSceneRender(scene, camera);
@@ -653,19 +1199,24 @@ export function createCinematicPost(renderer, options = {}) {
     }
 
     const prevAutoClear = renderer.autoClear;
+    const prevToneMapping = renderer.toneMapping;
     const hasInfo = Boolean(renderer.info);
     const prevInfoAutoReset = hasInfo ? renderer.info.autoReset : undefined;
 
     try {
+      applySampleBudget(edgeSmoothing);
+      renderer.toneMapping = THREE.NoToneMapping;
       renderer.setRenderTarget(target);
       measureSceneRender(scene, camera);
 
+      renderer.toneMapping = prevToneMapping;
       renderer.setRenderTarget(null);
       renderer.autoClear = false;
       if (hasInfo) renderer.info.autoReset = false;
       renderer.render(postScene, postCamera);
       postCalls = 1;
     } finally {
+      renderer.toneMapping = prevToneMapping;
       renderer.autoClear = prevAutoClear;
       if (hasInfo) renderer.info.autoReset = prevInfoAutoReset;
       if (typeof renderer.getRenderTarget === "function" && renderer.getRenderTarget() !== null) {
@@ -674,13 +1225,28 @@ export function createCinematicPost(renderer, options = {}) {
     }
   }
 
+  const statsSnapshot = { sceneCalls: 0, sceneTriangles: 0, postCalls: 0 };
+  // Allocation-free counters for the per-frame render loop; diagnostics() clones the full config.
+  function stats() {
+    statsSnapshot.sceneCalls = sceneCalls;
+    statsSnapshot.sceneTriangles = sceneTriangles;
+    statsSnapshot.postCalls = postCalls;
+    return statsSnapshot;
+  }
+
   function diagnostics() {
     return {
       enabled,
       disposed,
       width,
       height,
+      targetWidth: width,
+      targetHeight: height,
       samples,
+      hasDepthTexture,
+      celMode: Boolean(celMode),
+      outlinePassActive: Boolean(enabled && celMode && outlineStrength > 0.001),
+      speedLinesActive: Boolean(enabled && celMode && speedLinesStrength > 0.001),
       postCalls,
       sceneCalls,
       sceneTriangles,
@@ -697,14 +1263,17 @@ export function createCinematicPost(renderer, options = {}) {
     if (disposed) return;
     disposed = true;
     target.dispose();
+    depthTexture?.dispose();
     quadGeometry.dispose();
     material.dispose();
   }
 
   return {
     setSize,
+    setGrade,
     render,
     diagnostics,
+    stats,
     dispose,
     target,
     material,

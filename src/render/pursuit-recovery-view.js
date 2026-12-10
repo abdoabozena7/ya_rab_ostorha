@@ -1,17 +1,30 @@
 import * as THREE from "three";
+import { CEL_PALETTE } from "./cel-art-direction.js";
+import { CEL_GLOBAL_UNIFORMS } from "./cel-shader.js";
 
 const GROUND_CLEARANCE = .16;
 const CAPACITY = 1024;
+const SIGNAL_ORANGE_HEX = 0xe85d2a;
+const RALLY_AMBER_HEX = CEL_PALETTE.egoTrajectoryAmber ?? 0xf0a830;
+const WAYFINDING_SAGE_HEX = CEL_PALETTE.routeWayfindingSage ?? 0x38b29a;
 const noPick = () => {};
 
 function layer(group, name, color, opacity, order) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position",
     new THREE.BufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage));
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    color, opacity, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  const material = new THREE.MeshBasicMaterial({
+    color, opacity, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: true,
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-  }));
+  });
+  material.customProgramCacheKey = () => `pursuit-recovery-${name}-v1`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;")
+      .replace("void main() {", "void main() {\n  if (uCelSensorClean > 0.5) discard;");
+  };
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.name = name;
   mesh.frustumCulled = false;
   mesh.renderOrder = order;
@@ -47,10 +60,10 @@ export function createPursuitRecoveryView() {
   group.name = "pursuit-recovery-evidence";
   group.renderOrder = 5;
   group.visible = false;
-  const footprint = layer(group, "checked-reverse-footprint", 0x54dbc9, .26, 5);
-  const edges = layer(group, "checked-reverse-direction", 0x9cfff0, .94, 5);
-  const memory = layer(group, "accepted-recovery-trail", 0xf6f5de, .84, 5);
-  const returns = layer(group, "observed-obstacle-returns", 0xffc46a, .95, 5);
+  const footprint = layer(group, "checked-reverse-footprint", WAYFINDING_SAGE_HEX, .18, 5);
+  const edges = layer(group, "checked-reverse-direction", RALLY_AMBER_HEX, .72, 5);
+  const memory = layer(group, "accepted-recovery-trail", WAYFINDING_SAGE_HEX, .54, 5);
+  const returns = layer(group, "observed-obstacle-returns", SIGNAL_ORANGE_HEX, .82, 5);
   let lastCue, prepared = false;
   return {
     group,
@@ -69,7 +82,7 @@ export function createPursuitRecoveryView() {
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1], b = path[i];
           const at = t => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-          band(trail, at(.22), at(.78), .12);
+          band(trail, at(.24), at(.76), .10);
         }
       };
       markPath(cue.approach);
@@ -87,13 +100,13 @@ export function createPursuitRecoveryView() {
         const leftA = rim(a, -half), rightA = rim(a, half);
         const leftB = rim(b, -half), rightB = rim(b, half);
         quad(fill, leftA, rightA, leftB, rightB);
-        band(rails, leftA, leftB, .10);
-        band(rails, rightA, rightB, .10);
+        band(rails, leftA, leftB, .085);
+        band(rails, rightA, rightB, .085);
       }
       if (fill.length) {
         const last = cuePath.at(-1), tip = rim(last, 0);
-        band(rails, rim(last, -half * .49, .48), tip, .13);
-        band(rails, rim(last, half * .49, .48), tip, .13);
+        band(rails, rim(last, -half * .49, .48), tip, .11);
+        band(rails, rim(last, half * .49, .48), tip, .11);
       }
       const marked = [];
       for (const p of Array.isArray(cue.blockers) ? cue.blockers : []) {

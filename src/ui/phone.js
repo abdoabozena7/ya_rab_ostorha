@@ -1,10 +1,49 @@
 import { attachVoiceInput } from "../signal_processing/voice.js";
 
+const HAS_ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
+const ARABIC_RUN_RE =
+  /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+(?:[\s·\-0-9]+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+)*)/g;
+
+export function setBidiStatusText(statusEl, message) {
+  if (!statusEl) return;
+  const text = String(message ?? "");
+  const doc = statusEl.ownerDocument ?? globalThis.document ?? null;
+  if (
+    !HAS_ARABIC_RE.test(text) ||
+    typeof statusEl.replaceChildren !== "function" ||
+    typeof doc?.createElement !== "function"
+  ) {
+    statusEl.textContent = text;
+    return;
+  }
+
+  ARABIC_RUN_RE.lastIndex = 0;
+  const parts = [];
+  let cursor = 0;
+  let match;
+  while ((match = ARABIC_RUN_RE.exec(text)) !== null) {
+    if (match.index > cursor) {
+      parts.push(text.slice(cursor, match.index));
+    }
+    const bdi = doc.createElement("bdi");
+    bdi.className = "phone-bidi";
+    bdi.setAttribute?.("dir", "auto");
+    bdi.textContent = match[0];
+    parts.push(bdi);
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  statusEl.replaceChildren(...parts);
+}
+
 export function mountPhone({ onDestination, getWorld, getPlaces }) {
   const toggle = document.getElementById("phoneToggleBtn"),
     panel = document.getElementById("inGamePhone");
   const input = document.getElementById("destinationInput"),
-    status = document.getElementById("phoneStatus");
+    status = document.getElementById("phoneStatus"),
+    placesHost = document.getElementById("phonePlaces");
   const form = document.getElementById("destinationForm"),
     submit = form.querySelector('button[type="submit"]');
   const modelStatus = document.getElementById("phoneModelStatus");
@@ -18,6 +57,35 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
     form,
     status,
   });
+
+  let upgradingBidi = false;
+  function upgradeStatusBidi() {
+    if (upgradingBidi || !status) return;
+    if (status.querySelector?.("bdi")) return;
+    const raw = status.textContent ?? "";
+    if (!HAS_ARABIC_RE.test(raw)) return;
+    upgradingBidi = true;
+    try {
+      setBidiStatusText(status, raw);
+    } finally {
+      upgradingBidi = false;
+    }
+  }
+
+  placesHost?.addEventListener?.("click", () => {
+    upgradeStatusBidi();
+  });
+  if (
+    typeof MutationObserver === "function" &&
+    typeof Node === "function" &&
+    status instanceof Node
+  ) {
+    const observer = new MutationObserver(() => {
+      upgradeStatusBidi();
+    });
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+  }
+
   let history = [],
     pending = null,
     generation = 0,
@@ -50,6 +118,7 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
     panel.hidden = !panel.hidden;
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
     if (!panel.hidden) {
+      upgradeStatusBidi();
       const inspectorPanel = document.getElementById("inspectorPanel");
       if (inspectorPanel) inspectorPanel.hidden = true;
       document
@@ -91,7 +160,7 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
     const timeout = setTimeout(() => controller.abort(), 45000);
     submit.disabled = true;
     submit.textContent = "Understanding…";
-    status.textContent = "Interpreting destination…";
+    setBidiStatusText(status, "Interpreting destination…");
     try {
       const response = await fetch("/api/intent", {
         method: "POST",
@@ -130,16 +199,28 @@ export function mountPhone({ onDestination, getWorld, getPlaces }) {
           result.action === "unsupported"
             ? "That request is outside the available destinations and driving controls."
             : "Please clarify which destination or service you need.";
-      status.textContent = reply;
+      upgradingBidi = true;
+      try {
+        setBidiStatusText(status, reply);
+      } finally {
+        upgradingBidi = false;
+      }
       history.push({ role: "user", text }, { role: "assistant", text: reply });
       history = history.slice(-6);
       input.value = "";
     } catch (error) {
-      if (requestGeneration === generation)
-        status.textContent =
+      if (requestGeneration === generation) {
+        const errMsg =
           error.name === "AbortError"
             ? "The request timed out. Choose a place or try again."
             : error.message;
+        upgradingBidi = true;
+        try {
+          setBidiStatusText(status, errMsg);
+        } finally {
+          upgradingBidi = false;
+        }
+      }
     } finally {
       clearTimeout(timeout);
       if (requestGeneration === generation) {

@@ -77,6 +77,19 @@ async function fixture(t, kind = "man-polo", properties = {}) {
   return { actor, visual, parent, rig, update, gltf };
 }
 
+test("the installed pedestrian rig breathes while waiting at the curb", async t => {
+  const { actor, rig, update } = await fixture(t);
+  actor.reason = "looking";
+  update();
+  const before = rig.diagnostics();
+  actor.motionTimeS += 0.25;
+  update();
+  const after = rig.diagnostics();
+  assert.ok(after.idleTime > before.idleTime && after.clips.idle.timeS !== before.clips.idle.timeS);
+  assert.ok(after.ground.footVertices > 0);
+  assert.equal(after.motion.distanceM, before.motion.distanceM);
+});
+
 function advance(actor, speed = actor.speed) {
   actor.previous = {
     x: actor.x, z: actor.z, heading: actor.heading, speed: actor.speed,
