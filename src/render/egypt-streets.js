@@ -861,13 +861,24 @@ function paintVitrine(ctx, x0, y0, size, kind, glow = null) {
     }
     return;
   }
-  const hex = { warm: "#ffb15a", fluor: "#eaf6dc", pharmacy: "#eaf6dc" }[kind];
-  R(shadeHex(hex, kind === "warm" ? 0.78 : 0.9), 14, 14, 484, 440);
-  for (let n = 0; n < 4; n++) R("#000000", 14, 96 + n * 98, 484, 8);
-  R("#000000", 250, 14, 10, 440);
+  const hex = { warm: "#ffb15a", fluor: "#dceee0", pharmacy: "#d8f0e4" }[kind];
+  // Layered interior emissive depth: soft ceiling light gradient + dark shelf silhouettes + service counter
+  // so 24h storefronts never blow out into flat white rectangles at night!
+  R(shadeHex(hex, kind === "warm" ? 0.38 : 0.34), 14, 14, 484, 440);
+  R(shadeHex(hex, kind === "warm" ? 0.68 : 0.64), 22, 16, 468, 42);
+  for (let n = 0; n < 4; n++) {
+    R("#080a0c", 14, 96 + n * 98, 484, 11);
+    for (let p = 0; p < 9; p++) {
+      R(shadeHex(hex, 0.14 + ((n + p) % 3) * 0.09), 30 + p * 52, 52 + n * 98, 34, 40);
+    }
+  }
+  R("#0c0a08", 14, 412, 484, 46);
+  R("#050608", 248, 14, 14, 440);
+  R("#050608", 126, 14, 8, 440);
+  R("#050608", 378, 14, 8, 440);
   if (kind === "pharmacy") {
-    R("#12d27a", 214, 22, 84, 24);
-    R("#12d27a", 244, 6, 24, 56);
+    R("#16e07f", 214, 22, 84, 24);
+    R("#16e07f", 244, 6, 24, 56);
   }
 }
 
@@ -4519,7 +4530,7 @@ export function createEgyptStreetLayer(world, { streamDetails, highVram = false 
   ) : null;
   if (mapped) { mapped.name = "egypt-authored-facade-atlas"; materials.add(mapped); }
   // Night glow: windows, open shop vitrines and signs light up only after dark and never in clean sensor passes.
-  const nightGlow = { requested: GRAND_NIGHT_GLOW, applied: 0 };
+  const nightGlow = { requested: 0, applied: 0 };
   const applyNightGlow = () => {
     const clean = CEL_GLOBAL_UNIFORMS.uCelSensorClean.value > 0.5;
     nightGlow.applied = clean ? 0 : nightGlow.requested;

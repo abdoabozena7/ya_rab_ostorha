@@ -1,4 +1,5 @@
 import { describeRoadSurface } from "./vehicle-panel.js";
+import { EMERGENCY_SURVIVE_SCENARIO_CATALOG } from "../core/emergency-scenario-library.js";
 
 const PHASES = {
   ready: "Ready",
@@ -802,6 +803,10 @@ export function mountPursuitPanel({ container, onRun, onRestart, onLevel, onCase
   const surviveScenarioSelect = node("select", "pursuitSurviveScenario");
   for (const [value, label] of [
     ["", "Auto Mix · Random Crisis"],
+    ...EMERGENCY_SURVIVE_SCENARIO_CATALOG.map((e) => [
+      e.id,
+      e.titleAr ? `${e.title} · ${e.titleAr}` : `Emergency · ${e.title}`,
+    ]),
     ["pincer-crossfire", "Pincer Crossfire · 4-Way"],
     ["rolling-box-trap", "Rolling Box Trap · High-Speed"],
     ["cul-de-sac-trap", "Sealed Cul-de-Sac · J-Turn"],

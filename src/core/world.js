@@ -101,6 +101,12 @@ import {
   recordHighwayFollowerGuardImpact,
   stepSequentialDecisionCoPilot,
 } from "../reinforcement/sequential-copilot.js";
+import { stepEmergencyScenarioActors } from "./emergency-scenario-library.js";
+import {
+  EMERGENCY_INTELLIGENCE_VERSION,
+  getLiveEmergencySession,
+  stepLiveWorldEmergencySession,
+} from "../reinforcement/emergency-live-session.js";
 import {
   METRO_CITY_CURBS,
   acceptCurbPose,
@@ -3168,6 +3174,10 @@ export class World {
           chaosPipeline = "direct";
           usePlannedPath = false;
         }
+        if (actor === this.player && getLiveEmergencySession(this)?.active) {
+          chaosPipeline = "direct";
+          usePlannedPath = false;
+        }
         if (this.district) {
           if (chaosPipeline === "direct") command = { ...command, reason: command.reason ?? "driving", blockedBy: command.blockedBy ?? null };
           else if (chaosPipeline === "safe") command = this.safeSpeed(actor, command, false);
@@ -3191,6 +3201,14 @@ export class World {
           this.visionLab.firstVisualBrakeS = nowS;
         }
         if (
+          actor === this.player &&
+          this.mode === "manual" &&
+          !controlledTest &&
+          (getLiveEmergencySession(this)?.active ||
+            this.config?.emergencyIntelligenceProfile === EMERGENCY_INTELLIGENCE_VERSION)
+        ) {
+          command = stepLiveWorldEmergencySession(this, actor, command);
+        } else if (
           actor === this.player &&
           this.mode === "manual" &&
           !controlledTest &&
@@ -3801,6 +3819,7 @@ export class World {
       this.metrics.longestCurrentTrafficWait,
     );
     this.tick++;
+    stepEmergencyScenarioActors(this);
     if (this.pursuit) syncPursuitStatus(this);
     if (this.districtCase && this.districtCase.id !== "ambient") {
       const state = this.districtCase;

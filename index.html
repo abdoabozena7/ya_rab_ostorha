@@ -17,7 +17,7 @@
         </svg>
         <div class="brand-copy">
           <span class="brand-title-row">YA RAB OSTORHA <span class="brand-ar" dir="rtl" lang="ar">يا رب استرها</span></span>
-          <small id="environmentLabel">Greater Cairo · 2 AM Rain</small>
+          <small id="environmentLabel">Greater Cairo · Cairo Daylight</small>
         </div>
       </div>
       <div id="districtHudBadge" class="district-hud-badge" role="status" aria-live="polite">
@@ -38,10 +38,16 @@
         ><button id="cairoChaosBtn" type="button" aria-expanded="false" aria-controls="chaosBar">Cairo Traffic</button
         ><button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button
         ><button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" title="Live Neural Network (U)">Neural Net</button
-        ><button id="directorViewBtn" type="button" aria-expanded="false" aria-controls="directorPanel" title="Director View — All Cameras, Zooms, 360° &amp; Timeline (M)">Director View</button>
+        ><button id="directorViewBtn" type="button" aria-expanded="false" aria-controls="directorPanel" title="Director View — All Cameras, Zooms, 360° &amp; Timeline (M)">Director View</button
+        ><button id="daylightToggleBtn" type="button" class="daylight-toggle-btn" aria-pressed="true" title="Daylight Mode active — click or press L for 2 AM Rain">☀ Daylight</button>
         <details id="cityTools">
           <summary>Tools</summary>
           <div id="cityToolItems">
+            <button id="presetDaylightBtn" type="button" data-atmosphere-preset="cairo-golden-drive" aria-pressed="true">☀ Cairo Daylight</button>
+            <button id="presetMorningBtn" type="button" data-atmosphere-preset="zamalek-crisp-morning">🌤 Zamalek Morning</button>
+            <button id="presetSunsetBtn" type="button" data-atmosphere-preset="mokattam-sunset-contra">🌅 Mokattam Sunset</button>
+            <button id="presetNightRainBtn" type="button" data-atmosphere-preset="cairo-noir-rain-2am">🌧 Cairo 2 AM Rain</button>
+            <hr class="tool-menu-divider" />
             <button id="switchCarBtn" type="button">Switch car</button>
             <button id="streetPursuitBtn" aria-expanded="false" aria-controls="pursuitPanelHost">Experiments</button>
             <button id="labBtn">Lab</button>
@@ -100,6 +106,25 @@
         <button id="chaosTriggerAccidentBtn" data-chaos-scenario="accident" type="button">+ Accident Ahead</button>
       </div>
       <button id="stopChaosBtn" class="chaos-bar__stop" type="button">End mode</button>
+    </section>
+    <section id="emergencyHudBar" class="chase-bar emergency-hud-bar" role="region" aria-label="Emergency Intervention Intelligence HUD" hidden>
+      <strong id="emergencyHudTitle" class="emergency-hud__title">Al-Warraq — Prevent the Chain Reaction · <span dir="rtl" lang="ar">حادث دائري الوراق — منع الكارثة المتسلسلة</span></strong>
+      <span id="emergencyHudState" class="emergency-hud__state" data-state="MANUAL_DRIVING" role="status">MANUAL_DRIVING</span>
+      <span id="emergencyHudAuthority" class="emergency-hud__authority">AI 0%</span>
+      <span id="emergencyHudStrategy" class="emergency-hud__strategy">Monitoring · Replans 0</span>
+      <label class="emergency-hud__select-wrap" for="emergencyBaselineSelect">System
+        <select id="emergencyBaselineSelect">
+          <option value="selected-multistep-decision-model" selected>Selected · Multi-Step AI + Safety</option>
+          <option value="no-intervention">Baseline 1 · No Intervention</option>
+          <option value="reactive-aeb">Baseline 2 · Reactive AEB</option>
+          <option value="reactive-steer-brake">Baseline 3 · Steer + Brake</option>
+          <option value="existing-yarab-baseline">Baseline 4 · Existing Ya Rab v1</option>
+          <option value="temporal-model-free-rl">Baseline 5 · Temporal RL</option>
+        </select>
+      </label>
+      <button id="emergencyReplayBtn" type="button" class="emergency-hud__btn">Replay Same Seed</button>
+      <button id="emergencyTraceBtn" type="button" class="emergency-hud__btn">Inspect Trace</button>
+      <button id="emergencyStopBtn" type="button" class="chaos-bar__stop">End mode</button>
     </section>
     <div id="surviveIntroBanner" class="survive-intro-banner" hidden aria-live="polite">
       <div class="survive-intro-banner__body">
@@ -172,7 +197,7 @@
         Type or speak a destination, or choose a place.
       </div>
       <small id="phoneModelStatus" class="muted"
-        >NLP is experimental. Voice recognition depends on browser
+        >اختر وجهة أو اكتب مشوارك · NLP &amp; voice depend on browser
         support.</small
       >
     </aside>
@@ -247,27 +272,27 @@
         <p id="graphicsStatus" role="status"></p>
       </details>
       <details id="atmosphereSettings" class="graphics-settings" open>
-        <summary><span>Atmosphere &amp; Weather</span><span id="atmosphereSummaryValue">Cairo 2 AM Rain</span></summary>
-        <p>Switch between 2 AM rainy neo-noir profiles, damp twilight, and sunlit Cairo daylight without altering AI sensors.</p>
+        <summary><span>Atmosphere &amp; Weather</span><span id="atmosphereSummaryValue">Cairo Daylight</span></summary>
+        <p>Switch between sunlit Cairo daylight (default), damp twilight, and 2 AM rainy neo-noir profiles without altering AI sensors.</p>
         <label for="atmosphereProfileSelect">Cinematic profile</label>
         <select id="atmosphereProfileSelect">
-          <option value="cairo-noir-rain-2am" selected>Cairo 2 AM Rain · Neo-Noir (Hero)</option>
-          <option value="giza-sodium-downpour">Giza Downpour · 1950K Street Racing</option>
-          <option value="downtown-wet-cinema">Downtown Cinema · 2900K Crime Thriller</option>
-          <option value="giza-dusk-damp">Giza Twilight · Damp Dusk</option>
-          <option value="cairo-golden-drive">Cairo Golden Daylight</option>
+          <option value="cairo-golden-drive" selected>Cairo Golden Daylight (Default)</option>
           <option value="zamalek-crisp-morning">Zamalek Crisp Morning</option>
           <option value="mokattam-sunset-contra">Mokattam Sunset Contra-Jour</option>
+          <option value="giza-dusk-damp">Giza Twilight · Damp Dusk</option>
+          <option value="cairo-noir-rain-2am">Cairo 2 AM Rain · Neo-Noir</option>
+          <option value="giza-sodium-downpour">Giza Downpour · 1950K Street Racing</option>
+          <option value="downtown-wet-cinema">Downtown Cinema · 2900K Crime Thriller</option>
         </select>
         <div class="graphics-slider">
           <label for="atmosphereRainRange">Rainfall intensity</label>
-          <output id="atmosphereRainValue" for="atmosphereRainRange">55%</output>
-          <input id="atmosphereRainRange" type="range" min="0" max="100" value="55" />
+          <output id="atmosphereRainValue" for="atmosphereRainRange">0%</output>
+          <input id="atmosphereRainRange" type="range" min="0" max="100" value="0" />
         </div>
         <div class="graphics-slider">
           <label for="atmosphereWetnessRange">Road wetness</label>
-          <output id="atmosphereWetnessValue" for="atmosphereWetnessRange">68%</output>
-          <input id="atmosphereWetnessRange" type="range" min="0" max="100" value="68" />
+          <output id="atmosphereWetnessValue" for="atmosphereWetnessRange">0%</output>
+          <input id="atmosphereWetnessRange" type="range" min="0" max="100" value="0" />
         </div>
       </details>
       <details id="audioMixerSettings" class="graphics-settings">
@@ -390,6 +415,12 @@
           <label for="labSurviveScenarioSelect">Hard scenario</label>
           <select id="labSurviveScenarioSelect">
             <option value="">Auto Mix · All 6 Hard Scenarios</option>
+            <option value="al-warraq-prevent-chain-reaction">Al-Warraq — Prevent the Chain Reaction · حادث دائري الوراق</option>
+            <option value="al-warraq-multi-threat">Al-Warraq B — Multi-Threat Rear Dilemma</option>
+            <option value="al-warraq-counterfactual">Al-Warraq C — Counterfactual Variant</option>
+            <option value="front-and-rear-squeeze">Emergency · Front &amp; Rear Squeeze</option>
+            <option value="occluded-pedestrian-emergence">Emergency · Occluded Pedestrian</option>
+            <option value="rapidly-closing-gap">Emergency · Rapidly Closing Gap</option>
             <option value="pincer-crossfire">Pincer Crossfire · 4-Way Intersection</option>
             <option value="rolling-box-trap">Rolling Box Trap · High-Speed Box-In</option>
             <option value="cul-de-sac-trap">Sealed Cul-de-Sac · Dead-End J-Turn</option>
@@ -563,6 +594,27 @@
         guard remains active; unavailable vision is not a guaranteed clear road.
       </p>
       <div id="decisionGraph" class="decision-graph"></div>
+      <section id="emergencyTraceSection" class="decision-cf-lab emergency-trace-lab" aria-label="Runtime Multi-Step Emergency Decision Trace">
+        <div class="decision-cf-head">
+          <h3 class="sensor-title">Emergency Intervention Trace</h3>
+          <span id="emgTraceStateBadge" class="decision-cf-badge">MANUAL_DRIVING</span>
+        </div>
+        <div id="emgTraceMetaLine" class="decision-cf-sub">Authority 0% · Replans 0 · Legal Sensor Fusion</div>
+        <div class="emg-scrubber-bar" aria-label="Frame-by-frame decision trace controls">
+          <button id="emgPrevFrameBtn" type="button" class="decision-audit-btn" title="Previous decision frame">◀ -1</button>
+          <input id="emgFrameSlider" type="range" min="0" max="0" value="0" aria-label="Decision trace frame scrubber" />
+          <button id="emgNextFrameBtn" type="button" class="decision-audit-btn" title="Next decision frame">+1 ▶</button>
+          <button id="emgLiveFrameBtn" type="button" class="decision-audit-btn">Live</button>
+          <span id="emgFrameLabel" class="emg-frame-label">Live</span>
+        </div>
+        <div id="emgHazardsReadout" class="decision-cf-sub">Front TTC: — · Rear TTC: — · Tracked: 0 · Occlusions: 0</div>
+        <div id="emgCandidateTraceList" class="decision-candidate-list" aria-label="Evaluated multi-step recovery strategies"></div>
+        <div class="emg-launch-row">
+          <button id="emgStartAlWarraqBtn" type="button" class="decision-audit-btn">Launch Al-Warraq (Manual + AI)</button>
+          <button id="emgStartAlWarraqBBtn" type="button" class="decision-audit-btn">Launch Al-Warraq B (Multi-Threat)</button>
+        </div>
+        <small id="emgPrototypeDisclaimer" class="muted">Simulation-based research prototype for emergency prevention; not a certified automotive safety system.</small>
+      </section>
       <section id="decisionCounterfactualLab" class="decision-cf-lab" aria-label="Live environment recognition and counterfactual decision trace">
         <div class="decision-cf-head">
           <h3 class="sensor-title">Recognized Environment &amp; Rules</h3>
@@ -613,7 +665,7 @@
       </div>
     </section>
     <footer>
-      <span id="drivingHelp">W A S D drive · Drag 360° cam · Space brake · V chasing cam · C cockpit · M director · I auto</span
+      <span id="drivingHelp">W A S D drive · Drag 360° cam · Space brake · L day/night · V chasing cam · C cockpit · M director · I auto</span
       ><button id="reset360CamBtn" type="button" hidden title="Return from 360° mouse orbit to follow camera">Reset 360° cam</button
       ><button id="chaseCamBtn" type="button" title="Switch Behind car / Chasing camera (V)">Behind car</button
       ><button id="cameraBtn">Hide camera</button

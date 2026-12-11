@@ -1,10 +1,11 @@
 const LOGICAL_WIDTH = 520;
 const LOGICAL_HEIGHT = 540;
-const VALID_TABS = Object.freeze(["ppo", "q-policy", "cv-vision"]);
+const VALID_TABS = Object.freeze(["ppo", "q-policy", "cv-vision", "emergency-gru"]);
 const TAB_SPECS = Object.freeze([
   { id: "ppo", label: "RL · PPO Network" },
   { id: "q-policy", label: "RL · Q-Policy" },
   { id: "cv-vision", label: "CV · Vision Net" },
+  { id: "emergency-gru", label: "Emergency · GRU" },
 ]);
 const COL_X = Object.freeze([132, 214, 294, 366]);
 const FONT_CONDENSED_BOLD =
@@ -95,6 +96,12 @@ function defaultSummaryText(frame) {
       return "Pixel YOLOX-Tiny 416² FPN + Ground Kalman idle · Start detector for live activations";
     }
     return `${meta.detectionCount ?? 0} detections · ${meta.trackCount ?? 0} Kalman tracks${meta.decisionReason ? ` · ${meta.decisionReason}` : ""} · Hover or click any node`;
+  }
+  if (frame.kind === "emergency-gru") {
+    if (!frame.available) {
+      return meta.checkpointLabel ?? "Emergency 4×48 Temporal GRU Actor-Critic loading…";
+    }
+    return `192 temporal obs → 96→64 tanh + 32 GRU → 15 strategies + V + 4 risks · ${meta.updates ?? 126} upd · ${meta.fsmState ?? "MANUAL"} · ${meta.selectedStrategy ?? "HOLD"}`;
   }
   return "Hover or click any neuron to inspect weights and synaptic flux";
 }

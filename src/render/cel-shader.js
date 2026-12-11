@@ -371,10 +371,12 @@ vec3 evaluateDriveLowPolyShading(
 
   vec3 hemiColor = mix(uNoirHemiGround * 0.62, uNoirHemiSky * 1.04, skyFactor);
   vec3 nightFloor = surfAlbedo * (hemiColor * (0.54 + 0.30 * skyFactor)) + surfAlbedo * vec3(0.045, 0.055, 0.075) + vec3(0.0032, 0.0042, 0.0060);
-  vec3 dayLit = totalDiff + totalSpec * (1.0 - 0.42 * isHorizontalRoad);
-  if (isHorizontalRoad > 0.01 && nightW < 0.75) {
-    dayLit = max(dayLit, surfAlbedo * (0.62 + 0.42 * max(dot(N, sDir), 0.18)));
-  }
+  // Preserve genuine PCF directional sun cast shadows on roads & sidewalks in Daylight Mode
+  // while supplying open Mediterranean sky-dome irradiance + rough-aggregate sky sheen on horizontal road/curb surfaces
+  // so sun shadows read as natural cool-slate (~2:1 contrast), never pitch-black!
+  vec3 daySkyBounce = baseAlbedo * uNoirHemiSky * (0.34 + 0.18 * skyFactor)
+    + uNoirHemiSky * (0.032 * upMask * (1.0 - 0.55 * isRoadPaint));
+  vec3 dayLit = totalDiff + daySkyBounce + totalSpec * (1.0 - 0.38 * isHorizontalRoad);
   vec3 litColor = mix(dayLit, nightFloor + directDiff * 0.68 + directSpec * 0.44, nightW);
 
   if (coat > 0.01) {

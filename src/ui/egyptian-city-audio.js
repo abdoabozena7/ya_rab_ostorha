@@ -314,7 +314,7 @@ export class EgyptianCityAudio {
     this.hornCooldown = new Map();
     this.queue = new Map();
     this.scheduled = { roof: 0, pavement: 0, splash: 0, horn: 0, workshop: 0 };
-    this.mix = { rainRate: .55, wetness: .68, cameraMode: "chase", tireGain: 0, depthM: 0,
+    this.mix = { rainRate: 0, wetness: 0, cameraMode: "chase", tireGain: 0, depthM: 0,
       playerEngine: null, trafficEngines: [], sirens: [], venues: [], listener: null };
   }
 
@@ -354,6 +354,12 @@ export class EgyptianCityAudio {
       limit.connect(ctx.destination);
     }
     this.master = gain(ctx, limit ?? ctx.destination);
+    this.analyser = typeof ctx.createAnalyser === "function" ? ctx.createAnalyser() : null;
+    if (this.analyser) {
+      this.analyser.fftSize = 256;
+      this.analyserBuf = new Float32Array(this.analyser.fftSize);
+      this.master.connect(this.analyser);
+    }
     this.faders = { master: gain(ctx, this.master, squared(this.volumes.master)) };
     this.exterior = gain(ctx, null, 1);
     this.clearExterior = gain(ctx, this.faders.master, 1);
@@ -425,11 +431,27 @@ export class EgyptianCityAudio {
 
   diagnostics() {
     const clone = entries => entries.map(entry => ({ ...entry }));
+    let rmsAmplitude = 0, peakAmplitude = 0;
+    if (this.analyser && this.analyserBuf && typeof this.analyser.getFloatTimeDomainData === "function") {
+      this.analyser.getFloatTimeDomainData(this.analyserBuf);
+      let sumSq = 0;
+      for (let i = 0; i < this.analyserBuf.length; i++) {
+        const s = this.analyserBuf[i];
+        sumSq += s * s;
+        const abs = Math.abs(s);
+        if (abs > peakAmplitude) peakAmplitude = abs;
+      }
+      rmsAmplitude = Math.sqrt(sumSq / this.analyserBuf.length);
+    }
     return {
       available: Boolean(this.context || audioConstructor()),
       state: this.context?.state ?? "locked", audible: this.audible, rolling: this.playing,
       muted: this.muted, error: this.error, volumes: this.getVolumes(),
       gains: Object.fromEntries(Object.entries(this.volumes).map(([key, value]) => [key, squared(value)])),
+      waveform: {
+        rmsAmplitude: Number(rmsAmplitude.toFixed(6)),
+        peakAmplitude: Number(peakAmplitude.toFixed(6)),
+      },
       exteriorCutoffHz: exteriorCutoff,
       ...this.mix,
       listener: this.mix.listener && { ...this.mix.listener },
@@ -512,7 +534,7 @@ export class EgyptianCityAudio {
 
   update(world, rolling = true, options = {}) {
     const p = world?.player;
-    const rainRate = clamp(number(options?.rainRate, .55)), wetness = clamp(number(options?.wetness, .68));
+    const rainRate = clamp(number(options?.rainRate, 0)), wetness = clamp(number(options?.wetness, 0));
     const cameraMode = options?.cameraMode ?? "chase";
     const changed = rainRate !== this.mix.rainRate || wetness !== this.mix.wetness || cameraMode !== this.mix.cameraMode;
     Object.assign(this.mix, { rainRate, wetness, cameraMode });

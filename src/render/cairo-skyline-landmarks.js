@@ -496,7 +496,7 @@ export function createCairoSkylineLandmarks(world, { applyMaterial } = {}) {
     haloMesh.geometry.getAttribute("color").needsUpdate = true;
     Object.assign(diagnostics, { visible: root.visible, nightWeight: night, beaconOn: on, beamAngle: angle });
   }
-  update(0, 1, false);
+  update(0, 0, false);
 
   function dispose() {
     if (diagnostics.disposed) return;

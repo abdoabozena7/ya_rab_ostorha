@@ -2426,8 +2426,17 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 body:has(#chaseBar:not([hidden])) .neural-net-panel,
 body:has(#chaosBar:not([hidden])) .neural-net-panel {
   top: 74px;
-  max-height: calc(100vh - 256px);
-  max-height: calc(100dvh - 256px);
+  max-height: calc(100vh - 312px);
+  max-height: calc(100dvh - 312px);
+}
+body:has(#cameraLabel:not([hidden])) .neural-net-panel {
+  max-height: calc(100vh - 392px);
+  max-height: calc(100dvh - 392px);
+}
+body:has(#cameraLabel:not([hidden])) .neural-net-canvas {
+  width: auto;
+  max-height: calc(100vh - 558px);
+  max-height: calc(100dvh - 558px);
 }
 #neuralNetBtn[aria-expanded=true] {
   color: #fff6e6;
@@ -3637,9 +3646,9 @@ input[type=range]::-moz-range-thumb {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  flex: 0 1 205px;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 215px;
+  max-width: 310px;
   gap: 1px;
   padding: 2px 9px;
   background:
@@ -3660,8 +3669,8 @@ input[type=range]::-moz-range-thumb {
     "Segoe UI",
     Tahoma,
     sans-serif;
-  font-size: 11.5px;
-  line-height: 1.15;
+  font-size: 11px;
+  line-height: 1.18;
   font-weight: 800;
   color: #f6efe4;
   max-width: 100%;
@@ -3728,13 +3737,32 @@ input[type=range]::-moz-range-thumb {
   border-radius: 4px;
   box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.08);
   min-height: 25px;
-  padding: 2px 7.5px;
+  padding: 2px 6.5px;
   font-family: var(--font-display);
-  font-size: 11px;
+  font-size: 10.8px;
   font-weight: 700;
-  letter-spacing: 0.025em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+#daylightToggleBtn {
+  border-color: rgba(235, 164, 56, 0.38);
+  border-top-color: rgba(244, 190, 92, 0.62);
+  color: #f8ecd4;
+}
+#daylightToggleBtn[aria-pressed=true],
+#daylightToggleBtn[aria-pressed=true]:not(:disabled):hover {
+  background-color: #8c5f19;
+  background-image:
+    linear-gradient(
+      180deg,
+      #c98c2c 0%,
+      #8b5b16 100%);
+  border-color: rgba(255, 224, 152, 0.72);
+  border-top: 3px solid #ffe49c;
+  box-shadow: 0 1px 0 #0d0b0a, inset 0 1px 8px rgba(255, 236, 176, 0.34);
+  color: #fffdf6;
+  font-weight: 800;
 }
 .topbar button:not(:disabled):hover {
   background-color: var(--panel-raised);
@@ -4676,11 +4704,13 @@ body.chase-active #loadingStatus {
 .map-label {
   position: fixed;
   z-index: 2;
-  right: 14px;
-  width: 182px;
+  right: 12px;
+  width: auto;
+  min-width: 176px;
+  max-width: 236px;
   bottom: 10px;
   text-align: center;
-  padding: 2px 8px;
+  padding: 2px 9px;
   background-color: #2a241d;
   background-image:
     linear-gradient(
@@ -4695,9 +4725,9 @@ body.chase-active #loadingStatus {
     "Bahnschrift SemiCondensed",
     "Cairo",
     var(--font-display);
-  font-size: 10.5px;
+  font-size: 9.8px;
   font-weight: 800;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   text-shadow: 1px 1px 0 rgba(12, 10, 8, 0.92);
   box-shadow: 0 2px 0 #0d0b0a, 0 5px 12px rgba(0, 0, 0, 0.54);
   overflow: hidden;
@@ -5299,6 +5329,19 @@ body.cairo-active #pakoBtn:hover {
   border-color: var(--border-sandstone);
   border-left: 2px solid var(--gold);
   transform: none;
+}
+#cityToolItems > button[aria-pressed=true] {
+  background-color: rgba(235, 164, 56, 0.16);
+  border-color: rgba(235, 164, 56, 0.44);
+  border-left: 3px solid var(--gold);
+  color: #fff8e8;
+  font-weight: 800;
+}
+#cityToolItems .tool-menu-divider {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 2px 0;
 }
 #driveSense {
   position: fixed;
@@ -5968,4 +6011,95 @@ body.cairo-active #inspectorPanel {
   .chaos-status--hazard.is-active {
     box-shadow: none;
   }
+}
+.emergency-hud-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-color: rgba(37, 240, 181, 0.42);
+  background: rgba(14, 18, 24, 0.94);
+}
+.emergency-hud-bar[hidden] {
+  display: none !important;
+}
+.emergency-hud__title {
+  font-size: 12.5px;
+  color: var(--gold-soft);
+  letter-spacing: 0.02em;
+}
+.emergency-hud__state {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  background: #1b2430;
+  border: 1px solid rgba(208, 194, 170, 0.28);
+  color: var(--ink);
+}
+.emergency-hud__state[data-state=AUTONOMOUS_INTERVENTION],
+.emergency-hud__state[data-state=ACTIVE_RECOVERY],
+.emergency-hud__state[data-state=CRITICAL_HAZARD] {
+  background: rgba(224, 72, 50, 0.25);
+  border-color: #ff6b57;
+  color: #ffd8d1;
+}
+.emergency-hud__state[data-state=STABILIZATION],
+.emergency-hud__state[data-state=SAFE_HANDOVER] {
+  background: rgba(22, 199, 132, 0.22);
+  border-color: var(--mint);
+  color: var(--mint-soft);
+}
+.emergency-hud__authority,
+.emergency-hud__strategy {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.emergency-hud__select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.emergency-hud__select-wrap select {
+  max-width: 210px;
+  padding: 2px 6px;
+  font-size: 11.5px;
+}
+.emergency-hud__btn {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+.emergency-trace-lab {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.emg-scrubber-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0;
+}
+.emg-scrubber-bar input[type=range] {
+  flex: 1;
+}
+.emg-frame-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--gold-soft);
+  min-width: 58px;
+  text-align: right;
+}
+.emg-launch-row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+.emg-launch-row button {
+  flex: 1;
 }

@@ -861,7 +861,7 @@ export function createCairoStreetStorytelling(world, { applyMaterial } = {}) {
     }
     Object.assign(diagnostics, { visible: root.visible, nightWeight: night, camera: cameraPos ? { x: cameraPos.x, z: cameraPos.z } : null });
   }
-  update(null, 0, 1, false);
+  update(null, 0, 0, false);
 
   function dispose() {
     if (diagnostics.disposed) return;

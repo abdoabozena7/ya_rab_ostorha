@@ -1,0 +1,86 @@
+{
+  "verifiedAt": "2026-12-11T10:31:32.712Z",
+  "pageErrorCount": 0,
+  "consoleErrorCount": 0,
+  "defaultBootCandidate": "cairo-golden-drive",
+  "defaultBootDaylightActive": true,
+  "daylightPoolsHidden": true,
+  "nightToggleWorked": true,
+  "keyLReturnedToDaylight": true,
+  "sensorCleanProtected": true,
+  "topbarMaxRowDeltaPx": 1,
+  "shots": [
+    {
+      "fileName": "daylight-01-default-boot-tahrir.png",
+      "bytes": 978134,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.4679,
+      "meanRgb": [
+        0.4942,
+        0.4647,
+        0.4223
+      ],
+      "lumaP10": 0.184,
+      "lumaP50": 0.4209,
+      "lumaP90": 0.8152,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.093
+    },
+    {
+      "fileName": "daylight-02-haret-el-nour-suv.png",
+      "bytes": 1037947,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.4133,
+      "meanRgb": [
+        0.4425,
+        0.4085,
+        0.3757
+      ],
+      "lumaP10": 0.1289,
+      "lumaP50": 0.3747,
+      "lumaP90": 0.7495,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 5.167
+    },
+    {
+      "fileName": "daylight-03-toggled-2am-rain.png",
+      "bytes": 980352,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1711,
+      "meanRgb": [
+        0.1622,
+        0.1715,
+        0.1929
+      ],
+      "lumaP10": 0.0645,
+      "lumaP50": 0.1519,
+      "lumaP90": 0.295,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.728
+    },
+    {
+      "fileName": "daylight-04-keyl-returned-daylight.png",
+      "bytes": 981031,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.4679,
+      "meanRgb": [
+        0.4942,
+        0.4647,
+        0.4223
+      ],
+      "lumaP10": 0.184,
+      "lumaP50": 0.4209,
+      "lumaP90": 0.8152,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.093
+    }
+  ]
+}

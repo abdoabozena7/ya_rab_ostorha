@@ -631,13 +631,15 @@ function createCairoTwilightSkyDome(sunOffset, initialCandidate = getDriveCandid
         }
 
         // Exponential #DRIVE solar Mie corona, horizon haze & crisp creamy-ivory solar orb around sunOffset
+        // Gated smoothly by uSunScatter so 2:00 AM rainy night skies stay coherent deep indigo in all 360° directions!
         vec3 sDir = normalize(uSunDir);
+        float sunGate = smoothstep(0.02, 0.24, uSunScatter);
         float sunAlign = max(0.0, dot(dir, sDir));
         float horizonBand = exp(-pow((y - 0.04) / 0.18, 2.0));
-        float wideMie = (pow(sunAlign, 3.5) * 0.28 + exp(-max(0.0, 1.0 - sunAlign) * 5.0) * 0.24 * horizonBand) * (0.72 + 0.45 * uSunScatter);
-        float aureole = pow(sunAlign, 12.0) * (0.48 + 0.20 * uSunScatter);
-        float coronaGlow = pow(sunAlign, 44.0) * 0.42;
-        float solarDisc = smoothstep(0.9985, 0.9996, sunAlign);
+        float wideMie = (pow(sunAlign, 3.5) * 0.28 + exp(-max(0.0, 1.0 - sunAlign) * 5.0) * 0.24 * horizonBand) * (0.72 + 0.45 * uSunScatter) * sunGate;
+        float aureole = pow(sunAlign, 12.0) * (0.48 + 0.20 * uSunScatter) * sunGate;
+        float coronaGlow = pow(sunAlign, 44.0) * 0.42 * sunGate;
+        float solarDisc = smoothstep(0.9985, 0.9996, sunAlign) * sunGate;
         skyCol = mix(skyCol, uMieColor, clamp(wideMie, 0.0, 0.74));
         skyCol = mix(skyCol, uSunDiscColor, clamp(aureole, 0.0, 0.68));
         skyCol += uSunDiscColor * coronaGlow;
@@ -3634,6 +3636,12 @@ export class WorldView {
         this.streetFillLight.intensity = isLowKey ? cand.corridorFillIntensity : Math.max(0.9, cand.corridorFillIntensity);
       }
     }
+    if (this.playerStreetLight) {
+      this.playerStreetLight.intensity = isLowKey ? 3.8 : 0.48;
+    }
+    if (this.playerSculptLight) {
+      this.playerSculptLight.intensity = isLowKey ? 1.85 : 0.28;
+    }
     if (this.scene?.background?.isColor) {
       this.scene.background.setHex(cand.fogColor);
     }
@@ -3761,6 +3769,21 @@ export class WorldView {
       : (cand?.wetness ?? 0);
     setNoirWeatherUniforms({ wetness, rainRate });
 
+    // Hide additive nighttime headlamp/taillamp road pools in sunlit Daylight Mode
+    // so sunny asphalt never shows glowing red or amber night smears!
+    const hideDayPools = nightWeight <= 0.12;
+    this._daylightPoolsHidden = hideDayPools;
+    const roadPools = this.playerRig?.root?.getObjectByName?.("suv-road-light-pools") ?? null;
+    if (roadPools) {
+      if (hideDayPools) {
+        roadPools.userData._hiddenForDaylight = true;
+        roadPools.visible = false;
+      } else if (roadPools.userData._hiddenForDaylight) {
+        roadPools.userData._hiddenForDaylight = false;
+        roadPools.visible = true;
+      }
+    }
+
     if (!this.metro || !this.grandCity) return;
 
     const lampHex = cand?.lampKelvin && cand.lampKelvin <= 2050
@@ -3784,31 +3807,40 @@ export class WorldView {
       const py = 0.12 + elevAt(player.x, player.z) + (player.y ?? 0);
       const h = player.heading ?? 0;
       const s = Math.sin(h), c = Math.cos(h);
-      const headInt = nightWeight > 0.2 ? 82.0 * Math.max(0.45, nightWeight) : 4.0;
-      const sl0 = slots[cursor++];
-      sl0.x = player.x + s * 2.25;
-      sl0.y = py + 0.72;
-      sl0.z = player.z + c * 2.25;
-      sl0.range = 44;
-      sl0.colorHex = 0xffe2a4;
-      sl0.intensity = headInt;
-      sl0.dx = s;
-      sl0.dy = -0.14;
-      sl0.dz = c;
-      sl0.cosCone = 0.68;
+      const rx = c, rz = -s;
+      const headInt = nightWeight > 0.2 ? 39.0 * Math.max(0.45, nightWeight) : 2.2;
+      for (const side of [-0.68, 0.68]) {
+        const slH = slots[cursor++];
+        slH.x = player.x + s * 2.22 + rx * side;
+        slH.y = py + 0.72;
+        slH.z = player.z + c * 2.22 + rz * side;
+        slH.range = 42;
+        slH.colorHex = 0xffe2a4;
+        slH.intensity = headInt;
+        slH.dx = s;
+        slH.dy = -0.14;
+        slH.dz = c;
+        slH.cosCone = 0.68;
+      }
 
-      const braking = (player.brake ?? player.vehicle?.controls?.brake ?? 0) > 0.05 || (player.accelerationMps2 ?? 0) < -1.5;
-      const sl1 = slots[cursor++];
-      sl1.x = player.x - s * 2.15;
-      sl1.y = py + 0.74;
-      sl1.z = player.z - c * 2.15;
-      sl1.range = braking ? 13.0 : 8.5;
-      sl1.colorHex = 0xee2f26;
-      sl1.intensity = (nightWeight > 0.2 ? 4.2 : 0.6) + (braking ? 20.0 : 0.0);
-      sl1.dx = -s;
-      sl1.dy = -0.22;
-      sl1.dz = -c;
-      sl1.cosCone = 0.30;
+      // Twin outer tail/brake lamp bounce aligned strictly to left & right lamp stacks (±0.76m, zero center hotspot!)
+      const braking = (player.brake ?? player.vehicle?.controls?.brake ?? 0) > 0.08;
+      if (nightWeight > 0.15 && cursor + 1 < 6) {
+        const tailInt = (braking ? 7.2 : 2.15) * nightWeight;
+        for (const side of [-0.76, 0.76]) {
+          const slB = slots[cursor++];
+          slB.x = player.x - s * 2.18 + rx * side;
+          slB.y = py + 0.68;
+          slB.z = player.z - c * 2.18 + rz * side;
+          slB.range = braking ? 8.2 : 5.4;
+          slB.colorHex = 0xe23226;
+          slB.intensity = tailInt;
+          slB.dx = -s;
+          slB.dy = -0.34;
+          slB.dz = -c;
+          slB.cosCone = 0.52;
+        }
+      }
     }
 
     const lamps = this.streetSurfaces?.lampPlacements;
@@ -3903,6 +3935,7 @@ export class WorldView {
       playerStreetKeyIntensity: this.playerStreetLight?.intensity ?? null,
       sunElevationDeg: Number(sunElevDeg.toFixed(2)),
       hasSkyDome: Boolean(this.skyDome),
+      daylightPoolsHidden: Boolean(this._daylightPoolsHidden),
       contactShadowCount: this.contactShadows?.mesh?.count ?? 0,
       hasCinematicRoadPbr: Boolean(this.cinematicRoadTextures && roadMat?.map && roadMat?.bumpMap && roadMat?.roughnessMap),
       hasCinematicSidewalkPbr: Boolean(this.cinematicRoadTextures && paveMat?.map && paveMat?.bumpMap && paveMat?.roughnessMap),

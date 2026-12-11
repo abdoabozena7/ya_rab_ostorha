@@ -19,6 +19,7 @@ import { planDistrictRoute } from "../src/core/district-navigation.js";
 import { PLAYER_VEHICLE } from "../src/core/vehicle-spec.js";
 import {
   DEFAULT_DRIVE_CANDIDATE_ID,
+  DEFAULT_NIGHT_CANDIDATE_ID,
   DRIVE_CANDIDATES,
   NOIR_NIGHT_CANDIDATE_IDS,
   getDriveCandidate,
@@ -144,10 +145,17 @@ test("32 authentic Egyptian storefront signs render RTL Arabic across lit, emiss
   assert.ok(magentaCount <= 2, `magenta accent must remain restrained (got ${magentaCount}/32)`);
 });
 
-test("3 competing 2 AM rainy neo-noir candidates and preserved daylight presets expose distinct BRDF/lighting parameters and protect uCelSensorClean", () => {
-  assert.equal(DEFAULT_DRIVE_CANDIDATE_ID, "cairo-noir-rain-2am");
+test("Cairo Golden Daylight is the default candidate while 3 competing 2 AM rainy neo-noir candidates expose distinct BRDF/lighting parameters and protect uCelSensorClean", () => {
+  assert.equal(DEFAULT_DRIVE_CANDIDATE_ID, "cairo-golden-drive");
+  assert.equal(DEFAULT_NIGHT_CANDIDATE_ID, "cairo-noir-rain-2am");
   assert.equal(NOIR_NIGHT_CANDIDATE_IDS.length, 3);
   assert.ok(listDriveCandidates().length >= 7);
+
+  const defDay = getDriveCandidate();
+  assert.equal(defDay.id, "cairo-golden-drive");
+  assert.equal(defDay.isNight, false);
+  assert.equal(defDay.rainRate, 0);
+  assert.equal(defDay.wetness, 0);
 
   const candA = getDriveCandidate("cairo-noir-rain-2am");
   const candB = getDriveCandidate("giza-sodium-downpour");
@@ -169,7 +177,7 @@ test("3 competing 2 AM rainy neo-noir candidates and preserved daylight presets 
   setCelSensorCleanMode(false);
   assert.equal(getCelShaderDiagnostics().sensorCleanMode, false);
 
-  applyDriveCandidateToShaderUniforms(DRIVE_CANDIDATES["cairo-noir-rain-2am"]);
+  applyDriveCandidateToShaderUniforms(DRIVE_CANDIDATES[DEFAULT_DRIVE_CANDIDATE_ID]);
 });
 
 test("Cairo skyline landmarks stay outside playable road bounds within strict triangle & draw-call budgets", async () => {
@@ -331,6 +339,43 @@ test("Cairo winter-rain pedestrian wardrobe provides hijab, galabeya, hooded coa
   assert.ok(galabeyaCount >= 4, `expected traditional galabeya representation, got ${galabeyaCount}/40`);
   assert.ok(umbrellaCount >= 2 && umbrellaCount <= 12, `expected restrained rain umbrella count, got ${umbrellaCount}/40`);
 });
+
+test("Daylight Mode switches cleanly to sunlit sky/sun, suppresses nighttime road light pools, and restores 2 AM Rain on toggle", async () => {
+  const { World } = await import("../src/core/world.js");
+  const { CITY_FLYOVER_PROFILE } = await import("../src/core/city-flyover.js");
+  const { WorldView } = await import("../src/render/world-view.js");
+
+  const world = new World(
+    { cityVersion: 5, densityProfile: "cairo-dense-v1", terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: "city-integrity-v1" },
+    "metro",
+  );
+  const view = new WorldView(world, { loadAsset: () => Promise.resolve(null) });
+  view.sync(1);
+
+  // Switch to Cairo Golden Daylight
+  view.applyVisualCandidate("cairo-golden-drive");
+  view.updateNoirEnvironment({ camera: view.camera, timeS: 1.0 });
+  const dayDiag = view.atmosphereDiagnostics();
+  assert.equal(dayDiag.activeCandidateId, "cairo-golden-drive");
+  assert.ok(view.sun.intensity >= 3.0, "Daylight restores strong sunlit directional key");
+  assert.ok(view.playerStreetLight.intensity < 1.0, "Daylight attenuates overhead point-light blowout");
+  assert.equal(dayDiag.daylightPoolsHidden, true, "Nighttime road light pools suppressed in Daylight");
+  assert.equal(view.rainAtmosphere.root.visible, false, "Rain streaks hidden in clear Cairo Daylight");
+  const roadPools = view.playerRig?.root?.getObjectByName("suv-road-light-pools");
+  if (roadPools) assert.equal(roadPools.visible, false);
+
+  // Switch back to 2 AM Rainy Night -> road light pools & rain return cleanly
+  view.applyVisualCandidate("cairo-noir-rain-2am");
+  view.updateNoirEnvironment({ camera: view.camera, timeS: 2.0 });
+  const nightDiag = view.atmosphereDiagnostics();
+  assert.equal(nightDiag.activeCandidateId, "cairo-noir-rain-2am");
+  assert.equal(nightDiag.daylightPoolsHidden, false);
+  assert.equal(view.rainAtmosphere.root.visible, true);
+  if (roadPools) assert.equal(roadPools.visible, true);
+
+  view.dispose();
+});
+
 
 
 

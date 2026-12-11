@@ -14,6 +14,10 @@ import {
   getSequentialCoPilotDiagnostics,
   stageLiveHighwayWeaveDilemma,
 } from "../reinforcement/sequential-copilot.js";
+import {
+  getLiveEmergencyDiagnostics,
+  setLiveEmergencyTraceScrubIndex,
+} from "../reinforcement/emergency-live-session.js";
 
 const $ = (id) => document.getElementById(id);
 const readable = value => typeof value === "string" ? value.replace(/[-_]/g, " ").toLowerCase() : null;
@@ -371,11 +375,156 @@ export function createDecisionInspector() {
     );
   }
 
+  function renderEmergencyTraceLab(world) {
+    const stateBadge = $("emgTraceStateBadge");
+    const metaLine = $("emgTraceMetaLine");
+    const slider = $("emgFrameSlider");
+    const frameLabel = $("emgFrameLabel");
+    const hazardsEl = $("emgHazardsReadout");
+    const candListEl = $("emgCandidateTraceList");
+    if (!stateBadge || !candListEl || typeof candListEl.replaceChildren !== "function") return;
+
+    const diag = getLiveEmergencyDiagnostics(world);
+    if (!diag) {
+      stateBadge.textContent = "STANDBY";
+      if (metaLine) metaLine.textContent = "Launch Al-Warraq in AI Survive or below to inspect multi-step trace.";
+      return;
+    }
+
+    const frame = diag.displayFrame;
+    stateBadge.textContent = diag.fsmState;
+    const totalFrames = Math.max(0, diag.traceFrameCount);
+    const activeIdx = diag.scrubFrameIndex < 0 ? Math.max(0, totalFrames - 1) : diag.scrubFrameIndex;
+
+    if (slider) {
+      slider.max = String(Math.max(0, totalFrames - 1));
+      slider.value = String(activeIdx);
+    }
+    if (frameLabel) {
+      frameLabel.textContent =
+        diag.scrubFrameIndex < 0
+          ? `Live (${totalFrames})`
+          : `${activeIdx + 1}/${totalFrames} · ${(frame?.tS ?? 0).toFixed(2)}s`;
+    }
+
+    if (metaLine) {
+      const outTag = diag.outcome
+        ? diag.outcome.collisionFree
+          ? " · Collision-Free"
+          : diag.outcome.chainReactionTriggered
+            ? " · CHAIN REACTION!"
+            : ` · Impact (sev ${diag.outcome.severityProxy})`
+        : "";
+      metaLine.textContent =
+        `${diag.systemLabel} · AI ${Math.round((diag.authority ?? 0) * 100)}% · Replans ${diag.replanCount} · Safety overrides ${diag.safetyOverrides}${outTag}`;
+    }
+
+    if (hazardsEl && frame) {
+      const hz = frame.detectedHazards ?? {};
+      const fTtc = Number.isFinite(hz.frontTtcS) && hz.frontTtcS < 30 ? `${hz.frontTtcS.toFixed(1)}s` : "clear";
+      const rTtc = Number.isFinite(hz.rearTtcS) && hz.rearTtcS < 30 ? `${hz.rearTtcS.toFixed(1)}s` : "clear";
+      const occCount = frame.occlusionZones?.length ?? 0;
+      const trkCount = frame.participants?.length ?? 0;
+      const uncert = Number.isFinite(frame.sensorHealth?.overallUncertainty)
+        ? `σ=${frame.sensorHealth.overallUncertainty.toFixed(2)}`
+        : "σ=0.10";
+      hazardsEl.textContent =
+        `Front TTC: ${fTtc} · Rear TTC: ${rTtc} · Tracked: ${trkCount} (${uncert}) · Occlusions: ${occCount}`;
+    }
+
+    const cands = frame?.candidates ?? [];
+    candListEl.replaceChildren(
+      ...cands.slice(0, 15).map((c) => {
+        const row = document.createElement("div");
+        row.className = "decision-candidate-row";
+        const isSel = c.strategyId === frame?.selectedStrategyId;
+        row.setAttribute?.("data-selected", String(isSel));
+        row.setAttribute?.("data-legal", String(Boolean(c.accepted)));
+
+        const title = document.createElement("span");
+        title.textContent = `${isSel ? "[SELECTED] " : ""}${c.label ?? c.strategyId}`;
+
+        const riskSub = document.createElement("span");
+        riskSub.textContent =
+          `F:${(c.frontalRisk ?? 0).toFixed(2)} R:${(c.rearRisk ?? 0).toFixed(2)} S:${(c.secondaryCollisionRisk ?? 0).toFixed(2)}`;
+
+        const verdict = document.createElement("strong");
+        verdict.textContent = c.accepted
+          ? `Risk ${(c.cumulativeRisk ?? 0).toFixed(2)}`
+          : `REJ (${String(c.rejectionReason ?? "unsafe").slice(0, 14)})`;
+
+        row.append(title, riskSub, verdict);
+        return row;
+      }),
+    );
+  }
+
+  const prevFrameBtn = $("emgPrevFrameBtn");
+  const nextFrameBtn = $("emgNextFrameBtn");
+  const liveFrameBtn = $("emgLiveFrameBtn");
+  const frameSlider = $("emgFrameSlider");
+  const startWarraqBtn = $("emgStartAlWarraqBtn");
+  const startWarraqBBtn = $("emgStartAlWarraqBBtn");
+
+  if (prevFrameBtn) {
+    prevFrameBtn.onclick = () => {
+      if (!activeWorldRef) return;
+      const diag = getLiveEmergencyDiagnostics(activeWorldRef);
+      if (!diag || !diag.traceFrameCount) return;
+      if (typeof window !== "undefined") window.sim?.emergencyIntelligence?.pauseForInspection?.();
+      const cur = diag.scrubFrameIndex < 0 ? diag.traceFrameCount - 1 : diag.scrubFrameIndex;
+      setLiveEmergencyTraceScrubIndex(activeWorldRef, Math.max(0, cur - 1));
+      renderEmergencyTraceLab(activeWorldRef);
+    };
+  }
+  if (nextFrameBtn) {
+    nextFrameBtn.onclick = () => {
+      if (!activeWorldRef) return;
+      const diag = getLiveEmergencyDiagnostics(activeWorldRef);
+      if (!diag || !diag.traceFrameCount) return;
+      if (typeof window !== "undefined") window.sim?.emergencyIntelligence?.pauseForInspection?.();
+      const cur = diag.scrubFrameIndex < 0 ? diag.traceFrameCount - 1 : diag.scrubFrameIndex;
+      setLiveEmergencyTraceScrubIndex(activeWorldRef, Math.min(diag.traceFrameCount - 1, cur + 1));
+      renderEmergencyTraceLab(activeWorldRef);
+    };
+  }
+  if (liveFrameBtn) {
+    liveFrameBtn.onclick = () => {
+      if (!activeWorldRef) return;
+      setLiveEmergencyTraceScrubIndex(activeWorldRef, -1);
+      renderEmergencyTraceLab(activeWorldRef);
+    };
+  }
+  if (frameSlider) {
+    frameSlider.oninput = (e) => {
+      if (!activeWorldRef) return;
+      if (typeof window !== "undefined") window.sim?.emergencyIntelligence?.pauseForInspection?.();
+      const idx = Number.parseInt(e.target.value, 10);
+      setLiveEmergencyTraceScrubIndex(activeWorldRef, Number.isFinite(idx) ? idx : -1);
+      renderEmergencyTraceLab(activeWorldRef);
+    };
+  }
+  if (startWarraqBtn) {
+    startWarraqBtn.onclick = () => {
+      if (typeof window !== "undefined") {
+        window.sim?.emergencyIntelligence?.startScenario?.({ scenarioId: "al-warraq-prevent-chain-reaction" });
+      }
+    };
+  }
+  if (startWarraqBBtn) {
+    startWarraqBBtn.onclick = () => {
+      if (typeof window !== "undefined") {
+        window.sim?.emergencyIntelligence?.startScenario?.({ scenarioId: "al-warraq-multi-threat" });
+      }
+    };
+  }
+
   function update(world, detection, { checkpointAvailable, decisionEnsemble } = {}) {
     activeWorldRef = world;
     if (decisionEnsemble) activeEnsembleRef = decisionEnsemble;
     if (panel.hidden) return;
     renderCounterfactualLab(world, decisionEnsemble);
+    renderEmergencyTraceLab(world);
     const car = world.player;
     const nearby = world.actors.filter(
       (actor) => actor !== car && distance(actor, car) < 25,

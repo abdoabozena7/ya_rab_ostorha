@@ -61,8 +61,19 @@
 body:has(#chaseBar:not([hidden])) .neural-net-panel,
 body:has(#chaosBar:not([hidden])) .neural-net-panel {
   top: 74px;
-  max-height: calc(100vh - 256px);
-  max-height: calc(100dvh - 256px);
+  max-height: calc(100vh - 312px);
+  max-height: calc(100dvh - 312px);
+}
+
+body:has(#cameraLabel:not([hidden])) .neural-net-panel {
+  max-height: calc(100vh - 392px);
+  max-height: calc(100dvh - 392px);
+}
+
+body:has(#cameraLabel:not([hidden])) .neural-net-canvas {
+  width: auto;
+  max-height: calc(100vh - 558px);
+  max-height: calc(100dvh - 558px);
 }
 
 #neuralNetBtn[aria-expanded="true"] {

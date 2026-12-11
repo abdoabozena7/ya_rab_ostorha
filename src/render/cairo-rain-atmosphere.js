@@ -85,6 +85,7 @@ export function createCairoRainAtmosphere(scene, world) {
   const root = new THREE.Group();
   root.name = "cairo-rain-and-atmosphere-fx";
   root.renderOrder = 8;
+  root.visible = false;
   scene.add(root);
 
   // 1. GPU Instanced Stratified 3D Rain Streaks (2,800 camera-centered streaks, non-squared additive)
@@ -101,7 +102,7 @@ export function createCairoRainAtmosphere(scene, world) {
 
   const rainUniforms = {
     uRainTime: { value: 0 },
-    uRainRate: { value: 0.55 },
+    uRainRate: { value: 0 },
     uRainCamPos: { value: new THREE.Vector3() },
     uRainWind: { value: new THREE.Vector2(0.85, -0.42) },
     uRainTint: { value: new THREE.Color(0xb8d0e8) },
@@ -228,7 +229,7 @@ export function createCairoRainAtmosphere(scene, world) {
   const splashUniforms = {
     uRainTime: rainUniforms.uRainTime,
     uRainRate: rainUniforms.uRainRate,
-    uWetness: { value: 0.68 },
+    uWetness: { value: 0 },
     uCamXZ: { value: new THREE.Vector2() },
     uGroundY: { value: 0.128 },
     uSplashTint: { value: new THREE.Color(0xc4daf0) },
@@ -325,7 +326,7 @@ export function createCairoRainAtmosphere(scene, world) {
     uRainTime: rainUniforms.uRainTime,
     uWetness: splashUniforms.uWetness,
     uRainRate: rainUniforms.uRainRate,
-    uNightWeight: { value: 1.0 },
+    uNightWeight: { value: 0 },
     uCelSensorClean: CEL_GLOBAL_UNIFORMS.uCelSensorClean,
   };
 
@@ -401,11 +402,11 @@ export function createCairoRainAtmosphere(scene, world) {
         float ripple = sin(vWorldPos.x * 11.0 + uRainTime * 4.5) * cos(vWorldPos.z * 10.5 - uRainTime * 3.8) * 0.5 + 0.5;
         float breakup = smoothstep(0.28, 0.76, basin + 0.18 * grain);
 
-        float streakWidth = mix(0.15, 0.30, v);
+        float streakWidth = mix(0.14, 0.28, v);
         float latCore = exp(-pow(u / streakWidth, 2.0));
-        float axialStreak = smoothstep(0.03, 0.18, v) * pow(max(0.0, 1.0 - v), 1.45);
-        float wetMod = smoothstep(0.08, 0.72, uWetness) * (0.38 + 0.92 * breakup) * mix(1.0, 0.78 + 0.44 * ripple, uRainRate * 0.65);
-        float streakMask = latCore * axialStreak * wetMod * 0.36;
+        float axialStreak = smoothstep(0.03, 0.16, v) * pow(max(0.0, 1.0 - v), 1.32);
+        float wetMod = smoothstep(0.08, 0.72, uWetness) * (0.46 + 0.96 * breakup) * mix(1.0, 0.80 + 0.44 * ripple, uRainRate * 0.65);
+        float streakMask = latCore * axialStreak * wetMod * 0.58;
 
         float totalVal = (poolMask + streakMask) * uNightWeight;
         if (totalVal <= 0.003) discard;
@@ -488,8 +489,8 @@ export function createCairoRainAtmosphere(scene, world) {
   const _upAxis = new THREE.Vector3(0, -1, 0);
   const _beamDir = new THREE.Vector3();
   let sensorHidden = false;
-  let lastRainRate = 0.55;
-  let lastWetness = 0.68;
+  let lastRainRate = 0;
+  let lastWetness = 0;
   let activeConeCount = 0;
   let activeReflectionCount = 0;
   let activeHaloCount = 0;

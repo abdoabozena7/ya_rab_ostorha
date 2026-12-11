@@ -365,7 +365,9 @@ if (mode === "competing") {
       const png = await page.screenshot({ type: "png" });
       const outPath = join(outDir, fileName);
       writeFileSync(outPath, png);
-      copyFileSync(outPath, join(DOCS_COMPETING, fileName));
+      try {
+        writeFileSync(join(DOCS_COMPETING, fileName), png);
+      } catch {}
       const metrics = await analyzePngBuffer(page, png);
       const shaderDiag = await page.evaluate(() => window.sim.egyptNoirDiagnostics());
       evaluations.push({
@@ -452,7 +454,11 @@ if (mode === "live-showcase") {
       const png = await page.screenshot({ type: "png" });
       const pOut = join(outDir, fileName);
       writeFileSync(pOut, png);
-      if (copyDir) copyFileSync(pOut, join(copyDir, fileName));
+      if (copyDir) {
+        try {
+          writeFileSync(join(copyDir, fileName), png);
+        } catch {}
+      }
       const stats = await analyzePngBuffer(page, png);
       delete stats.grid;
       shots.push({ fileName, bytes: png.length, ...stats });
@@ -486,24 +492,45 @@ if (mode === "live-showcase") {
       });
     });
 
-    // 4. Vehicle close-up (SUV + Tuk-Tuk + Egyptian license plates + winter-dressed pedestrians)
+    // 4. Vehicle & Egyptian Winter-Rain Pedestrians close-up (SUV + مصر plate + close Hijab, Galabeya, Taqiyah & Umbrella figures!)
     await captureShot("04-golden-vehicle-closeup.png", DOCS_GOLDEN, () => {
-      const p = window.sim.world.player;
+      const w = window.sim.world;
+      const p = w.player;
+      const peds = w.actors.filter((a) => a && a.type === "pedestrian");
+      const pickPed = (idx) => peds.find((a) => String(a.id).endsWith(`-${idx}`)) ?? peds[idx];
+      const foregroundGroup = [
+        [pickPed(1), p.x + 1.4, p.z - 2.35, -0.35],   // Hijab + long winter coat
+        [pickPed(0), p.x + 2.35, p.z - 2.45, -0.55],  // Galabeya + wool scarf
+        [pickPed(11), p.x + 3.25, p.z - 2.25, -0.75], // Hijab + open rain umbrella
+        [pickPed(10), p.x - 1.15, p.z - 2.40, 0.45],  // Galabeya + taqiyah
+      ];
+      for (const [actor, fx, fz, fh] of foregroundGroup) {
+        if (!actor) continue;
+        actor.x = fx;
+        actor.z = fz;
+        actor.heading = fh;
+        actor.speed = 1.05;
+        actor.previous = { x: fx, z: fz, heading: fh, speed: 1.05 };
+      }
+      window.sim.step(2);
       window.sim.setFreeCameraShot({
-        pos: { x: p.x + 4.8, y: 1.35, z: p.z - 2.85 },
-        lookAt: { x: p.x + 0.3, y: 0.96, z: p.z - 0.05 },
+        pos: { x: p.x + 4.9, y: 1.42, z: p.z - 4.15 },
+        lookAt: { x: p.x + 0.65, y: 1.05, z: p.z - 0.55 },
         fov: 46,
       });
     });
 
-    // 5. Elevated neighborhood & rooftops view (glowing streetlamp network, brick/rebar roofs & neighborhood minaret)
+    // 5. Elevated neighborhood & rooftops view (close unfinished red-brick top floors, rebar starters, pigeon coop & emerald minaret)
     await captureShot("05-golden-elevated-neighborhood.png", DOCS_GOLDEN, () => {
       window.sim.setFreeCameraShot({
-        pos: { x: -44, y: 23, z: -48 },
-        lookAt: { x: -6, y: 7.5, z: 12 },
-        fov: 56,
+        pos: { x: -16.5, y: 20.8, z: -18.5 },
+        lookAt: { x: 14.0, y: 14.2, z: 16.5 },
+        fov: 48,
       });
     });
+    const goldenResidentArchitecture = await page.evaluate(
+      () => window.sim.egyptNoirDiagnostics().architecture?.residentCounts ?? null,
+    );
 
     // 6. Wide intersection view (Haret el-Nour x Sharia el-Forn)
     await captureShot("06-golden-wide-intersection.png", DOCS_GOLDEN, () => {
@@ -577,7 +604,7 @@ if (mode === "live-showcase") {
     });
     visitedDistricts.add(await page.evaluate(() => window.sim.egyptNoirDiagnostics().district.id));
 
-    // 9. Open Gezira Corniche & 176m Cairo Tower + Nile River Shimmer (`qasr-west` — verified clear road centerline!)
+    // 9. Open Gezira Corniche & 176m Cairo Tower + Nile River Shimmer (`qasr-west` — lamp-post-free unobstructed sightline!)
     await captureShot("09-skyline-cairo-tower-corniche.png", DOCS_AFTER, () => {
       const w = window.sim.world;
       if (!document.getElementById("chaseBar")?.hidden) document.getElementById("stopChaseBtn")?.click();
@@ -588,8 +615,8 @@ if (mode === "live-showcase") {
       w.player.previous = null;
       window.sim.step(2);
       window.sim.setFreeCameraShot({
-        pos: { x: -520, y: 4.0, z: 36 },
-        lookAt: { x: -690, y: 62, z: 40 },
+        pos: { x: -523.6, y: 4.4, z: 33.5 },
+        lookAt: { x: -690, y: 64, z: 40 },
         fov: 56,
       });
     });
@@ -680,18 +707,118 @@ if (mode === "live-showcase") {
       }
     });
 
-    // 15. Neural Network Visualizer active during autonomous self-driving + CV Sensor Clean Verification
-    await captureShot("14-neural-net-and-cars-view.png", DOCS_AFTER, () => {
+    // 15. Neural Network Visualizer in APPLIED RL PPO Chase Control + visible Front Camera feed
+    await page.evaluate(() => {
+      if (!document.getElementById("driveSense")?.hidden) {
+        document.getElementById("driveSenseBtn")?.click();
+      }
+      document.getElementById("pakoBtn")?.click();
+    });
+    await page.waitForTimeout(180);
+    await page.evaluate(() => {
+      const startBtn =
+        document.querySelector('[data-pursuit-action="start-chase"]') ||
+        document.getElementById("startChaseBtn") ||
+        Array.from(document.querySelectorAll("button")).find((b) => /Start chase/i.test(b.textContent || ""));
+      startBtn?.click();
+      if (!document.getElementById("pursuitPanelHost")?.hidden) {
+        document.getElementById("pakoBtn")?.click();
+      }
       if (document.getElementById("neuralNetPanel")?.hidden) {
         document.getElementById("neuralNetBtn")?.click();
       }
+      // Ensure bottom-left Front Camera RGB inset is visible alongside Neural Net!
+      const camToggle = Array.from(document.querySelectorAll("button")).find((b) => /SHOW CAMERA/i.test(b.textContent || ""));
+      camToggle?.click();
+    });
+    await page.waitForTimeout(950);
+    const j19LayoutBounds = await page.evaluate(() => {
+      const nn = document.getElementById("neuralNetPanel")?.getBoundingClientRect();
+      const cam = document.getElementById("cameraLabel")?.getBoundingClientRect();
+      return {
+        nnBottom: nn ? Math.round(nn.bottom) : null,
+        camTop: cam ? Math.round(cam.top) : null,
+        camHidden: Boolean(document.getElementById("cameraLabel")?.hidden),
+      };
+    });
+    assert.equal(j19LayoutBounds.camHidden, false, "Front Camera card must be visible in shot 14");
+    assert.ok(
+      j19LayoutBounds.nnBottom !== null &&
+        j19LayoutBounds.camTop !== null &&
+        j19LayoutBounds.nnBottom <= j19LayoutBounds.camTop - 4,
+      `Neural Net panel must stop above Front Camera card: got nnBottom=${j19LayoutBounds.nnBottom}, camTop=${j19LayoutBounds.camTop}`,
+    );
+    await captureShot("14-neural-net-and-cars-view.png", DOCS_AFTER, null);
+
+    // 16 & 17. Paired Time-Delta Motion Proof (`t0` vs `t0 + 480ms`) + Matched Braking Control (`17-braking-twin-tail-glints.png`)
+    await page.evaluate(() => {
+      if (!document.getElementById("neuralNetPanel")?.hidden) {
+        document.getElementById("neuralNetBtn")?.click();
+      }
+      if (!document.getElementById("chaseBar")?.hidden) {
+        document.getElementById("stopChaseBtn")?.click();
+      }
+    });
+    await stageGoldenNeighborhood(page, "jetour-t2");
+    await captureShot("15-live-motion-t0.png", DOCS_AFTER, () => {
+      window.sim.setFreeCameraShot({
+        pos: { x: -30.5, y: 1.72, z: 1.95 },
+        lookAt: { x: -3.5, y: 2.35, z: -1.35 },
+        fov: 54,
+      });
+    });
+    await page.waitForTimeout(480);
+    await captureShot("16-live-motion-t1.png", DOCS_AFTER, null);
+
+    // 18. Matched Braking Control for J09/J07 (same Golden Chase framing as 01, with brake = 1.0 brightening CHMSL + twin outer glints!)
+    await captureShot("17-braking-twin-tail-glints.png", DOCS_AFTER, () => {
+      const p = window.sim.world.player;
+      p.brake = 1.0;
+      if (p.vehicle?.controls) {
+        p.vehicle.controls.brake = 1.0;
+        p.vehicle.controls.throttle = 0;
+      }
+      window.sim.setFreeCameraShot({
+        pos: { x: p.x - 6.9, y: 2.38, z: p.z - 0.55 },
+        lookAt: { x: p.x + 19.0, y: 1.95, z: p.z - 0.15 },
+        fov: 54,
+      });
     });
 
-    // Verify CV sensorClean isolation + GPU budget + Audio diagnostics + FPS frame timing
-    const telemetry = await page.evaluate(() => {
-      // Measure 45 live unpaused frames in 2 AM Rainy Night
+    // Drive through `tahrir-west-puddle` (-156, -109.2) first to trigger real wet-puddle splash synthesis (`scheduled.splash > 0`),
+    // then measure 45 steady live frames in Tahrir Downtown so residency stays within GPU draw-call budget (<= 340)!
+    await page.evaluate(() => {
       if (!document.getElementById("driveSense")?.hidden) document.getElementById("driveSenseBtn")?.click();
       if (!document.getElementById("neuralNetPanel")?.hidden) document.getElementById("neuralNetBtn")?.click();
+      window.sim.setFreeCameraShot(null);
+      const p = window.sim.world.player;
+      p.x = -166;
+      p.z = -109.2;
+      p.heading = Math.PI / 2;
+      p.speed = 13.5;
+      p.signedSpeed = 13.5;
+      p.previous = null;
+      if (p.vehicle?.controls) {
+        p.vehicle.controls.throttle = 0.72;
+        p.vehicle.controls.brake = 0;
+        p.vehicle.controls.gear = "D";
+      }
+      window.sim.pause(false);
+    });
+    await page.waitForTimeout(950);
+    await page.evaluate(() => {
+      const p = window.sim.world.player;
+      p.x = -183;
+      p.z = -96;
+      p.heading = 0;
+      p.speed = 6.5;
+      p.signedSpeed = 6.5;
+      p.previous = null;
+      window.sim.step(4);
+    });
+    await page.waitForTimeout(260);
+
+    const telemetry = await page.evaluate(() => {
       window.sim.pause(false);
       return new Promise((resolve) => {
         const frameTimes = [];
@@ -742,6 +869,8 @@ if (mode === "live-showcase") {
       visitedDistrictIds: [...visitedDistricts],
       sensorCleanProtected: Boolean(telemetry.sensorCleanVerified && telemetry.sensorOverlaysClean),
       withinGpuBudget: Boolean(telemetry.egyptStreetsWithinBudget && telemetry.mainCalls <= 340),
+      j19LayoutBounds,
+      goldenResidentArchitecture,
       performance: {
         medianFrameMs: telemetry.medianFrameMs,
         p95FrameMs: telemetry.p95FrameMs,

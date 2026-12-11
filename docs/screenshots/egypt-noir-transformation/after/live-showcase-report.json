@@ -1,10 +1,10 @@
 {
-  "capturedAt": "2026-12-10T16:57:48.075Z",
+  "capturedAt": "2026-12-10T23:47:57.901Z",
   "heroProfile": "cairo-noir-rain-2am",
   "pageErrorCount": 0,
   "consoleErrorCount": 0,
   "goldenCameraCount": 7,
-  "totalScreenshots": 16,
+  "totalScreenshots": 19,
   "districtsVisited": 8,
   "visitedDistrictIds": [
     "historic-quarter",
@@ -18,12 +18,39 @@
   ],
   "sensorCleanProtected": true,
   "withinGpuBudget": true,
+  "j19LayoutBounds": {
+    "nnBottom": 582,
+    "camTop": 596,
+    "camHidden": false
+  },
+  "goldenResidentArchitecture": {
+    "windows": 687,
+    "balconies": 96,
+    "shops": 29,
+    "tanks": 19,
+    "dishes": 11,
+    "airConditioners": 65,
+    "patches": 161,
+    "curbSegments": 357,
+    "awnings": 29,
+    "laundry": 79,
+    "partyWalls": 8,
+    "drainpipes": 45,
+    "wallAds": 13,
+    "pigeonTowers": 3,
+    "rebarStarters": 24,
+    "brickTops": 4,
+    "marketStalls": 10,
+    "forecourtSlabs": 6953,
+    "drains": 592,
+    "curbBlocks": 8182
+  },
   "performance": {
-    "medianFrameMs": 26.6,
-    "p95FrameMs": 35.5,
-    "lastFrameWorkMs": 26.19999998807907,
-    "mainDrawCalls": 323,
-    "mainTriangles": 958760
+    "medianFrameMs": 19,
+    "p95FrameMs": 24,
+    "lastFrameWorkMs": 16.5,
+    "mainDrawCalls": 258,
+    "mainTriangles": 935055
   },
   "worldSummary": {
     "activeCandidate": "cairo-noir-rain-2am",
@@ -43,6 +70,57 @@
     "totalNamedRoads": 32,
     "totalStorefrontSigns": 32,
     "totalNavigationPlaces": 19,
+    "architecture": {
+      "registeredBuildings": 231,
+      "urbanInfillBuildings": 119,
+      "plannedBrickTops": 53,
+      "plannedRebarRoofs": 84,
+      "plannedPigeonTowers": 38,
+      "plannedPartyWalls": 81,
+      "residentCounts": {
+        "windows": 1481,
+        "balconies": 213,
+        "shops": 58,
+        "tanks": 34,
+        "dishes": 14,
+        "airConditioners": 79,
+        "patches": 161,
+        "curbSegments": 357,
+        "awnings": 58,
+        "laundry": 160,
+        "partyWalls": 0,
+        "drainpipes": 51,
+        "wallAds": 0,
+        "pigeonTowers": 0,
+        "rebarStarters": 0,
+        "brickTops": 0,
+        "marketStalls": 13,
+        "forecourtSlabs": 6953,
+        "drains": 592,
+        "curbBlocks": 8182
+      }
+    },
+    "pedestrianWardrobe": {
+      "totalPedestrians": 280,
+      "distinctSilhouettes": 10,
+      "hijabCount": 93,
+      "galabeyaCount": 40,
+      "hoodCount": 71,
+      "umbrellaCount": 37,
+      "shortsCount": 0,
+      "histogram": {
+        "galabeya-scarf": 20,
+        "hijab-long-coat": 31,
+        "hooded-field-coat": 36,
+        "wool-peacoat": 36,
+        "hijab-cardigan": 31,
+        "hooded-puffer": 35,
+        "hijab-long-skirt": 31,
+        "quilted-jacket": 20,
+        "galabeya-taqiyah": 20,
+        "sweater-and-trousers": 20
+      }
+    },
     "atmosphere": {
       "styleId": "drive-cinematic-lowpoly-v1",
       "activeCandidateId": "cairo-noir-rain-2am",
@@ -56,7 +134,7 @@
       "playerStreetKeyIntensity": 3.8,
       "sunElevationDeg": 29.05,
       "hasSkyDome": true,
-      "contactShadowCount": 42,
+      "contactShadowCount": 39,
       "hasCinematicRoadPbr": true,
       "hasCinematicSidewalkPbr": true,
       "roadColorHex": 14209736,
@@ -115,8 +193,8 @@
         "maxHeightM": 176,
         "visible": true,
         "nightWeight": 1,
-        "beaconOn": true,
-        "beamAngle": 3.499891295731728,
+        "beaconOn": false,
+        "beamAngle": 0.0064402649398719695,
         "disposed": false,
         "withinBudget": true,
         "world": true
@@ -1243,7 +1321,10 @@
         "disposed": false,
         "plateAtlas": true,
         "withinBudget": true,
-        "camera": null
+        "camera": {
+          "x": -183,
+          "z": -100.34827931929205
+        }
       },
       "rainAtmosphere": {
         "rainRate": 0.55,
@@ -1268,10 +1349,10 @@
       "wetness": 0.68,
       "rainRate": 0.55,
       "lightingBands": 0,
-      "patchedMaterials": 595,
+      "patchedMaterials": 783,
       "outlinedMeshes": 0,
       "sensorCleanMode": false,
-      "sensorCleanTransitions": 24,
+      "sensorCleanTransitions": 18,
       "sensorCleanVerified": true
     },
     "audio": {
@@ -1295,55 +1376,59 @@
         "traffic": 0.30250000000000005,
         "pursuit": 0.3364
       },
+      "waveform": {
+        "rmsAmplitude": 0.007026,
+        "peakAmplitude": 0.015232
+      },
       "exteriorCutoffHz": 860,
       "rainRate": 0.55,
       "wetness": 0.68,
       "cameraMode": "chase",
-      "tireGain": 0,
+      "tireGain": 0.005467137578889228,
       "depthM": 0,
       "playerEngine": {
-        "kind": "microbus",
-        "rpm": 770,
+        "kind": "suv",
+        "rpm": 1690.5621540221189,
         "load": 0
       },
       "trafficEngines": [
         {
-          "id": "traffic-60",
-          "kind": "car",
-          "distance": 5.765586620770783,
-          "gain": 0.4852832226196116
+          "id": "traffic-46",
+          "kind": "tuktuk-4t",
+          "distance": 9.410082559085502,
+          "gain": 0.2663206867373047
         },
         {
           "id": "traffic-43",
           "kind": "car",
-          "distance": 12.65228506422868,
-          "gain": 0.24519790178735795
+          "distance": 12.776886218035619,
+          "gain": 0.2429485044489557
         },
         {
-          "id": "traffic-101",
-          "kind": "tuktuk-4t",
-          "distance": 12.85748119852717,
-          "gain": 0.19820503492849745
+          "id": "traffic-60",
+          "kind": "car",
+          "distance": 13.21117712776266,
+          "gain": 0.23541175038973988
         },
         {
-          "id": "traffic-11",
-          "kind": "tuktuk-4t",
-          "distance": 13.246545743144699,
-          "gain": 0.19260264617138262
+          "id": "traffic-114",
+          "kind": "car",
+          "distance": 18.421202955720396,
+          "gain": 0.1711497397550252
         }
       ],
       "sirens": [],
       "venues": [],
       "listener": {
         "x": -183,
-        "y": 3.8800000000000026,
-        "z": -99.13905555555206,
-        "heading": 0
+        "y": 3.9551341536655,
+        "z": -100.34827931929205,
+        "heading": -0.00001466441370602906
       },
       "scheduled": {
-        "roof": 88,
-        "pavement": 62,
-        "splash": 0,
+        "roof": 109,
+        "pavement": 72,
+        "splash": 2,
         "horn": 0,
         "workshop": 0
       },
@@ -1355,7 +1440,7 @@
         "limit": 3
       },
       "cues": {
-        "beat": 0,
+        "beat": 14,
         "pickup": 0,
         "crash": 0,
         "use": 0
@@ -1365,293 +1450,347 @@
   "shots": [
     {
       "fileName": "01-golden-chase-camera.png",
-      "bytes": 857169,
+      "bytes": 857937,
       "width": 1440,
       "height": 900,
-      "meanLuma": 0.171,
+      "meanLuma": 0.1653,
       "meanRgb": [
-        0.1617,
-        0.1715,
-        0.1933
+        0.1541,
+        0.1662,
+        0.1893
       ],
       "lumaP10": 0.0564,
-      "lumaP50": 0.147,
-      "lumaP90": 0.3042,
+      "lumaP50": 0.1451,
+      "lumaP90": 0.2972,
       "crushedDarkRatio": 0,
       "blownWhiteRatio": 0,
-      "contrastRatio": 4.245
+      "contrastRatio": 4.154
     },
     {
       "fileName": "02-golden-driver-camera.png",
-      "bytes": 821640,
+      "bytes": 811714,
       "width": 1440,
       "height": 900,
-      "meanLuma": 0.1859,
+      "meanLuma": 0.1821,
       "meanRgb": [
-        0.1855,
-        0.1859,
-        0.1874
+        0.1814,
+        0.182,
+        0.1845
       ],
-      "lumaP10": 0.0518,
-      "lumaP50": 0.1454,
-      "lumaP90": 0.3853,
+      "lumaP10": 0.0513,
+      "lumaP50": 0.1453,
+      "lumaP90": 0.3729,
       "crushedDarkRatio": 0,
       "blownWhiteRatio": 0,
-      "contrastRatio": 5.642
+      "contrastRatio": 5.513
     },
     {
       "fileName": "03-golden-street-level.png",
-      "bytes": 860596,
+      "bytes": 863375,
       "width": 1440,
       "height": 900,
-      "meanLuma": 0.164,
+      "meanLuma": 0.1596,
       "meanRgb": [
-        0.1552,
-        0.1642,
-        0.1879
+        0.1498,
+        0.16,
+        0.1844
       ],
-      "lumaP10": 0.0533,
-      "lumaP50": 0.1449,
-      "lumaP90": 0.2928,
+      "lumaP10": 0.0535,
+      "lumaP50": 0.1417,
+      "lumaP90": 0.2852,
       "crushedDarkRatio": 0,
       "blownWhiteRatio": 0,
-      "contrastRatio": 4.269
+      "contrastRatio": 4.151
     },
     {
       "fileName": "04-golden-vehicle-closeup.png",
-      "bytes": 788054,
+      "bytes": 742059,
       "width": 1440,
       "height": 900,
-      "meanLuma": 0.195,
+      "meanLuma": 0.1683,
       "meanRgb": [
-        0.2124,
-        0.1905,
-        0.1882
+        0.1757,
+        0.1649,
+        0.1797
       ],
-      "lumaP10": 0.0664,
-      "lumaP50": 0.1763,
-      "lumaP90": 0.3564,
-      "crushedDarkRatio": 0.0003,
+      "lumaP10": 0.0669,
+      "lumaP50": 0.1568,
+      "lumaP90": 0.2771,
+      "crushedDarkRatio": 0.0007,
       "blownWhiteRatio": 0,
-      "contrastRatio": 4.356
+      "contrastRatio": 3.416
     },
     {
       "fileName": "05-golden-elevated-neighborhood.png",
-      "bytes": 1019850,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1559,
-      "meanRgb": [
-        0.1452,
-        0.157,
-        0.1762
-      ],
-      "lumaP10": 0.0687,
-      "lumaP50": 0.1481,
-      "lumaP90": 0.234,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 2.863
-    },
-    {
-      "fileName": "06-golden-wide-intersection.png",
-      "bytes": 1048430,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.167,
-      "meanRgb": [
-        0.1592,
-        0.1674,
-        0.1865
-      ],
-      "lumaP10": 0.0693,
-      "lumaP50": 0.1525,
-      "lumaP90": 0.273,
-      "crushedDarkRatio": 0.0001,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.283
-    },
-    {
-      "fileName": "07-golden-director-view.png",
-      "bytes": 863005,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1229,
-      "meanRgb": [
-        0.1205,
-        0.1213,
-        0.1462
-      ],
-      "lumaP10": 0.0236,
-      "lumaP50": 0.0853,
-      "lumaP90": 0.2642,
-      "crushedDarkRatio": 0.0474,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 6.525
-    },
-    {
-      "fileName": "05-elevated-neighborhood.png",
-      "bytes": 737595,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1523,
-      "meanRgb": [
-        0.1391,
-        0.154,
-        0.1747
-      ],
-      "lumaP10": 0.0906,
-      "lumaP50": 0.1194,
-      "lumaP90": 0.246,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 2.405
-    },
-    {
-      "fileName": "01-chase-camera.png",
-      "bytes": 982586,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1758,
-      "meanRgb": [
-        0.1684,
-        0.1758,
-        0.1983
-      ],
-      "lumaP10": 0.0718,
-      "lumaP50": 0.15,
-      "lumaP90": 0.2936,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.417
-    },
-    {
-      "fileName": "09-skyline-cairo-tower-corniche.png",
-      "bytes": 822131,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.2341,
-      "meanRgb": [
-        0.2511,
-        0.2299,
-        0.226
-      ],
-      "lumaP10": 0.1151,
-      "lumaP50": 0.1943,
-      "lumaP90": 0.4045,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.142
-    },
-    {
-      "fileName": "10-skyline-citadel-workshops.png",
-      "bytes": 776140,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1495,
-      "meanRgb": [
-        0.1642,
-        0.1454,
-        0.1475
-      ],
-      "lumaP10": 0.0429,
-      "lumaP50": 0.0718,
-      "lumaP90": 0.3794,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 6.35
-    },
-    {
-      "fileName": "11-king-long-microbus-rain.png",
-      "bytes": 988448,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1687,
-      "meanRgb": [
-        0.1577,
-        0.1695,
-        0.1935
-      ],
-      "lumaP10": 0.069,
-      "lumaP50": 0.1418,
-      "lumaP90": 0.2804,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.377
-    },
-    {
-      "fileName": "12-daylight-preserved-cairo.png",
-      "bytes": 1142032,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.3435,
-      "meanRgb": [
-        0.3746,
-        0.3385,
-        0.3015
-      ],
-      "lumaP10": 0.1804,
-      "lumaP50": 0.2361,
-      "lumaP90": 0.6731,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.458
-    },
-    {
-      "fileName": "08-ui-phone-minimap.png",
-      "bytes": 882673,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1677,
-      "meanRgb": [
-        0.1548,
-        0.1689,
-        0.1933
-      ],
-      "lumaP10": 0.0757,
-      "lumaP50": 0.1416,
-      "lumaP90": 0.2653,
-      "crushedDarkRatio": 0,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 2.981
-    },
-    {
-      "fileName": "13-cars-view-drive-sense.png",
-      "bytes": 860605,
-      "width": 1440,
-      "height": 900,
-      "meanLuma": 0.1628,
-      "meanRgb": [
-        0.1463,
-        0.1647,
-        0.1926
-      ],
-      "lumaP10": 0.0745,
-      "lumaP50": 0.1383,
-      "lumaP90": 0.2642,
-      "crushedDarkRatio": 0.0006,
-      "blownWhiteRatio": 0,
-      "contrastRatio": 3.007
-    },
-    {
-      "fileName": "14-neural-net-and-cars-view.png",
-      "bytes": 850159,
+      "bytes": 993711,
       "width": 1440,
       "height": 900,
       "meanLuma": 0.1572,
       "meanRgb": [
-        0.1456,
-        0.1585,
-        0.1783
+        0.1443,
+        0.1587,
+        0.1807
       ],
-      "lumaP10": 0.0742,
-      "lumaP50": 0.1256,
-      "lumaP90": 0.2606,
+      "lumaP10": 0.0614,
+      "lumaP50": 0.1418,
+      "lumaP90": 0.2511,
       "crushedDarkRatio": 0,
       "blownWhiteRatio": 0,
-      "contrastRatio": 2.977
+      "contrastRatio": 3.331
+    },
+    {
+      "fileName": "06-golden-wide-intersection.png",
+      "bytes": 1046794,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1648,
+      "meanRgb": [
+        0.1567,
+        0.1652,
+        0.1849
+      ],
+      "lumaP10": 0.0698,
+      "lumaP50": 0.1524,
+      "lumaP90": 0.2712,
+      "crushedDarkRatio": 0.0001,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.243
+    },
+    {
+      "fileName": "07-golden-director-view.png",
+      "bytes": 846080,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1188,
+      "meanRgb": [
+        0.1114,
+        0.1186,
+        0.1433
+      ],
+      "lumaP10": 0.0238,
+      "lumaP50": 0.0859,
+      "lumaP90": 0.2476,
+      "crushedDarkRatio": 0.0433,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 6.104
+    },
+    {
+      "fileName": "05-elevated-neighborhood.png",
+      "bytes": 727456,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1529,
+      "meanRgb": [
+        0.1397,
+        0.1545,
+        0.1752
+      ],
+      "lumaP10": 0.0897,
+      "lumaP50": 0.1194,
+      "lumaP90": 0.246,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.425
+    },
+    {
+      "fileName": "01-chase-camera.png",
+      "bytes": 976718,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1738,
+      "meanRgb": [
+        0.1661,
+        0.1738,
+        0.1963
+      ],
+      "lumaP10": 0.0712,
+      "lumaP50": 0.1489,
+      "lumaP90": 0.2877,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.375
+    },
+    {
+      "fileName": "09-skyline-cairo-tower-corniche.png",
+      "bytes": 797912,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.2168,
+      "meanRgb": [
+        0.2327,
+        0.213,
+        0.2074
+      ],
+      "lumaP10": 0.0667,
+      "lumaP50": 0.1832,
+      "lumaP90": 0.3965,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.803
+    },
+    {
+      "fileName": "10-skyline-citadel-workshops.png",
+      "bytes": 782006,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1513,
+      "meanRgb": [
+        0.1657,
+        0.1472,
+        0.1496
+      ],
+      "lumaP10": 0.0449,
+      "lumaP50": 0.0718,
+      "lumaP90": 0.3814,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 6.188
+    },
+    {
+      "fileName": "11-king-long-microbus-rain.png",
+      "bytes": 988466,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1679,
+      "meanRgb": [
+        0.1561,
+        0.1688,
+        0.1938
+      ],
+      "lumaP10": 0.0679,
+      "lumaP50": 0.1426,
+      "lumaP90": 0.2824,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.442
+    },
+    {
+      "fileName": "12-daylight-preserved-cairo.png",
+      "bytes": 1138241,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.3431,
+      "meanRgb": [
+        0.3741,
+        0.3381,
+        0.3012
+      ],
+      "lumaP10": 0.1804,
+      "lumaP50": 0.2359,
+      "lumaP90": 0.6746,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.466
+    },
+    {
+      "fileName": "08-ui-phone-minimap.png",
+      "bytes": 881697,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1671,
+      "meanRgb": [
+        0.1536,
+        0.1685,
+        0.1936
+      ],
+      "lumaP10": 0.0752,
+      "lumaP50": 0.1418,
+      "lumaP90": 0.2648,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 2.993
+    },
+    {
+      "fileName": "13-cars-view-drive-sense.png",
+      "bytes": 865650,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1622,
+      "meanRgb": [
+        0.145,
+        0.1641,
+        0.1928
+      ],
+      "lumaP10": 0.0748,
+      "lumaP50": 0.1376,
+      "lumaP90": 0.2656,
+      "crushedDarkRatio": 0.0006,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.012
+    },
+    {
+      "fileName": "14-neural-net-and-cars-view.png",
+      "bytes": 877677,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.157,
+      "meanRgb": [
+        0.1461,
+        0.158,
+        0.1792
+      ],
+      "lumaP10": 0.069,
+      "lumaP50": 0.1259,
+      "lumaP90": 0.2608,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 3.157
+    },
+    {
+      "fileName": "15-live-motion-t0.png",
+      "bytes": 831819,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1659,
+      "meanRgb": [
+        0.1564,
+        0.1662,
+        0.1908
+      ],
+      "lumaP10": 0.0524,
+      "lumaP50": 0.1504,
+      "lumaP90": 0.3025,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.452
+    },
+    {
+      "fileName": "16-live-motion-t1.png",
+      "bytes": 859127,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1585,
+      "meanRgb": [
+        0.1483,
+        0.159,
+        0.1834
+      ],
+      "lumaP10": 0.0533,
+      "lumaP50": 0.1431,
+      "lumaP90": 0.2837,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.144
+    },
+    {
+      "fileName": "17-braking-twin-tail-glints.png",
+      "bytes": 907688,
+      "width": 1440,
+      "height": 900,
+      "meanLuma": 0.1721,
+      "meanRgb": [
+        0.1629,
+        0.1726,
+        0.1936
+      ],
+      "lumaP10": 0.0575,
+      "lumaP50": 0.1561,
+      "lumaP90": 0.3118,
+      "crushedDarkRatio": 0,
+      "blownWhiteRatio": 0,
+      "contrastRatio": 4.284
     }
   ],
   "videoFile": "gameplay-cairo-2am-noir.webm",
-  "videoBytes": 7692361
+  "videoBytes": 8848638
 }
