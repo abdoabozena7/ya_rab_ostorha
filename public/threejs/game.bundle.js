@@ -5203,6 +5203,680 @@
     }
   });
 
+  // src/core/vehicle-state.js
+  function getNativeContactDetail(contactObj) {
+    return contactObj ? nativeContactDetailMap.get(contactObj) ?? null : null;
+  }
+  function createPartDamageState() {
+    return {
+      hood: { damage: 0, state: "intact", unlatched: false, detached: false },
+      frontBumper: {
+        damage: 0,
+        state: "intact",
+        unclippedLeft: false,
+        unclippedRight: false,
+        detached: false
+      },
+      grille: { damage: 0, state: "intact", cracked: false, detached: false },
+      headlampLeft: { damage: 0, state: "intact", cracked: false, shattered: false },
+      headlampRight: { damage: 0, state: "intact", cracked: false, shattered: false },
+      windshield: { damage: 0, state: "intact", cracked: false, shattered: false },
+      mirrorLeft: { damage: 0, state: "intact", dangling: false, detached: false },
+      mirrorRight: { damage: 0, state: "intact", dangling: false, detached: false },
+      doorLeft: { damage: 0, state: "intact", ajar: false, claddingLoose: false },
+      doorRight: { damage: 0, state: "intact", ajar: false, claddingLoose: false },
+      rearBumper: {
+        damage: 0,
+        state: "intact",
+        unclippedLeft: false,
+        unclippedRight: false,
+        detached: false
+      },
+      rearHatch: { damage: 0, state: "intact", ajar: false, glassCracked: false },
+      spareCarrier: { damage: 0, state: "intact", tilted: false, detached: false },
+      tailLampLeft: { damage: 0, state: "intact", cracked: false, shattered: false },
+      tailLampRight: { damage: 0, state: "intact", cracked: false, shattered: false },
+      exhaust: { damage: 0, state: "intact", sagging: false, detached: false },
+      radiator: { damage: 0, state: "intact", leaking: false }
+    };
+  }
+  function cloneParts(parts) {
+    const fresh = createPartDamageState();
+    if (!parts || typeof parts !== "object") return fresh;
+    for (const id2 of VEHICLE_PART_IDS) {
+      if (parts[id2] && typeof parts[id2] === "object") {
+        fresh[id2] = { ...fresh[id2], ...parts[id2] };
+      }
+    }
+    return fresh;
+  }
+  function cloneLastImpact(lastImpact) {
+    if (!lastImpact) return null;
+    return {
+      ...lastImpact,
+      ...Array.isArray(lastImpact.brokenParts) ? { brokenParts: [...lastImpact.brokenParts] } : {},
+      ...Array.isArray(lastImpact.detachedParts) ? { detachedParts: [...lastImpact.detachedParts] } : {}
+    };
+  }
+  function cloneDamage(previousDamage) {
+    const source = previousDamage ?? {};
+    return {
+      front: source.front ?? 0,
+      rear: source.rear ?? 0,
+      left: source.left ?? 0,
+      right: source.right ?? 0,
+      total: source.total ?? 0,
+      impactCount: source.impactCount ?? 0,
+      lastImpact: cloneLastImpact(source.lastImpact ?? null),
+      brokenCount: source.brokenCount ?? 0,
+      detachedCount: source.detachedCount ?? 0,
+      parts: cloneParts(source.parts)
+    };
+  }
+  function createVehicleState(body2) {
+    const dimensions = playerVehicleDimensions(body2);
+    return {
+      wheelAngles: { frontLeft: 0, frontRight: 0 },
+      wheelSpinRad: 0,
+      steeringWheelRad: 0,
+      suspension: {
+        pitchRad: 0,
+        rollRad: 0,
+        heaveM: 0,
+        pitchVelocityRadS: 0,
+        rollVelocityRadS: 0,
+        heaveVelocityMps: 0,
+        wheelOffsetsM: Object.fromEntries(wheelNames.map((name) => [name, 0]))
+      },
+      wheelLoadsN: Object.fromEntries(
+        wheelNames.map((name) => [name, staticVehicleWheelLoadN(dimensions, name.startsWith("front"))])
+      ),
+      controls: { throttle: 0, brake: 0, gear: "N" },
+      contact: null,
+      damage: {
+        front: 0,
+        rear: 0,
+        left: 0,
+        right: 0,
+        total: 0,
+        impactCount: 0,
+        lastImpact: null,
+        brokenCount: 0,
+        detachedCount: 0,
+        parts: createPartDamageState()
+      },
+      interaction: createDefaultWheelInteractionState(),
+      nitroCharge: 1,
+      nitroActive: false,
+      nitroIntensity: 0,
+      nitroSuppressedByPedestrian: false
+    };
+  }
+  function round42(value) {
+    if (!Number.isFinite(value)) return 0;
+    const rounded = Math.round(value * 1e4) / 1e4;
+    return Object.is(rounded, -0) ? 0 : rounded;
+  }
+  function addPartDamage(part, delta) {
+    if (!Number.isFinite(delta) || delta <= 0) return;
+    part.damage = clamp2(part.damage + delta, 0, 1);
+  }
+  function derivePartState(part) {
+    if (part.detached) return "detached";
+    if (part.shattered) return "shattered";
+    if (part.unlatched) return "unlatched";
+    if (part.ajar) return "ajar";
+    if (part.dangling) return "dangling";
+    if ((part.unclippedLeft || part.unclippedRight) && part.damage >= 0.85) return "crushed";
+    if (part.unclippedLeft || part.unclippedRight) return "unclipped";
+    if (part.leaking) return "leaking";
+    if (part.tilted) return "tilted";
+    if (part.sagging) return "sagging";
+    if (part.cracked || part.glassCracked) return "cracked";
+    if (part.damage >= 0.05) return "dented";
+    return "intact";
+  }
+  function updateHoodFlags(part) {
+    if (part.damage >= 0.32) part.unlatched = true;
+    if (part.damage >= 0.85) part.detached = true;
+  }
+  function updateBumperFlags(part, leftBias, rightBias) {
+    if (part.damage >= 0.28 && leftBias >= 0.7) part.unclippedLeft = true;
+    if (part.damage >= 0.28 && rightBias >= 0.7) part.unclippedRight = true;
+  }
+  function updateGrilleFlags(part) {
+    if (part.damage >= 0.2) part.cracked = true;
+    if (part.damage >= 0.78) part.detached = true;
+  }
+  function updateHeadlampFlags(part) {
+    if (part.damage >= 0.2) part.cracked = true;
+    if (part.damage >= 0.4) part.shattered = true;
+  }
+  function updateWindshieldFlags(part) {
+    if (part.damage >= 0.24) part.cracked = true;
+    if (part.damage >= 0.62) part.shattered = true;
+  }
+  function updateMirrorFlags(part) {
+    if (part.damage >= 0.18) part.dangling = true;
+    if (part.damage >= 0.48) part.detached = true;
+  }
+  function updateDoorFlags(part) {
+    if (part.damage >= 0.34) part.ajar = true;
+    if (part.damage >= 0.46) part.claddingLoose = true;
+  }
+  function updateRearHatchFlags(part) {
+    if (part.damage >= 0.34) part.ajar = true;
+    if (part.damage >= 0.26) part.glassCracked = true;
+  }
+  function updateSpareCarrierFlags(part) {
+    if (part.damage >= 0.24) part.tilted = true;
+    if (part.damage >= 0.68) part.detached = true;
+  }
+  function updateTailLampFlags(part) {
+    if (part.damage >= 0.2) part.cracked = true;
+    if (part.damage >= 0.38) part.shattered = true;
+  }
+  function updateExhaustFlags(part) {
+    if (part.damage >= 0.26) part.sagging = true;
+    if (part.damage >= 0.82) part.detached = true;
+  }
+  function updateRadiatorFlags(part) {
+    if (part.damage >= 0.36) part.leaking = true;
+  }
+  function resolveImpactOffsets(impact = {}, after = null) {
+    const dimensions = playerVehicleDimensions(after);
+    const halfWidth = dimensions.widthM / 2;
+    const halfLength = dimensions.lengthM / 2;
+    const hasExplicitLat = Number.isFinite(impact.lateralOffsetM);
+    const hasExplicitLong = Number.isFinite(impact.longitudinalOffsetM);
+    let derivedLat = 0;
+    let derivedLong = 0;
+    if ((!hasExplicitLat || !hasExplicitLong) && after && Number.isFinite(impact.otherX) && Number.isFinite(impact.otherZ) && Number.isFinite(after.x) && Number.isFinite(after.z)) {
+      const heading2 = Number.isFinite(after.heading) ? after.heading : 0;
+      const s = Math.sin(heading2);
+      const c = Math.cos(heading2);
+      const dx = impact.otherX - after.x;
+      const dz = impact.otherZ - after.z;
+      derivedLat = clamp2(dx * c - dz * s, -halfWidth, halfWidth);
+      derivedLong = clamp2(dx * s + dz * c, -halfLength, halfLength);
+    } else if ((!hasExplicitLat || !hasExplicitLong) && impact.normal && Number.isFinite(impact.normal.x) && Number.isFinite(impact.normal.z)) {
+      const heading2 = Number.isFinite(after?.heading) ? after.heading : 0;
+      const s = Math.sin(heading2);
+      const c = Math.cos(heading2);
+      const nForward = impact.normal.x * s + impact.normal.z * c;
+      const nRight = impact.normal.x * c - impact.normal.z * s;
+      if (impact.side === "front" || impact.side === "rear") {
+        derivedLat = clamp2(nRight * halfWidth * Math.SQRT2, -halfWidth, halfWidth);
+      } else if (impact.side === "left" || impact.side === "right") {
+        derivedLong = clamp2(nForward * halfLength * Math.SQRT2, -halfLength, halfLength);
+      }
+    }
+    const lateralOffsetM = hasExplicitLat ? clamp2(impact.lateralOffsetM, -halfWidth, halfWidth) : derivedLat;
+    const longitudinalOffsetM = hasExplicitLong ? clamp2(impact.longitudinalOffsetM, -halfLength, halfLength) : derivedLong;
+    return {
+      lateralOffsetM: Object.is(lateralOffsetM, -0) ? 0 : lateralOffsetM,
+      longitudinalOffsetM: Object.is(longitudinalOffsetM, -0) ? 0 : longitudinalOffsetM
+    };
+  }
+  function applyLocalizedPartDamage(damage2, impact = {}, after = null) {
+    if (!damage2.parts) damage2.parts = createPartDamageState();
+    const parts = damage2.parts;
+    const prevState = {};
+    const prevDetached = {};
+    const prevShattered = {};
+    for (const id2 of VEHICLE_PART_IDS) {
+      prevState[id2] = parts[id2].state;
+      prevDetached[id2] = Boolean(parts[id2].detached);
+      prevShattered[id2] = Boolean(parts[id2].shattered);
+    }
+    const side = impact.side;
+    const dimensions = playerVehicleDimensions(after);
+    const energyJ = Number.isFinite(impact.energyJ) ? Math.max(0, impact.energyJ) : 0;
+    const energyNorm = clamp2(energyJ / 45e3, 0, 1.8);
+    const { lateralOffsetM, longitudinalOffsetM } = resolveImpactOffsets(impact, after);
+    const latNorm = clamp2(lateralOffsetM / (dimensions.widthM * 0.45), -1, 1);
+    const leftBias = clamp2(
+      1 - Math.max(0, latNorm) * 0.72 + Math.max(0, -latNorm) * 0.45,
+      0.25,
+      1.45
+    );
+    const rightBias = clamp2(
+      1 - Math.max(0, -latNorm) * 0.72 + Math.max(0, latNorm) * 0.45,
+      0.25,
+      1.45
+    );
+    const centerBias = clamp2(1.12 - Math.abs(latNorm) * 0.45, 0.55, 1.15);
+    if (side === "front") {
+      addPartDamage(parts.frontBumper, energyNorm * 0.95);
+      updateBumperFlags(parts.frontBumper, leftBias, rightBias);
+      addPartDamage(parts.grille, energyNorm * 0.88 * centerBias);
+      updateGrilleFlags(parts.grille);
+      addPartDamage(parts.hood, energyNorm * 0.85 * centerBias);
+      updateHoodFlags(parts.hood);
+      addPartDamage(parts.headlampLeft, energyNorm * 0.92 * leftBias);
+      updateHeadlampFlags(parts.headlampLeft);
+      addPartDamage(parts.headlampRight, energyNorm * 0.92 * rightBias);
+      updateHeadlampFlags(parts.headlampRight);
+      addPartDamage(parts.windshield, Math.max(0, energyNorm - 0.22) * 0.78);
+      updateWindshieldFlags(parts.windshield);
+      addPartDamage(parts.radiator, Math.max(0, energyNorm - 0.18) * 0.85 * centerBias);
+      updateRadiatorFlags(parts.radiator);
+      if (Math.abs(latNorm) > 0.45 && energyNorm > 0.35) {
+        const cornerMirror = latNorm < 0 ? parts.mirrorLeft : parts.mirrorRight;
+        addPartDamage(cornerMirror, 0.42 * energyNorm);
+        updateMirrorFlags(cornerMirror);
+      }
+    } else if (side === "rear") {
+      addPartDamage(parts.rearBumper, energyNorm * 0.95);
+      updateBumperFlags(parts.rearBumper, leftBias, rightBias);
+      addPartDamage(parts.rearHatch, energyNorm * 0.88 * centerBias);
+      updateRearHatchFlags(parts.rearHatch);
+      addPartDamage(parts.spareCarrier, energyNorm * 0.82 * centerBias);
+      updateSpareCarrierFlags(parts.spareCarrier);
+      addPartDamage(parts.tailLampLeft, energyNorm * 0.9 * leftBias);
+      updateTailLampFlags(parts.tailLampLeft);
+      addPartDamage(parts.tailLampRight, energyNorm * 0.9 * rightBias);
+      updateTailLampFlags(parts.tailLampRight);
+      addPartDamage(parts.exhaust, energyNorm * 0.76);
+      updateExhaustFlags(parts.exhaust);
+    } else if (side === "left" || side === "right") {
+      const isLeft = side === "left";
+      const door = isLeft ? parts.doorLeft : parts.doorRight;
+      const mirror = isLeft ? parts.mirrorLeft : parts.mirrorRight;
+      addPartDamage(door, energyNorm * 0.92);
+      updateDoorFlags(door);
+      addPartDamage(mirror, energyNorm * 1.05);
+      updateMirrorFlags(mirror);
+      const longNorm = clamp2(
+        longitudinalOffsetM / (dimensions.lengthM * 0.42),
+        -1,
+        1
+      );
+      if (longNorm > 0.25) {
+        const headlamp = isLeft ? parts.headlampLeft : parts.headlampRight;
+        addPartDamage(headlamp, 0.55 * energyNorm);
+        updateHeadlampFlags(headlamp);
+        addPartDamage(parts.frontBumper, 0.55 * energyNorm);
+        updateBumperFlags(parts.frontBumper, isLeft ? 1 : 0, isLeft ? 0 : 1);
+      } else if (longNorm < -0.25) {
+        const tailLamp = isLeft ? parts.tailLampLeft : parts.tailLampRight;
+        addPartDamage(tailLamp, 0.55 * energyNorm);
+        updateTailLampFlags(tailLamp);
+        addPartDamage(parts.rearBumper, 0.55 * energyNorm);
+        updateBumperFlags(parts.rearBumper, isLeft ? 1 : 0, isLeft ? 0 : 1);
+      }
+      if (energyNorm >= 0.65) {
+        addPartDamage(parts.windshield, energyNorm * 0.42);
+        updateWindshieldFlags(parts.windshield);
+      }
+    }
+    const brokenParts = [];
+    const detachedParts = [];
+    let brokenCount = 0;
+    let detachedCount = 0;
+    let shatteredGlass = false;
+    for (const id2 of VEHICLE_PART_IDS) {
+      const part = parts[id2];
+      part.state = derivePartState(part);
+      if (part.state !== "intact") brokenCount++;
+      if (part.detached === true) detachedCount++;
+      if (part.state !== prevState[id2] && part.state !== "intact") {
+        brokenParts.push(id2);
+      }
+      if (!prevDetached[id2] && part.detached === true) {
+        detachedParts.push(id2);
+      }
+    }
+    for (const id2 of glassPartIds) {
+      if (!prevShattered[id2] && parts[id2].shattered === true) {
+        shatteredGlass = true;
+      }
+    }
+    damage2.brokenCount = brokenCount;
+    damage2.detachedCount = detachedCount;
+    return {
+      lateralOffsetM: round42(lateralOffsetM),
+      longitudinalOffsetM: round42(longitudinalOffsetM),
+      brokenParts,
+      detachedParts,
+      shatteredGlass
+    };
+  }
+  function wheelAngles(steer, dimensions) {
+    if (Math.abs(steer) < 1e-10) return { frontLeft: 0, frontRight: 0 };
+    const sign2 = Math.sign(steer);
+    const radius = dimensions.wheelbaseM / Math.tan(Math.abs(steer));
+    const inner = Math.atan(
+      dimensions.wheelbaseM / (radius - dimensions.trackM / 2)
+    );
+    const outer = Math.atan(
+      dimensions.wheelbaseM / (radius + dimensions.trackM / 2)
+    );
+    return sign2 > 0 ? { frontLeft: outer, frontRight: inner } : { frontLeft: -inner, frontRight: -outer };
+  }
+  function spring(value, velocity, target3, frequency, limit, dt) {
+    const displacement = value - target3;
+    const coefficient = velocity + frequency * displacement;
+    const decay = Math.exp(-frequency * dt);
+    const raw = target3 + (displacement + coefficient * dt) * decay;
+    const result = clamp2(raw, -limit, limit);
+    const speed = result === raw ? (velocity - frequency * coefficient * dt) * decay : 0;
+    return {
+      value: Math.abs(result) < 1e-12 ? 0 : result,
+      velocity: Math.abs(speed) < 1e-12 ? 0 : speed
+    };
+  }
+  function dent(damage2, impact, tick, after, mergeSameStep = false) {
+    const { side, closingSpeedMps, energyJ } = impact;
+    damage2[side] = clamp2(damage2[side] + energyJ / 45e3, 0, 1);
+    damage2.total = 1 - damageSides.reduce((p, part) => p * (1 - damage2[part]), 1);
+    damage2.impactCount++;
+    const prevStepImpact = mergeSameStep ? damage2.lastImpact : null;
+    const localized = applyLocalizedPartDamage(damage2, impact, after);
+    const brokenParts = prevStepImpact ? [.../* @__PURE__ */ new Set([...prevStepImpact.brokenParts, ...localized.brokenParts])] : localized.brokenParts;
+    const detachedParts = prevStepImpact ? [.../* @__PURE__ */ new Set([...prevStepImpact.detachedParts, ...localized.detachedParts])] : localized.detachedParts;
+    damage2.lastImpact = {
+      side,
+      closingSpeedMps,
+      energyJ,
+      tick,
+      lateralOffsetM: localized.lateralOffsetM,
+      longitudinalOffsetM: localized.longitudinalOffsetM,
+      brokenParts,
+      detachedParts,
+      shatteredGlass: Boolean(prevStepImpact?.shatteredGlass || localized.shatteredGlass)
+    };
+  }
+  function advanceVehicleState(before, after, command, dt, {
+    tick = 0,
+    contact = null,
+    freshImpacts = null,
+    contactSeparated = false,
+    surface: surface2 = null,
+    curbScrub = null,
+    scraping = null,
+    driverCommand = null
+  } = {}) {
+    if (!Number.isFinite(dt) || dt <= 0)
+      throw new RangeError("Vehicle state needs a positive fixed step");
+    const dimensions = playerVehicleDimensions(before);
+    const microbus = dimensions === KING_LONG_MICROBUS;
+    const previous = before.vehicle ?? createVehicleState(before);
+    const steer = clamp2(after.steer ?? 0, -dimensions.maxSteerRad, dimensions.maxSteerRad);
+    const yaw = angleDelta(after.heading, before.heading);
+    const heading2 = before.heading + yaw / 2;
+    const dx = after.x - before.x;
+    const dz = after.z - before.z;
+    const forwardTravel = dx * Math.sin(heading2) + dz * Math.cos(heading2);
+    const signedTravel = Math.hypot(dx, dz) * Math.sign(forwardTravel);
+    const speed = after.speed ?? 0;
+    const oldSpeed = before.speed ?? 0;
+    const averageSpeed = (speed + oldSpeed) / 2;
+    const absSpeed = Math.abs(averageSpeed);
+    const acceleration = clamp2((speed - oldSpeed) / dt, -9, 9);
+    const lateral2 = clamp2(averageSpeed * yaw / dt, -8, 8);
+    const hasSurface = Boolean(surface2 && typeof surface2 === "object");
+    const terrainDeltaY = hasSurface ? (Number.isFinite(surface2.dhdx) ? surface2.dhdx : 0) * dx + (Number.isFinite(surface2.dhdz) ? surface2.dhdz : 0) * dz : 0;
+    const dy = (after.y ?? 0) - (before.y ?? 0) - terrainDeltaY;
+    const hasCurbStep = Math.abs(dy) > 2e-3;
+    const stepRate = hasCurbStep ? dy / Math.max(dt, 1 / 60) : 0;
+    const heaveImpulse = hasCurbStep ? -clamp2(stepRate * 0.38, -0.45, 0.45) : 0;
+    const forwardSign = forwardTravel < -1e-6 || Math.abs(forwardTravel) <= 1e-6 && averageSpeed < 0 ? -1 : 1;
+    const pitchImpulse = hasCurbStep ? -forwardSign * clamp2(stepRate * 0.12, -0.18, 0.18) : 0;
+    let surfaceHeaveImpulse = 0;
+    let surfaceRollImpulse = 0;
+    let surfacePitchImpulse = 0;
+    let slopePitchBias = 0;
+    let slopeRollBias = 0;
+    let gradeLoadTransfer = 0;
+    if (hasSurface) {
+      const gradeSin = Number.isFinite(surface2.gradeSin) ? clamp2(surface2.gradeSin, -0.35, 0.35) : 0;
+      const camberSin = Number.isFinite(surface2.camberSin) ? clamp2(surface2.camberSin, -0.35, 0.35) : 0;
+      slopePitchBias = clamp2(-gradeSin * 0.22, -0.04, 0.04);
+      slopeRollBias = clamp2(-camberSin * 0.14, -0.025, 0.025);
+      gradeLoadTransfer = dimensions.massKg * 9.81 * gradeSin * dimensions.centerOfMassHeightM / (2 * dimensions.wheelbaseM);
+      if (absSpeed > 0.4) {
+        const roughAmp = Number.isFinite(surface2.roughnessAmp) ? Math.max(0, surface2.roughnessAmp) : 0;
+        const roughFreq = Number.isFinite(surface2.roughnessFreq) ? Math.max(0, surface2.roughnessFreq) : 8;
+        const roughScale = roughAmp * clamp2(absSpeed / 10, 0, 1.3);
+        const phase = (after.x ?? 0) * 1.7 + (after.z ?? 0) * 2.3 + tick * 0.45 * roughFreq * dt;
+        surfaceHeaveImpulse += Math.sin(phase) * clamp2(roughScale * 2.4, -0.12, 0.12);
+        surfaceRollImpulse += Math.cos(phase * 1.37 + 0.6) * clamp2(roughScale * 3.2, -0.16, 0.16);
+        surfacePitchImpulse += Math.sin(phase * 0.83 - 0.4) * clamp2(roughScale * 1.8, -0.1, 0.1);
+        if (previous.surface && Number.isFinite(previous.surface.gradeSin)) {
+          const dGrade = gradeSin - previous.surface.gradeSin;
+          if (Math.abs(dGrade) > 1e-5) {
+            surfaceHeaveImpulse += clamp2(-dGrade * absSpeed * 0.35, -0.18, 0.18);
+          }
+        }
+      }
+    }
+    const activeScrape = contact?.scraping ?? scraping ?? (curbScrub?.active ? curbScrub : null);
+    const extraCurb = curbScrub?.active && curbScrub !== activeScrape ? curbScrub : null;
+    const scrapePitchImpulse = (activeScrape?.active ? activeScrape.pitchImpulse ?? 0 : 0) + (extraCurb ? extraCurb.pitchImpulse ?? 0 : 0);
+    const scrapeRollImpulse = (activeScrape?.active ? activeScrape.rollImpulse ?? 0 : 0) + (extraCurb ? extraCurb.rollImpulse ?? 0 : 0);
+    const scrapeHeaveImpulse = (activeScrape?.active ? activeScrape.heaveImpulse ?? 0 : 0) + (extraCurb ? extraCurb.heaveImpulse ?? 0 : 0);
+    const scrapeSteerKickRad = (activeScrape?.active ? activeScrape.steerKickRad ?? 0 : 0) + (extraCurb ? extraCurb.steerKickRad ?? 0 : 0);
+    const load = previous.suspension;
+    const pitch = spring(
+      load.pitchRad,
+      load.pitchVelocityRadS + pitchImpulse + surfacePitchImpulse + scrapePitchImpulse,
+      clamp2(-acceleration * 95e-4 + slopePitchBias, -0.068, 0.068),
+      11,
+      0.072,
+      dt
+    );
+    const rollLimit = dimensions.rollLimitRad ?? 0.082;
+    const rollTargetLimit = microbus ? rollLimit - 4e-3 : 0.078;
+    const roll = spring(
+      load.rollRad,
+      load.rollVelocityRadS + surfaceRollImpulse + scrapeRollImpulse,
+      clamp2(lateral2 * (dimensions.rollGradient ?? 0.0115) + slopeRollBias, -rollTargetLimit, rollTargetLimit),
+      microbus ? 8.5 : 10,
+      rollLimit,
+      dt
+    );
+    const heave = spring(
+      load.heaveM,
+      load.heaveVelocityMps + heaveImpulse + surfaceHeaveImpulse + scrapeHeaveImpulse,
+      contact ? -0.035 : -Math.min(0.018, Math.abs(acceleration) * 12e-4 + Math.abs(lateral2) * 1e-3),
+      13,
+      0.04,
+      dt
+    );
+    const wheelOffsetsM = {};
+    const wheelLoadsN = {};
+    const weight = dimensions.massKg * 9.81;
+    const foreTransfer = dimensions.massKg * acceleration * dimensions.centerOfMassHeightM / (2 * dimensions.wheelbaseM) + gradeLoadTransfer;
+    const sideTransfer = dimensions.massKg * lateral2 * dimensions.centerOfMassHeightM / (2 * dimensions.trackM);
+    for (const name of wheelNames) {
+      const front = name.startsWith("front");
+      const left = name.endsWith("Left");
+      const x = (left ? -1 : 1) * dimensions.trackM / 2;
+      const z = (front ? 1 : -1) * dimensions.wheelbaseM / 2 + (dimensions.axleCenterZM ?? 0);
+      wheelOffsetsM[name] = clamp2(
+        -heave.value + Math.sin(pitch.value) * z - Math.sin(roll.value) * x,
+        -dimensions.suspensionTravelM,
+        dimensions.suspensionTravelM
+      );
+      wheelLoadsN[name] = Math.max(
+        weight * 0.02,
+        staticVehicleWheelLoadN(dimensions, front) + (front ? -foreTransfer : foreTransfer) + (left ? sideTransfer : -sideTransfer)
+      );
+    }
+    const loadScale = weight / Object.values(wheelLoadsN).reduce((a, b) => a + b, 0);
+    for (const name of wheelNames) wheelLoadsN[name] *= loadScale;
+    const effectiveControlCmd = driverCommand ?? command;
+    const requested = Number.isFinite(effectiveControlCmd?.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
+    const isCoasting = effectiveControlCmd?.coasting === true;
+    const explicitBrakeHeld = effectiveControlCmd?.brakeHeld === true || (effectiveControlCmd?.action?.brake ?? 0) > 0.05;
+    const reversing = oldSpeed * requested < 0;
+    const driverHoldingForward = Boolean(
+      driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing && !isCoasting && !explicitBrakeHeld
+    );
+    const slowing = !driverHoldingForward && (Math.abs(requested) < Math.abs(oldSpeed) || reversing);
+    const stoppedAtContact = Boolean(contact && Math.abs(speed) <= 0.25);
+    let gear;
+    if (speed < -0.05 || requested < -0.05 && speed <= 0.05 || effectiveControlCmd?.action?.gear === -1 && speed <= 0.05) {
+      gear = "R";
+    } else if (speed > 0.05 || requested > 0.05 || effectiveControlCmd?.action?.gear === 1 && (effectiveControlCmd?.action?.throttle ?? 0) > 0.05) {
+      gear = "D";
+    } else {
+      gear = "N";
+    }
+    const controls = {
+      throttle: isCoasting || explicitBrakeHeld ? 0 : !stoppedAtContact && (driverHoldingForward || !slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact))) ? 1 : 0,
+      brake: isCoasting ? 0 : explicitBrakeHeld || stoppedAtContact || slowing && Math.abs(oldSpeed) > 1e-8 ? 1 : 0,
+      gear
+    };
+    let latchedContact = previous.contact;
+    if (latchedContact) {
+      const dx2 = after.x - latchedContact.x, dz2 = after.z - latchedContact.z;
+      const released = before.spec?.contactResponse === "inelastic-slide-v1" ? contactSeparated : Math.hypot(dx2, dz2) > 0.25;
+      if (released) latchedContact = null;
+    }
+    const damage2 = cloneDamage(previous.damage);
+    if (freshImpacts) {
+      let appliedInStep = 0;
+      for (const impact of freshImpacts) {
+        if (impact.closingSpeedMps >= 0.35 && damageSides.includes(impact.side)) {
+          dent(damage2, impact, tick, after, appliedInStep > 0);
+          appliedInStep++;
+        }
+      }
+    }
+    if (contact) {
+      const closingSpeedMps = Math.max(0, contact.closingSpeedMps);
+      const scrubEnabled = (before.spec?.wheelInteractionPhysics ?? before.wheelInteractionPhysics) === WHEEL_SCRUB_MODE;
+      const hasMotion = scrubEnabled ? (contact.relativeTravelM ?? contact.proposedTravelM ?? 0) > 1e-8 : Math.abs(oldSpeed) >= 0.15 && contact.proposedTravelM > 1e-8;
+      if (!freshImpacts && closingSpeedMps >= 0.35 && hasMotion && latchedContact?.hitId !== contact.hitId && damageSides.includes(contact.side)) {
+        const energyJ = before.spec?.contactResponse === "inelastic-slide-v1" ? Math.max(0, Number.isFinite(contact.energyJ) ? contact.energyJ : 0) : 0.5 * dimensions.massKg * closingSpeedMps ** 2;
+        dent(damage2, { ...contact, closingSpeedMps, energyJ }, tick, after, false);
+      }
+      latchedContact = {
+        hitId: contact.hitId,
+        x: after.x,
+        z: after.z,
+        tick,
+        ...before.spec?.contactResponse === "inelastic-slide-v1" ? { normal: { ...contact.normal } } : {}
+      };
+      nativeContactDetailMap.set(latchedContact, {
+        hitId: contact.hitId,
+        hitType: contact.hitType ?? null,
+        closingSpeedMps,
+        tick,
+        normal: contact.normal ?? null
+      });
+    }
+    const suspension = {
+      pitchRad: pitch.value,
+      rollRad: roll.value,
+      heaveM: heave.value,
+      pitchVelocityRadS: pitch.velocity,
+      rollVelocityRadS: roll.velocity,
+      heaveVelocityMps: heave.velocity,
+      wheelOffsetsM
+    };
+    const interaction = computeWheelInteractionState(
+      before,
+      after,
+      command,
+      suspension,
+      wheelLoadsN,
+      { surface: surface2, contact, curbScrub, scraping, driverCommand, dt }
+    );
+    const rawSteeringWheelRad = steer * dimensions.steeringRatio + scrapeSteerKickRad * (dimensions.steeringRatio * 0.55);
+    const steeringWheelRad = Object.is(rawSteeringWheelRad, -0) ? 0 : rawSteeringWheelRad;
+    return {
+      wheelAngles: wheelAngles(steer, dimensions),
+      wheelSpinRad: (previous.wheelSpinRad + signedTravel / (dimensions.wheelRadiusM * (before.giantScale ?? 1))) % tau,
+      steeringWheelRad,
+      suspension,
+      wheelLoadsN,
+      controls,
+      contact: latchedContact,
+      damage: damage2,
+      interaction,
+      nitroCharge: Number.isFinite(after?.nitroCharge) ? after.nitroCharge : Number.isFinite(before?.nitroCharge) ? before.nitroCharge : previous.nitroCharge ?? 1,
+      nitroActive: Boolean(after?.nitroActive ?? before?.nitroActive ?? false),
+      nitroIntensity: Number.isFinite(after?.nitroIntensity) ? after.nitroIntensity : Number.isFinite(before?.nitroIntensity) ? before.nitroIntensity : 0,
+      nitroSuppressedByPedestrian: Boolean(
+        after?.nitroSuppressedByPedestrian ?? before?.nitroSuppressedByPedestrian ?? false
+      ),
+      ...hasSurface ? {
+        surface: {
+          kind: surface2.surfaceKind ?? surface2.kind ?? "asphalt",
+          gripMultiplier: round42(surface2.gripMultiplier ?? 1),
+          rollingDragMps2: round42(surface2.rollingDragMps2 ?? 0),
+          gradeSin: round42(surface2.gradeSin ?? 0),
+          gradePct: round42((surface2.gradeSin ?? 0) * 100),
+          camberSin: round42(surface2.camberSin ?? 0),
+          elevationM: round42(surface2.elevationM ?? 0),
+          waterDepthM: round42(surface2.waterDepthM ?? 0),
+          sandDepthM: round42(surface2.sandDepthM ?? 0)
+        }
+      } : {}
+    };
+  }
+  var wheelNames, damageSides, glassPartIds, tau, nativeContactDetailMap, VEHICLE_PART_IDS, PART_LABELS;
+  var init_vehicle_state = __esm({
+    "src/core/vehicle-state.js"() {
+      init_config();
+      init_geometry();
+      init_vehicle_spec();
+      init_wheel_interaction_physics();
+      wheelNames = ["frontLeft", "frontRight", "rearLeft", "rearRight"];
+      damageSides = ["front", "rear", "left", "right"];
+      glassPartIds = [
+        "headlampLeft",
+        "headlampRight",
+        "windshield",
+        "tailLampLeft",
+        "tailLampRight"
+      ];
+      tau = Math.PI * 2;
+      nativeContactDetailMap = /* @__PURE__ */ new WeakMap();
+      VEHICLE_PART_IDS = Object.freeze([
+        "hood",
+        "frontBumper",
+        "grille",
+        "headlampLeft",
+        "headlampRight",
+        "windshield",
+        "mirrorLeft",
+        "mirrorRight",
+        "doorLeft",
+        "doorRight",
+        "rearBumper",
+        "rearHatch",
+        "spareCarrier",
+        "tailLampLeft",
+        "tailLampRight",
+        "exhaust",
+        "radiator"
+      ]);
+      PART_LABELS = Object.freeze({
+        hood: "Hood",
+        frontBumper: "Front bumper",
+        grille: "Grille",
+        headlampLeft: "Left headlamp",
+        headlampRight: "Right headlamp",
+        windshield: "Windshield",
+        mirrorLeft: "Left mirror",
+        mirrorRight: "Right mirror",
+        doorLeft: "Left door",
+        doorRight: "Right door",
+        rearBumper: "Rear bumper",
+        rearHatch: "Rear hatch",
+        spareCarrier: "Spare carrier",
+        tailLampLeft: "Left tail lamp",
+        tailLampRight: "Right tail lamp",
+        exhaust: "Exhaust",
+        radiator: "Radiator"
+      });
+    }
+  });
+
   // src/core/spatial-index.js
   function addFootprint(cells, item, inv) {
     const { x, z, heading: heading2 = 0 } = item;
@@ -24612,7 +25286,7 @@
           cruiseSpeedMps: vE - 0.3,
           reactionDelayS: 0.6,
           respondsToEgo: false,
-          ignoreLeaders: true,
+          ignoreLeaders: false,
           speedWaypoints: [{ t, speedMps: vE + rng.range(4.5, 6.5), accelMps2: rng.range(2.4, 3.4) }]
         }),
         force: true
@@ -25290,11 +25964,11 @@
         cruiseSpeedMps: leadV0,
         respondsToEgo: false,
         ignoreLeaders: true,
-        speedWaypoints: [{ t: tBrake, speedMps: rng.range(0, 2.5), accelMps2: rng.range(6.2, 7.6) }]
+        speedWaypoints: [{ t: tBrake, speedMps: rng.range(4.6, 6.4), accelMps2: rng.range(5.8, 7) }]
       }),
       force: true
     });
-    addFastFollower(draft, { laneLat, vE, closing: rng.range(4.4, 6), gapM: rng.range(11.5, 15.5) });
+    addFastFollower(draft, { laneLat, vE, closing: rng.range(3.6, 4.8), gapM: rng.range(14.5, 18.5), maxBrake: 7.3 });
     addTrainOnRank(draft, re - 1, 3, vE - 0.4, 3, "blocked-flank");
     simpleFlow(draft, { rank: re + 1, s: gapM + rng.range(12, 30), speedMps: vE - rng.range(3.5, 6) });
     simpleFlow(draft, { rank: re + 1, s: -rng.range(40, 70), speedMps: vE - rng.range(0, 2), respondsToEgo: true });
@@ -26140,6 +26814,51 @@
       world2.actors.push(body2);
     }
   }
+  function applySensorDegradationToScan(rawScan, conds, tick, dt) {
+    if (!rawScan || !conds || !((conds.dropoutProbability ?? 0) > 0 || (conds.rangeNoiseSigmaM ?? 0) > 0 || (conds.maxSensorRangeM ?? 999) < 95)) {
+      return rawScan;
+    }
+    const degradedRays = rawScan.rays.map((r, rIdx) => {
+      const deg = degradeEmergencyRangeReading(r.rangeM, rIdx, tick, conds, dt);
+      if (deg.dropped) return { ...r, rangeM: NaN, hit: false, kind: "none" };
+      if (deg.clipped) return { ...r, rangeM: Math.min(48, conds.maxSensorRangeM ?? 48), hit: false, kind: "none" };
+      return { ...r, rangeM: Math.max(0.2, deg.rangeM) };
+    });
+    return { ...rawScan, rays: degradedRays };
+  }
+  function updateStandaloneSensorScan(sim) {
+    sim.sensorScanner ??= new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+    sim.sensorWorldView ??= {
+      tick: 0,
+      player: sim.ego,
+      actors: sim.rawActors,
+      statics: sim.rawStatics,
+      staticIndex: sim.world.staticIndex
+    };
+    sim.sensorWorldView.tick = sim.tick;
+    sim.sensorWorldView.staticIndex = sim.world.staticIndex;
+    const rawScan = sim.sensorScanner.sample(sim.sensorWorldView);
+    sim.world.sensorScan = applySensorDegradationToScan(rawScan, sim.world.sensorConditions, sim.tick, sim.dt);
+    return sim.world.sensorScan;
+  }
+  function sampleLiveWorldRangeSensor(world2, holder) {
+    if (!world2 || !world2.player) return { tick: 0, rangeM: 48, rays: [] };
+    const tick = world2.tick ?? 0;
+    holder.sensorScanner ??= new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+    if (tick < (holder.lastSensorTick ?? -999)) {
+      holder.sensorScanner.reset?.();
+      holder.lastSensorTick = -999;
+      holder.lastSensorScan = null;
+    }
+    if (!holder.lastSensorScan || tick - (holder.lastSensorTick ?? -999) >= PURSUIT_SCAN_TICKS) {
+      const rawScan = holder.sensorScanner.sample(world2);
+      const conds = getEmergencyScenarioSensorConditions(world2) ?? world2.sensorConditions ?? null;
+      holder.lastSensorScan = applySensorDegradationToScan(rawScan, conds, tick, STEP);
+      holder.lastSensorTick = tick;
+    }
+    world2.sensorScan = holder.lastSensorScan;
+    return holder.lastSensorScan;
+  }
   function instantiateStandaloneWorld(plan, meta, options2 = {}) {
     const frame2 = resolveStandaloneFrame(plan.seedKey, options2.frame);
     const road4 = roadFromFrame(plan, frame2);
@@ -26213,6 +26932,9 @@
     sim.human = humanStateFor(plan, ego, meta.hazardSign, resolveHumanBehavior(options2));
     buildSimEntries(sim, plan, frame2);
     world2.staticIndex = new SpatialIndex(world2.statics);
+    sim.rawActors = world2.actors;
+    sim.rawStatics = world2.statics;
+    updateStandaloneSensorScan(sim);
     resetMetrics(sim);
     SIMS.set(world2, sim);
     return world2;
@@ -26221,7 +26943,7 @@
     const f = sim.frame;
     const list = [];
     const byId = /* @__PURE__ */ new Map();
-    const push = (id2, body2, cls) => {
+    const push = (id2, body2, cls, decelS = 0) => {
       const l = localOf(f, body2);
       const v3 = body2.speed ?? 0;
       const rec = {
@@ -26233,6 +26955,7 @@
         psi: l.psi,
         vs: v3 * Math.cos(l.psi),
         vlat: v3 * Math.sin(l.psi),
+        decelS,
         len: body2.length ?? (body2.radius ?? 0.34) * 2,
         wid: body2.width ?? (body2.radius ?? 0.34) * 2
       };
@@ -26240,13 +26963,15 @@
       byId.set(id2, rec);
       return rec;
     };
-    const ego = push("player", sim.ego, "ego");
-    for (const e of sim.entries) push(e.id, e.body, e.cls);
+    const ego = push("player", sim.ego, "ego", 0);
+    for (const e of sim.entries) push(e.id, e.body, e.cls, e.ctrl?.lastDecelMps2 ?? 0);
     for (const p of sim.peds) push(p.id, p.body, "vru");
     return { list, byId, ego };
   }
   function findLeader(locals, me, includeEgo) {
-    let best = null;
+    let nearest2 = null;
+    let urgent = null;
+    let maxReqDecel = 0;
     for (const o of locals.list) {
       if (o.id === me.id || o.cls === "vru") continue;
       if (!includeEgo && o.cls === "ego") continue;
@@ -26255,9 +26980,22 @@
       const gap = ds - (o.len + me.len) / 2;
       if (gap < -1) continue;
       if ((o.wid + me.wid) / 2 + 0.3 - Math.abs(o.lat - me.lat) <= 0) continue;
-      if (!best || gap < best.gap) best = { o, gap, vs: o.vs };
+      const cand = { o, gap, vs: o.vs };
+      if (!nearest2 || gap < nearest2.gap) nearest2 = cand;
+      if (gap <= 68 && me.vs - o.vs > 3.5) {
+        const reqDecel = (me.vs - o.vs) * (me.vs - o.vs) / (2 * Math.max(0.8, gap - 2));
+        if (reqDecel > maxReqDecel && reqDecel >= 2.8) {
+          maxReqDecel = reqDecel;
+          urgent = cand;
+        }
+      }
     }
-    return best;
+    if (urgent && (!nearest2 || urgent.o.id !== nearest2.o.id)) {
+      const nearClosing = Math.max(0, me.vs - nearest2.vs);
+      const nearReq = nearClosing * nearClosing / (2 * Math.max(0.8, nearest2.gap - 2));
+      if (maxReqDecel > nearReq + 1.2) return urgent;
+    }
+    return nearest2;
   }
   function lateralTargetAt(b, tS) {
     let prev = b.laneLat;
@@ -26331,7 +27069,9 @@
     } else if (!b.ignoreLeaders) {
       const lead = findLeader(locals, me, b.respondsToEgo);
       if (lead) {
-        const closing = body2.speed - lead.vs;
+        const straightHardBraking = lead.o.decelS > 2.8 && Math.abs(lead.o.vlat) < 0.45 && Math.abs(lead.o.lat - me.lat) < 0.75;
+        const effLeadVs = straightHardBraking ? Math.max(0, lead.vs - lead.o.decelS * 1.1) : lead.vs;
+        const closing = body2.speed - effLeadVs;
         const ttc = closing > 0.2 ? lead.gap / closing : Infinity;
         const need = closing > 0 ? closing * closing / (2 * Math.max(0.5, lead.gap - b.minGapM)) : 0;
         const threat = ttc < b.alertTtcS || lead.gap < b.alertGapM || need > comfort * 0.8;
@@ -26340,10 +27080,10 @@
         if (ctrl.braking) {
           decel = clamp2(need * 1.15 + 0.6, comfort, maxBrake);
           if (lead.gap < b.minGapM) decel = maxBrake;
-          target3 = Math.max(0, Math.min(ctrl.cruise, lead.vs - 0.5));
+          target3 = Math.max(0, Math.min(ctrl.cruise, effLeadVs - 0.5));
           if (closing <= 0.3 && lead.gap > Math.max(b.minGapM, b.headwayS * body2.speed * 0.6)) ctrl.braking = false;
         } else if (lead.gap < b.headwayS * body2.speed && closing > -0.5) {
-          target3 = Math.min(target3, Math.max(0, lead.vs));
+          target3 = Math.min(target3, Math.max(0, effLeadVs));
           decel = clamp2((body2.speed - target3) / 0.8, 0.3, comfort);
         }
       } else {
@@ -26354,6 +27094,7 @@
     if (decel === null && target3 < body2.speed - 0.05) {
       decel = ctrl.rampRate > 0 ? Math.min(ctrl.rampRate, maxBrake) : clamp2((body2.speed - target3) / 0.6, 0.3, comfort);
     }
+    ctrl.lastDecelMps2 = decel ?? 0;
     return { steer, targetSpeed: target3, decelerationMps2: decel, gripScale: 1 };
   }
   function stepTankerStability(sim, entry2, cmd, dt, locals) {
@@ -26490,6 +27231,18 @@
         const vSafe = -b * reaction + Math.sqrt(b * b * reaction * reaction + lead.vs * lead.vs + 2 * b * Math.max(0, lead.gap - 4));
         target3 = Math.min(h.v0, Math.max(0, vSafe));
         if (target3 < ego.speed - 0.05) decel = clamp2((ego.speed - target3) / 0.5, 0.5, 6);
+      }
+      for (const o of locals.list) {
+        if (o.id === me.id || o.cls === "vru") continue;
+        const behindGap = me.s - o.s - (me.len + o.len) / 2;
+        if (behindGap > 0 && behindGap < 26 && Math.abs(o.lat - me.lat) < (o.wid + me.wid) / 2 + 0.35 && o.vs > ego.speed + 0.5) {
+          if (!lead || lead.gap > 18) {
+            target3 = Math.max(target3, Math.min(h.v0 + 2.5, o.vs + 0.5));
+            decel = null;
+          } else if (decel !== null) {
+            decel = Math.min(decel, 2.2);
+          }
+        }
       }
     }
     const latTarget = latOf(tS);
@@ -26739,7 +27492,6 @@
         const dx = st.x - a.x;
         const dz = st.z - a.z;
         if (dx * dx + dz * dz > reach * reach) continue;
-        if (egoManaged && A.cls === "ego") continue;
         const c = obbContact(a, st);
         if (c) collideStatic(sim, A, st, c, "static", null);
       }
@@ -27036,6 +27788,9 @@
     sim.timeS += h;
     world2.tick = sim.tick;
     world2.timeS = sim.timeS;
+    if (sim.tick % PURSUIT_SCAN_TICKS === 0) {
+      updateStandaloneSensorScan(sim);
+    }
     sim.stoppedS = Math.abs(ego.speed) < 0.15 ? sim.stoppedS + h : 0;
     if (!sim.done) {
       if (sim.timeS >= world2.horizonS) {
@@ -27391,6 +28146,7 @@
       eventStatics: [],
       counts: { total: world2.actors.length, vehicles: world2.actors.filter((a) => a.type === "vehicle" && a !== player).length, pedestrians: world2.actors.filter((a) => a.type === "pedestrian").length },
       saved: { maxSpeed: player.maxSpeed, spec: player.spec },
+      lastObservedImpactCount: player.vehicle?.damage?.impactCount ?? 0,
       aheadLimit,
       horizonS: Number.isFinite(options2.horizonS) ? options2.horizonS : plan.horizonS
     };
@@ -27480,6 +28236,10 @@
       heading: frame2.h0 + plan.ego.headingErrRad,
       speed: plan.ego.speedMps,
       steer: plan.ego.steerRad,
+      chaseSlipRad: 0,
+      gtaSlipMps: 0,
+      arcadeSlip: 0,
+      crashed: false,
       path: [],
       cursor: 0,
       wait: 0,
@@ -27488,6 +28248,7 @@
       supportHeightM: 0,
       curbSupportId: null
     });
+    delete world2.sensorScan;
     player.maxSpeed = Math.max(player.maxSpeed ?? 14.4, plan.ego.speedMps + 3.5);
     if (plan.conditions.gripFactor < 0.999 && player.spec) {
       player.spec = { ...player.spec, tireGripMps2: (player.spec.tireGripMps2 ?? 8) * plan.conditions.gripFactor };
@@ -27592,6 +28353,42 @@
     for (const e of sim.entries) advanceNpc(sim, e, dt, locals);
     for (const p of sim.peds) advancePedestrian(sim, p, dt, locals);
     resolveCollisions(sim);
+    const wc = world2.player?.vehicle?.contact ?? null;
+    const wcDetail = getNativeContactDetail(wc);
+    const wcClosing = wcDetail?.closingSpeedMps ?? wc?.closingSpeedMps;
+    const hasNativeContact = Boolean(wc && wc.hitId && (wcClosing === void 0 || wcClosing > 0.04));
+    const curImpacts = world2.player?.vehicle?.damage?.impactCount ?? 0;
+    const lastImp = world2.player?.vehicle?.damage?.lastImpact ?? null;
+    if (curImpacts > (sim.lastObservedImpactCount ?? 0) || hasNativeContact) {
+      const hitId = String(wc?.hitId ?? lastImp?.hitId ?? `native-impact-${curImpacts}`);
+      const key3 = pairKey("player", hitId);
+      const latch = sim.contacts.get(key3);
+      const isNew = !latch || sim.timeS - latch.lastT > CONTACT_LATCH_S;
+      const recentEgoEvent = sim.events.some((ev) => ev.egoInvolved && sim.timeS - ev.tS <= 0.12);
+      if (isNew && !recentEgoEvent) {
+        sim.contacts.set(key3, { lastT: sim.timeS });
+        const closing = Math.max(0.05, wcClosing ?? lastImp?.closingSpeedMps ?? 0.25);
+        const rawType = wcDetail?.hitType ?? wc?.hitType ?? lastImp?.hitType ?? "static";
+        const hitKind = rawType === "vehicle" ? "vehicle" : "static";
+        const norm = wcDetail?.normal ?? wc?.normal ?? null;
+        pushEvent(sim, {
+          tick: sim.tick,
+          tS: sim.timeS,
+          kind: hitKind,
+          ids: ["player", hitId],
+          egoInvolved: true,
+          classes: ["ego", hitKind === "vehicle" ? "passenger" : "static"],
+          tankerInvolved: false,
+          closingSpeedMps: closing,
+          deltaVMps: [closing, 0],
+          deltaVEgoMps: closing,
+          energyJ: 0.5 * (sim.egoEntry.mass ?? 1950) * closing * closing,
+          side: norm ? egoSideOf(sim.ego, norm.x, norm.z, true) : "front",
+          point: { x: sim.ego.x, z: sim.ego.z }
+        });
+      }
+      sim.lastObservedImpactCount = curImpacts;
+    }
     snapshotAuthority(sim);
     updateMetrics(sim, snapshotLocals(sim), dt);
     sim.tick++;
@@ -27706,11 +28503,13 @@
       init_geometry();
       init_vehicle();
       init_vehicle_spec();
+      init_vehicle_state();
       init_spatial_index();
       init_ai_survive();
       init_district_behavior();
       init_pedestrian();
       init_emergency_contracts();
+      init_pursuit_scanner();
       init_al_warraq_scenarios();
       entry = (row) => Object.freeze({ crazyAssault: false, emergency: true, ...row, egoSpeedRangeMps: Object.freeze(row.egoSpeedRangeMps) });
       FAMILY_DESCRIPTORS = Object.freeze({
@@ -28145,13 +28944,18 @@
     const forwardWindow = Math.max(12, 1.4 * ego.speedMps);
     const rearWindow = ego.lengthM / 2 + 6;
     let dominantTtc = Infinity;
+    let hasLateralCutIn = false;
+    const availB = availableBrakeMps2(ego);
+    const stopNeedM = ego.speedMps * ego.speedMps / (2 * Math.max(2.5, availB * 0.88)) + ego.speedMps * 0.3;
     const sPsi = Math.sin(ego.headingErrorRad ?? 0);
     const cPsi = Math.cos(ego.headingErrorRad ?? 0);
     for (const p of participants) {
       const roadFwd = p.fwdM * cPsi - p.latM * sPsi;
       const roadLat = p.fwdM * sPsi + p.latM * cPsi;
+      const roadRelVl = p.relVf * sPsi + p.relVl * cPsi;
       const halfS = (p.lengthM + ego.lengthM) / 2;
-      const halfL = (p.widthM + ego.widthM) / 2 + LATERAL_MARGIN_M;
+      const halfWSum = (p.widthM + ego.widthM) / 2;
+      const halfL = halfWSum + LATERAL_MARGIN_M;
       const ttc = timeToOverlap2(p.fwdM, p.latM, p.relVf, p.relVl, halfS, halfL);
       const ahead2 = roadFwd > 0;
       if (ttc < t.minTtcS) t.minTtcS = ttc;
@@ -28177,13 +28981,44 @@
         }
       }
       const gapAhead = roadFwd - halfS;
-      const gapLat = Math.abs(roadLat) - (p.widthM + ego.widthM) / 2;
+      const gapLat = Math.abs(roadLat) - halfWSum;
       if (ahead2 && gapLat < 0.3 && gapAhead < t.frontGapM) t.frontGapM = Math.max(0, gapAhead);
       if (ahead2 && gapLat < 0.3 && p.relVf < -0.5 && !isVru(p)) {
         const aReq = p.relVf * p.relVf / (2 * Math.max(0.3, gapAhead));
         if (aReq > t.requiredDecelMps2) {
           t.requiredDecelMps2 = aReq;
           t.frontClosingMps = -p.relVf;
+        }
+      }
+      if (ahead2 && p.fwdM > 0 && gapLat < 0.3 && ego.speedMps > 1.5 && (p.relVf < -2.5 || p.aLongMps2 < -1.5 && p.relVf < -0.2)) {
+        const gap = Math.max(0, gapAhead);
+        const leadStopM = Math.max(0, ego.speedMps + p.relVf) ** 2 / (2 * 7.2);
+        if (gap + leadStopM < stopNeedM) {
+          t.requiredDecelMps2 = Math.max(t.requiredDecelMps2, availB * 0.92);
+          t.frontClosingMps = Math.max(t.frontClosingMps, Math.max(0, -p.relVf));
+          const deficitTtc = clamp2(
+            0.85 + 0.95 * (gap + leadStopM) / Math.max(6, stopNeedM),
+            0.55,
+            1.85
+          );
+          t.frontTtcS = Math.min(t.frontTtcS, deficitTtc);
+          t.minTtcS = Math.min(t.minTtcS, t.frontTtcS);
+          if (deficitTtc < dominantTtc) {
+            dominantTtc = deficitTtc;
+            t.dominant = p;
+          }
+        }
+      }
+      if (!isVru(p) && p.kind !== "static" && Math.abs(roadLat) > halfWSum && Math.abs(roadLat) < halfWSum + 3.6 && roadLat * roadRelVl < 0 && Math.abs(roadRelVl) >= 0.85) {
+        const tEnter = (Math.abs(roadLat) - halfWSum) / Math.abs(roadRelVl);
+        if (tEnter <= 1.65 && Math.abs(roadFwd + p.relVf * tEnter) <= halfS + 3.8) {
+          const cutInTtc = Math.max(0.35, tEnter + 0.25);
+          t.minTtcS = Math.min(t.minTtcS, cutInTtc);
+          if (cutInTtc < dominantTtc) {
+            dominantTtc = cutInTtc;
+            t.dominant = p;
+          }
+          hasLateralCutIn = true;
         }
       }
       if (Math.abs(roadFwd) < halfS + 6 && !isVru(p) && gapLat < t.alongsideGapM) t.alongsideGapM = Math.max(0, gapLat);
@@ -28216,6 +29051,7 @@
     t.leftEscapeOk = !t.leftOccupied && road4.leftEdgeM > ego.widthM / 2 + 0.7 + 0.6 * ws.occlusion.left;
     t.rightEscapeOk = !t.rightOccupied && road4.rightEdgeM > ego.widthM / 2 + 0.7 + 0.6 * ws.occlusion.right;
     t.conflictType = classifyConflict(t, ws);
+    if (hasLateralCutIn && t.conflictType === "none") t.conflictType = "lateral-cut-in";
     return t;
   }
   function classifyConflict(threats, ws) {
@@ -29355,6 +30191,7 @@
           this.prevOut = null;
           this.prevAi = null;
           this.prevAuthority = 0;
+          this.lastUrgentBoost = false;
           this.steerLatch = false;
           this.brakeLatch = false;
           this.timers = { crit: 0, clear: 0, recovered: 0, stable: 0, deferred: 0, speedTimeout: 0 };
@@ -29632,7 +30469,7 @@
           this.prevAi = cert.control;
           return { control: cert.control, source: proposal.source ?? this.proposer.kind ?? "proposer", cert, proposal, steerOnly: false };
         }
-        updateAuthority(dt, aiPresent) {
+        updateAuthority(dt, aiPresent, tc = Infinity, threats = null, ws = null) {
           const cfg = this.cfg;
           const before = this.authority;
           let target3 = 0;
@@ -29652,7 +30489,10 @@
             default:
               target3 = 0;
           }
-          const maxStep = cfg.maxAuthorityRatePerS * dt;
+          const urgentBoost = (this.state === S.CRITICAL || this.state === S.AUTONOMOUS) && (tc < 1.45 || threats !== null && ws?.ego !== void 0 && threats.requiredDecelMps2 >= 0.8 * availableBrakeMps2(ws.ego));
+          this.lastUrgentBoost = urgentBoost;
+          const effectiveMaxRate = urgentBoost ? Math.max(cfg.maxAuthorityRatePerS, 18) : cfg.maxAuthorityRatePerS;
+          const maxStep = effectiveMaxRate * dt;
           if (this.state === S.HANDOVER) this.authority = Math.max(0, Math.min(this.authority, target3));
           else this.authority = clamp2(before + clamp2(target3 - before, -maxStep, maxStep), 0, 1);
           const rate = Math.abs(this.authority - before) / dt;
@@ -29789,7 +30629,8 @@
                 q = { ...p, fwdM: predFwd + k * (p.fwdM - predFwd), latM: predLat + k * (p.latM - predLat) };
               }
             }
-            q = { ...q, aLongMps2: Math.abs(aEst) >= 0.7 ? aEst : 0 };
+            const mergedALong = Math.abs(aEst) >= 0.7 ? aEst : Math.abs(p.aLongMps2) >= 1.5 ? p.aLongMps2 : 0;
+            q = { ...q, aLongMps2: mergedALong };
             mem.set(p.id, { p: q, seenS: this.tS, rawRelVf: p.relVf, aEst });
             merged2.push(q);
           }
@@ -29830,7 +30671,7 @@
           const previousState = this.state;
           this.advanceState(ws, threats, humanPred, human, flags, dt, tc);
           const ai = this.computeAi(ws, threats, human, humanPred, dt, tc);
-          this.updateAuthority(dt, ai !== null);
+          this.updateAuthority(dt, ai !== null, tc, threats, ws);
           const { out, command, controlled } = this.assemble(ws, human, ai, dt, frame2.humanCommand ?? null, threats);
           this.prevOut = out;
           this.metrics.stateTicks[this.state]++;
@@ -30064,7 +30905,11 @@
     }
     accel = clampN(accel ?? 0, -14, 10);
     yaw = clampN(yaw ?? 0, -3, 3);
+    const nominalGrip = isMicrobus ? KING_LONG_MICROBUS.tireGripMps2 : 8;
     const grip = clampN(opts.gripFactor ?? 1, 0.3, 1.2);
+    if (opts.specAlreadyGripScaled === true) {
+      spec.tireGripMps2 = nominalGrip;
+    }
     const maxBrake = Math.min(spec.braking, spec.tireGripMps2 * grip);
     return {
       x,
@@ -30295,13 +31140,22 @@
   function sigmaAccelForKind(kind) {
     return kind === "pedestrian" ? 1.4 : 2.6;
   }
-  function clusterRays(rays) {
+  function clusterRays(rays, pose6 = null, refHeading = null) {
     const n = rays.length;
+    const psi = pose6 && isNum(pose6.heading) && isNum(refHeading) ? pose6.heading - refHeading : 0;
     const relevant = (i) => {
       const r = rays[i];
       return r && isNum(r.rangeM) && r.kind && r.kind !== "none" && r.kind !== "pedestrian" && r.kind !== "dropout";
     };
-    const connected = (a, b) => relevant(a) && relevant(b) && rays[a].kind === rays[b].kind && Math.abs(rays[a].rangeM - rays[b].rangeM) <= 2;
+    const connected = (a, b) => {
+      if (!relevant(a) || !relevant(b) || rays[a].kind !== rays[b].kind) return false;
+      const ra = rays[a].rangeM, rb = rays[b].rangeM;
+      if (Math.abs(ra - rb) <= 2) return true;
+      const aa = a * RAY_STEP_RAD2 + psi, ab = b * RAY_STEP_RAD2 + psi;
+      const la = ra * Math.sin(aa), lb = rb * Math.sin(ab);
+      const fa = ra * Math.cos(aa), fb = rb * Math.cos(ab);
+      return Math.abs(la) >= 1.2 && Math.abs(la - lb) <= 0.22 && Math.abs(fa - fb) <= 5.2;
+    };
     const clusters = [];
     let current = null;
     for (let i = 0; i < n; i++) {
@@ -30463,7 +31317,8 @@
     } else {
       if (n >= 2) hyp0 = extA > 1.3 * extL && extA > 0.4 ? HYP_SIDE : HYP_FACE;
       else hyp0 = Math.abs(uA) >= 0.75 ? HYP_FACE : HYP_SIDE;
-      hyps = n <= 3 ? HYPS_AMBIGUOUS : hyp0 === HYP_SIDE ? HYPS_SIDE : HYPS_FACE;
+      const clearInLaneFace = hyp0 === HYP_FACE && uA >= 0.96 && Math.abs(0.5 * (lMin + lMax) - poseL) <= 1.35;
+      hyps = clearInLaneFace ? HYPS_FACE : n <= 3 ? HYPS_AMBIGUOUS : hyp0 === HYP_SIDE ? HYPS_SIDE : HYPS_FACE;
     }
     const m = {
       source: "range",
@@ -30671,6 +31526,10 @@
       lastRangeT: -1e9,
       lastCameraT: -1e9,
       lastVelT: t0,
+      lastVelVx: 0,
+      lastVelVz: 0,
+      velSeeded: false,
+      lastHyp: -1,
       hits: 0,
       cameraHits: 0,
       ax: 0,
@@ -30685,6 +31544,29 @@
       rejectedV: null,
       rejectedAxis: null
     };
+  }
+  function seedTrackVelocityRef(tr, tScan) {
+    tr.lastVelT = tScan;
+    tr.lastVelVx = tr.s[2];
+    tr.lastVelVz = tr.s[3];
+    tr.velSeeded = true;
+  }
+  function updateTrackAcceleration(tr, tScan) {
+    if (!tr.velSeeded) {
+      if (tr.hits >= 3 && tScan - tr.born >= 0.15) seedTrackVelocityRef(tr, tScan);
+      return;
+    }
+    const dtv = tScan - tr.lastVelT;
+    if (dtv >= 0.08 && tr.hits >= 2) {
+      const limit = tr.kind === "pedestrian" ? 3 : 9;
+      const rawAx = clampN((tr.s[2] - tr.lastVelVx) / dtv, -limit, limit);
+      const rawAz = clampN((tr.s[3] - tr.lastVelVz) / dtv, -limit, limit);
+      tr.ax += 0.45 * (rawAx - tr.ax);
+      tr.az += 0.45 * (rawAz - tr.az);
+      tr.lastVelT = tScan;
+      tr.lastVelVx = tr.s[2];
+      tr.lastVelVz = tr.s[3];
+    }
   }
   function trackTtl(tr) {
     return tr.cameraOnly ? TRACK_TTL_S.camera : TRACK_TTL_S[tr.kind] ?? 1.6;
@@ -30719,9 +31601,13 @@
     if (!isNum(z) || !isNum(zVar)) return;
     const vAxis = tr.s[2] * ax + tr.s[3] * az;
     const dv = z - vAxis;
-    if (tr.hits > 2 && Math.abs(dv) > 2.8) {
-      tr.P[10] = Math.max(tr.P[10], 0.45 * ax * ax);
-      tr.P[15] = Math.max(tr.P[15], 0.45 * az * az);
+    const axisVar0 = tr.P[10] * ax * ax + 2 * tr.P[11] * ax * az + tr.P[15] * az * az;
+    if (tr.hits >= 1 && Math.abs(dv) > 1.5 && axisVar0 < 0.95) {
+      const boost = 0.95 - axisVar0;
+      tr.P[10] += boost * ax * ax;
+      tr.P[11] += boost * ax * az;
+      tr.P[14] = tr.P[11];
+      tr.P[15] += boost * az * az;
     }
     const filterVar = Math.max(1e-6, tr.P[10] * ax * ax + 2 * tr.P[11] * ax * az + tr.P[15] * az * az);
     const gate = Math.max(7, 4 * Math.sqrt(filterVar + zVar));
@@ -30735,18 +31621,12 @@
       tr.ax = 0;
       tr.az = 0;
       tr.rejectedAxis = null;
-      tr.lastVelT = tScan;
+      seedTrackVelocityRef(tr, tScan);
     } else if (tr.hits === 0 || Math.abs(dv) <= gate) {
       tr.rejectedAxis = null;
-      const oldVx = tr.s[2], oldVz = tr.s[3];
       kfUpdateAxisVelocity(tr.s, tr.P, ax, az, z, zVar);
-      const dtv = tScan - tr.lastVelT;
-      if (dtv >= 0.05 && tr.hits > 0) {
-        const limit = tr.kind === "pedestrian" ? 3 : 9;
-        tr.ax += 0.35 * (clampN((tr.s[2] - oldVx) / dtv, -limit, limit) - tr.ax);
-        tr.az += 0.35 * (clampN((tr.s[3] - oldVz) / dtv, -limit, limit) - tr.az);
-      }
-      tr.lastVelT = tScan;
+      if (!tr.velSeeded) seedTrackVelocityRef(tr, tScan);
+      else updateTrackAcceleration(tr, tScan);
     } else {
       tr.rejectedAxis = z;
     }
@@ -30759,15 +31639,21 @@
     m.hyp0 = hyp;
     const c = measurementCenter(m, tr.length, tr.width, _centerScratch, hyp);
     const nz = measurementNoise(m, c.depth, _noiseScratch, hyp, tr.length, tr.width);
+    tr.lastHyp = hyp;
     kfUpdateArrays(tr.s, tr.P, 0, c.x, c.z, nz.r00, nz.r01, nz.r11);
     if (m.velValid && m.velAxis) {
       applyAxisVelocity(tr, m, tScan, hyp);
     } else if (m.velValid) {
       const r00 = m.velR00, r01 = m.velR01, r11 = m.velR11;
       const dvx = m.vx - tr.s[2], dvz = m.vz - tr.s[3];
+      const dvMag = Math.hypot(dvx, dvz);
+      if (tr.hits >= 1 && dvMag > 1.5) {
+        tr.P[10] = Math.max(tr.P[10], 0.95);
+        tr.P[15] = Math.max(tr.P[15], 0.95);
+      }
       const gate = Math.max(7, 4 * Math.sqrt(0.5 * (tr.P[10] + tr.P[15]) + 0.5 * (r00 + r11)));
       const consistent = tr.rejectedV && Math.hypot(m.vx - tr.rejectedV.x, m.vz - tr.rejectedV.z) <= 2.5;
-      if (tr.hits > 0 && Math.hypot(dvx, dvz) > gate && consistent) {
+      if (tr.hits > 0 && dvMag > gate && consistent) {
         tr.s[2] = m.vx;
         tr.s[3] = m.vz;
         for (let i = 0; i < 4; i++) {
@@ -30783,18 +31669,12 @@
         tr.ax = 0;
         tr.az = 0;
         tr.rejectedV = null;
-        tr.lastVelT = tScan;
-      } else if (tr.hits === 0 || Math.hypot(dvx, dvz) <= gate) {
+        seedTrackVelocityRef(tr, tScan);
+      } else if (tr.hits === 0 || dvMag <= gate) {
         tr.rejectedV = null;
-        const oldVx = tr.s[2], oldVz = tr.s[3];
         kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, r00, r01, r11);
-        const dtv = tScan - tr.lastVelT;
-        if (dtv >= 0.05 && tr.hits > 0) {
-          const limit = tr.kind === "pedestrian" ? 3 : 9;
-          tr.ax += 0.35 * (clampN((tr.s[2] - oldVx) / dtv, -limit, limit) - tr.ax);
-          tr.az += 0.35 * (clampN((tr.s[3] - oldVz) / dtv, -limit, limit) - tr.az);
-        }
-        tr.lastVelT = tScan;
+        if (!tr.velSeeded) seedTrackVelocityRef(tr, tScan);
+        else updateTrackAcceleration(tr, tScan);
       } else {
         tr.rejectedV = { x: m.vx, z: m.vz };
       }
@@ -30806,6 +31686,7 @@
     tr.lastMeasT = Math.max(tr.lastMeasT, tScan);
     tr.lastRangeT = tScan;
     tr.cameraOnly = false;
+    updateTrackAcceleration(tr, tScan);
     applyHeavyState(tr, m.heavyEvidence ?? 0, m.flankLenM ?? 0, m);
   }
   function initTrackFromRange(state, m, tScan, refHeading, egoPose = null) {
@@ -30844,12 +31725,17 @@
         const zVar = side ? m.varL : m.varA;
         if (isNum(z) && isNum(zVar)) {
           kfUpdateAxisVelocity(tr.s, tr.P, side ? m.refLX : m.refAX, side ? m.refLZ : m.refAZ, z, zVar);
+          seedTrackVelocityRef(tr, tScan);
         }
-      } else if (m.velValid) kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, m.velR00, m.velR01, m.velR11);
+      } else if (m.velValid) {
+        kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, m.velR00, m.velR01, m.velR11);
+        seedTrackVelocityRef(tr, tScan);
+      }
     }
     const speed = Math.hypot(tr.s[2], tr.s[3]);
     if (speed > 1) tr.heading = Math.atan2(tr.s[2], tr.s[3]);
     tr.scannerId = m.scannerId;
+    tr.lastHyp = m.hyp0;
     tr.hits = 1;
     tr.lastRangeT = tScan;
     tr.lastMeasT = tScan;
@@ -30877,16 +31763,16 @@
   function mergeOverlappingTracks(state) {
     if (state.tracks.size < 2) return;
     const list = [];
-    for (const tr of state.tracks.values()) if (tr.kind !== "pedestrian" && !tr.cameraOnly && tr.hits >= 2) list.push(tr);
+    for (const tr of state.tracks.values()) if (tr.kind !== "pedestrian" && !tr.cameraOnly && tr.hits >= 1) list.push(tr);
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       if (!state.tracks.has(a.id)) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
         if (!state.tracks.has(b.id)) continue;
+        if (a.hits < 2 && b.hits < 2) continue;
         const reach = 0.5 * (a.length + b.length) + 1;
         if (Math.abs(a.s[0] - b.s[0]) > reach || Math.abs(a.s[1] - b.s[1]) > reach) continue;
-        if (Math.hypot(a.s[2] - b.s[2], a.s[3] - b.s[3]) > 6) continue;
         _mergeBoxA.x = a.s[0];
         _mergeBoxA.z = a.s[1];
         _mergeBoxA.heading = a.heading;
@@ -30898,10 +31784,14 @@
         _mergeBoxB.width = b.width;
         _mergeBoxB.length = b.length;
         const penetrationM = -obbSeparationGapM2(_mergeBoxA, _mergeBoxB);
-        const needed = a.heavyScore >= 0.5 || b.heavyScore >= 0.5 ? 2.5 : 1;
+        const dv = Math.hypot(a.s[2] - b.s[2], a.s[3] - b.s[3]);
+        const dominant = Math.max(a.hits, b.hits) >= Math.min(a.hits, b.hits) + 2 || a.heavyScore >= 0.5 || b.heavyScore >= 0.5;
+        if (dv > 6 && !(dominant && penetrationM >= 1.25)) continue;
+        const needed = a.heavyScore >= 0.5 || b.heavyScore >= 0.5 ? 1.15 : 1;
         if (penetrationM < needed) continue;
-        state.tracks.delete(a.hits >= b.hits ? b.id : a.id);
-        if (a.hits < b.hits) break;
+        const keepA = a.heavyScore >= 0.5 && b.heavyScore < 0.5 ? true : b.heavyScore >= 0.5 && a.heavyScore < 0.5 ? false : a.hits >= b.hits;
+        state.tracks.delete(keepA ? b.id : a.id);
+        if (!keepA) break;
       }
     }
   }
@@ -31085,8 +31975,14 @@
         kfUpdateArrays(tr.s, tr.P, 0, best.cx, best.cz, c.p00 + 0.25, c.p01, c.p11 + 0.25);
         const speed = Math.hypot(c.vx, c.vz);
         if (c.reliable && speed <= (c.kind === "pedestrian" ? 4.5 : 45)) {
+          const dvMag = Math.hypot(c.vx - tr.s[2], c.vz - tr.s[3]);
+          if (tr.hits >= 1 && dvMag > 1.5) {
+            tr.P[10] = Math.max(tr.P[10], 0.95);
+            tr.P[15] = Math.max(tr.P[15], 0.95);
+          }
           kfUpdateArrays(tr.s, tr.P, 2, c.vx, c.vz, c.v00 + 0.4, c.v01, c.v11 + 0.4);
-          tr.lastVelT = tNow;
+          if (!tr.velSeeded) seedTrackVelocityRef(tr, tNow);
+          else updateTrackAcceleration(tr, tNow);
         }
         tr.cameraHits++;
         tr.lastCameraT = tNow;
@@ -31116,7 +32012,7 @@
         tr.cameraHits = 1;
         tr.lastCameraT = tNow;
         tr.lastMeasT = tNow;
-        tr.lastVelT = tNow;
+        seedTrackVelocityRef(tr, tNow);
         if (c.heavy) applyHeavyState(tr, 0.92, c.lengthM, null);
         state.tracks.set(tr.id, tr);
       } else {
@@ -31156,6 +32052,30 @@
     }
     return horizon;
   }
+  function participantTtc(ego, p, horizon = 6) {
+    let ttc = constantVelocityTtc(ego, p, horizon);
+    if (p.kind !== "pedestrian" && p.relForwardM > 0) {
+      const halfW = ego.width * 0.5;
+      const inDirectPath = Math.abs(p.relRightM) <= halfW + p.width * 0.5 + 0.12;
+      if (inDirectPath) {
+        const s = Math.sin(ego.heading), c = Math.cos(ego.heading);
+        const leadSpeedAlong = p.vx * s + p.vz * c;
+        const accelAlong = isNum(p.accelAlong) ? p.accelAlong : fin(p.ax) * s + fin(p.az) * c;
+        const peacefulFollow = leadSpeedAlong >= ego.speed - 2 && accelAlong >= -1.5;
+        if (!peacefulFollow && (accelAlong < -1 || leadSpeedAlong < ego.speed - 2.5)) {
+          const longGap = Math.max(0, p.relForwardM - (ego.length + p.length) * 0.5);
+          const aRel = Math.max(0, fin(ego.accelMps2) - accelAlong);
+          const vRel = Math.max(0, ego.speed - leadSpeedAlong);
+          let quadTtc = horizon;
+          if (longGap <= 0.05) quadTtc = 0;
+          else if (aRel > 1e-4) quadTtc = (-vRel + Math.sqrt(vRel * vRel + 2 * aRel * longGap)) / aRel;
+          else if (vRel > 1e-3) quadTtc = longGap / vRel;
+          if (quadTtc < ttc) ttc = quadTtc;
+        }
+      }
+    }
+    return ttc;
+  }
   function participantKindLabel(baseKind, heavy) {
     if (baseKind === "pedestrian") return "pedestrian";
     if (baseKind === "police") return "police";
@@ -31178,8 +32098,9 @@
     const dx = p.x - ego.x, dz = p.z - ego.z;
     p.relForwardM = dx * s + dz * c;
     p.relRightM = dx * c - dz * s;
+    p.accelAlong = fin(p.ax) * s + fin(p.az) * c;
     p.speed = Math.hypot(p.vx, p.vz);
-    p.ttcS = constantVelocityTtc(ego, p);
+    p.ttcS = participantTtc(ego, p);
     return p;
   }
   function snapshotTrack(tr, tNow, ego, refHeading) {
@@ -31437,8 +32358,20 @@
     const rays = c.rays ?? [];
     const halfL = ego.length * 0.5;
     const halfW = ego.width * 0.5;
-    const evx = Math.sin(ego.heading) * ego.speed;
-    const evz = Math.cos(ego.heading) * ego.speed;
+    const sh = Math.sin(ego.heading);
+    const ch = Math.cos(ego.heading);
+    const evx = sh * ego.speed;
+    const evz = ch * ego.speed;
+    let centerLead = null;
+    for (let k = 0; k < participants.length; k++) {
+      const p = participants[k];
+      if (p.kind === "pedestrian" || p.confidence < 0.15 || p.relForwardM <= 0) continue;
+      if (Math.abs(p.relRightM) <= halfW + p.width * 0.5 + 0.55) {
+        if (!centerLead || p.relForwardM < centerLead.relForwardM) centerLead = p;
+      }
+    }
+    const centerLeadSpeedAlong = centerLead ? centerLead.vx * sh + centerLead.vz * ch : null;
+    const centerLeadAccelAlong = centerLead ? isNum(centerLead.accelAlong) ? centerLead.accelAlong : fin(centerLead.ax) * sh + fin(centerLead.az) * ch : 0;
     const out = [];
     for (let d = 0; d < DECISION_CORRIDOR_DEFS.length; d++) {
       const def = DECISION_CORRIDOR_DEFS[d];
@@ -31462,7 +32395,9 @@
         const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
         const net = Math.max(0, r.rangeM - halfL * 0.85);
         if (kind !== "none") rayHit = true;
-        if (net < free - 0.15 || Math.abs(net - free) <= 0.15 && (RAY_KIND_SEVERITY[kind] ?? 0) > (RAY_KIND_SEVERITY[blocker] ?? 0)) {
+        const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+        const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+        if (net < free - 0.15 || Math.abs(net - free) <= 0.15 && (sev > curSev || sev === curSev && net < free)) {
           free = net;
           blocker = kind;
         }
@@ -31492,16 +32427,29 @@
       }
       let closingTtc = 6;
       let entryRisk = 0;
+      let flankOccupied = false;
       for (let k = 0; k < participants.length; k++) {
         const p = participants[k];
+        const ped = p.kind === "pedestrian";
+        if (!ped && p.confidence >= 0.15) {
+          const rr = p.relRightM, rf = p.relForwardM;
+          const inLeftFlank = (def.id === "SLIGHT_LEFT" || def.id === "MID_LEFT") && rr > 1.3 && rr < 4.6;
+          const inRightFlank = (def.id === "SLIGHT_RIGHT" || def.id === "MID_RIGHT") && rr < -1.3 && rr > -4.6;
+          if ((inLeftFlank || inRightFlank) && rf > -4.5 && rf < Math.max(14, ego.speed * 0.85)) {
+            entryRisk = Math.max(entryRisk, 0.88);
+            if (Math.abs(rf) < (ego.length + p.length) * 0.5 + 3.2) {
+              flankOccupied = true;
+            }
+          }
+        }
         const range = Math.hypot(p.relRightM, p.relForwardM);
         if (range < 0.3) continue;
         const bearing = Math.atan2(p.relRightM, p.relForwardM);
         const margin = Math.max(0.08, Math.atan2(p.width * 0.5, range));
         const inside = Math.abs(angleDelta(bearing, centerRad)) <= halfSpan + margin;
         if (inside) {
-          const nearSurface = Math.max(0, range - (p.kind === "pedestrian" ? MODEL_CONSTANTS.pedestrianRadiusM : 0.5 * Math.min(p.length, 6)) - halfL * 0.85);
-          if ((p.kind === "pedestrian" || p.source === "camera") && nearSurface < free) {
+          const nearSurface = Math.max(0, range - (ped ? MODEL_CONSTANTS.pedestrianRadiusM : 0.5 * Math.min(p.length, 6)) - halfL * 0.85);
+          if ((ped || p.source === "camera") && nearSurface < free) {
             free = nearSurface;
             blocker = participantBlockerKind(p);
           } else if (blocker === "vehicle" && p.isHeavyVehicle && Math.abs(nearSurface - free) <= 3.5) {
@@ -31517,8 +32465,8 @@
           for (let t = 0.4; t <= 2.4; t += 0.4) {
             const rx = p.x + p.vx * t - (ego.x + evx * t);
             const rz = p.z + p.vz * t - (ego.z + evz * t);
-            const rr = rx * Math.cos(ego.heading) - rz * Math.sin(ego.heading);
-            const rf = rx * Math.sin(ego.heading) + rz * Math.cos(ego.heading);
+            const rr = rx * ch - rz * sh;
+            const rf = rx * sh + rz * ch;
             if (rf < 0.5 && forward3) continue;
             const b = Math.atan2(rr, rf);
             if (Math.abs(angleDelta(b, centerRad)) <= halfSpan + 0.05) {
@@ -31545,9 +32493,19 @@
       }
       const shadow = zoneShadowFor(zones, centerRad, halfSpan, !forward3);
       entryRisk = Math.max(entryRisk, 0.5 * shadow);
-      const minPass = forward3 ? Math.max(6.2, halfW * 3.1) : 4.2;
+      let minPass = forward3 ? Math.max(6.2, halfW * 3.1) : 4.2;
+      if (def.id === "CENTER" && (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static")) {
+        const normalHeadwayFollow = blocker !== "static" && centerLead !== null && centerLeadSpeedAlong >= ego.speed - 2 && centerLeadAccelAlong >= -1.5 && Math.abs(centerLead.relForwardM - (ego.length + centerLead.length) * 0.5 - free) <= 6.5;
+        if (!normalHeadwayFollow) {
+          const stopThresh = Math.min(
+            PURSUIT_SCAN_RANGE_M - 3.5,
+            Math.max(14, ego.speed * ego.speed / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3)
+          );
+          minPass = Math.max(minPass, stopThresh);
+        }
+      }
       closingTtc = Math.min(6, closingTtc);
-      const passable = !unknown && free >= minPass && !(blocker === "pedestrian" && free < 11.5) && closingTtc >= 1.05 && shadow < 0.6;
+      const passable = !unknown && !flankOccupied && free >= minPass && !(blocker === "pedestrian" && free < 11.5) && closingTtc >= 1.05 && shadow < 0.6;
       out.push({
         id: def.id,
         group: def.group,
@@ -31596,8 +32554,9 @@
     const halfL = ego.length * 0.5;
     const ch = Math.cos(ego.heading), sh = Math.sin(ego.heading);
     const cRef = Math.cos(road4.referenceHeading), sRef = Math.sin(road4.referenceHeading);
-    let frontTtc = 6, rearTtc = 6, leftTtc = 6, rightTtc = 6;
+    let frontTtc = 6, linearFrontTtc = 6, rearTtc = 6, leftTtc = 6, rightTtc = 6;
     let frontLead = null;
+    let nearestInLaneLead = null;
     let vruMinDist = PURSUIT_SCAN_RANGE_M, vruUrgency = 0, vruSide = 0, vruInPath = false;
     let heavyMinGap = Infinity, heavyProx = 0;
     let rearClear = Math.min(byId.REAR_LEFT.freeDistanceM, byId.REAR_CENTER.freeDistanceM, byId.REAR_RIGHT.freeDistanceM);
@@ -31619,8 +32578,12 @@
         policeVisible++;
         if (dist < nearestPolice) nearestPolice = dist;
         const threat = 1 - Math.min(dist, PURSUIT_SCAN_RANGE_M) / PURSUIT_SCAN_RANGE_M;
-        if (rr >= 0) policeL = Math.max(policeL, threat);
-        else policeR = Math.max(policeR, threat);
+        if (rr > 0) policeL = Math.max(policeL, threat);
+        else if (rr < 0) policeR = Math.max(policeR, threat);
+        else {
+          policeL = Math.max(policeL, threat);
+          policeR = Math.max(policeR, threat);
+        }
       }
       if (p.isHeavyVehicle) {
         heavyMinGap = Math.min(heavyMinGap, gapPos);
@@ -31634,15 +32597,53 @@
           const egoTtc = ego.speed > 0.4 ? Math.max(0.05, rf - halfL) / ego.speed : 6;
           const ttc = Math.min(p.ttcS, egoTtc);
           vruUrgency = Math.max(vruUrgency, sat01(1 - Math.min(gapPos / 22, ttc / 3.5)));
-          vruSide += Math.sign(rr || 0.01) / Math.max(1, gapPos);
+          if (Math.abs(rr) > 1e-9) vruSide += Math.sign(rr) / Math.max(1, gapPos);
         }
         continue;
       }
       const inLane = Math.abs(rr) <= halfW + p.width * 0.5 + 0.45;
+      const inDirectPath = Math.abs(rr) <= halfW + p.width * 0.5 + 0.12;
+      const accelAlong = isNum(p.accelAlong) ? p.accelAlong : fin(p.ax) * sh + fin(p.az) * ch;
       if (rf > 0) {
+        if (inLane) {
+          const cvGap = Math.max(0, rf - (ego.length + p.length) * 0.5);
+          const cvClose = ego.speed - vF;
+          const cvTtc = cvGap <= 0.05 ? 0 : cvClose > 1e-3 ? Math.min(6, cvGap / cvClose) : 6;
+          if (cvTtc < linearFrontTtc) linearFrontTtc = cvTtc;
+        }
         if (p.ttcS < frontTtc) {
           frontTtc = p.ttcS;
           frontLead = p;
+        }
+        if (inDirectPath) {
+          if (!nearestInLaneLead || rf < nearestInLaneLead.relForwardM) {
+            nearestInLaneLead = p;
+          }
+          const leadSpeedAlong = vF;
+          const peacefulFollow = leadSpeedAlong >= ego.speed - 2 && accelAlong >= -1.5;
+          if (!peacefulFollow && (accelAlong < -1 || leadSpeedAlong < ego.speed - 2.5)) {
+            const fwdGap = Math.max(0, rf - (ego.length + p.length) * 0.5);
+            const aRel = Math.max(0, fin(ego.accelMps2) - accelAlong);
+            const vRel = Math.max(0, ego.speed - leadSpeedAlong);
+            const quadTtc = fwdGap <= 0.05 ? 0 : aRel > 1e-4 ? (-vRel + Math.sqrt(vRel * vRel + 2 * aRel * fwdGap)) / aRel : vRel > 1e-3 ? fwdGap / vRel : 6;
+            if (quadTtc < frontTtc) {
+              frontTtc = quadTtc;
+              frontLead = p;
+            }
+            const leadStopDist = Math.max(0, leadSpeedAlong) ** 2 / (2 * 7.2);
+            const egoStopDist = Math.max(0, ego.speed) ** 2 / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.9)) + ego.speed * 0.28;
+            if (leadSpeedAlong < ego.speed - 2.5 && fwdGap + leadStopDist < egoStopDist) {
+              const deficitTtc = clampN(
+                0.85 + 1.05 * (fwdGap + leadStopDist) / Math.max(6, egoStopDist),
+                0.55,
+                1.85
+              );
+              if (deficitTtc < frontTtc) {
+                frontTtc = deficitTtc;
+                frontLead = p;
+              }
+            }
+          }
         }
       } else if (rf < -0.3 * (ego.length + p.length) * 0.5 && p.ttcS < rearTtc) {
         rearTtc = p.ttcS;
@@ -31657,9 +32658,37 @@
         if (rr > 0) leftTtc = Math.min(leftTtc, sideTtc);
         else rightTtc = Math.min(rightTtc, sideTtc);
       }
+      const rrRef = (p.x - ego.x) * cRef - (p.z - ego.z) * sRef;
+      const vLatRef = p.vx * cRef - p.vz * sRef;
+      const latOff = road4.hasLaneFrame ? rrRef : rr;
+      const latVel = road4.hasLaneFrame ? vLatRef : vR;
+      if (p.confidence >= 0.2 && p.velocityStdMps <= 4.5 && !(rf < -2 && vF <= ego.speed + 0.8) && Math.abs(latOff) > halfW && Math.abs(latOff) < halfW + 4.5 && latOff * latVel < 0 && Math.abs(latVel) >= 0.75) {
+        const tLat = Math.max(0, (Math.abs(latOff) - halfW - p.width * 0.5 - 0.25) / Math.abs(latVel));
+        if (tLat <= 1.75) {
+          const rfAtEntry = rf + (vF - ego.speed) * tLat + 0.5 * accelAlong * tLat * tLat;
+          const rearEntryLim = (ego.length + p.length) * 0.5 + (rf >= -2 ? 4.2 : 0.8);
+          const nearEntryLim = (ego.length + p.length) * 0.5 + 4.2;
+          const fwdEntryLim = (ego.length + p.length) * 0.5 + Math.max(4.2, ego.speed * 0.95);
+          if (rfAtEntry >= -rearEntryLim && rfAtEntry <= fwdEntryLim) {
+            const entryCutTtc = Math.max(0.3, tLat + 0.2);
+            const sideSign = Math.abs(latOff) > 1e-9 ? Math.sign(latOff) : 0;
+            cutInThreat = true;
+            if (entryCutTtc < cutInTtc) {
+              cutInTtc = entryCutTtc;
+              cutInSide = sideSign;
+            } else if (cutInSide === 0) {
+              cutInSide = sideSign;
+            }
+            const extraLongTtc = Math.max(0, rfAtEntry - nearEntryLim) / Math.max(8, ego.speed);
+            const cutFrontTtc = Math.max(0.65, tLat + 0.45 + extraLongTtc);
+            if (cutFrontTtc < frontTtc) {
+              frontTtc = cutFrontTtc;
+              if (!frontLead || rf > -2) frontLead = p;
+            }
+          }
+        }
+      }
       if (rf > 0.5 && rf < 24 && Math.abs(rr) <= halfW + 4.8 && p.confidence >= 0.2) {
-        const rrRef = (p.x - ego.x) * cRef - (p.z - ego.z) * sRef;
-        const vLatRef = p.vx * cRef - p.vz * sRef;
         const movingInward = Math.abs(vLatRef) >= 0.85 && Math.abs(vLatRef) > 0.8 * p.velocityStdMps && rrRef * vLatRef < -0.45;
         if (movingInward) {
           const latTtc = Math.max(0.1, (Math.abs(rrRef) - halfW - p.width * 0.5) / Math.abs(vLatRef));
@@ -31667,7 +32696,7 @@
           if (combined <= 3 && combined < cutInTtc) {
             cutInThreat = true;
             cutInTtc = combined;
-            cutInSide = Math.sign(rr || 0.01);
+            cutInSide = Math.abs(rr) > 1e-9 ? Math.sign(rr) : 0;
           }
         }
       }
@@ -31703,8 +32732,12 @@
     }
     const forwardCorr = corridors.filter((x) => x.group === "forward");
     const passableForward = forwardCorr.filter((x) => x.passable);
-    const dynamicSafeCenter = Math.max(15.5, Math.max(0, ego.speed) * 1.42);
-    const centerBlocked = !byId.CENTER.passable || byId.CENTER.freeDistanceM < dynamicSafeCenter;
+    const egoStopNeedM = ego.speed * ego.speed / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + ego.speed * 0.45 + 3.5;
+    const dynamicSafeCenter = clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
+    const inLaneLeadAlong = nearestInLaneLead ? nearestInLaneLead.vx * sh + nearestInLaneLead.vz * ch : null;
+    const inLaneLeadAccel = nearestInLaneLead ? isNum(nearestInLaneLead.accelAlong) ? nearestInLaneLead.accelAlong : fin(nearestInLaneLead.ax) * sh + fin(nearestInLaneLead.az) * ch : 0;
+    const peacefulCenterFollow = nearestInLaneLead !== null && (byId.CENTER.blockerKind === "vehicle" || byId.CENTER.blockerKind === "heavy-tanker" || byId.CENTER.blockerKind === "police") && inLaneLeadAlong >= ego.speed - 2 && inLaneLeadAccel >= -1.5 && byId.CENTER.freeDistanceM >= Math.max(14, ego.speed * 0.9) && Math.abs(nearestInLaneLead.relForwardM - (ego.length + nearestInLaneLead.length) * 0.5 - byId.CENTER.freeDistanceM) <= 6.5;
+    const centerBlocked = !byId.CENTER.passable || !peacefulCenterFollow && byId.CENTER.freeDistanceM < dynamicSafeCenter;
     const allForwardSealed = passableForward.length === 0 && forwardCorr.every((x) => x.freeDistanceM < 6.8);
     const forbidReverse = rearClear < 2.2 || rearClosingSpeed > 2.2 || rearClosingTtc <= 2.6;
     const leftEscapePassable = (byId.SLIGHT_LEFT.passable || byId.MID_LEFT.passable || byId.HARD_LEFT.passable) && byId.REAR_LEFT.freeDistanceM >= 6.5 && byId.REAR_LEFT.passable !== false;
@@ -31712,7 +32745,7 @@
     const leftEscapeFree = Math.max(byId.SLIGHT_LEFT.freeDistanceM, byId.MID_LEFT.freeDistanceM);
     const rightEscapeFree = Math.max(byId.SLIGHT_RIGHT.freeDistanceM, byId.MID_RIGHT.freeDistanceM);
     const hasLateralEscape = leftEscapePassable || rightEscapePassable;
-    const escapeSide = rightEscapePassable && (!leftEscapePassable || rightEscapeFree >= leftEscapeFree - 1.5) ? -1 : leftEscapePassable ? 1 : 0;
+    const escapeSide = leftEscapePassable && !rightEscapePassable ? 1 : rightEscapePassable && !leftEscapePassable ? -1 : leftEscapePassable && rightEscapePassable ? leftEscapeFree > rightEscapeFree + 1e-6 ? 1 : rightEscapeFree > leftEscapeFree + 1e-6 ? -1 : 0 : 0;
     const pedForcesFullStop = vruInPath && vruMinDist < 15 && !leftEscapePassable && !rightEscapePassable;
     const forbidHardBrake = ego.speed >= 10 && hasLateralEscape && !pedForcesFullStop && rearBrakeMinGap <= 0.45;
     const req = humanIntent.active ? humanIntent.steerNorm : ego.steer;
@@ -31722,7 +32755,8 @@
     else if (req < -0.34) intended = byId.MID_RIGHT;
     else if (req < -0.12) intended = byId.SLIGHT_RIGHT;
     const intendedFree = Math.min(intended.freeDistanceM, Math.abs(req) <= 0.28 ? byId.CENTER.freeDistanceM : intended.freeDistanceM);
-    const driverProjectedTtc = ego.speed > 1 ? intendedFree / ego.speed : 6;
+    const effectiveCenterCloseMps = intended === byId.CENTER && peacefulCenterFollow ? Math.max(0.1, ego.speed - inLaneLeadAlong) : ego.speed;
+    const driverProjectedTtc = ego.speed > 1 ? Math.min(6, intendedFree / Math.max(0.1, effectiveCenterCloseMps)) : 6;
     const driverWeaveConflict = ego.speed >= 8.5 && (!intended.passable || driverProjectedTtc <= 1.65 || centerBlocked && Math.abs(req) <= 0.22);
     const conflictScore = driverWeaveConflict ? clampN(1 - driverProjectedTtc / 2.2, 0.25, 1) : 0;
     let occlusionMax = 0;
@@ -31759,8 +32793,13 @@
       0.35 * c.sensor.overallUncertainty,
       0.6 * criticalHazardScore
     ));
+    if (byId.CENTER.blockerKind === "static" && ego.speed > 0.2) {
+      const staticTtc = byId.CENTER.freeDistanceM / ego.speed;
+      if (staticTtc < linearFrontTtc) linearFrontTtc = staticTtc;
+    }
     return {
       frontTtcS: frontTtc,
+      linearFrontTtcS: linearFrontTtc,
       rearTtcS: rearTtc,
       leftTtcS: leftTtc,
       rightTtcS: rightTtc,
@@ -31981,10 +33020,9 @@
   function acquireScan(state, world2, tick, opts) {
     if (opts.scan) return opts.scan;
     if (opts.scanner) return opts.scanner.sample(world2);
-    const ws = world2.pursuit?.scan;
-    if (opts.preferWorldScan !== false && ws && isNum(ws.tick) && Math.abs(tick - ws.tick) <= PURSUIT_SCAN_TICKS) return ws;
-    if (!state.scanner) state.scanner = new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
-    return state.scanner.sample(world2);
+    const ws = world2?.sensorScan ?? world2?.pursuit?.scan ?? world2?.lastRangeScan ?? null;
+    if (opts.preferWorldScan !== false && ws && isNum(ws.tick) && Math.abs(tick - ws.tick) <= PURSUIT_SCAN_TICKS * 2) return ws;
+    return { tick, rangeM: PURSUIT_SCAN_RANGE_M, rays: [] };
   }
   function splitClustersByShape(clusters, rays, pose6, refHeading) {
     const out = [];
@@ -32060,7 +33098,7 @@
       scannerTracks.push(t);
     }
     const measurements = [];
-    const clusters = splitClustersByShape(clusterRays(rays), rays, pose6, refHeading);
+    const clusters = splitClustersByShape(clusterRays(rays, pose6, refHeading), rays, pose6, refHeading);
     for (let i = 0; i < clusters.length; i++) {
       if (clusters[i].kind === "static") continue;
       measurements.push(buildClusterMeasurement(clusters[i], rays, scannerTracks, pose6, scan.longRangeForward, refHeading));
@@ -32094,12 +33132,20 @@
     const oracle = opts.oracleMode === true || opts.allowGroundTruthOracle === true;
     const tS = tick * STEP;
     const roads = roadsOf(world2);
+    const isMicrobusRaw = world2.player.vehicleModel === KING_LONG_MICROBUS_ID;
+    const nominalGripRaw = isMicrobusRaw ? KING_LONG_MICROBUS.tireGripMps2 : 8;
+    const rawSpecTireGrip = world2.player?.spec?.tireGripMps2;
+    const specAlreadyGripScaled = opts.gripFactor === void 0 && isNum(rawSpecTireGrip) && rawSpecTireGrip > 0 && rawSpecTireGrip < nominalGripRaw - 0.05;
+    const inferredGrip = specAlreadyGripScaled ? clampN(rawSpecTireGrip / nominalGripRaw, 0.3, 1) : opts.gripFactor;
     const surface2 = sampleSurfaceContext(
       world2.terrain,
       { x: fin(world2.player.x), z: fin(world2.player.z), heading: fin(world2.player.heading) },
-      opts.gripFactor
+      inferredGrip
     );
-    const ego = extractEgo(world2, state, tick, { gripFactor: surface2.gripFactor });
+    const ego = extractEgo(world2, state, tick, {
+      gripFactor: surface2.gripFactor,
+      specAlreadyGripScaled
+    });
     const road4 = buildRoadContext(world2, roads, ego);
     const statics = gatherStatics(state, world2, ego, tick);
     const humanIntent = readHumanIntent(world2, ego);
@@ -33138,12 +34184,19 @@
     const omega = clamp2((psiDes - headErr) / tauPsi * leadGain, -omegaCap, omegaCap);
     return Math.atan(omega * ctx.spec.wheelbase / vv) / ctx.spec.maxSteer;
   }
+  function curbMarginForWorldState(worldState) {
+    const ego = worldState.ego;
+    const grip = clamp2(worldState.surface?.gripFactor ?? ego?.gripFactor ?? 1, 0.3, 1.2);
+    return 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+  }
   function createStrategyContext(worldState, strategy, options2 = {}) {
     const ego = worldState.ego;
     const road4 = worldState.road;
     const refHeading = options2.refHeading ?? road4.referenceHeading ?? ego.heading;
-    const leftClamp = road4.known ? Math.max(0.35, road4.leftMarginM - 1.15) : 6.5;
-    const rightClamp = road4.known ? Math.max(0.35, road4.rightMarginM - 1.15) : 6.5;
+    const grip = clamp2(worldState.surface?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2);
+    const curbMarginM = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+    const leftClamp = road4.known ? Math.max(0.35, road4.leftMarginM - curbMarginM) : 6.5;
+    const rightClamp = road4.known ? Math.max(0.35, road4.rightMarginM - curbMarginM) : 6.5;
     const clampTarget = (v3) => clamp2(v3, -rightClamp, leftClamp);
     const requested1 = fin2(strategy.lateralOffsetM);
     const requested2 = isNum2(strategy.secondOffsetM) ? strategy.secondOffsetM : null;
@@ -33166,9 +34219,9 @@
       clampLoss,
       capturedM: void 0,
       holdM: void 0,
-      gripNow: ego.spec.tireGripMps2 * clamp2(worldState.surface?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2),
-      urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.48,
-      rearMatchSpeedMps: (worldState.hazards?.rearClosingSpeedMps ?? 0) > 1.2 && (worldState.hazards?.frontTtcS ?? 99) > 2.1 ? Math.min(ego.maxSpeedMps ?? 24, ego.speed + (worldState.hazards?.rearClosingSpeedMps ?? 0) + 1.2) : 0,
+      gripNow: ego.spec.tireGripMps2 * grip,
+      urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
+      rearMatchSpeedMps: (worldState.hazards?.rearLaneClosingMps ?? 0) > 1.2 && (worldState.hazards?.frontTtcS ?? 99) > 2.1 ? Math.min(ego.maxSpeedMps ?? 24, ego.speed + (worldState.hazards?.rearLaneClosingMps ?? 0) + 1.2) : 0,
       brakeScale: fin2(params.brakeScale, 1),
       steerScale: fin2(params.steerScale, 1),
       reverseSign: freerSide(worldState),
@@ -33185,7 +34238,8 @@
     for (const c of worldState.corridors ?? []) byId[c.id] = c;
     const left = Math.max(byId.HARD_LEFT?.freeDistanceM ?? 0, byId.MID_LEFT?.freeDistanceM ?? 0, byId.SLIGHT_LEFT?.freeDistanceM ?? 0);
     const right = Math.max(byId.HARD_RIGHT?.freeDistanceM ?? 0, byId.MID_RIGHT?.freeDistanceM ?? 0, byId.SLIGHT_RIGHT?.freeDistanceM ?? 0);
-    return left >= right ? 1 : -1;
+    if (Math.abs(left - right) > 1e-6) return left > right ? 1 : -1;
+    return (worldState.road?.lateralOffsetM ?? 0) <= 0 ? 1 : -1;
   }
   function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS) {
     const t = tPlanS + ctx.timeOffsetS;
@@ -33287,6 +34341,11 @@
       else if (family === "chicane") target3 = t2 ?? t1;
       else target3 = lateralFamily ? t1 : ctx.holdM;
     }
+    const boostUrgentLateral = Boolean(ctx.urgentFront) && lateralFamily && stage <= 1;
+    if (boostUrgentLateral) {
+      aggr = Math.min(0.98, aggr * 1.18);
+      tau2 = 0.16;
+    }
     let desired;
     if (target3 === null) {
       const vv = Math.max(v3, 2.5);
@@ -33295,7 +34354,8 @@
     } else {
       desired = cascadedLateralSteer(ctx, target3, shift2, headErr, v3, aggr, tau2);
     }
-    desired = clamp2(desired, -0.86, 0.86);
+    const steerLimit = boostUrgentLateral ? 0.96 : 0.86;
+    desired = clamp2(desired, -steerLimit, steerLimit);
     ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, desired, v3, dt);
     if (Math.abs(ctx.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
     cmd.steer = ctx.normSteer * maxSteer;
@@ -33316,7 +34376,7 @@
       if (stopMode) decel = brakeRate2(Math.max(0.85, phase.brake));
       else if (phase.brake > 0.05) decel = brakeRate2(phase.brake);
     }
-    const allowAccel = family === "maintain" || family === "lateral-escape" || family === "evade" || family === "chicane" || family === "staged";
+    const allowAccel = family === "maintain" || family === "lateral-escape" || family === "evade" || family === "chicane" || family === "staged" || family === "combined" && stage === 2;
     if (!stopMode && allowAccel && (ctx.rearMatchSpeedMps ?? 0) > vT && (stage >= 1 || family === "maintain")) {
       vT = ctx.rearMatchSpeedMps;
       decel = 0;
@@ -33433,6 +34493,8 @@
       extraNear: 0,
       sigmaAtMin: 0,
       contact: false,
+      physicalOverlap: false,
+      overlapStep: -1,
       contactStep: -1,
       contactRelSpeed: 0,
       contactRole: "",
@@ -33475,12 +34537,18 @@
       const relF = (tr.x[k] - ego.x[k]) * sh + (tr.z[k] - ego.z[k]) * ch;
       const relSpeed = Math.hypot(tr.vx[k] - sh * ev, tr.vz[k] - ch * ev);
       const sigma = tr.sigma[k];
+      const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
+      const partMoving = !ped && Math.hypot(tr.vx[k], tr.vz[k]) > 0.35;
       const gapEff = gap - Math.min(ped ? 0.8 : 0.5, (ped ? 0.8 : 0.5) * sigma);
-      const gSafe = ped ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) : (heavy ? 0.9 : 0.5) + 0.05 * relSpeed;
+      const gSafe = ped ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) : role !== "rear" && partMoving ? (heavy ? 1.05 : 0.62) + 0.055 * relSpeed : (heavy ? 0.9 : 0.5) + 0.05 * relSpeed;
       const nearRaw = nearRisk(gap, gSafe, ped);
       const nearEff = nearRisk(gapEff, gSafe, ped);
       if (nearEff - nearRaw > out.extraNear) out.extraNear = nearEff - nearRaw;
-      const contact = gap <= (ped ? 0.05 : 0.02);
+      const contact = gap <= (ped ? 0.12 : 0.16);
+      if (gap <= (ped ? 0.04 : 0.02)) {
+        if (!out.physicalOverlap) out.overlapStep = k;
+        out.physicalOverlap = true;
+      }
       let evSev = 0;
       if (contact) {
         evSev = (ped ? 1 : 0.7 + 0.3 * sat012(relSpeed / 10)) * (1 - 0.3 * (k / Math.max(1, H)));
@@ -33488,11 +34556,10 @@
           out.contact = true;
           out.contactStep = k;
           out.contactRelSpeed = relSpeed;
-          out.contactRole = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
+          out.contactRole = role;
         }
       }
       const val = Math.max(evSev, 0.6 * nearEff);
-      const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
       if (val > out[role]) out[role] = val;
       if (heavy && val > out.heavy) out.heavy = val;
       if (role === "rear") {
@@ -33661,7 +34728,12 @@
       residualModel: predictorKind === "learned" ? options2.residualModel ?? null : null
     });
     const hz = worldState.hazards ?? {};
-    const escapeAvailable = options2.escapeAvailable ?? Boolean(hz.hasLateralEscape);
+    const adjPassable = Boolean(
+      worldState.corridors?.some(
+        (c) => (c.id === "SLIGHT_LEFT" || c.id === "MID_LEFT" || c.id === "SLIGHT_RIGHT" || c.id === "MID_RIGHT") && c.passable
+      )
+    );
+    const escapeAvailable = options2.escapeAvailable ?? (Boolean(hz.hasLateralEscape) || adjPassable);
     const pairs = pred.participants.map(
       (part) => part.branches.map((br) => {
         if (br.phantom) return evaluatePhantom(roll, br.phantom, worldState);
@@ -33726,7 +34798,10 @@
         feasReasons.push("reverse-requires-sealed-forward-corridor");
       }
     }
-    if (roll.ctx.clampLoss > 0.35) {
+    if (roll.ctx.clampLoss > 0.62) {
+      feasibility = 1;
+      feasReasons.push("lateral-target-clamped-by-road-margin");
+    } else if (roll.ctx.clampLoss > 0.35) {
       feasibility = Math.max(feasibility, 0.8 * roll.ctx.clampLoss);
       feasReasons.push("lateral-target-clamped-by-road-margin");
     }
@@ -33749,13 +34824,32 @@
     const exposure = sat012((12 - minGapAny) / 12);
     const uncertainty = sat012(0.7 * extraNear + 0.3 * (worldState.sensorHealth?.overallUncertainty ?? 0) * exposure);
     const induced = minAccel <= -2.2 || Math.abs(lateralShiftM) > 1.2;
+    const centerFreeM = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+    let rearApproachMps = hz.rearLaneClosingMps ?? 0;
+    const egoSh = Math.sin(worldState.ego.heading), egoCh = Math.cos(worldState.ego.heading);
+    for (const p of worldState.participants ?? []) {
+      if (p.kind === "pedestrian" || p.relForwardM >= 0.2 || p.relForwardM < -42 || Math.abs(p.relRightM) > 1.65) continue;
+      const closing = (p.vx ?? 0) * egoSh + (p.vz ?? 0) * egoCh - v0;
+      if (closing > rearApproachMps) rearApproachMps = closing;
+    }
+    const hasSqueezeLead = (hz.frontTtcS ?? 99) < 3.8 || Boolean(hz.forbidHardBrake) && (Boolean(hz.centerBlocked) || Boolean(hz.cutInThreat) || centerFreeM < 62);
+    const squeezeSightlineActive = rearApproachMps > 1.75 && hasSqueezeLead && escapeAvailable === true;
+    const sightlineOcclusionPenalty = squeezeSightlineActive && (Math.abs(lateralShiftM) < 2.35 || strategy.family === "staged") ? 0.34 : 0;
+    const hasNearForwardTrack = (worldState.participants ?? []).some(
+      (p) => (p.relForwardM ?? 0) > 1 && (p.relForwardM ?? 99) < 39.5
+    );
+    const longRangeUnverifiedQueue = centerFreeM < 45 && v0 > 18 && !hasNearForwardTrack && rearApproachMps < 2.2;
+    const unverifiedFlankQueuePenalty = longRangeUnverifiedQueue && endSpeed > v0 - 3.5 && Math.abs(lateralShiftM) > 1.4 ? 0.28 : 0;
+    const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty;
     const cumulative = new Float64Array(nScen);
     const expected = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
     let worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
     for (let s = 0; s < nScen; s++) {
       const d = scenDims[s];
-      const secondary = induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0;
-      cumulative[s] = cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality);
+      const secondary = sat012((induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0) + sightlineOcclusionPenalty);
+      cumulative[s] = sat012(
+        cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality) + extraHorizonPenalty
+      );
       const w = scenWeights[s];
       for (const key3 of ["front", "rear", "lateral", "vru", "heavy"]) {
         expected[key3] += w * d[key3];
@@ -33783,6 +34877,7 @@
     let nominalVehicleCollision = false;
     let nominalVruContact = false;
     let nominalHeavyContact = false;
+    let nominalPhysicalOverlap = false;
     let phantomWorst = 0;
     let phantomViolation = false;
     const impacts = [];
@@ -33800,9 +34895,11 @@
         if (part.isVru) {
           if (br.weight >= 0.05 && r.minGap < vruMinGap) vruMinGap = r.minGap;
           if (b === 0 && r.contact) nominalVruContact = true;
+          if (b === 0 && r.physicalOverlap) nominalPhysicalOverlap = true;
         } else if (b === 0) {
           if (part.isHeavy && r.minGap < heavyMinGap) heavyMinGap = r.minGap;
           if (r.minGap < vehicleMinGap) vehicleMinGap = r.minGap;
+          if (r.physicalOverlap) nominalPhysicalOverlap = true;
           if (r.contact) {
             nominalVehicleCollision = true;
             if (r.contactRole === "rear") nominalRearCollision = true;
@@ -33810,7 +34907,7 @@
           }
         }
         if (b === 0 && r.contact) {
-          impacts.push({ trackId: part.trackId, kind: part.kind, role: r.contactRole, relSpeedMps: r.contactRelSpeed, step: r.contactStep, mass: participantMass(part), isVru: part.isVru, isHeavy: part.isHeavy });
+          impacts.push({ trackId: part.trackId, kind: part.kind, role: r.contactRole, relSpeedMps: r.contactRelSpeed, step: r.contactStep, overlapStep: r.overlapStep, physicalOverlap: r.physicalOverlap, mass: participantMass(part), isVru: part.isVru, isHeavy: part.isHeavy });
         }
       }
     }
@@ -33872,6 +34969,7 @@
         secondary: roundTo(worstDims.secondary, 4)
       },
       predictedTrajectory: trajectory,
+      physicalOverlap: nominalPhysicalOverlap || road4.staticImpact,
       unavoidableCollision: nominalVehicleCollision || nominalVruContact || road4.staticImpact,
       predictor: pred.model,
       scenarioCount: nScen,
@@ -34000,6 +35098,13 @@
   }
   function harmOrder(a, b) {
     if (a.harm.vru > 0 !== b.harm.vru > 0) return a.harm.vru > 0 ? 1 : -1;
+    if (Boolean(a.physicalOverlap) !== Boolean(b.physicalOverlap)) return a.physicalOverlap ? 1 : -1;
+    if (!a.physicalOverlap && !b.physicalOverlap) {
+      const aGap = Math.min(a.metrics?.minVehicleGapM ?? 99, a.metrics?.minStaticGapM ?? 99);
+      const bGap = Math.min(b.metrics?.minVehicleGapM ?? 99, b.metrics?.minStaticGapM ?? 99);
+      if (Math.abs(aGap - bGap) > 0.015) return bGap - aGap;
+      return a.cumulativeRisk - b.cumulativeRisk;
+    }
     if (a.harm.vru !== b.harm.vru) return a.harm.vru - b.harm.vru;
     if (a.harm.tanker > 0 !== b.harm.tanker > 0) return a.harm.tanker > 0 ? 1 : -1;
     if (a.harm.tanker !== b.harm.tanker) return a.harm.tanker - b.harm.tanker;
@@ -34039,7 +35144,9 @@
     const variants = [];
     const road4 = worldState.road;
     const lateral2 = Math.abs(base.lateralOffsetM ?? 0) > 0.2;
-    const room = (side) => road4.known ? Math.max(0, (side > 0 ? road4.leftMarginM : road4.rightMarginM) - 1.15) : 6.5;
+    const curbMarginM = curbMarginForWorldState(worldState);
+    const room = (side) => road4.known ? Math.max(0, (side > 0 ? road4.leftMarginM : road4.rightMarginM) - curbMarginM) : 6.5;
+    const hasBrake = (base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05;
     if (lateral2) {
       const side = Math.sign(base.lateralOffsetM);
       for (const delta of [-0.7, 0.7]) {
@@ -34050,9 +35157,15 @@
       for (const scale of [0.85, 1.12]) {
         variants.push({ strategy: { ...base, variantOf: base.index, id: `${base.id}~steer${scale}` }, params: { steerScale: scale } });
       }
+      if (hasBrake) {
+        variants.push({
+          strategy: { ...base, variantOf: base.index, id: `${base.id}~steer1.22_brake1.25` },
+          params: { steerScale: 1.22, brakeScale: 1.25 }
+        });
+      }
     }
     for (const scale of [0.7, 1.3]) {
-      if ((base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05) {
+      if (hasBrake) {
         variants.push({ strategy: { ...base, variantOf: base.index, id: `${base.id}~brake${scale}` }, params: { brakeScale: scale } });
       }
     }
@@ -34086,7 +35199,16 @@
     let refinedFrom = null;
     const topK = options2.refineTopK ?? 0;
     if (topK > 0) {
-      const ordered2 = result.ranking.filter((x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null).slice(0, topK);
+      const pool = result.ranking.filter(
+        (x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null
+      );
+      const ordered2 = pool.slice(0, topK);
+      if (ordered2.length === topK && pool.length > topK) {
+        const kthScore = ordered2[topK - 1].score;
+        for (let i = topK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
+          ordered2.push(pool[i]);
+        }
+      }
       const extra = [];
       for (const item of ordered2) {
         const baseStrategy = RECOVERY_STRATEGY_CATALOG[item.r.strategyIndex];
@@ -34439,9 +35561,10 @@
       return null;
     }
   }
-  function trimToParams(trim) {
+  function trimToParams(trim, strategy = null) {
     if (!trim) return null;
-    return { steerScale: clamp2(1 + 0.3 * trim[0], 0.7, 1.3), brakeScale: clamp2(1 + 0.4 * trim[1], 0.6, 1.4) };
+    const sideSign = strategy ? Math.sign(fin2(strategy.lateralOffsetM) || fin2(strategy.phase1?.steerBias)) : 1;
+    return { steerScale: clamp2(1 + 0.3 * trim[0] * sideSign, 0.7, 1.3), brakeScale: clamp2(1 + 0.4 * trim[1], 0.6, 1.4) };
   }
   function rlScoreAdjust(prior, valueByStrategy, valueScale) {
     const pMax = prior ? Math.max(...prior) : 1;
@@ -34466,7 +35589,14 @@
     const values = /* @__PURE__ */ new Map();
     if (!pc.policy || !pc.window) return values;
     const base = pc.window.frames.slice();
-    const candidates2 = plan.rollouts.filter((r) => r.strategyIndex >= 0 && r.variantOf === null).sort((a, b) => a.cumulativeRisk - b.cumulativeRisk).slice(0, k);
+    const sorted2 = plan.rollouts.filter((r) => r.strategyIndex >= 0 && r.variantOf === null).sort((a, b) => a.cumulativeRisk - b.cumulativeRisk);
+    const candidates2 = sorted2.slice(0, k);
+    if (candidates2.length === k && sorted2.length > k) {
+      const kthRisk = candidates2[k - 1].cumulativeRisk;
+      for (let i = k; i < sorted2.length && Math.abs(sorted2[i].cumulativeRisk - kthRisk) <= 1e-9; i++) {
+        candidates2.push(sorted2[i]);
+      }
+    }
     for (const r of candidates2) {
       const tailVec = projectObservationAtTail(worldState, r);
       const win = new TemporalObservationWindow();
@@ -34477,33 +35607,44 @@
     }
     return values;
   }
+  function mirrorPartnerStrategyIndex(idx) {
+    if (idx >= 3 && idx <= 12) return idx % 2 === 1 ? idx + 1 : idx - 1;
+    return idx;
+  }
   function runHybridPlanner(architecture, worldState, context, plannerOptions, extras) {
     const pc = mappedPolicyContext(worldState, context);
     const prior = pc.current?.probs ? Array.from(pc.current.probs) : null;
     const order = prior ? Object.fromEntries(Array.from({ length: STRATEGY_COUNT }, (_, i) => [i, -prior[i]])) : null;
     const first = planEmergencyStrategies(worldState, { ...plannerOptions, order, refineTopK: 0, evaluateNoIntervention: true });
-    const trimParams = pc.current && pc.current.strategyIndex !== MAINTAIN_STRATEGY_INDEX ? trimToParams(pc.current.continuousTrim) : null;
-    if (trimParams) {
-      const baseStrategy = RECOVERY_STRATEGY_CATALOG[pc.current.strategyIndex];
-      const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
-      const r = rolloutCandidateStrategy(worldState, variant, {
-        predictor: plannerOptions.predictor ?? "probabilistic",
-        residualModel: plannerOptions.residualModel ?? null,
-        horizonS: plannerOptions.horizonS,
-        dt: plannerOptions.dt,
-        params: trimParams,
-        allowGroundTruthOracle: plannerOptions.allowGroundTruthOracle
-      });
-      r.params = trimParams;
-      r.refinedFrom = baseStrategy.id;
-      first.rollouts.push(r);
+    if (pc.current && pc.current.strategyIndex !== MAINTAIN_STRATEGY_INDEX && pc.current.continuousTrim) {
+      const idxA = pc.current.strategyIndex;
+      const idxB = mirrorPartnerStrategyIndex(idxA);
+      const trimIndices = idxB !== idxA ? [idxA, idxB] : [idxA];
+      for (const tIdx of trimIndices) {
+        const baseStrategy = RECOVERY_STRATEGY_CATALOG[tIdx];
+        const trimParams = trimToParams(pc.current.continuousTrim, baseStrategy);
+        if (!trimParams) continue;
+        const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
+        const r = rolloutCandidateStrategy(worldState, variant, {
+          predictor: plannerOptions.predictor ?? "probabilistic",
+          residualModel: plannerOptions.residualModel ?? null,
+          horizonS: plannerOptions.horizonS,
+          dt: plannerOptions.dt,
+          params: trimParams,
+          allowGroundTruthOracle: plannerOptions.allowGroundTruthOracle
+        });
+        r.params = trimParams;
+        r.refinedFrom = baseStrategy.id;
+        first.rollouts.push(r);
+      }
     }
     const valueMap = tailValuesForTopStrategies(worldState, first, pc, context);
     const adjust = rlScoreAdjust(prior, valueMap, context.valueScale ?? 1);
+    const effectiveTopK = context.refineTopK === 0 ? 0 : plannerOptions.refineTopK !== void 0 ? Math.max(context.refineTopK ?? plannerOptions.refineTopK, plannerOptions.refineTopK) : context.refineTopK ?? 3;
     const plan = planEmergencyStrategies(worldState, {
       ...plannerOptions,
       order,
-      refineTopK: context.refineTopK ?? plannerOptions.refineTopK ?? 3,
+      refineTopK: effectiveTopK,
       scoreAdjust: adjust,
       precomputed: { rollouts: first.rollouts, humanContinue: first.humanContinue },
       includePrediction: context.includePrediction === true
@@ -34575,6 +35716,7 @@
       ...ctx,
       targets: ctx.targets.slice(),
       normSteer: clamp2(worldState.ego.steer, -1, 1),
+      urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
       timeOffsetS: ageS,
       steerSaturatedSteps: 0,
       cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 }
@@ -34661,19 +35803,26 @@
       if (age >= 0.36) {
         const shift2 = (ws.ego.x - plan.ctx.startX) * plan.ctx.refCos - (ws.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
         const target3 = plan.ctx.targets[0] ?? 0;
+        const headToward = angleDelta(ws.ego.heading, plan.ctx.refHeading) * Math.sign(target3 || 1);
         const enRoute = Math.abs(target3) < 0.2 || Math.abs(shift2) < 0.78 * Math.abs(target3);
         const byId = corridorMap(ws);
+        const sameSideMergeClosing = Boolean(ws.hazards?.cutInThreat) && (ws.hazards?.cutInSide ?? 0) * target3 > 0;
+        const noseAimedOpen = headToward > 0.08 && Math.abs(shift2) > 0.55 && Boolean(byId.CENTER?.passable) && (byId.CENTER?.freeDistanceM ?? 0) >= 24 && !sameSideMergeClosing;
         const corridorSafe = (id2) => {
           const freeM = byId[id2]?.freeDistanceM ?? 0;
           const openNow = Boolean(byId[id2]?.passable) || age < 1.35 && freeM >= 22;
           const ttcOk = age > 0.74 || (byId[id2]?.closingTtcS ?? 99) >= 1.65 || age < 1.35 && freeM >= 22;
           return openNow && ttcOk;
         };
-        if (plan.corridorIds.length && plan.committedPassable && enRoute && !plan.corridorIds.some(corridorSafe)) {
+        if (plan.corridorIds.length && plan.committedPassable && enRoute && (sameSideMergeClosing || !noseAimedOpen && !plan.corridorIds.some(corridorSafe))) {
           return "corridor-closed";
         }
+        const hasRearFollower = (ws.participants ?? []).some(
+          (p) => (p.relForwardM ?? 0) < -2 && (p.relForwardM ?? -99) > -35 && Math.abs(p.relRightM ?? 0) < 2.4
+        );
+        const minCaptureAge = hasRearFollower ? 1.25 : 0.68;
         const stopNeedM = Math.max(18, (ws.ego.speed ?? 0) * 1.85);
-        if (!enRoute && age >= 1.25 && plan.strategy.family !== "brake" && ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)) {
+        if (!enRoute && age >= minCaptureAge && plan.strategy.family !== "brake" && ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)) {
           return "captured-lane-blocked";
         }
       }
@@ -34709,7 +35858,8 @@
       }
       st.deviationStreak = dev > REPLAN_DEVIATION_M ? st.deviationStreak + 1 : 0;
       if (st.deviationStreak >= 2) return "prediction-deviation";
-      if (tS - st.lastRiskTS >= 0.1) {
+      const riskCadenceS = ws.hazards?.cutInThreat || (ws.hazards?.frontTtcS ?? 99) < 1.5 ? 0.05 : 0.1;
+      if (tS - st.lastRiskTS >= riskCadenceS) {
         st.lastRiskTS = tS;
         const r = rolloutCandidateStrategy(ws, plan.strategy, {
           ctx: cloneCtx(plan.ctx, ws, age),
@@ -34722,7 +35872,17 @@
         plan.lastRisk = r.cumulativeRisk;
         plan.lastCommittedRollout = r;
         const minImpactStep = (r.harm?.impacts ?? []).reduce((m, im) => Math.min(m, im.step ?? 999), 999);
-        const urgentHardViolation = age >= 1.25 || minImpactStep * (r.dt ?? DEFAULT_STEP_DT) <= 1.2;
+        const minOverlapStep = (r.harm?.impacts ?? []).reduce(
+          (m, im) => im.physicalOverlap && im.overlapStep >= 0 ? Math.min(m, im.overlapStep) : m,
+          999
+        );
+        const minImpactS = minImpactStep * (r.dt ?? DEFAULT_STEP_DT);
+        const minOverlapS = minOverlapStep * (r.dt ?? DEFAULT_STEP_DT);
+        const imminentThreat = minImpactS <= 0.95 && (minOverlapS <= 0.95 || Boolean(ws.hazards?.cutInThreat) || (ws.hazards?.frontTtcS ?? 99) < 1.45);
+        if (imminentThreat && (r.hardViolations?.length ?? 0) > 0) {
+          return "committed-plan-unsafe";
+        }
+        const urgentHardViolation = age >= 1.25 || minOverlapS <= 1.2 || minImpactS <= 1.2 && Boolean(ws.hazards?.cutInThreat);
         if (!plan.hadInitialHardViolation && (r.hardViolations?.length ?? 0) > 0 && urgentHardViolation) {
           return "committed-plan-unsafe";
         }
@@ -34768,8 +35928,10 @@
         } else {
           const plan2 = st.plan;
           plan2.planAgeS = tS - plan2.startTS;
+          const fastCooldown = Boolean(worldState.hazards?.cutInThreat) || (worldState.hazards?.frontTtcS ?? 99) < 1.4;
+          const effCooldownS = fastCooldown ? Math.min(options2.cooldownS ?? 0.12, 0.05) : options2.cooldownS ?? 0.12;
           if (plan2.planAgeS >= plan2.horizonS) reason = "plan-horizon-complete";
-          else if (tS - st.lastReplanTS >= (options2.cooldownS ?? 0.12)) reason = detectTrigger(worldState, tS);
+          else if (tS - st.lastReplanTS >= effCooldownS) reason = detectTrigger(worldState, tS);
           else st.deviationStreak = 0;
           if (reason) {
             const curRoll = reason === "plan-horizon-complete" ? null : plan2.lastCommittedRollout ?? rolloutCandidateStrategy(worldState, plan2.strategy, {
@@ -34782,8 +35944,8 @@
               ...decideCtx,
               previousStrategyIndex: plan2.strategyIndex
             });
-            const hazardClear = worldState.hazards.criticalHazardScore < 0.15 && worldState.hazards.emergingHazardScore < 0.25;
-            if (!decision2.intervene && (reason === "plan-horizon-complete" || hazardClear)) {
+            const hazardClear = worldState.hazards.criticalHazardScore < 0.15 && worldState.hazards.emergingHazardScore < 0.25 && !worldState.hazards.cutInThreat;
+            if (!decision2.intervene && (reason === "plan-horizon-complete" || hazardClear && plan2.planAgeS >= 0.65)) {
               st.plan = null;
               st.lastReplanReason = reason === "plan-horizon-complete" ? "plan-complete-hazard-cleared" : "hazard-cleared";
               return { ...decision2, activePlan: null, replanned: false, interventionEnded: true };
@@ -34794,11 +35956,16 @@
             const curLat = RECOVERY_STRATEGY_CATALOG[plan2.strategyIndex]?.lateralOffsetM ?? 0;
             const nextLat = RECOVERY_STRATEGY_CATALOG[decision2.strategyIndex]?.lateralOffsetM ?? 0;
             const signFlip = curLat * nextLat < 0;
+            const worsensOverlap = Boolean(nextRoll?.physicalOverlap) && !curRoll?.physicalOverlap;
+            const cutInFromOpposite = Boolean(worldState.hazards?.cutInThreat) && (worldState.hazards?.cutInSide ?? 0) * curLat <= 0;
+            const abandoningLateralMidCutIn = plan2.planAgeS < 1.25 && Math.abs(curLat) > 1.5 && Math.abs(nextLat) < 0.2 && reason !== "corridor-closed" && (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
+            const unsafeSignFlip = plan2.planAgeS < 1.45 && signFlip && reason !== "corridor-closed" && !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
+            const blockedTransition = worsensOverlap || abandoningLateralMidCutIn || unsafeSignFlip;
             const shouldCommitReplan = Boolean(nextRoll) && (reason === "plan-horizon-complete" || // Explicit physical corridor closure or captured-lane blockage -> immediately switch to safe alternative!
-            (reason === "corridor-closed" || reason === "captured-lane-blocked") && nextHard <= curHard && decision2.strategyIndex !== plan2.strategyIndex || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
-            (reason === "prediction-deviation" || reason === "risk-spike") && nextHard <= curHard && decision2.strategyIndex !== plan2.strategyIndex && nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.08 || // Current plan now collides / violates a hard rule -> must replan if next is better or safer!
-            curHard > 0 && (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05) || // Current plan has soft-only violation -> upgrade if next is fully accepted without worse hard violations
-            !curRoll?.accepted && nextRoll.accepted && nextHard <= curHard || // Current plan is still safe -> only refine in same direction with substantial risk reduction
+            (reason === "corridor-closed" || reason === "captured-lane-blocked") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
+            (reason === "prediction-deviation" || reason === "risk-spike") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy && nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.08 || // Current plan now collides / violates a hard rule -> must replan if next is better or safer!
+            curHard > 0 && !blockedTransition && (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05) || // Current plan has soft-only violation -> upgrade if next is fully accepted without worse hard violations
+            !curRoll?.accepted && nextRoll.accepted && nextHard <= curHard && !blockedTransition || // Current plan is still safe -> only refine in same direction with substantial risk reduction
             curHard === 0 && nextHard === 0 && !signFlip && decision2.strategyIndex !== plan2.strategyIndex && nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 0) - 0.25);
             if (shouldCommitReplan) {
               st.replanCount++;
@@ -34814,6 +35981,21 @@
         const plan = st.plan;
         plan.planAgeS = tS - plan.startTS;
         plan.stageIndex = stageIndexAt(plan.planAgeS);
+        if (plan.stageIndex >= 1 && (worldState.hazards?.frontTtcS ?? 99) > 2.8 && !worldState.hazards?.vruInPath && !worldState.hazards?.centerBlocked) {
+          let rearInLaneV = (worldState.hazards?.rearClosingSpeedMps ?? 0) > 0.5 ? worldState.ego.speed + worldState.hazards.rearClosingSpeedMps : 0;
+          const sh = Math.sin(worldState.ego.heading), ch = Math.cos(worldState.ego.heading);
+          for (const p of worldState.participants ?? []) {
+            if (p.kind === "pedestrian" || p.relForwardM >= 0 || p.relForwardM < -18 || Math.abs(p.relRightM) > 2) continue;
+            const vF = (p.vx ?? 0) * sh + (p.vz ?? 0) * ch;
+            if (vF > rearInLaneV) rearInLaneV = vF;
+          }
+          if (rearInLaneV > 4) {
+            plan.ctx.rearMatchSpeedMps = Math.max(
+              plan.ctx.rearMatchSpeedMps ?? 0,
+              Math.min(worldState.ego.maxSpeedMps ?? 24, rearInLaneV + 0.8)
+            );
+          }
+        }
         const probe = createProbe(worldState);
         const cmd = computeEmergencyStrategyCommand(plan.strategy, plan.ctx, probe, dtTick, plan.planAgeS);
         const command = finalizeCommand(cmd, plan.ctx);
@@ -35069,7 +36251,7 @@
             value = pc.current.value;
           }
           const strategy = RECOVERY_STRATEGY_CATALOG[strategyIndex];
-          const trimParams = pc.current ? trimToParams(pc.current.continuousTrim) : null;
+          const trimParams = pc.current ? trimToParams(pc.current.continuousTrim, strategy) : null;
           const preview = context.includeRollout === false ? null : previewRollout(worldState, strategyIndex, context, trimParams ?? {});
           const intervene = available && strategyIndex !== MAINTAIN_STRATEGY_INDEX;
           return baseDecision(DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_B_TEMPORAL_RL, worldState, {
@@ -35132,7 +36314,8 @@
               allowGroundTruthOracle: context.allowGroundTruthOracle,
               horizonS: context.horizonS,
               dt: context.dt,
-              maxRollouts: context.maxRollouts
+              maxRollouts: context.maxRollouts,
+              refineTopK: context.refineTopK === 0 ? 0 : context.refineTopK ?? 3
             },
             { worldModel: { kind: WORLD_MODEL_IDS.PROBABILISTIC, residualModelTrained: false } }
           );
@@ -35158,7 +36341,7 @@
               allowGroundTruthOracle: context.allowGroundTruthOracle,
               horizonS: context.horizonS,
               dt: context.dt,
-              refineTopK: context.refineTopK ?? 2
+              refineTopK: context.refineTopK === 0 ? 0 : 3
             },
             { worldModel: { kind: WORLD_MODEL_IDS.LEARNED, residualModelTrained: model.trainSteps > 0, trainSteps: model.trainSteps } }
           );
@@ -35183,7 +36366,7 @@
         decide(worldState, context = {}) {
           assertLegalWorldState(worldState, context);
           const state = context.baselineState ?? null;
-          const ttc = worldState.hazards.frontTtcS;
+          const ttc = worldState.hazards.linearFrontTtcS ?? worldState.hazards.frontTtcS;
           const latched = state?.aebLatched === true && worldState.ego.speed > 0.3;
           const trigger = ttc < AEB_TTC_THRESHOLD_S || latched;
           if (state) state.aebLatched = trigger && worldState.ego.speed > 0.3;
@@ -35206,7 +36389,7 @@
           assertLegalWorldState(worldState, context);
           const byId = /* @__PURE__ */ Object.create(null);
           for (const c of worldState.corridors) byId[c.id] = c;
-          const ttc = worldState.hazards.frontTtcS;
+          const ttc = worldState.hazards.linearFrontTtcS ?? worldState.hazards.frontTtcS;
           const trigger = ttc < REACTIVE_STEER_BRAKE_TTC_S;
           let strategy = null;
           let reason = "frontal-ttc-above-threshold";
@@ -36194,7 +37377,7 @@
           useRlGuidance: false,
           rawBeamObservationOnly: false,
           predictor: "probabilistic",
-          refineTopK: 2,
+          refineTopK: 3,
           worldModelMode: "probabilistic"
         };
       case "explicit-planning-no-rl":
@@ -36206,7 +37389,7 @@
           useRlGuidance: false,
           rawBeamObservationOnly: false,
           predictor: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned" : "probabilistic",
-          refineTopK: 2,
+          refineTopK: 3,
           worldModelMode: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned-residual" : "probabilistic"
         };
       case "rl-plus-decision-model":
@@ -36218,7 +37401,7 @@
           useRlGuidance: true,
           rawBeamObservationOnly: false,
           predictor: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned" : "probabilistic",
-          refineTopK: 2,
+          refineTopK: 3,
           worldModelMode: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned-residual" : "probabilistic"
         };
       case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_D_HYBRID_RL_DECISION_MODEL:
@@ -36230,7 +37413,7 @@
           useRlGuidance: true,
           rawBeamObservationOnly: false,
           predictor: "probabilistic",
-          refineTopK: 2,
+          refineTopK: 3,
           worldModelMode: "probabilistic"
         };
       case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_E_LEARNED_WORLD_MODEL_PLANNER:
@@ -36245,7 +37428,7 @@
           useRlGuidance: true,
           rawBeamObservationOnly: false,
           predictor: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned" : "probabilistic",
-          refineTopK: 2,
+          refineTopK: 3,
           worldModelMode: options2.residualWorldModel ?? defaultResidualWorldModel ? "learned-residual" : "probabilistic"
         };
     }
@@ -36405,41 +37588,16 @@
           decisionLatencyMs: latencyMs2
         };
       }
-      let activeScan = scanObj;
-      if (activeScan) {
+      const candidateScan = scanObj ?? worldObj?.sensorScan ?? worldObj?.pursuit?.scan ?? worldObj?.lastRangeScan ?? null;
+      let activeScan = null;
+      if (candidateScan) {
         if (tick < lastForwardedScanTick || !lastForwardedScan || tick - lastForwardedScanTick >= PURSUIT_SCAN_TICKS) {
-          lastForwardedScan = activeScan;
+          lastForwardedScan = candidateScan;
           lastForwardedScanTick = tick;
-        } else {
-          activeScan = lastForwardedScan;
         }
-      } else if (worldObj && Array.isArray(worldObj.actors)) {
-        if (tick < lastScannerSampleTick) {
-          dedicatedScanner.reset?.();
-          lastScannerSampleTick = -999;
-          lastSampledScan = null;
-        }
-        if (!lastSampledScan || tick - lastScannerSampleTick >= PURSUIT_SCAN_TICKS) {
-          const rawScan = dedicatedScanner.sample(worldObj);
-          const conds = getEmergencyScenarioSensorConditions(worldObj) ?? worldObj.sensorConditions ?? null;
-          if (conds && ((conds.dropoutProbability ?? 0) > 0 || (conds.rangeNoiseSigmaM ?? 0) > 0 || (conds.maxSensorRangeM ?? 999) < 95)) {
-            const degradedRays = rawScan.rays.map((r, rIdx) => {
-              const deg = degradeEmergencyRangeReading(r.rangeM, rIdx, tick, conds, dt);
-              if (deg.dropped) {
-                return { ...r, rangeM: NaN, hit: false, kind: "none" };
-              }
-              if (deg.clipped) {
-                return { ...r, rangeM: Math.min(48, conds.maxSensorRangeM ?? 48), hit: false, kind: "none" };
-              }
-              return { ...r, rangeM: Math.max(0.2, deg.rangeM) };
-            });
-            lastSampledScan = { ...rawScan, rays: degradedRays };
-          } else {
-            lastSampledScan = rawScan;
-          }
-          lastScannerSampleTick = tick;
-        }
-        activeScan = lastSampledScan;
+        activeScan = lastForwardedScan;
+      } else {
+        activeScan = { tick, rangeM: 48, rays: [] };
       }
       const roads = worldObj?.district?.drivingRoads ?? worldObj?.drivingRoads ?? worldObj?.roads ?? [];
       const statics = scanObj ? [] : worldObj?.statics ?? worldObj?.staticObstacles ?? [];
@@ -67057,666 +68215,7 @@
 
   // src/core/world.js
   init_vehicle();
-
-  // src/core/vehicle-state.js
-  init_config();
-  init_geometry();
-  init_vehicle_spec();
-  init_wheel_interaction_physics();
-  var wheelNames = ["frontLeft", "frontRight", "rearLeft", "rearRight"];
-  var damageSides = ["front", "rear", "left", "right"];
-  var glassPartIds = [
-    "headlampLeft",
-    "headlampRight",
-    "windshield",
-    "tailLampLeft",
-    "tailLampRight"
-  ];
-  var tau = Math.PI * 2;
-  var VEHICLE_PART_IDS = Object.freeze([
-    "hood",
-    "frontBumper",
-    "grille",
-    "headlampLeft",
-    "headlampRight",
-    "windshield",
-    "mirrorLeft",
-    "mirrorRight",
-    "doorLeft",
-    "doorRight",
-    "rearBumper",
-    "rearHatch",
-    "spareCarrier",
-    "tailLampLeft",
-    "tailLampRight",
-    "exhaust",
-    "radiator"
-  ]);
-  var PART_LABELS = Object.freeze({
-    hood: "Hood",
-    frontBumper: "Front bumper",
-    grille: "Grille",
-    headlampLeft: "Left headlamp",
-    headlampRight: "Right headlamp",
-    windshield: "Windshield",
-    mirrorLeft: "Left mirror",
-    mirrorRight: "Right mirror",
-    doorLeft: "Left door",
-    doorRight: "Right door",
-    rearBumper: "Rear bumper",
-    rearHatch: "Rear hatch",
-    spareCarrier: "Spare carrier",
-    tailLampLeft: "Left tail lamp",
-    tailLampRight: "Right tail lamp",
-    exhaust: "Exhaust",
-    radiator: "Radiator"
-  });
-  function createPartDamageState() {
-    return {
-      hood: { damage: 0, state: "intact", unlatched: false, detached: false },
-      frontBumper: {
-        damage: 0,
-        state: "intact",
-        unclippedLeft: false,
-        unclippedRight: false,
-        detached: false
-      },
-      grille: { damage: 0, state: "intact", cracked: false, detached: false },
-      headlampLeft: { damage: 0, state: "intact", cracked: false, shattered: false },
-      headlampRight: { damage: 0, state: "intact", cracked: false, shattered: false },
-      windshield: { damage: 0, state: "intact", cracked: false, shattered: false },
-      mirrorLeft: { damage: 0, state: "intact", dangling: false, detached: false },
-      mirrorRight: { damage: 0, state: "intact", dangling: false, detached: false },
-      doorLeft: { damage: 0, state: "intact", ajar: false, claddingLoose: false },
-      doorRight: { damage: 0, state: "intact", ajar: false, claddingLoose: false },
-      rearBumper: {
-        damage: 0,
-        state: "intact",
-        unclippedLeft: false,
-        unclippedRight: false,
-        detached: false
-      },
-      rearHatch: { damage: 0, state: "intact", ajar: false, glassCracked: false },
-      spareCarrier: { damage: 0, state: "intact", tilted: false, detached: false },
-      tailLampLeft: { damage: 0, state: "intact", cracked: false, shattered: false },
-      tailLampRight: { damage: 0, state: "intact", cracked: false, shattered: false },
-      exhaust: { damage: 0, state: "intact", sagging: false, detached: false },
-      radiator: { damage: 0, state: "intact", leaking: false }
-    };
-  }
-  function cloneParts(parts) {
-    const fresh = createPartDamageState();
-    if (!parts || typeof parts !== "object") return fresh;
-    for (const id2 of VEHICLE_PART_IDS) {
-      if (parts[id2] && typeof parts[id2] === "object") {
-        fresh[id2] = { ...fresh[id2], ...parts[id2] };
-      }
-    }
-    return fresh;
-  }
-  function cloneLastImpact(lastImpact) {
-    if (!lastImpact) return null;
-    return {
-      ...lastImpact,
-      ...Array.isArray(lastImpact.brokenParts) ? { brokenParts: [...lastImpact.brokenParts] } : {},
-      ...Array.isArray(lastImpact.detachedParts) ? { detachedParts: [...lastImpact.detachedParts] } : {}
-    };
-  }
-  function cloneDamage(previousDamage) {
-    const source = previousDamage ?? {};
-    return {
-      front: source.front ?? 0,
-      rear: source.rear ?? 0,
-      left: source.left ?? 0,
-      right: source.right ?? 0,
-      total: source.total ?? 0,
-      impactCount: source.impactCount ?? 0,
-      lastImpact: cloneLastImpact(source.lastImpact ?? null),
-      brokenCount: source.brokenCount ?? 0,
-      detachedCount: source.detachedCount ?? 0,
-      parts: cloneParts(source.parts)
-    };
-  }
-  function createVehicleState(body2) {
-    const dimensions = playerVehicleDimensions(body2);
-    return {
-      wheelAngles: { frontLeft: 0, frontRight: 0 },
-      wheelSpinRad: 0,
-      steeringWheelRad: 0,
-      suspension: {
-        pitchRad: 0,
-        rollRad: 0,
-        heaveM: 0,
-        pitchVelocityRadS: 0,
-        rollVelocityRadS: 0,
-        heaveVelocityMps: 0,
-        wheelOffsetsM: Object.fromEntries(wheelNames.map((name) => [name, 0]))
-      },
-      wheelLoadsN: Object.fromEntries(
-        wheelNames.map((name) => [name, staticVehicleWheelLoadN(dimensions, name.startsWith("front"))])
-      ),
-      controls: { throttle: 0, brake: 0, gear: "N" },
-      contact: null,
-      damage: {
-        front: 0,
-        rear: 0,
-        left: 0,
-        right: 0,
-        total: 0,
-        impactCount: 0,
-        lastImpact: null,
-        brokenCount: 0,
-        detachedCount: 0,
-        parts: createPartDamageState()
-      },
-      interaction: createDefaultWheelInteractionState(),
-      nitroCharge: 1,
-      nitroActive: false,
-      nitroIntensity: 0,
-      nitroSuppressedByPedestrian: false
-    };
-  }
-  function round42(value) {
-    if (!Number.isFinite(value)) return 0;
-    const rounded = Math.round(value * 1e4) / 1e4;
-    return Object.is(rounded, -0) ? 0 : rounded;
-  }
-  function addPartDamage(part, delta) {
-    if (!Number.isFinite(delta) || delta <= 0) return;
-    part.damage = clamp2(part.damage + delta, 0, 1);
-  }
-  function derivePartState(part) {
-    if (part.detached) return "detached";
-    if (part.shattered) return "shattered";
-    if (part.unlatched) return "unlatched";
-    if (part.ajar) return "ajar";
-    if (part.dangling) return "dangling";
-    if ((part.unclippedLeft || part.unclippedRight) && part.damage >= 0.85) return "crushed";
-    if (part.unclippedLeft || part.unclippedRight) return "unclipped";
-    if (part.leaking) return "leaking";
-    if (part.tilted) return "tilted";
-    if (part.sagging) return "sagging";
-    if (part.cracked || part.glassCracked) return "cracked";
-    if (part.damage >= 0.05) return "dented";
-    return "intact";
-  }
-  function updateHoodFlags(part) {
-    if (part.damage >= 0.32) part.unlatched = true;
-    if (part.damage >= 0.85) part.detached = true;
-  }
-  function updateBumperFlags(part, leftBias, rightBias) {
-    if (part.damage >= 0.28 && leftBias >= 0.7) part.unclippedLeft = true;
-    if (part.damage >= 0.28 && rightBias >= 0.7) part.unclippedRight = true;
-  }
-  function updateGrilleFlags(part) {
-    if (part.damage >= 0.2) part.cracked = true;
-    if (part.damage >= 0.78) part.detached = true;
-  }
-  function updateHeadlampFlags(part) {
-    if (part.damage >= 0.2) part.cracked = true;
-    if (part.damage >= 0.4) part.shattered = true;
-  }
-  function updateWindshieldFlags(part) {
-    if (part.damage >= 0.24) part.cracked = true;
-    if (part.damage >= 0.62) part.shattered = true;
-  }
-  function updateMirrorFlags(part) {
-    if (part.damage >= 0.18) part.dangling = true;
-    if (part.damage >= 0.48) part.detached = true;
-  }
-  function updateDoorFlags(part) {
-    if (part.damage >= 0.34) part.ajar = true;
-    if (part.damage >= 0.46) part.claddingLoose = true;
-  }
-  function updateRearHatchFlags(part) {
-    if (part.damage >= 0.34) part.ajar = true;
-    if (part.damage >= 0.26) part.glassCracked = true;
-  }
-  function updateSpareCarrierFlags(part) {
-    if (part.damage >= 0.24) part.tilted = true;
-    if (part.damage >= 0.68) part.detached = true;
-  }
-  function updateTailLampFlags(part) {
-    if (part.damage >= 0.2) part.cracked = true;
-    if (part.damage >= 0.38) part.shattered = true;
-  }
-  function updateExhaustFlags(part) {
-    if (part.damage >= 0.26) part.sagging = true;
-    if (part.damage >= 0.82) part.detached = true;
-  }
-  function updateRadiatorFlags(part) {
-    if (part.damage >= 0.36) part.leaking = true;
-  }
-  function resolveImpactOffsets(impact = {}, after = null) {
-    const dimensions = playerVehicleDimensions(after);
-    const halfWidth = dimensions.widthM / 2;
-    const halfLength = dimensions.lengthM / 2;
-    const hasExplicitLat = Number.isFinite(impact.lateralOffsetM);
-    const hasExplicitLong = Number.isFinite(impact.longitudinalOffsetM);
-    let derivedLat = 0;
-    let derivedLong = 0;
-    if ((!hasExplicitLat || !hasExplicitLong) && after && Number.isFinite(impact.otherX) && Number.isFinite(impact.otherZ) && Number.isFinite(after.x) && Number.isFinite(after.z)) {
-      const heading2 = Number.isFinite(after.heading) ? after.heading : 0;
-      const s = Math.sin(heading2);
-      const c = Math.cos(heading2);
-      const dx = impact.otherX - after.x;
-      const dz = impact.otherZ - after.z;
-      derivedLat = clamp2(dx * c - dz * s, -halfWidth, halfWidth);
-      derivedLong = clamp2(dx * s + dz * c, -halfLength, halfLength);
-    } else if ((!hasExplicitLat || !hasExplicitLong) && impact.normal && Number.isFinite(impact.normal.x) && Number.isFinite(impact.normal.z)) {
-      const heading2 = Number.isFinite(after?.heading) ? after.heading : 0;
-      const s = Math.sin(heading2);
-      const c = Math.cos(heading2);
-      const nForward = impact.normal.x * s + impact.normal.z * c;
-      const nRight = impact.normal.x * c - impact.normal.z * s;
-      if (impact.side === "front" || impact.side === "rear") {
-        derivedLat = clamp2(nRight * halfWidth * Math.SQRT2, -halfWidth, halfWidth);
-      } else if (impact.side === "left" || impact.side === "right") {
-        derivedLong = clamp2(nForward * halfLength * Math.SQRT2, -halfLength, halfLength);
-      }
-    }
-    const lateralOffsetM = hasExplicitLat ? clamp2(impact.lateralOffsetM, -halfWidth, halfWidth) : derivedLat;
-    const longitudinalOffsetM = hasExplicitLong ? clamp2(impact.longitudinalOffsetM, -halfLength, halfLength) : derivedLong;
-    return {
-      lateralOffsetM: Object.is(lateralOffsetM, -0) ? 0 : lateralOffsetM,
-      longitudinalOffsetM: Object.is(longitudinalOffsetM, -0) ? 0 : longitudinalOffsetM
-    };
-  }
-  function applyLocalizedPartDamage(damage2, impact = {}, after = null) {
-    if (!damage2.parts) damage2.parts = createPartDamageState();
-    const parts = damage2.parts;
-    const prevState = {};
-    const prevDetached = {};
-    const prevShattered = {};
-    for (const id2 of VEHICLE_PART_IDS) {
-      prevState[id2] = parts[id2].state;
-      prevDetached[id2] = Boolean(parts[id2].detached);
-      prevShattered[id2] = Boolean(parts[id2].shattered);
-    }
-    const side = impact.side;
-    const dimensions = playerVehicleDimensions(after);
-    const energyJ = Number.isFinite(impact.energyJ) ? Math.max(0, impact.energyJ) : 0;
-    const energyNorm = clamp2(energyJ / 45e3, 0, 1.8);
-    const { lateralOffsetM, longitudinalOffsetM } = resolveImpactOffsets(impact, after);
-    const latNorm = clamp2(lateralOffsetM / (dimensions.widthM * 0.45), -1, 1);
-    const leftBias = clamp2(
-      1 - Math.max(0, latNorm) * 0.72 + Math.max(0, -latNorm) * 0.45,
-      0.25,
-      1.45
-    );
-    const rightBias = clamp2(
-      1 - Math.max(0, -latNorm) * 0.72 + Math.max(0, latNorm) * 0.45,
-      0.25,
-      1.45
-    );
-    const centerBias = clamp2(1.12 - Math.abs(latNorm) * 0.45, 0.55, 1.15);
-    if (side === "front") {
-      addPartDamage(parts.frontBumper, energyNorm * 0.95);
-      updateBumperFlags(parts.frontBumper, leftBias, rightBias);
-      addPartDamage(parts.grille, energyNorm * 0.88 * centerBias);
-      updateGrilleFlags(parts.grille);
-      addPartDamage(parts.hood, energyNorm * 0.85 * centerBias);
-      updateHoodFlags(parts.hood);
-      addPartDamage(parts.headlampLeft, energyNorm * 0.92 * leftBias);
-      updateHeadlampFlags(parts.headlampLeft);
-      addPartDamage(parts.headlampRight, energyNorm * 0.92 * rightBias);
-      updateHeadlampFlags(parts.headlampRight);
-      addPartDamage(parts.windshield, Math.max(0, energyNorm - 0.22) * 0.78);
-      updateWindshieldFlags(parts.windshield);
-      addPartDamage(parts.radiator, Math.max(0, energyNorm - 0.18) * 0.85 * centerBias);
-      updateRadiatorFlags(parts.radiator);
-      if (Math.abs(latNorm) > 0.45 && energyNorm > 0.35) {
-        const cornerMirror = latNorm < 0 ? parts.mirrorLeft : parts.mirrorRight;
-        addPartDamage(cornerMirror, 0.42 * energyNorm);
-        updateMirrorFlags(cornerMirror);
-      }
-    } else if (side === "rear") {
-      addPartDamage(parts.rearBumper, energyNorm * 0.95);
-      updateBumperFlags(parts.rearBumper, leftBias, rightBias);
-      addPartDamage(parts.rearHatch, energyNorm * 0.88 * centerBias);
-      updateRearHatchFlags(parts.rearHatch);
-      addPartDamage(parts.spareCarrier, energyNorm * 0.82 * centerBias);
-      updateSpareCarrierFlags(parts.spareCarrier);
-      addPartDamage(parts.tailLampLeft, energyNorm * 0.9 * leftBias);
-      updateTailLampFlags(parts.tailLampLeft);
-      addPartDamage(parts.tailLampRight, energyNorm * 0.9 * rightBias);
-      updateTailLampFlags(parts.tailLampRight);
-      addPartDamage(parts.exhaust, energyNorm * 0.76);
-      updateExhaustFlags(parts.exhaust);
-    } else if (side === "left" || side === "right") {
-      const isLeft = side === "left";
-      const door = isLeft ? parts.doorLeft : parts.doorRight;
-      const mirror = isLeft ? parts.mirrorLeft : parts.mirrorRight;
-      addPartDamage(door, energyNorm * 0.92);
-      updateDoorFlags(door);
-      addPartDamage(mirror, energyNorm * 1.05);
-      updateMirrorFlags(mirror);
-      const longNorm = clamp2(
-        longitudinalOffsetM / (dimensions.lengthM * 0.42),
-        -1,
-        1
-      );
-      if (longNorm > 0.25) {
-        const headlamp = isLeft ? parts.headlampLeft : parts.headlampRight;
-        addPartDamage(headlamp, 0.55 * energyNorm);
-        updateHeadlampFlags(headlamp);
-        addPartDamage(parts.frontBumper, 0.55 * energyNorm);
-        updateBumperFlags(parts.frontBumper, isLeft ? 1 : 0, isLeft ? 0 : 1);
-      } else if (longNorm < -0.25) {
-        const tailLamp = isLeft ? parts.tailLampLeft : parts.tailLampRight;
-        addPartDamage(tailLamp, 0.55 * energyNorm);
-        updateTailLampFlags(tailLamp);
-        addPartDamage(parts.rearBumper, 0.55 * energyNorm);
-        updateBumperFlags(parts.rearBumper, isLeft ? 1 : 0, isLeft ? 0 : 1);
-      }
-      if (energyNorm >= 0.65) {
-        addPartDamage(parts.windshield, energyNorm * 0.42);
-        updateWindshieldFlags(parts.windshield);
-      }
-    }
-    const brokenParts = [];
-    const detachedParts = [];
-    let brokenCount = 0;
-    let detachedCount = 0;
-    let shatteredGlass = false;
-    for (const id2 of VEHICLE_PART_IDS) {
-      const part = parts[id2];
-      part.state = derivePartState(part);
-      if (part.state !== "intact") brokenCount++;
-      if (part.detached === true) detachedCount++;
-      if (part.state !== prevState[id2] && part.state !== "intact") {
-        brokenParts.push(id2);
-      }
-      if (!prevDetached[id2] && part.detached === true) {
-        detachedParts.push(id2);
-      }
-    }
-    for (const id2 of glassPartIds) {
-      if (!prevShattered[id2] && parts[id2].shattered === true) {
-        shatteredGlass = true;
-      }
-    }
-    damage2.brokenCount = brokenCount;
-    damage2.detachedCount = detachedCount;
-    return {
-      lateralOffsetM: round42(lateralOffsetM),
-      longitudinalOffsetM: round42(longitudinalOffsetM),
-      brokenParts,
-      detachedParts,
-      shatteredGlass
-    };
-  }
-  function wheelAngles(steer, dimensions) {
-    if (Math.abs(steer) < 1e-10) return { frontLeft: 0, frontRight: 0 };
-    const sign2 = Math.sign(steer);
-    const radius = dimensions.wheelbaseM / Math.tan(Math.abs(steer));
-    const inner = Math.atan(
-      dimensions.wheelbaseM / (radius - dimensions.trackM / 2)
-    );
-    const outer = Math.atan(
-      dimensions.wheelbaseM / (radius + dimensions.trackM / 2)
-    );
-    return sign2 > 0 ? { frontLeft: outer, frontRight: inner } : { frontLeft: -inner, frontRight: -outer };
-  }
-  function spring(value, velocity, target3, frequency, limit, dt) {
-    const displacement = value - target3;
-    const coefficient = velocity + frequency * displacement;
-    const decay = Math.exp(-frequency * dt);
-    const raw = target3 + (displacement + coefficient * dt) * decay;
-    const result = clamp2(raw, -limit, limit);
-    const speed = result === raw ? (velocity - frequency * coefficient * dt) * decay : 0;
-    return {
-      value: Math.abs(result) < 1e-12 ? 0 : result,
-      velocity: Math.abs(speed) < 1e-12 ? 0 : speed
-    };
-  }
-  function dent(damage2, impact, tick, after, mergeSameStep = false) {
-    const { side, closingSpeedMps, energyJ } = impact;
-    damage2[side] = clamp2(damage2[side] + energyJ / 45e3, 0, 1);
-    damage2.total = 1 - damageSides.reduce((p, part) => p * (1 - damage2[part]), 1);
-    damage2.impactCount++;
-    const prevStepImpact = mergeSameStep ? damage2.lastImpact : null;
-    const localized = applyLocalizedPartDamage(damage2, impact, after);
-    const brokenParts = prevStepImpact ? [.../* @__PURE__ */ new Set([...prevStepImpact.brokenParts, ...localized.brokenParts])] : localized.brokenParts;
-    const detachedParts = prevStepImpact ? [.../* @__PURE__ */ new Set([...prevStepImpact.detachedParts, ...localized.detachedParts])] : localized.detachedParts;
-    damage2.lastImpact = {
-      side,
-      closingSpeedMps,
-      energyJ,
-      tick,
-      lateralOffsetM: localized.lateralOffsetM,
-      longitudinalOffsetM: localized.longitudinalOffsetM,
-      brokenParts,
-      detachedParts,
-      shatteredGlass: Boolean(prevStepImpact?.shatteredGlass || localized.shatteredGlass)
-    };
-  }
-  function advanceVehicleState(before, after, command, dt, {
-    tick = 0,
-    contact = null,
-    freshImpacts = null,
-    contactSeparated = false,
-    surface: surface2 = null,
-    curbScrub = null,
-    scraping = null,
-    driverCommand = null
-  } = {}) {
-    if (!Number.isFinite(dt) || dt <= 0)
-      throw new RangeError("Vehicle state needs a positive fixed step");
-    const dimensions = playerVehicleDimensions(before);
-    const microbus = dimensions === KING_LONG_MICROBUS;
-    const previous = before.vehicle ?? createVehicleState(before);
-    const steer = clamp2(after.steer ?? 0, -dimensions.maxSteerRad, dimensions.maxSteerRad);
-    const yaw = angleDelta(after.heading, before.heading);
-    const heading2 = before.heading + yaw / 2;
-    const dx = after.x - before.x;
-    const dz = after.z - before.z;
-    const forwardTravel = dx * Math.sin(heading2) + dz * Math.cos(heading2);
-    const signedTravel = Math.hypot(dx, dz) * Math.sign(forwardTravel);
-    const speed = after.speed ?? 0;
-    const oldSpeed = before.speed ?? 0;
-    const averageSpeed = (speed + oldSpeed) / 2;
-    const absSpeed = Math.abs(averageSpeed);
-    const acceleration = clamp2((speed - oldSpeed) / dt, -9, 9);
-    const lateral2 = clamp2(averageSpeed * yaw / dt, -8, 8);
-    const hasSurface = Boolean(surface2 && typeof surface2 === "object");
-    const terrainDeltaY = hasSurface ? (Number.isFinite(surface2.dhdx) ? surface2.dhdx : 0) * dx + (Number.isFinite(surface2.dhdz) ? surface2.dhdz : 0) * dz : 0;
-    const dy = (after.y ?? 0) - (before.y ?? 0) - terrainDeltaY;
-    const hasCurbStep = Math.abs(dy) > 2e-3;
-    const stepRate = hasCurbStep ? dy / Math.max(dt, 1 / 60) : 0;
-    const heaveImpulse = hasCurbStep ? -clamp2(stepRate * 0.38, -0.45, 0.45) : 0;
-    const forwardSign = forwardTravel < -1e-6 || Math.abs(forwardTravel) <= 1e-6 && averageSpeed < 0 ? -1 : 1;
-    const pitchImpulse = hasCurbStep ? -forwardSign * clamp2(stepRate * 0.12, -0.18, 0.18) : 0;
-    let surfaceHeaveImpulse = 0;
-    let surfaceRollImpulse = 0;
-    let surfacePitchImpulse = 0;
-    let slopePitchBias = 0;
-    let slopeRollBias = 0;
-    let gradeLoadTransfer = 0;
-    if (hasSurface) {
-      const gradeSin = Number.isFinite(surface2.gradeSin) ? clamp2(surface2.gradeSin, -0.35, 0.35) : 0;
-      const camberSin = Number.isFinite(surface2.camberSin) ? clamp2(surface2.camberSin, -0.35, 0.35) : 0;
-      slopePitchBias = clamp2(-gradeSin * 0.22, -0.04, 0.04);
-      slopeRollBias = clamp2(-camberSin * 0.14, -0.025, 0.025);
-      gradeLoadTransfer = dimensions.massKg * 9.81 * gradeSin * dimensions.centerOfMassHeightM / (2 * dimensions.wheelbaseM);
-      if (absSpeed > 0.4) {
-        const roughAmp = Number.isFinite(surface2.roughnessAmp) ? Math.max(0, surface2.roughnessAmp) : 0;
-        const roughFreq = Number.isFinite(surface2.roughnessFreq) ? Math.max(0, surface2.roughnessFreq) : 8;
-        const roughScale = roughAmp * clamp2(absSpeed / 10, 0, 1.3);
-        const phase = (after.x ?? 0) * 1.7 + (after.z ?? 0) * 2.3 + tick * 0.45 * roughFreq * dt;
-        surfaceHeaveImpulse += Math.sin(phase) * clamp2(roughScale * 2.4, -0.12, 0.12);
-        surfaceRollImpulse += Math.cos(phase * 1.37 + 0.6) * clamp2(roughScale * 3.2, -0.16, 0.16);
-        surfacePitchImpulse += Math.sin(phase * 0.83 - 0.4) * clamp2(roughScale * 1.8, -0.1, 0.1);
-        if (previous.surface && Number.isFinite(previous.surface.gradeSin)) {
-          const dGrade = gradeSin - previous.surface.gradeSin;
-          if (Math.abs(dGrade) > 1e-5) {
-            surfaceHeaveImpulse += clamp2(-dGrade * absSpeed * 0.35, -0.18, 0.18);
-          }
-        }
-      }
-    }
-    const activeScrape = contact?.scraping ?? scraping ?? (curbScrub?.active ? curbScrub : null);
-    const extraCurb = curbScrub?.active && curbScrub !== activeScrape ? curbScrub : null;
-    const scrapePitchImpulse = (activeScrape?.active ? activeScrape.pitchImpulse ?? 0 : 0) + (extraCurb ? extraCurb.pitchImpulse ?? 0 : 0);
-    const scrapeRollImpulse = (activeScrape?.active ? activeScrape.rollImpulse ?? 0 : 0) + (extraCurb ? extraCurb.rollImpulse ?? 0 : 0);
-    const scrapeHeaveImpulse = (activeScrape?.active ? activeScrape.heaveImpulse ?? 0 : 0) + (extraCurb ? extraCurb.heaveImpulse ?? 0 : 0);
-    const scrapeSteerKickRad = (activeScrape?.active ? activeScrape.steerKickRad ?? 0 : 0) + (extraCurb ? extraCurb.steerKickRad ?? 0 : 0);
-    const load = previous.suspension;
-    const pitch = spring(
-      load.pitchRad,
-      load.pitchVelocityRadS + pitchImpulse + surfacePitchImpulse + scrapePitchImpulse,
-      clamp2(-acceleration * 95e-4 + slopePitchBias, -0.068, 0.068),
-      11,
-      0.072,
-      dt
-    );
-    const rollLimit = dimensions.rollLimitRad ?? 0.082;
-    const rollTargetLimit = microbus ? rollLimit - 4e-3 : 0.078;
-    const roll = spring(
-      load.rollRad,
-      load.rollVelocityRadS + surfaceRollImpulse + scrapeRollImpulse,
-      clamp2(lateral2 * (dimensions.rollGradient ?? 0.0115) + slopeRollBias, -rollTargetLimit, rollTargetLimit),
-      microbus ? 8.5 : 10,
-      rollLimit,
-      dt
-    );
-    const heave = spring(
-      load.heaveM,
-      load.heaveVelocityMps + heaveImpulse + surfaceHeaveImpulse + scrapeHeaveImpulse,
-      contact ? -0.035 : -Math.min(0.018, Math.abs(acceleration) * 12e-4 + Math.abs(lateral2) * 1e-3),
-      13,
-      0.04,
-      dt
-    );
-    const wheelOffsetsM = {};
-    const wheelLoadsN = {};
-    const weight = dimensions.massKg * 9.81;
-    const foreTransfer = dimensions.massKg * acceleration * dimensions.centerOfMassHeightM / (2 * dimensions.wheelbaseM) + gradeLoadTransfer;
-    const sideTransfer = dimensions.massKg * lateral2 * dimensions.centerOfMassHeightM / (2 * dimensions.trackM);
-    for (const name of wheelNames) {
-      const front = name.startsWith("front");
-      const left = name.endsWith("Left");
-      const x = (left ? -1 : 1) * dimensions.trackM / 2;
-      const z = (front ? 1 : -1) * dimensions.wheelbaseM / 2 + (dimensions.axleCenterZM ?? 0);
-      wheelOffsetsM[name] = clamp2(
-        -heave.value + Math.sin(pitch.value) * z - Math.sin(roll.value) * x,
-        -dimensions.suspensionTravelM,
-        dimensions.suspensionTravelM
-      );
-      wheelLoadsN[name] = Math.max(
-        weight * 0.02,
-        staticVehicleWheelLoadN(dimensions, front) + (front ? -foreTransfer : foreTransfer) + (left ? sideTransfer : -sideTransfer)
-      );
-    }
-    const loadScale = weight / Object.values(wheelLoadsN).reduce((a, b) => a + b, 0);
-    for (const name of wheelNames) wheelLoadsN[name] *= loadScale;
-    const effectiveControlCmd = driverCommand ?? command;
-    const requested = Number.isFinite(effectiveControlCmd?.targetSpeed) ? effectiveControlCmd.targetSpeed : 0;
-    const isCoasting = effectiveControlCmd?.coasting === true;
-    const explicitBrakeHeld = effectiveControlCmd?.brakeHeld === true || (effectiveControlCmd?.action?.brake ?? 0) > 0.05;
-    const reversing = oldSpeed * requested < 0;
-    const driverHoldingForward = Boolean(
-      driverCommand && requested > 0.15 && oldSpeed >= -0.05 && !reversing && !isCoasting && !explicitBrakeHeld
-    );
-    const slowing = !driverHoldingForward && (Math.abs(requested) < Math.abs(oldSpeed) || reversing);
-    const stoppedAtContact = Boolean(contact && Math.abs(speed) <= 0.25);
-    let gear;
-    if (speed < -0.05 || requested < -0.05 && speed <= 0.05 || effectiveControlCmd?.action?.gear === -1 && speed <= 0.05) {
-      gear = "R";
-    } else if (speed > 0.05 || requested > 0.05 || effectiveControlCmd?.action?.gear === 1 && (effectiveControlCmd?.action?.throttle ?? 0) > 0.05) {
-      gear = "D";
-    } else {
-      gear = "N";
-    }
-    const controls = {
-      throttle: isCoasting || explicitBrakeHeld ? 0 : !stoppedAtContact && (driverHoldingForward || !slowing && Math.abs(requested) > 0.05 && (Math.abs(requested) > Math.abs(oldSpeed) + 1e-8 || Boolean(contact))) ? 1 : 0,
-      brake: isCoasting ? 0 : explicitBrakeHeld || stoppedAtContact || slowing && Math.abs(oldSpeed) > 1e-8 ? 1 : 0,
-      gear
-    };
-    let latchedContact = previous.contact;
-    if (latchedContact) {
-      const dx2 = after.x - latchedContact.x, dz2 = after.z - latchedContact.z;
-      const released = before.spec?.contactResponse === "inelastic-slide-v1" ? contactSeparated : Math.hypot(dx2, dz2) > 0.25;
-      if (released) latchedContact = null;
-    }
-    const damage2 = cloneDamage(previous.damage);
-    if (freshImpacts) {
-      let appliedInStep = 0;
-      for (const impact of freshImpacts) {
-        if (impact.closingSpeedMps >= 0.35 && damageSides.includes(impact.side)) {
-          dent(damage2, impact, tick, after, appliedInStep > 0);
-          appliedInStep++;
-        }
-      }
-    }
-    if (contact) {
-      const closingSpeedMps = Math.max(0, contact.closingSpeedMps);
-      const scrubEnabled = (before.spec?.wheelInteractionPhysics ?? before.wheelInteractionPhysics) === WHEEL_SCRUB_MODE;
-      const hasMotion = scrubEnabled ? (contact.relativeTravelM ?? contact.proposedTravelM ?? 0) > 1e-8 : Math.abs(oldSpeed) >= 0.15 && contact.proposedTravelM > 1e-8;
-      if (!freshImpacts && closingSpeedMps >= 0.35 && hasMotion && latchedContact?.hitId !== contact.hitId && damageSides.includes(contact.side)) {
-        const energyJ = before.spec?.contactResponse === "inelastic-slide-v1" ? Math.max(0, Number.isFinite(contact.energyJ) ? contact.energyJ : 0) : 0.5 * dimensions.massKg * closingSpeedMps ** 2;
-        dent(damage2, { ...contact, closingSpeedMps, energyJ }, tick, after, false);
-      }
-      latchedContact = {
-        hitId: contact.hitId,
-        x: after.x,
-        z: after.z,
-        tick,
-        ...before.spec?.contactResponse === "inelastic-slide-v1" ? { normal: { ...contact.normal } } : {}
-      };
-    }
-    const suspension = {
-      pitchRad: pitch.value,
-      rollRad: roll.value,
-      heaveM: heave.value,
-      pitchVelocityRadS: pitch.velocity,
-      rollVelocityRadS: roll.velocity,
-      heaveVelocityMps: heave.velocity,
-      wheelOffsetsM
-    };
-    const interaction = computeWheelInteractionState(
-      before,
-      after,
-      command,
-      suspension,
-      wheelLoadsN,
-      { surface: surface2, contact, curbScrub, scraping, driverCommand, dt }
-    );
-    const rawSteeringWheelRad = steer * dimensions.steeringRatio + scrapeSteerKickRad * (dimensions.steeringRatio * 0.55);
-    const steeringWheelRad = Object.is(rawSteeringWheelRad, -0) ? 0 : rawSteeringWheelRad;
-    return {
-      wheelAngles: wheelAngles(steer, dimensions),
-      wheelSpinRad: (previous.wheelSpinRad + signedTravel / (dimensions.wheelRadiusM * (before.giantScale ?? 1))) % tau,
-      steeringWheelRad,
-      suspension,
-      wheelLoadsN,
-      controls,
-      contact: latchedContact,
-      damage: damage2,
-      interaction,
-      nitroCharge: Number.isFinite(after?.nitroCharge) ? after.nitroCharge : Number.isFinite(before?.nitroCharge) ? before.nitroCharge : previous.nitroCharge ?? 1,
-      nitroActive: Boolean(after?.nitroActive ?? before?.nitroActive ?? false),
-      nitroIntensity: Number.isFinite(after?.nitroIntensity) ? after.nitroIntensity : Number.isFinite(before?.nitroIntensity) ? before.nitroIntensity : 0,
-      nitroSuppressedByPedestrian: Boolean(
-        after?.nitroSuppressedByPedestrian ?? before?.nitroSuppressedByPedestrian ?? false
-      ),
-      ...hasSurface ? {
-        surface: {
-          kind: surface2.surfaceKind ?? surface2.kind ?? "asphalt",
-          gripMultiplier: round42(surface2.gripMultiplier ?? 1),
-          rollingDragMps2: round42(surface2.rollingDragMps2 ?? 0),
-          gradeSin: round42(surface2.gradeSin ?? 0),
-          gradePct: round42((surface2.gradeSin ?? 0) * 100),
-          camberSin: round42(surface2.camberSin ?? 0),
-          elevationM: round42(surface2.elevationM ?? 0),
-          waterDepthM: round42(surface2.waterDepthM ?? 0),
-          sandDepthM: round42(surface2.sandDepthM ?? 0)
-        }
-      } : {}
-    };
-  }
-
-  // src/core/world.js
+  init_vehicle_state();
   init_vehicle_spec();
 
   // src/core/roads.js
@@ -72184,6 +72683,7 @@
   init_spatial_index();
   init_vehicle();
   init_vehicle_spec();
+  init_vehicle_state();
   init_pursuit_scanner();
   init_pursuit_gta();
   var TIERS = [
@@ -81126,6 +81626,8 @@
       seed,
       initialWeaveInput
     });
+    world2.player.crashed = false;
+    if (world2.player.vehicle) world2.player.vehicle.contact = null;
     world2.mode = "manual";
     const controller = createIntegratedEmergencyController({
       systemId,
@@ -81194,6 +81696,7 @@
   function stepLiveWorldEmergencySession(world2, player, manualCommand) {
     const session = worldSessions.get(world2);
     if (session?.active) {
+      sampleLiveWorldRangeSensor(world2, session);
       const stepOut = session.controller.step(world2, manualCommand);
       session.lastStepOut = stepOut;
       if (stepOut.fsmState === "STABILIZATION" || stepOut.fsmState === "SAFE_HANDOVER") {
@@ -81238,7 +81741,8 @@
         };
         worldSessions.set(world2, passive);
       }
-      if ((player.speed ?? 0) >= 6.5 || passive.lastStepOut?.takeover) {
+      if ((player.speed ?? 0) >= 3.5 || passive.lastStepOut?.takeover) {
+        sampleLiveWorldRangeSensor(world2, passive);
         const stepOut = passive.controller.step(world2, manualCommand);
         passive.lastStepOut = stepOut;
         if (stepOut.takeover && stepOut.appliedCommand) {
@@ -81249,6 +81753,7 @@
             targetSpeed: outCmd.targetSpeed ?? manualCommand.targetSpeed ?? player.speed ?? 0,
             maxSpeed: Math.max(player.maxSpeed ?? 22, outCmd.targetSpeed ?? 0),
             ...outCmd.decelerationMps2 !== void 0 ? { decelerationMps2: outCmd.decelerationMps2 } : {},
+            ...outCmd.coasting ? { coasting: true } : {},
             reason: `emergency-${(stepOut.fsmState ?? "active").toLowerCase()}`,
             blockedBy: null
           };
@@ -84015,6 +84520,11 @@
         if (options2.decisionCoPilot !== SEQUENTIAL_COPILOT_PROFILE)
           throw new Error("Unsupported decision co-pilot profile");
         this.config.decisionCoPilot = SEQUENTIAL_COPILOT_PROFILE;
+      }
+      if (options2.emergencyIntelligenceProfile !== void 0) {
+        if (options2.emergencyIntelligenceProfile !== EMERGENCY_INTELLIGENCE_VERSION)
+          throw new Error("Unsupported emergency intelligence profile");
+        this.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
       }
       if (options2.pedestrianRealism !== void 0) {
         if (options2.pedestrianRealism !== "natural-crowd-v1")
@@ -87785,6 +88295,7 @@
   };
 
   // src/main.js
+  init_vehicle_state();
   init_city_flyover();
 
   // src/core/clock.js
@@ -160674,6 +161185,7 @@ self.onmessage = (event) => {
     safeSpaceProfile: SAFE_SPACE_PROFILE,
     decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE
   }, "metro") };
+  worlds.metro.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
   worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   var directorTimeline = new DirectorTimeline({ maxFrames: 3600 });
   var directorCameras = createDirectorCameras();
@@ -161151,8 +161663,11 @@ self.onmessage = (event) => {
         delete worlds.vehicle;
       }
     }
-    const nextConfig = next === "vehicle" && worlds.metro ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID } : next === "metro" ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2, safeSpaceProfile: SAFE_SPACE_PROFILE, decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE } : world.config;
+    const nextConfig = next === "vehicle" && worlds.metro ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID } : next === "metro" ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2, safeSpaceProfile: SAFE_SPACE_PROFILE, decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE, emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION } : world.config;
     const nextWorld = worlds[next] ?? new World(nextConfig, next);
+    if (next === "metro") {
+      nextWorld.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
+    }
     if (next === "vehicle" && !worlds.vehicle) {
       nextWorld.command({ type: "vehicle-test", operation: "reset" }, false);
     }
@@ -161310,7 +161825,7 @@ self.onmessage = (event) => {
     }
     lastTime = null;
   }
-  function reset(options2) {
+  function reset(options2 = {}) {
     if (environment === SURVIVE_PREVIEW) {
       showSurvivePreview(world.pursuit.survive.seed, lastSurviveLaunch?.scenario);
       markShadowMapDirty();
@@ -161328,8 +161843,12 @@ self.onmessage = (event) => {
       manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2,
       safeSpaceProfile: SAFE_SPACE_PROFILE,
       decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE,
+      emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION,
       ...options2
     } : options2, environment);
+    if (environment === "metro") {
+      replacement.config.emergencyIntelligenceProfile = options2?.emergencyIntelligenceProfile ?? EMERGENCY_INTELLIGENCE_VERSION;
+    }
     if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
       replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
     }
@@ -162999,9 +163518,11 @@ self.onmessage = (event) => {
         pedestrianRealism: NATURAL_CROWD_PROFILE,
         manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE2,
         safeSpaceProfile: SAFE_SPACE_PROFILE,
+        emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION,
         traffic: 24,
         pedestrians: 24
       }, "metro");
+      next2.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
       startLiveEmergencyScenario(next2, {
         scenarioId: resolvedScenario,
         seed,
@@ -165711,7 +166232,40 @@ self.onmessage = (event) => {
         updateUI();
         return frameObj;
       },
-      diagnostics: () => getLiveEmergencyDiagnostics(world)
+      diagnostics: () => getLiveEmergencyDiagnostics(world),
+      defaultMetroProfile: () => world?.config?.emergencyIntelligenceProfile ?? null,
+      resetMetro: () => {
+        stopLiveEmergencyScenario(world);
+        reset({});
+        paused = true;
+        updateUI();
+        return world?.config?.emergencyIntelligenceProfile ?? null;
+      },
+      setVehicleModel: (model = null) => {
+        stopLiveEmergencyScenario(world);
+        const targetModel = model === "king-long" || model === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+        if (world?.player) {
+          world.player.speed = 0;
+          world.player.gtaSlipMps = 0;
+          if (world.player.vehicle) world.player.vehicle.contact = null;
+          world.input = { targetSpeed: 0, steer: 0 };
+          world.command?.({ type: "drive", targetSpeed: 0, steer: 0 }, false);
+          const road0 = world.drivingRoads?.[0] ?? world.roads?.[0] ?? null;
+          if (road0 && !bodyOnRoad(world.player, world.roads)) {
+            const mid = ((road0.min ?? 0) + (road0.max ?? 0)) * 0.5;
+            world.player.x = road0.axis === "z" ? road0.fixed : mid;
+            world.player.z = road0.axis === "z" ? mid : road0.fixed;
+            world.player.heading = road0.axis === "z" ? 0 : Math.PI * 0.5;
+          }
+        }
+        const res = world.command({ type: "player-vehicle", model: targetModel });
+        updateUI();
+        return {
+          ok: Boolean(res?.ok !== false),
+          vehicleModel: world.player.vehicleModel ?? JETOUR_T2_ID,
+          lengthM: world.player.length
+        };
+      }
     },
     decisionLab: {
       get checkpointLoaded() {

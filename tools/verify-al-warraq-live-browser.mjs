@@ -210,6 +210,59 @@ try {
   );
   await page.screenshot({ path: join(OUTPUT_DIR, "05-baseline-replay-no-intervention.png") });
 
+  // 6. Verify default Metro manual protection (including across Metro reset) + deterministic multi-seed random scenarios across King Long Microbus & SUV in live browser
+  const defaultMetroProfile = await page.evaluate(() => {
+    const beforeReset = window.sim.emergencyIntelligence.defaultMetroProfile();
+    const afterReset = window.sim.emergencyIntelligence.resetMetro();
+    return beforeReset === afterReset ? afterReset : null;
+  });
+  const multiSeedBrowserRuns = await page.evaluate(() => {
+    const cases = [
+      { scenarioId: "unexpected-stopped-queue", seed: "browser-rand-kl-queue-1", model: "king-long-microbus", expectedLen: 4.84 },
+      { scenarioId: "front-and-rear-squeeze", seed: "browser-rand-kl-squeeze-1", model: "king-long-microbus", expectedLen: 4.84 },
+      { scenarioId: "sudden-ghorz-cut-in", seed: "browser-rand-suv-ghorz-1", model: "jetour-t2", expectedLen: 4.2 },
+      { scenarioId: "al-warraq-multi-threat", seed: "browser-rand-suv-warraq-b-1", model: "jetour-t2", expectedLen: 4.2 },
+    ];
+    const results = [];
+    for (const c of cases) {
+      window.sim.emergencyIntelligence.resetMetro();
+      const sw = window.sim.emergencyIntelligence.setVehicleModel(c.model);
+      window.sim.emergencyIntelligence.startScenario({
+        scenarioId: c.scenarioId,
+        seed: c.seed,
+        systemId: "selected-multistep-decision-model",
+        paused: true,
+      });
+      for (let i = 0; i < 660; i++) {
+        if (window.sim.emergencyIntelligence.diagnostics()?.outcome?.done) break;
+        window.sim.emergencyIntelligence.stepTicks(1);
+      }
+      const d = window.sim.emergencyIntelligence.diagnostics();
+      results.push({
+        scenarioId: c.scenarioId,
+        seed: c.seed,
+        switchOk: Boolean(sw?.ok),
+        vehicle: sw?.vehicleModel ?? null,
+        lengthM: sw?.lengthM ?? 0,
+        expectedModel: c.model,
+        expectedLen: c.expectedLen,
+        done: Boolean(d?.outcome?.done),
+        egoCollisionFree: Boolean(d?.outcome?.egoCollisionFree),
+        collisionFree: Boolean(d?.outcome?.collisionFree),
+      });
+    }
+    return results;
+  });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(OUTPUT_DIR, "06-multi-seed-random-survival.png") });
+  const multiSeedRandomBrowserPass = Boolean(
+    defaultMetroProfile === "emergency-decision-intelligence-v1" &&
+    multiSeedBrowserRuns.length === 4 &&
+    multiSeedBrowserRuns.filter((r) => r.vehicle === "king-long-microbus" && Math.abs(r.lengthM - 4.84) < 0.05).length === 2 &&
+    multiSeedBrowserRuns.filter((r) => r.vehicle === "jetour-t2" && Math.abs(r.lengthM - 4.2) < 0.05).length === 2 &&
+    multiSeedBrowserRuns.every((r) => r.switchOk && r.vehicle === r.expectedModel && r.done && r.egoCollisionFree && r.collisionFree),
+  );
+
   const videoObj = page.video();
   await context.close();
   if (videoObj) {
@@ -234,16 +287,20 @@ try {
       interventionPreventedCollision &&
       frameTraceScrubVerified &&
       baselineReplayVerified &&
+      multiSeedRandomBrowserPass &&
       existingSurviveScenariosCount >= 6 &&
       consoleErrors.length === 0 &&
       videoSize > 15000
         ? "LIVE_AL_WARRAQ_DEMO_VERIFIED"
         : "LIVE_AL_WARRAQ_DEMO_FAILED",
     at: new Date().toISOString(),
+    defaultMetroProfile,
     manualEntryVerified,
     interventionPreventedCollision,
     frameTraceScrubVerified,
     baselineReplayVerified,
+    multiSeedRandomBrowserPass,
+    multiSeedBrowserRuns,
     existingSurviveScenariosCount,
     candidateRowsCount,
     frameLabelText,

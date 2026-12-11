@@ -754,6 +754,11 @@ export class World {
         throw new Error("Unsupported decision co-pilot profile");
       this.config.decisionCoPilot = SEQUENTIAL_COPILOT_PROFILE;
     }
+    if (options.emergencyIntelligenceProfile !== undefined) {
+      if (options.emergencyIntelligenceProfile !== EMERGENCY_INTELLIGENCE_VERSION)
+        throw new Error("Unsupported emergency intelligence profile");
+      this.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
+    }
     if (options.pedestrianRealism !== undefined) {
       if (options.pedestrianRealism !== "natural-crowd-v1")
         throw new Error("Unsupported pedestrian realism profile");

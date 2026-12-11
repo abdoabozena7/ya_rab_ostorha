@@ -161,6 +161,7 @@ const report = {
   myopicSwerveCrashes,
   oracleLeakDetected,
   deployableLeak,
+  deployableControllerOracleLeak: deployableLeak,
   rewardHackDetected,
   hackAudit,
 };

@@ -344,13 +344,19 @@ export function analyzeThreats(ws) {
   const forwardWindow = Math.max(12, 1.4 * ego.speedMps);
   const rearWindow = ego.lengthM / 2 + 6;
   let dominantTtc = Infinity;
+  let hasLateralCutIn = false;
+  const availB = availableBrakeMps2(ego);
+  const stopNeedM =
+    (ego.speedMps * ego.speedMps) / (2 * Math.max(2.5, availB * 0.88)) + ego.speedMps * 0.3;
   const sPsi = Math.sin(ego.headingErrorRad ?? 0);
   const cPsi = Math.cos(ego.headingErrorRad ?? 0);
   for (const p of participants) {
     const roadFwd = p.fwdM * cPsi - p.latM * sPsi;
     const roadLat = p.fwdM * sPsi + p.latM * cPsi;
+    const roadRelVl = p.relVf * sPsi + p.relVl * cPsi;
     const halfS = (p.lengthM + ego.lengthM) / 2;
-    const halfL = (p.widthM + ego.widthM) / 2 + LATERAL_MARGIN_M;
+    const halfWSum = (p.widthM + ego.widthM) / 2;
+    const halfL = halfWSum + LATERAL_MARGIN_M;
     const ttc = timeToOverlap(p.fwdM, p.latM, p.relVf, p.relVl, halfS, halfL);
     const ahead = roadFwd > 0;
     if (ttc < t.minTtcS) t.minTtcS = ttc;
@@ -376,13 +382,57 @@ export function analyzeThreats(ws) {
       }
     }
     const gapAhead = roadFwd - halfS;
-    const gapLat = Math.abs(roadLat) - (p.widthM + ego.widthM) / 2;
+    const gapLat = Math.abs(roadLat) - halfWSum;
     if (ahead && gapLat < 0.3 && gapAhead < t.frontGapM) t.frontGapM = Math.max(0, gapAhead);
     if (ahead && gapLat < 0.3 && p.relVf < -0.5 && !isVru(p)) {
       const aReq = (p.relVf * p.relVf) / (2 * Math.max(0.3, gapAhead));
       if (aReq > t.requiredDecelMps2) {
         t.requiredDecelMps2 = aReq;
         t.frontClosingMps = -p.relVf;
+      }
+    }
+    if (
+      ahead &&
+      p.fwdM > 0 &&
+      gapLat < 0.3 &&
+      ego.speedMps > 1.5 &&
+      (p.relVf < -2.5 || (p.aLongMps2 < -1.5 && p.relVf < -0.2))
+    ) {
+      const gap = Math.max(0, gapAhead);
+      const leadStopM = (Math.max(0, ego.speedMps + p.relVf) ** 2) / (2 * 7.2);
+      if (gap + leadStopM < stopNeedM) {
+        t.requiredDecelMps2 = Math.max(t.requiredDecelMps2, availB * 0.92);
+        t.frontClosingMps = Math.max(t.frontClosingMps, Math.max(0, -p.relVf));
+        const deficitTtc = clamp(
+          0.85 + (0.95 * (gap + leadStopM)) / Math.max(6, stopNeedM),
+          0.55,
+          1.85,
+        );
+        t.frontTtcS = Math.min(t.frontTtcS, deficitTtc);
+        t.minTtcS = Math.min(t.minTtcS, t.frontTtcS);
+        if (deficitTtc < dominantTtc) {
+          dominantTtc = deficitTtc;
+          t.dominant = p;
+        }
+      }
+    }
+    if (
+      !isVru(p) &&
+      p.kind !== "static" &&
+      Math.abs(roadLat) > halfWSum &&
+      Math.abs(roadLat) < halfWSum + 3.6 &&
+      roadLat * roadRelVl < 0 &&
+      Math.abs(roadRelVl) >= 0.85
+    ) {
+      const tEnter = (Math.abs(roadLat) - halfWSum) / Math.abs(roadRelVl);
+      if (tEnter <= 1.65 && Math.abs(roadFwd + p.relVf * tEnter) <= halfS + 3.8) {
+        const cutInTtc = Math.max(0.35, tEnter + 0.25);
+        t.minTtcS = Math.min(t.minTtcS, cutInTtc);
+        if (cutInTtc < dominantTtc) {
+          dominantTtc = cutInTtc;
+          t.dominant = p;
+        }
+        hasLateralCutIn = true;
       }
     }
     if (Math.abs(roadFwd) < halfS + 6 && !isVru(p) && gapLat < t.alongsideGapM) t.alongsideGapM = Math.max(0, gapLat);
@@ -415,6 +465,7 @@ export function analyzeThreats(ws) {
   t.leftEscapeOk = !t.leftOccupied && road.leftEdgeM > ego.widthM / 2 + 0.7 + 0.6 * ws.occlusion.left;
   t.rightEscapeOk = !t.rightOccupied && road.rightEdgeM > ego.widthM / 2 + 0.7 + 0.6 * ws.occlusion.right;
   t.conflictType = classifyConflict(t, ws);
+  if (hasLateralCutIn && t.conflictType === "none") t.conflictType = "lateral-cut-in";
   return t;
 }
 
@@ -1649,6 +1700,7 @@ export class EmergencyInterventionFsm {
     this.prevOut = null;
     this.prevAi = null;
     this.prevAuthority = 0;
+    this.lastUrgentBoost = false;
     this.steerLatch = false;
     this.brakeLatch = false;
     this.timers = { crit: 0, clear: 0, recovered: 0, stable: 0, deferred: 0, speedTimeout: 0 };
@@ -1951,7 +2003,7 @@ export class EmergencyInterventionFsm {
     return { control: cert.control, source: proposal.source ?? this.proposer.kind ?? "proposer", cert, proposal, steerOnly: false };
   }
 
-  updateAuthority(dt, aiPresent) {
+  updateAuthority(dt, aiPresent, tc = Infinity, threats = null, ws = null) {
     const cfg = this.cfg;
     const before = this.authority;
     let target = 0;
@@ -1971,7 +2023,15 @@ export class EmergencyInterventionFsm {
       default:
         target = 0;
     }
-    const maxStep = cfg.maxAuthorityRatePerS * dt;
+    const urgentBoost =
+      (this.state === S.CRITICAL || this.state === S.AUTONOMOUS) &&
+      (tc < 1.45 ||
+        (threats !== null &&
+          ws?.ego !== undefined &&
+          threats.requiredDecelMps2 >= 0.8 * availableBrakeMps2(ws.ego)));
+    this.lastUrgentBoost = urgentBoost;
+    const effectiveMaxRate = urgentBoost ? Math.max(cfg.maxAuthorityRatePerS, 18.0) : cfg.maxAuthorityRatePerS;
+    const maxStep = effectiveMaxRate * dt;
     if (this.state === S.HANDOVER) this.authority = Math.max(0, Math.min(this.authority, target));
     else this.authority = clamp(before + clamp(target - before, -maxStep, maxStep), 0, 1);
     const rate = Math.abs(this.authority - before) / dt;
@@ -2124,7 +2184,9 @@ export class EmergencyInterventionFsm {
           q = { ...p, fwdM: predFwd + k * (p.fwdM - predFwd), latM: predLat + k * (p.latM - predLat) };
         }
       }
-      q = { ...q, aLongMps2: Math.abs(aEst) >= 0.7 ? aEst : 0 };
+      const mergedALong =
+        Math.abs(aEst) >= 0.7 ? aEst : Math.abs(p.aLongMps2) >= 1.5 ? p.aLongMps2 : 0;
+      q = { ...q, aLongMps2: mergedALong };
       mem.set(p.id, { p: q, seenS: this.tS, rawRelVf: p.relVf, aEst });
       merged.push(q);
     }
@@ -2166,7 +2228,7 @@ export class EmergencyInterventionFsm {
     const previousState = this.state;
     this.advanceState(ws, threats, humanPred, human, flags, dt, tc);
     const ai = this.computeAi(ws, threats, human, humanPred, dt, tc);
-    this.updateAuthority(dt, ai !== null);
+    this.updateAuthority(dt, ai !== null, tc, threats, ws);
     const { out, command, controlled } = this.assemble(ws, human, ai, dt, frame.humanCommand ?? null, threats);
     this.prevOut = out;
     this.metrics.stateTicks[this.state]++;

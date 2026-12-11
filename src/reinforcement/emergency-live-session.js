@@ -8,6 +8,7 @@ import {
   isEmergencyScenarioId,
   notifyEmergencyDriverAlerted,
   releaseEmergencyScenarioActors,
+  sampleLiveWorldRangeSensor,
   stageEmergencyScenarioInCity,
   stepEmergencyScenarioActors,
 } from "../core/emergency-scenario-library.js";
@@ -96,6 +97,8 @@ export function startLiveEmergencyScenario(world, options = {}) {
     seed,
     initialWeaveInput,
   });
+  world.player.crashed = false;
+  if (world.player.vehicle) world.player.vehicle.contact = null;
 
   world.mode = "manual";
   const controller = createIntegratedEmergencyController({
@@ -175,6 +178,7 @@ export function replayLiveEmergencyWithSystem(world, nextSystemId = null) {
 export function stepLiveWorldEmergencySession(world, player, manualCommand) {
   const session = worldSessions.get(world);
   if (session?.active) {
+    sampleLiveWorldRangeSensor(world, session);
     const stepOut = session.controller.step(world, manualCommand);
     session.lastStepOut = stepOut;
     if (stepOut.fsmState === "STABILIZATION" || stepOut.fsmState === "SAFE_HANDOVER") {
@@ -226,7 +230,8 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
       };
       worldSessions.set(world, passive);
     }
-    if ((player.speed ?? 0) >= 6.5 || passive.lastStepOut?.takeover) {
+    if ((player.speed ?? 0) >= 3.5 || passive.lastStepOut?.takeover) {
+      sampleLiveWorldRangeSensor(world, passive);
       const stepOut = passive.controller.step(world, manualCommand);
       passive.lastStepOut = stepOut;
       if (stepOut.takeover && stepOut.appliedCommand) {
@@ -239,6 +244,7 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
           ...(outCmd.decelerationMps2 !== undefined
             ? { decelerationMps2: outCmd.decelerationMps2 }
             : {}),
+          ...(outCmd.coasting ? { coasting: true } : {}),
           reason: `emergency-${(stepOut.fsmState ?? "active").toLowerCase()}`,
           blockedBy: null,
         };

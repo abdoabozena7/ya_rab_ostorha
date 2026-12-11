@@ -599,7 +599,7 @@ function mapSystemToModeConfig(systemId, options = {}) {
         useRlGuidance: false,
         rawBeamObservationOnly: false,
         predictor: "probabilistic",
-        refineTopK: 2,
+        refineTopK: 3,
         worldModelMode: "probabilistic",
       };
     case "explicit-planning-no-rl":
@@ -614,7 +614,7 @@ function mapSystemToModeConfig(systemId, options = {}) {
         useRlGuidance: false,
         rawBeamObservationOnly: false,
         predictor: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned" : "probabilistic",
-        refineTopK: 2,
+        refineTopK: 3,
         worldModelMode: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned-residual" : "probabilistic",
       };
     case "rl-plus-decision-model":
@@ -629,7 +629,7 @@ function mapSystemToModeConfig(systemId, options = {}) {
         useRlGuidance: true,
         rawBeamObservationOnly: false,
         predictor: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned" : "probabilistic",
-        refineTopK: 2,
+        refineTopK: 3,
         worldModelMode: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned-residual" : "probabilistic",
       };
     case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_D_HYBRID_RL_DECISION_MODEL:
@@ -641,7 +641,7 @@ function mapSystemToModeConfig(systemId, options = {}) {
         useRlGuidance: true,
         rawBeamObservationOnly: false,
         predictor: "probabilistic",
-        refineTopK: 2,
+        refineTopK: 3,
         worldModelMode: "probabilistic",
       };
     case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_E_LEARNED_WORLD_MODEL_PLANNER:
@@ -659,7 +659,7 @@ function mapSystemToModeConfig(systemId, options = {}) {
         useRlGuidance: true,
         rawBeamObservationOnly: false,
         predictor: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned" : "probabilistic",
-        refineTopK: 2,
+        refineTopK: 3,
         worldModelMode: (options.residualWorldModel ?? defaultResidualWorldModel) ? "learned-residual" : "probabilistic",
       };
   }
@@ -896,48 +896,18 @@ export function createIntegratedEmergencyController(options = {}) {
       };
     }
 
-    // 2. Estimate legal surrounding world state (zero access to world.actors unless oracleMode===true)
-    let activeScan = scanObj;
-    if (activeScan) {
-      // Gate externally-supplied 60 Hz scans to the 10 Hz scan cadence expected by Kalman surface tracking
+    // 2. Estimate legal surrounding world state (strictly consumes supplied/published sensor frames; zero access to world.actors)
+    const candidateScan =
+      scanObj ?? worldObj?.sensorScan ?? worldObj?.pursuit?.scan ?? worldObj?.lastRangeScan ?? null;
+    let activeScan = null;
+    if (candidateScan) {
       if (tick < lastForwardedScanTick || !lastForwardedScan || tick - lastForwardedScanTick >= PURSUIT_SCAN_TICKS) {
-        lastForwardedScan = activeScan;
+        lastForwardedScan = candidateScan;
         lastForwardedScanTick = tick;
-      } else {
-        activeScan = lastForwardedScan;
       }
-    } else if (worldObj && Array.isArray(worldObj.actors)) {
-      if (tick < lastScannerSampleTick) {
-        dedicatedScanner.reset?.();
-        lastScannerSampleTick = -999;
-        lastSampledScan = null;
-      }
-      if (!lastSampledScan || tick - lastScannerSampleTick >= PURSUIT_SCAN_TICKS) {
-        const rawScan = dedicatedScanner.sample(worldObj);
-        const conds = getEmergencyScenarioSensorConditions(worldObj) ?? worldObj.sensorConditions ?? null;
-        if (
-          conds &&
-          ((conds.dropoutProbability ?? 0) > 0 ||
-            (conds.rangeNoiseSigmaM ?? 0) > 0 ||
-            (conds.maxSensorRangeM ?? 999) < 95)
-        ) {
-          const degradedRays = rawScan.rays.map((r, rIdx) => {
-            const deg = degradeEmergencyRangeReading(r.rangeM, rIdx, tick, conds, dt);
-            if (deg.dropped) {
-              return { ...r, rangeM: NaN, hit: false, kind: "none" };
-            }
-            if (deg.clipped) {
-              return { ...r, rangeM: Math.min(48, conds.maxSensorRangeM ?? 48), hit: false, kind: "none" };
-            }
-            return { ...r, rangeM: Math.max(0.2, deg.rangeM) };
-          });
-          lastSampledScan = { ...rawScan, rays: degradedRays };
-        } else {
-          lastSampledScan = rawScan;
-        }
-        lastScannerSampleTick = tick;
-      }
-      activeScan = lastSampledScan;
+      activeScan = lastForwardedScan;
+    } else {
+      activeScan = { tick, rangeM: 48, rays: [] };
     }
 
     const roads = worldObj?.district?.drivingRoads ?? worldObj?.drivingRoads ?? worldObj?.roads ?? [];

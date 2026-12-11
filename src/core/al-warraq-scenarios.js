@@ -1081,7 +1081,7 @@ function buildCounterfactualAdjacentWeave(draft, cf) {
     draft.addVehicle({
       role: "away-lane-blocker", preset: "sedan", s: rng.range(-1, 2.5), lat: awayLane, speedMps: vE - 0.3,
       behavior: laneDriver({
-        laneLat: awayLane, cruiseSpeedMps: vE - 0.3, reactionDelayS: 0.6, respondsToEgo: false, ignoreLeaders: true,
+        laneLat: awayLane, cruiseSpeedMps: vE - 0.3, reactionDelayS: 0.6, respondsToEgo: false, ignoreLeaders: false,
         speedWaypoints: [{ t, speedMps: vE + rng.range(4.5, 6.5), accelMps2: rng.range(2.4, 3.4) }],
       }),
       force: true,

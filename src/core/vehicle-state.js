@@ -18,6 +18,11 @@ const glassPartIds = [
   "tailLampRight",
 ];
 const tau = Math.PI * 2;
+const nativeContactDetailMap = new WeakMap();
+
+export function getNativeContactDetail(contactObj) {
+  return contactObj ? (nativeContactDetailMap.get(contactObj) ?? null) : null;
+}
 
 export const VEHICLE_PART_IDS = Object.freeze([
   "hood",
@@ -822,6 +827,13 @@ export function advanceVehicleState(
       ...(before.spec?.contactResponse === "inelastic-slide-v1"
         ? { normal: { ...contact.normal } } : {}),
     };
+    nativeContactDetailMap.set(latchedContact, {
+      hitId: contact.hitId,
+      hitType: contact.hitType ?? null,
+      closingSpeedMps,
+      tick,
+      normal: contact.normal ?? null,
+    });
   }
   const suspension = {
     pitchRad: pitch.value,

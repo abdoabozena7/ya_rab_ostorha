@@ -15,6 +15,7 @@ import {
   createStandaloneEmergencyScenario,
   evaluateEmergencyEpisodeOutcome,
   getEmergencyScenarioHumanCommand,
+  stepEmergencyScenarioActors,
   stepStandaloneEmergencyScenario,
 } from "../src/core/emergency-scenario-library.js";
 import { EMERGENCY_SCENARIO_FAMILY_IDS, INTERVENTION_STATES } from "../src/reinforcement/emergency-contracts.js";
@@ -30,7 +31,13 @@ import {
   stopLiveEmergencyScenario,
 } from "../src/reinforcement/emergency-live-session.js";
 import { EmergencyTemporalActorCritic } from "../src/reinforcement/emergency-temporal-ppo.js";
-import { LearnedResidualWorldModel } from "../src/reinforcement/emergency-world-state.js";
+import {
+  LearnedResidualWorldModel,
+  createSensorWorldEstimator,
+} from "../src/reinforcement/emergency-world-state.js";
+import { ReactiveAebBaseline } from "../src/reinforcement/emergency-decision-candidates.js";
+import { PursuitScanner } from "../src/signal_processing/pursuit-scanner.js";
+import { SpatialIndex } from "../src/core/spatial-index.js";
 import { World } from "../src/core/world.js";
 import { METRO_DENSE_CITY } from "../src/core/unified-city.js";
 import { KING_LONG_MICROBUS_ID, LIVE_MANUAL_DRIVE_PROFILE } from "../src/core/vehicle-spec.js";
@@ -325,3 +332,93 @@ test("FSM final output never contradicts its returned safety certificate and rl-
     }
   }
 });
+
+test("linearFrontTtcS uses pure constant-velocity range-rate TTC, missing-scan paths touch zero actors, and live native static impacts register", () => {
+  // 1. Equal-speed decelerating lead counterexample via legal sensor estimator: ego=20 m/s, lead decelerating at -8 m/s^2 through 20 m/s at ~10 m gap
+  const scanner = new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+  const legalEst = createSensorWorldEstimator();
+  const egoActor = { id: "player", type: "vehicle", x: 0, z: 0, heading: 0, speed: 20, steer: 0, width: 1.85, length: 4.2, spec: { braking: 7.4, tireGripMps2: 8.0, maxSteer: 0.56 } };
+  const leadActor = { id: "lead-1", type: "vehicle", kind: "sedan", x: 0, z: 14.325, heading: 0, speed: 25.6, vx: 0, vz: 25.6, width: 1.82, length: 4.45 };
+  const frameW = {
+    tick: 0,
+    player: egoActor,
+    actors: [egoActor, leadActor],
+    roads: [{ id: "r0", axis: "z", fixed: 0, min: -200, max: 400, width: 14 }],
+    statics: [],
+  };
+  let wsLegalCopy = null;
+  for (let i = 0; i <= 7; i++) {
+    const t = i * 0.1;
+    frameW.tick = i * 6;
+    egoActor.z = 20 * t;
+    const vLead = 25.6 - 8 * t;
+    leadActor.z = (egoActor.z + 14.325) + (25.6 - 20) * (t - 0.7) - 4 * (t - 0.7) * (t - 0.7);
+    leadActor.speed = vLead;
+    leadActor.vz = vLead;
+    wsLegalCopy = legalEst.estimate(frameW, { scan: scanner.sample(frameW) });
+  }
+  assert.ok(wsLegalCopy.hazards.linearFrontTtcS >= 5.5, `Constant-velocity TTC (${wsLegalCopy.hazards.linearFrontTtcS}) at equal ~20 m/s speeds must remain near 6 s despite -8 m/s^2 lead decel`);
+  assert.ok(wsLegalCopy.hazards.frontTtcS < 2.2, `Quadratic/stopping-deficit frontTtcS (${wsLegalCopy.hazards.frontTtcS}) must detect -8 m/s^2 lead decel`);
+  const aebDec = ReactiveAebBaseline.decide(wsLegalCopy, { baselineState: {} });
+  assert.equal(aebDec.intervene, false, "Classical constant-velocity ReactiveAebBaseline must not pre-trigger on lead acceleration alone");
+
+  // 2. Missing-scan zero-actor-access boundary on both estimator and controller
+  const baseW = createStandaloneEmergencyScenario(AL_WARRAQ_SCENARIO_META.id, 51002);
+  let forbiddenReads = 0;
+  const missingScanProxy = new Proxy(baseW, {
+    get(target, prop, receiver) {
+      if (prop === "actors" || prop === "actorIndex") {
+        forbiddenReads += 1;
+        throw new Error("FORBIDDEN_actors");
+      }
+      if (prop === "sensorScan" || prop === "pursuit" || prop === "lastRangeScan") return undefined;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const estOut = createSensorWorldEstimator().estimate(missingScanProxy);
+  const ctrlOut = createIntegratedEmergencyController({ systemId: "selected-multistep-decision-model", recordTrace: false }).step(
+    missingScanProxy,
+    { steer: 0, targetSpeed: 18 },
+  );
+  assert.equal(forbiddenReads, 0, "Missing-scan path must never access world.actors or world.actorIndex");
+  assert.equal(estOut.legalSensorOnly, true);
+  assert.equal(ctrlOut.legalSensorOnly, true);
+
+  // 3. Real sub-0.35 m/s (0.25 m/s, zero cosmetic damage) native World.step() static barrier impact must fail egoCollisionFree
+  const metro = new World(
+    { seed: "native-static-impact-check", cityVersion: 5, cityIntegrity: "city-integrity-v1", densityProfile: METRO_DENSE_CITY, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: "safe-space-v1" },
+    "metro",
+  );
+  startLiveEmergencyScenario(metro, { scenarioId: AL_WARRAQ_SCENARIO_META.id, seed: "native-hit-seed", systemId: "no-intervention" });
+  const p = metro.player;
+  const fh = p.heading;
+  const barrierDist = (p.length ?? 4.2) * 0.5 + 1.0 + 0.002;
+  const lowSpeedBarrier = {
+    id: "matched-native-barrier-0.25",
+    type: "static",
+    kind: "barrier",
+    x: p.x + Math.sin(fh) * barrierDist,
+    z: p.z + Math.cos(fh) * barrierDist,
+    heading: fh,
+    width: 3.0,
+    length: 2.0,
+    height: 1.2,
+  };
+  metro.statics.push(lowSpeedBarrier);
+  metro.staticIndex = new SpatialIndex(metro.statics);
+  p.speed = 0.25;
+  metro.command({ type: "drive", targetSpeed: 0.25, steer: 0 }, false);
+  const dmgBefore = p.vehicle?.damage?.impactCount ?? 0;
+  for (let k = 0; k < 4; k++) {
+    metro.step();
+    stepEmergencyScenarioActors(metro);
+  }
+  const dmgAfter = p.vehicle?.damage?.impactCount ?? 0;
+  const liveOut = evaluateEmergencyEpisodeOutcome(metro);
+  stopLiveEmergencyScenario(metro);
+  assert.equal(dmgAfter, dmgBefore, "0.25 m/s impact is below the 0.35 m/s cosmetic damage threshold");
+  assert.equal(p.vehicle?.contact?.hitId, "matched-native-barrier-0.25", "Real World.step() must latch the 0.25 m/s barrier contact");
+  assert.equal(liveOut.egoCollisionFree, false, "Sub-0.35 m/s native World static contact must mark egoCollisionFree=false");
+  assert.equal(liveOut.collisionFree, false, "Sub-0.35 m/s native World static contact must mark collisionFree=false");
+});
+

@@ -70,6 +70,7 @@ import { createEmergencyTrajectoryView } from "./render/emergency-trajectory-vie
 import { EmergencyTemporalActorCritic } from "./reinforcement/emergency-temporal-ppo.js";
 import { LearnedResidualWorldModel } from "./reinforcement/emergency-world-state.js";
 import {
+  EMERGENCY_INTELLIGENCE_VERSION,
   buildEmergencyGruNetworkFrame,
   getLiveEmergencyDiagnostics,
   isEmergencyScenarioId,
@@ -426,6 +427,7 @@ const worlds = { metro: new World({ cityVersion: 5, densityProfile: METRO_DENSE_
   pedestrianRealism: NATURAL_CROWD_PROFILE,
   manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE,
   decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE }, "metro") };
+worlds.metro.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
 worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
 const directorTimeline = new DirectorTimeline({ maxFrames: 3600 });
 const directorCameras = createDirectorCameras();
@@ -875,9 +877,12 @@ function activate(next) {
   const nextConfig = next === "vehicle" && worlds.metro
     ? { ...world.config, playerVehicleModel: worlds.metro.player.vehicleModel ?? JETOUR_T2_ID }
     : next === "metro"
-      ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE, decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE }
+      ? { ...world.config, manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE, decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE, emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION }
       : world.config;
   const nextWorld = worlds[next] ?? new World(nextConfig, next);
+  if (next === "metro") {
+    nextWorld.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
+  }
   if (next === "vehicle" && !worlds.vehicle) {
     nextWorld.command({ type: "vehicle-test", operation: "reset" }, false);
   }
@@ -1055,7 +1060,7 @@ function activate(next) {
   }
   lastTime = null;
 }
-function reset(options) {
+function reset(options = {}) {
   if (environment === SURVIVE_PREVIEW) {
     showSurvivePreview(world.pursuit.survive.seed, lastSurviveLaunch?.scenario);
     markShadowMapDirty();
@@ -1073,7 +1078,12 @@ function reset(options) {
         ? { pedestrianRealism: world.config.pedestrianRealism } : {}),
       manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE,
       decisionCoPilot: SEQUENTIAL_COPILOT_PROFILE,
+      emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION,
       ...options } : options, environment);
+  if (environment === "metro") {
+    replacement.config.emergencyIntelligenceProfile =
+      options?.emergencyIntelligenceProfile ?? EMERGENCY_INTELLIGENCE_VERSION;
+  }
   if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
     replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
   }
@@ -2772,7 +2782,9 @@ function showSurvivePreview(seed = newSurviveSeed(), scenario = undefined, optio
       terrainProfile: CITY_FLYOVER_PROFILE, cityIntegrity: CITY_INTEGRITY,
       pedestrianRealism: NATURAL_CROWD_PROFILE,
       manualDriveProfile: LIVE_MANUAL_DRIVE_PROFILE, safeSpaceProfile: SAFE_SPACE_PROFILE,
+      emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION,
       traffic: 24, pedestrians: 24 }, "metro");
+    next.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
     startLiveEmergencyScenario(next, {
       scenarioId: resolvedScenario,
       seed,
@@ -5700,6 +5712,42 @@ window.sim = {
       return frameObj;
     },
     diagnostics: () => getLiveEmergencyDiagnostics(world),
+    defaultMetroProfile: () => world?.config?.emergencyIntelligenceProfile ?? null,
+    resetMetro: () => {
+      stopLiveEmergencyScenario(world);
+      reset({});
+      paused = true;
+      updateUI();
+      return world?.config?.emergencyIntelligenceProfile ?? null;
+    },
+    setVehicleModel: (model = null) => {
+      stopLiveEmergencyScenario(world);
+      const targetModel =
+        model === "king-long" || model === KING_LONG_MICROBUS_ID
+          ? KING_LONG_MICROBUS_ID
+          : JETOUR_T2_ID;
+      if (world?.player) {
+        world.player.speed = 0;
+        world.player.gtaSlipMps = 0;
+        if (world.player.vehicle) world.player.vehicle.contact = null;
+        world.input = { targetSpeed: 0, steer: 0 };
+        world.command?.({ type: "drive", targetSpeed: 0, steer: 0 }, false);
+        const road0 = world.drivingRoads?.[0] ?? world.roads?.[0] ?? null;
+        if (road0 && !bodyOnRoad(world.player, world.roads)) {
+          const mid = ((road0.min ?? 0) + (road0.max ?? 0)) * 0.5;
+          world.player.x = road0.axis === "z" ? road0.fixed : mid;
+          world.player.z = road0.axis === "z" ? mid : road0.fixed;
+          world.player.heading = road0.axis === "z" ? 0 : Math.PI * 0.5;
+        }
+      }
+      const res = world.command({ type: "player-vehicle", model: targetModel });
+      updateUI();
+      return {
+        ok: Boolean(res?.ok !== false),
+        vehicleModel: world.player.vehicleModel ?? JETOUR_T2_ID,
+        lengthM: world.player.length,
+      };
+    },
   },
   decisionLab: {
     get checkpointLoaded() { return tacticalDecisionCheckpointLoaded; },

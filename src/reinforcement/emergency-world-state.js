@@ -256,7 +256,11 @@ function extractEgo(world, state, tick, opts) {
   accel = clampN(accel ?? 0, -14, 10);
   yaw = clampN(yaw ?? 0, -3, 3);
 
+  const nominalGrip = isMicrobus ? KING_LONG_MICROBUS.tireGripMps2 : 8;
   const grip = clampN(opts.gripFactor ?? 1, 0.3, 1.2);
+  if (opts.specAlreadyGripScaled === true) {
+    spec.tireGripMps2 = nominalGrip;
+  }
   const maxBrake = Math.min(spec.braking, spec.tireGripMps2 * grip);
   return {
     x, z, heading, speed,
@@ -518,13 +522,22 @@ function sigmaAccelForKind(kind) {
 // Ray clustering and range measurements
 // ----------------------------------------------------------------------------------------------
 
-function clusterRays(rays) {
+function clusterRays(rays, pose = null, refHeading = null) {
   const n = rays.length;
+  const psi = pose && isNum(pose.heading) && isNum(refHeading) ? pose.heading - refHeading : 0;
   const relevant = (i) => {
     const r = rays[i];
     return r && isNum(r.rangeM) && r.kind && r.kind !== "none" && r.kind !== "pedestrian" && r.kind !== "dropout";
   };
-  const connected = (a, b) => relevant(a) && relevant(b) && rays[a].kind === rays[b].kind && Math.abs(rays[a].rangeM - rays[b].rangeM) <= 2;
+  const connected = (a, b) => {
+    if (!relevant(a) || !relevant(b) || rays[a].kind !== rays[b].kind) return false;
+    const ra = rays[a].rangeM, rb = rays[b].rangeM;
+    if (Math.abs(ra - rb) <= 2) return true;
+    const aa = a * RAY_STEP_RAD + psi, ab = b * RAY_STEP_RAD + psi;
+    const la = ra * Math.sin(aa), lb = rb * Math.sin(ab);
+    const fa = ra * Math.cos(aa), fb = rb * Math.cos(ab);
+    return Math.abs(la) >= 1.2 && Math.abs(la - lb) <= 0.22 && Math.abs(fa - fb) <= 5.2;
+  };
   const clusters = [];
   let current = null;
   for (let i = 0; i < n; i++) {
@@ -706,7 +719,9 @@ function buildClusterMeasurement(cluster, rays, scannerTracks, pose, longRange, 
   } else {
     if (n >= 2) hyp0 = extA > 1.3 * extL && extA > 0.4 ? HYP_SIDE : HYP_FACE;
     else hyp0 = Math.abs(uA) >= 0.75 ? HYP_FACE : HYP_SIDE;
-    hyps = n <= 3 ? HYPS_AMBIGUOUS : hyp0 === HYP_SIDE ? HYPS_SIDE : HYPS_FACE;
+    const clearInLaneFace =
+      hyp0 === HYP_FACE && uA >= 0.96 && Math.abs(0.5 * (lMin + lMax) - poseL) <= 1.35;
+    hyps = clearInLaneFace ? HYPS_FACE : n <= 3 ? HYPS_AMBIGUOUS : hyp0 === HYP_SIDE ? HYPS_SIDE : HYPS_FACE;
   }
   const m = {
     source: "range",
@@ -905,6 +920,10 @@ function createTrack(id, kind, t0, source) {
     lastRangeT: -1e9,
     lastCameraT: -1e9,
     lastVelT: t0,
+    lastVelVx: 0,
+    lastVelVz: 0,
+    velSeeded: false,
+    lastHyp: -1,
     hits: 0,
     cameraHits: 0,
     ax: 0,
@@ -919,6 +938,31 @@ function createTrack(id, kind, t0, source) {
     rejectedV: null,
     rejectedAxis: null,
   };
+}
+
+function seedTrackVelocityRef(tr, tScan) {
+  tr.lastVelT = tScan;
+  tr.lastVelVx = tr.s[2];
+  tr.lastVelVz = tr.s[3];
+  tr.velSeeded = true;
+}
+
+function updateTrackAcceleration(tr, tScan) {
+  if (!tr.velSeeded) {
+    if (tr.hits >= 3 && tScan - tr.born >= 0.15) seedTrackVelocityRef(tr, tScan);
+    return;
+  }
+  const dtv = tScan - tr.lastVelT;
+  if (dtv >= 0.08 && tr.hits >= 2) {
+    const limit = tr.kind === "pedestrian" ? 3 : 9;
+    const rawAx = clampN((tr.s[2] - tr.lastVelVx) / dtv, -limit, limit);
+    const rawAz = clampN((tr.s[3] - tr.lastVelVz) / dtv, -limit, limit);
+    tr.ax += 0.45 * (rawAx - tr.ax);
+    tr.az += 0.45 * (rawAz - tr.az);
+    tr.lastVelT = tScan;
+    tr.lastVelVx = tr.s[2];
+    tr.lastVelVz = tr.s[3];
+  }
 }
 
 function trackTtl(tr) {
@@ -959,10 +1003,14 @@ function applyAxisVelocity(tr, m, tScan, hyp) {
   if (!isNum(z) || !isNum(zVar)) return;
   const vAxis = tr.s[2] * ax + tr.s[3] * az;
   const dv = z - vAxis;
-  // Maintain minimum velocity covariance responsiveness so sudden braking/acceleration after long steady cruising is tracked promptly
-  if (tr.hits > 2 && Math.abs(dv) > 2.8) {
-    tr.P[10] = Math.max(tr.P[10], 0.45 * ax * ax);
-    tr.P[15] = Math.max(tr.P[15], 0.45 * az * az);
+  // Maintain minimum velocity covariance responsiveness so sudden cut-ins or hard braking update immediately
+  const axisVar0 = tr.P[10] * ax * ax + 2 * tr.P[11] * ax * az + tr.P[15] * az * az;
+  if (tr.hits >= 1 && Math.abs(dv) > 1.5 && axisVar0 < 0.95) {
+    const boost = 0.95 - axisVar0;
+    tr.P[10] += boost * ax * ax;
+    tr.P[11] += boost * ax * az;
+    tr.P[14] = tr.P[11];
+    tr.P[15] += boost * az * az;
   }
   const filterVar = Math.max(1e-6, tr.P[10] * ax * ax + 2 * tr.P[11] * ax * az + tr.P[15] * az * az);
   const gate = Math.max(7, 4 * Math.sqrt(filterVar + zVar));
@@ -978,18 +1026,12 @@ function applyAxisVelocity(tr, m, tScan, hyp) {
     tr.ax = 0;
     tr.az = 0;
     tr.rejectedAxis = null;
-    tr.lastVelT = tScan;
+    seedTrackVelocityRef(tr, tScan);
   } else if (tr.hits === 0 || Math.abs(dv) <= gate) {
     tr.rejectedAxis = null;
-    const oldVx = tr.s[2], oldVz = tr.s[3];
     kfUpdateAxisVelocity(tr.s, tr.P, ax, az, z, zVar);
-    const dtv = tScan - tr.lastVelT;
-    if (dtv >= 0.05 && tr.hits > 0) {
-      const limit = tr.kind === "pedestrian" ? 3 : 9;
-      tr.ax += 0.35 * (clampN((tr.s[2] - oldVx) / dtv, -limit, limit) - tr.ax);
-      tr.az += 0.35 * (clampN((tr.s[3] - oldVz) / dtv, -limit, limit) - tr.az);
-    }
-    tr.lastVelT = tScan;
+    if (!tr.velSeeded) seedTrackVelocityRef(tr, tScan);
+    else updateTrackAcceleration(tr, tScan);
   } else {
     tr.rejectedAxis = z;
   }
@@ -1003,15 +1045,21 @@ function applyRangeMeasurement(tr, m, tScan, hyp = m.hyp0) {
   m.hyp0 = hyp;
   const c = measurementCenter(m, tr.length, tr.width, _centerScratch, hyp);
   const nz = measurementNoise(m, c.depth, _noiseScratch, hyp, tr.length, tr.width);
+  tr.lastHyp = hyp;
   kfUpdateArrays(tr.s, tr.P, 0, c.x, c.z, nz.r00, nz.r01, nz.r11);
   if (m.velValid && m.velAxis) {
     applyAxisVelocity(tr, m, tScan, hyp);
   } else if (m.velValid) {
     const r00 = m.velR00, r01 = m.velR01, r11 = m.velR11;
     const dvx = m.vx - tr.s[2], dvz = m.vz - tr.s[3];
+    const dvMag = Math.hypot(dvx, dvz);
+    if (tr.hits >= 1 && dvMag > 1.5) {
+      tr.P[10] = Math.max(tr.P[10], 0.95);
+      tr.P[15] = Math.max(tr.P[15], 0.95);
+    }
     const gate = Math.max(7, 4 * Math.sqrt(0.5 * (tr.P[10] + tr.P[15]) + 0.5 * (r00 + r11)));
     const consistent = tr.rejectedV && Math.hypot(m.vx - tr.rejectedV.x, m.vz - tr.rejectedV.z) <= 2.5;
-    if (tr.hits > 0 && Math.hypot(dvx, dvz) > gate && consistent) {
+    if (tr.hits > 0 && dvMag > gate && consistent) {
       // Two consecutive measurements agree with each other but not with the filter (e.g. the
       // visible face changed): the filter velocity was wrong, so restart it.
       tr.s[2] = m.vx;
@@ -1026,18 +1074,12 @@ function applyRangeMeasurement(tr, m, tScan, hyp = m.hyp0) {
       tr.ax = 0;
       tr.az = 0;
       tr.rejectedV = null;
-      tr.lastVelT = tScan;
-    } else if (tr.hits === 0 || Math.hypot(dvx, dvz) <= gate) {
+      seedTrackVelocityRef(tr, tScan);
+    } else if (tr.hits === 0 || dvMag <= gate) {
       tr.rejectedV = null;
-      const oldVx = tr.s[2], oldVz = tr.s[3];
       kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, r00, r01, r11);
-      const dtv = tScan - tr.lastVelT;
-      if (dtv >= 0.05 && tr.hits > 0) {
-        const limit = tr.kind === "pedestrian" ? 3 : 9;
-        tr.ax += 0.35 * (clampN((tr.s[2] - oldVx) / dtv, -limit, limit) - tr.ax);
-        tr.az += 0.35 * (clampN((tr.s[3] - oldVz) / dtv, -limit, limit) - tr.az);
-      }
-      tr.lastVelT = tScan;
+      if (!tr.velSeeded) seedTrackVelocityRef(tr, tScan);
+      else updateTrackAcceleration(tr, tScan);
     } else {
       tr.rejectedV = { x: m.vx, z: m.vz };
     }
@@ -1049,6 +1091,7 @@ function applyRangeMeasurement(tr, m, tScan, hyp = m.hyp0) {
   tr.lastMeasT = Math.max(tr.lastMeasT, tScan);
   tr.lastRangeT = tScan;
   tr.cameraOnly = false;
+  updateTrackAcceleration(tr, tScan);
   applyHeavyState(tr, m.heavyEvidence ?? 0, m.flankLenM ?? 0, m);
 }
 
@@ -1088,12 +1131,17 @@ function initTrackFromRange(state, m, tScan, refHeading, egoPose = null) {
       const zVar = side ? m.varL : m.varA;
       if (isNum(z) && isNum(zVar)) {
         kfUpdateAxisVelocity(tr.s, tr.P, side ? m.refLX : m.refAX, side ? m.refLZ : m.refAZ, z, zVar);
+        seedTrackVelocityRef(tr, tScan);
       }
-    } else if (m.velValid) kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, m.velR00, m.velR01, m.velR11);
+    } else if (m.velValid) {
+      kfUpdateArrays(tr.s, tr.P, 2, m.vx, m.vz, m.velR00, m.velR01, m.velR11);
+      seedTrackVelocityRef(tr, tScan);
+    }
   }
   const speed = Math.hypot(tr.s[2], tr.s[3]);
   if (speed > 1.0) tr.heading = Math.atan2(tr.s[2], tr.s[3]);
   tr.scannerId = m.scannerId;
+  tr.lastHyp = m.hyp0;
   tr.hits = 1;
   tr.lastRangeT = tScan;
   tr.lastMeasT = tScan;
@@ -1138,23 +1186,27 @@ const _mergeBoxB = { x: 0, z: 0, heading: 0, width: 0, length: 0 };
 function mergeOverlappingTracks(state) {
   if (state.tracks.size < 2) return;
   const list = [];
-  for (const tr of state.tracks.values()) if (tr.kind !== "pedestrian" && !tr.cameraOnly && tr.hits >= 2) list.push(tr);
+  for (const tr of state.tracks.values()) if (tr.kind !== "pedestrian" && !tr.cameraOnly && tr.hits >= 1) list.push(tr);
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
     if (!state.tracks.has(a.id)) continue;
     for (let j = i + 1; j < list.length; j++) {
       const b = list[j];
       if (!state.tracks.has(b.id)) continue;
+      if (a.hits < 2 && b.hits < 2) continue;
       const reach = 0.5 * (a.length + b.length) + 1;
       if (Math.abs(a.s[0] - b.s[0]) > reach || Math.abs(a.s[1] - b.s[1]) > reach) continue;
-      if (Math.hypot(a.s[2] - b.s[2], a.s[3] - b.s[3]) > 6) continue;
       _mergeBoxA.x = a.s[0]; _mergeBoxA.z = a.s[1]; _mergeBoxA.heading = a.heading; _mergeBoxA.width = a.width; _mergeBoxA.length = a.length;
       _mergeBoxB.x = b.s[0]; _mergeBoxB.z = b.s[1]; _mergeBoxB.heading = b.heading; _mergeBoxB.width = b.width; _mergeBoxB.length = b.length;
       const penetrationM = -obbSeparationGapM(_mergeBoxA, _mergeBoxB);
-      const needed = a.heavyScore >= 0.5 || b.heavyScore >= 0.5 ? 2.5 : 1.0;
+      const dv = Math.hypot(a.s[2] - b.s[2], a.s[3] - b.s[3]);
+      const dominant = Math.max(a.hits, b.hits) >= Math.min(a.hits, b.hits) + 2 || a.heavyScore >= 0.5 || b.heavyScore >= 0.5;
+      if (dv > 6 && !(dominant && penetrationM >= 1.25)) continue;
+      const needed = a.heavyScore >= 0.5 || b.heavyScore >= 0.5 ? 1.15 : 1.0;
       if (penetrationM < needed) continue;
-      state.tracks.delete(a.hits >= b.hits ? b.id : a.id);
-      if (a.hits < b.hits) break;
+      const keepA = a.heavyScore >= 0.5 && b.heavyScore < 0.5 ? true : b.heavyScore >= 0.5 && a.heavyScore < 0.5 ? false : a.hits >= b.hits;
+      state.tracks.delete(keepA ? b.id : a.id);
+      if (!keepA) break;
     }
   }
 }
@@ -1348,8 +1400,14 @@ function fuseCameraTracks(state, cam, ego, tNow, refHeading) {
       kfUpdateArrays(tr.s, tr.P, 0, best.cx, best.cz, c.p00 + 0.25, c.p01, c.p11 + 0.25);
       const speed = Math.hypot(c.vx, c.vz);
       if (c.reliable && speed <= (c.kind === "pedestrian" ? 4.5 : 45)) {
+        const dvMag = Math.hypot(c.vx - tr.s[2], c.vz - tr.s[3]);
+        if (tr.hits >= 1 && dvMag > 1.5) {
+          tr.P[10] = Math.max(tr.P[10], 0.95);
+          tr.P[15] = Math.max(tr.P[15], 0.95);
+        }
         kfUpdateArrays(tr.s, tr.P, 2, c.vx, c.vz, c.v00 + 0.4, c.v01, c.v11 + 0.4);
-        tr.lastVelT = tNow;
+        if (!tr.velSeeded) seedTrackVelocityRef(tr, tNow);
+        else updateTrackAcceleration(tr, tNow);
       }
       tr.cameraHits++;
       tr.lastCameraT = tNow;
@@ -1373,7 +1431,7 @@ function fuseCameraTracks(state, cam, ego, tNow, refHeading) {
       tr.cameraHits = 1;
       tr.lastCameraT = tNow;
       tr.lastMeasT = tNow;
-      tr.lastVelT = tNow;
+      seedTrackVelocityRef(tr, tNow);
       if (c.heavy) applyHeavyState(tr, 0.92, c.lengthM, null);
       state.tracks.set(tr.id, tr);
     } else {
@@ -1384,7 +1442,7 @@ function fuseCameraTracks(state, cam, ego, tNow, refHeading) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// Participants (fused tracks) and constant-velocity TTC
+// Participants (fused tracks) and constant-velocity / quadratic TTC
 // ----------------------------------------------------------------------------------------------
 
 const _ttcA = { x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
@@ -1424,6 +1482,31 @@ function constantVelocityTtc(ego, p, horizon = 6, step = 0.1) {
   return horizon;
 }
 
+function participantTtc(ego, p, horizon = 6) {
+  let ttc = constantVelocityTtc(ego, p, horizon);
+  if (p.kind !== "pedestrian" && p.relForwardM > 0) {
+    const halfW = ego.width * 0.5;
+    const inDirectPath = Math.abs(p.relRightM) <= halfW + p.width * 0.5 + 0.12;
+    if (inDirectPath) {
+      const s = Math.sin(ego.heading), c = Math.cos(ego.heading);
+      const leadSpeedAlong = p.vx * s + p.vz * c;
+      const accelAlong = isNum(p.accelAlong) ? p.accelAlong : fin(p.ax) * s + fin(p.az) * c;
+      const peacefulFollow = leadSpeedAlong >= ego.speed - 2.0 && accelAlong >= -1.5;
+      if (!peacefulFollow && (accelAlong < -1.0 || leadSpeedAlong < ego.speed - 2.5)) {
+        const longGap = Math.max(0, p.relForwardM - (ego.length + p.length) * 0.5);
+        const aRel = Math.max(0, fin(ego.accelMps2) - accelAlong);
+        const vRel = Math.max(0, ego.speed - leadSpeedAlong);
+        let quadTtc = horizon;
+        if (longGap <= 0.05) quadTtc = 0;
+        else if (aRel > 1e-4) quadTtc = (-vRel + Math.sqrt(vRel * vRel + 2 * aRel * longGap)) / aRel;
+        else if (vRel > 1e-3) quadTtc = longGap / vRel;
+        if (quadTtc < ttc) ttc = quadTtc;
+      }
+    }
+  }
+  return ttc;
+}
+
 function participantKindLabel(baseKind, heavy) {
   if (baseKind === "pedestrian") return "pedestrian";
   if (baseKind === "police") return "police";
@@ -1444,8 +1527,9 @@ function finalizeParticipant(p, ego) {
   const dx = p.x - ego.x, dz = p.z - ego.z;
   p.relForwardM = dx * s + dz * c;
   p.relRightM = dx * c - dz * s;
+  p.accelAlong = fin(p.ax) * s + fin(p.az) * c;
   p.speed = Math.hypot(p.vx, p.vz);
-  p.ttcS = constantVelocityTtc(ego, p);
+  p.ttcS = participantTtc(ego, p);
   return p;
 }
 
@@ -1719,8 +1803,26 @@ function buildCorridors(c, zones) {
   const rays = c.rays ?? [];
   const halfL = ego.length * 0.5;
   const halfW = ego.width * 0.5;
-  const evx = Math.sin(ego.heading) * ego.speed;
-  const evz = Math.cos(ego.heading) * ego.speed;
+  const sh = Math.sin(ego.heading);
+  const ch = Math.cos(ego.heading);
+  const evx = sh * ego.speed;
+  const evz = ch * ego.speed;
+
+  let centerLead = null;
+  for (let k = 0; k < participants.length; k++) {
+    const p = participants[k];
+    if (p.kind === "pedestrian" || p.confidence < 0.15 || p.relForwardM <= 0) continue;
+    if (Math.abs(p.relRightM) <= halfW + p.width * 0.5 + 0.55) {
+      if (!centerLead || p.relForwardM < centerLead.relForwardM) centerLead = p;
+    }
+  }
+  const centerLeadSpeedAlong = centerLead ? centerLead.vx * sh + centerLead.vz * ch : null;
+  const centerLeadAccelAlong = centerLead
+    ? isNum(centerLead.accelAlong)
+      ? centerLead.accelAlong
+      : fin(centerLead.ax) * sh + fin(centerLead.az) * ch
+    : 0;
+
   const out = [];
   for (let d = 0; d < DECISION_CORRIDOR_DEFS.length; d++) {
     const def = DECISION_CORRIDOR_DEFS[d];
@@ -1744,7 +1846,9 @@ function buildCorridors(c, zones) {
       const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
       const net = Math.max(0, r.rangeM - halfL * 0.85);
       if (kind !== "none") rayHit = true;
-      if (net < free - 0.15 || (Math.abs(net - free) <= 0.15 && (RAY_KIND_SEVERITY[kind] ?? 0) > (RAY_KIND_SEVERITY[blocker] ?? 0))) {
+      const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+      const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+      if (net < free - 0.15 || (Math.abs(net - free) <= 0.15 && (sev > curSev || (sev === curSev && net < free)))) {
         free = net;
         blocker = kind;
       }
@@ -1773,19 +1877,32 @@ function buildCorridors(c, zones) {
       blocker = "unknown";
     }
 
-    // Participants refine the window with pedestrians (fine rays) and camera-only objects.
+    // Participants refine the window with pedestrians (fine rays), camera-only objects, and flank trains.
     let closingTtc = 6;
     let entryRisk = 0;
+    let flankOccupied = false;
     for (let k = 0; k < participants.length; k++) {
       const p = participants[k];
+      const ped = p.kind === "pedestrian";
+      if (!ped && p.confidence >= 0.15) {
+        const rr = p.relRightM, rf = p.relForwardM;
+        const inLeftFlank = (def.id === "SLIGHT_LEFT" || def.id === "MID_LEFT") && rr > 1.3 && rr < 4.6;
+        const inRightFlank = (def.id === "SLIGHT_RIGHT" || def.id === "MID_RIGHT") && rr < -1.3 && rr > -4.6;
+        if ((inLeftFlank || inRightFlank) && rf > -4.5 && rf < Math.max(14, ego.speed * 0.85)) {
+          entryRisk = Math.max(entryRisk, 0.88);
+          if (Math.abs(rf) < (ego.length + p.length) * 0.5 + 3.2) {
+            flankOccupied = true;
+          }
+        }
+      }
       const range = Math.hypot(p.relRightM, p.relForwardM);
       if (range < 0.3) continue;
       const bearing = Math.atan2(p.relRightM, p.relForwardM);
       const margin = Math.max(0.08, Math.atan2(p.width * 0.5, range));
       const inside = Math.abs(angleDelta(bearing, centerRad)) <= halfSpan + margin;
       if (inside) {
-        const nearSurface = Math.max(0, range - (p.kind === "pedestrian" ? MODEL_CONSTANTS.pedestrianRadiusM : 0.5 * Math.min(p.length, 6)) - halfL * 0.85);
-        if ((p.kind === "pedestrian" || p.source === "camera") && nearSurface < free) {
+        const nearSurface = Math.max(0, range - (ped ? MODEL_CONSTANTS.pedestrianRadiusM : 0.5 * Math.min(p.length, 6)) - halfL * 0.85);
+        if ((ped || p.source === "camera") && nearSurface < free) {
           free = nearSurface;
           blocker = participantBlockerKind(p);
         } else if (blocker === "vehicle" && p.isHeavyVehicle && Math.abs(nearSurface - free) <= 3.5) {
@@ -1802,8 +1919,8 @@ function buildCorridors(c, zones) {
         for (let t = 0.4; t <= 2.4; t += 0.4) {
           const rx = p.x + p.vx * t - (ego.x + evx * t);
           const rz = p.z + p.vz * t - (ego.z + evz * t);
-          const rr = rx * Math.cos(ego.heading) - rz * Math.sin(ego.heading);
-          const rf = rx * Math.sin(ego.heading) + rz * Math.cos(ego.heading);
+          const rr = rx * ch - rz * sh;
+          const rf = rx * sh + rz * ch;
           if (rf < 0.5 && forward) continue;
           const b = Math.atan2(rr, rf);
           if (Math.abs(angleDelta(b, centerRad)) <= halfSpan + 0.05) {
@@ -1832,9 +1949,33 @@ function buildCorridors(c, zones) {
 
     const shadow = zoneShadowFor(zones, centerRad, halfSpan, !forward);
     entryRisk = Math.max(entryRisk, 0.5 * shadow);
-    const minPass = forward ? Math.max(6.2, halfW * 3.1) : 4.2;
+    let minPass = forward ? Math.max(6.2, halfW * 3.1) : 4.2;
+    if (
+      def.id === "CENTER" &&
+      (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static")
+    ) {
+      const normalHeadwayFollow =
+        blocker !== "static" &&
+        centerLead !== null &&
+        centerLeadSpeedAlong >= ego.speed - 2.0 &&
+        centerLeadAccelAlong >= -1.5 &&
+        Math.abs(centerLead.relForwardM - (ego.length + centerLead.length) * 0.5 - free) <= 6.5;
+      if (!normalHeadwayFollow) {
+        const stopThresh = Math.min(
+          PURSUIT_SCAN_RANGE_M - 3.5,
+          Math.max(14, (ego.speed * ego.speed) / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3.0),
+        );
+        minPass = Math.max(minPass, stopThresh);
+      }
+    }
     closingTtc = Math.min(6, closingTtc);
-    const passable = !unknown && free >= minPass && !(blocker === "pedestrian" && free < 11.5) && closingTtc >= 1.05 && shadow < 0.6;
+    const passable =
+      !unknown &&
+      !flankOccupied &&
+      free >= minPass &&
+      !(blocker === "pedestrian" && free < 11.5) &&
+      closingTtc >= 1.05 &&
+      shadow < 0.6;
     out.push({
       id: def.id,
       group: def.group,
@@ -1893,8 +2034,9 @@ function buildHazards(c, corridors, zones) {
   const ch = Math.cos(ego.heading), sh = Math.sin(ego.heading);
   const cRef = Math.cos(road.referenceHeading), sRef = Math.sin(road.referenceHeading);
 
-  let frontTtc = 6, rearTtc = 6, leftTtc = 6, rightTtc = 6;
+  let frontTtc = 6, linearFrontTtc = 6, rearTtc = 6, leftTtc = 6, rightTtc = 6;
   let frontLead = null;
+  let nearestInLaneLead = null;
   let vruMinDist = PURSUIT_SCAN_RANGE_M, vruUrgency = 0, vruSide = 0, vruInPath = false;
   let heavyMinGap = Infinity, heavyProx = 0;
   let rearClear = Math.min(byId.REAR_LEFT.freeDistanceM, byId.REAR_CENTER.freeDistanceM, byId.REAR_RIGHT.freeDistanceM);
@@ -1920,8 +2062,12 @@ function buildHazards(c, corridors, zones) {
       policeVisible++;
       if (dist < nearestPolice) nearestPolice = dist;
       const threat = 1 - Math.min(dist, PURSUIT_SCAN_RANGE_M) / PURSUIT_SCAN_RANGE_M;
-      if (rr >= 0) policeL = Math.max(policeL, threat);
-      else policeR = Math.max(policeR, threat);
+      if (rr > 0) policeL = Math.max(policeL, threat);
+      else if (rr < 0) policeR = Math.max(policeR, threat);
+      else {
+        policeL = Math.max(policeL, threat);
+        policeR = Math.max(policeR, threat);
+      }
     }
     if (p.isHeavyVehicle) {
       heavyMinGap = Math.min(heavyMinGap, gapPos);
@@ -1936,17 +2082,63 @@ function buildHazards(c, corridors, zones) {
         const egoTtc = ego.speed > 0.4 ? Math.max(0.05, rf - halfL) / ego.speed : 6;
         const ttc = Math.min(p.ttcS, egoTtc);
         vruUrgency = Math.max(vruUrgency, sat01(1 - Math.min(gapPos / 22, ttc / 3.5)));
-        vruSide += Math.sign(rr || 0.01) / Math.max(1, gapPos);
+        if (Math.abs(rr) > 1e-9) vruSide += Math.sign(rr) / Math.max(1, gapPos);
       }
       continue;
     }
 
-    // Vehicles: directional TTC, lateral bands, cut-in intent, rear threat
+    // Vehicles: directional TTC, quadratic/stopping-deficit TTC, lateral bands, cut-in intent, rear threat
     const inLane = Math.abs(rr) <= halfW + p.width * 0.5 + 0.45;
+    const inDirectPath = Math.abs(rr) <= halfW + p.width * 0.5 + 0.12;
+    const accelAlong = isNum(p.accelAlong) ? p.accelAlong : fin(p.ax) * sh + fin(p.az) * ch;
     if (rf > 0) {
+      if (inLane) {
+        const cvGap = Math.max(0, rf - (ego.length + p.length) * 0.5);
+        const cvClose = ego.speed - vF;
+        const cvTtc = cvGap <= 0.05 ? 0 : cvClose > 1e-3 ? Math.min(6, cvGap / cvClose) : 6;
+        if (cvTtc < linearFrontTtc) linearFrontTtc = cvTtc;
+      }
       if (p.ttcS < frontTtc) {
         frontTtc = p.ttcS;
         frontLead = p;
+      }
+      if (inDirectPath) {
+        if (!nearestInLaneLead || rf < nearestInLaneLead.relForwardM) {
+          nearestInLaneLead = p;
+        }
+        const leadSpeedAlong = vF;
+        const peacefulFollow = leadSpeedAlong >= ego.speed - 2.0 && accelAlong >= -1.5;
+        if (!peacefulFollow && (accelAlong < -1.0 || leadSpeedAlong < ego.speed - 2.5)) {
+          const fwdGap = Math.max(0, rf - (ego.length + p.length) * 0.5);
+          const aRel = Math.max(0, fin(ego.accelMps2) - accelAlong);
+          const vRel = Math.max(0, ego.speed - leadSpeedAlong);
+          const quadTtc =
+            fwdGap <= 0.05
+              ? 0
+              : aRel > 1e-4
+                ? (-vRel + Math.sqrt(vRel * vRel + 2 * aRel * fwdGap)) / aRel
+                : vRel > 1e-3
+                  ? fwdGap / vRel
+                  : 6;
+          if (quadTtc < frontTtc) {
+            frontTtc = quadTtc;
+            frontLead = p;
+          }
+          const leadStopDist = (Math.max(0, leadSpeedAlong) ** 2) / (2 * 7.2);
+          const egoStopDist =
+            (Math.max(0, ego.speed) ** 2) / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.90)) + ego.speed * 0.28;
+          if (leadSpeedAlong < ego.speed - 2.5 && fwdGap + leadStopDist < egoStopDist) {
+            const deficitTtc = clampN(
+              0.85 + (1.05 * (fwdGap + leadStopDist)) / Math.max(6, egoStopDist),
+              0.55,
+              1.85,
+            );
+            if (deficitTtc < frontTtc) {
+              frontTtc = deficitTtc;
+              frontLead = p;
+            }
+          }
+        }
       }
     } else if (rf < -0.3 * (ego.length + p.length) * 0.5 && p.ttcS < rearTtc) {
       rearTtc = p.ttcS;
@@ -1963,10 +2155,46 @@ function buildHazards(c, corridors, zones) {
       else rightTtc = Math.min(rightTtc, sideTtc);
     }
 
+    // Cut-in intent is lane-relative when a lane frame exists so ego heading drift does not trigger false cut-ins.
+    const rrRef = (p.x - ego.x) * cRef - (p.z - ego.z) * sRef;
+    const vLatRef = p.vx * cRef - p.vz * sRef;
+    const latOff = road.hasLaneFrame ? rrRef : rr;
+    const latVel = road.hasLaneFrame ? vLatRef : vR;
+    if (
+      p.confidence >= 0.2 &&
+      p.velocityStdMps <= 4.5 &&
+      !(rf < -2.0 && vF <= ego.speed + 0.8) &&
+      Math.abs(latOff) > halfW &&
+      Math.abs(latOff) < halfW + 4.5 &&
+      latOff * latVel < 0 &&
+      Math.abs(latVel) >= 0.75
+    ) {
+      const tLat = Math.max(0, (Math.abs(latOff) - halfW - p.width * 0.5 - 0.25) / Math.abs(latVel));
+      if (tLat <= 1.75) {
+        const rfAtEntry = rf + (vF - ego.speed) * tLat + 0.5 * accelAlong * tLat * tLat;
+        const rearEntryLim = (ego.length + p.length) * 0.5 + (rf >= -2.0 ? 4.2 : 0.8);
+        const nearEntryLim = (ego.length + p.length) * 0.5 + 4.2;
+        const fwdEntryLim = (ego.length + p.length) * 0.5 + Math.max(4.2, ego.speed * 0.95);
+        if (rfAtEntry >= -rearEntryLim && rfAtEntry <= fwdEntryLim) {
+          const entryCutTtc = Math.max(0.30, tLat + 0.20);
+          const sideSign = Math.abs(latOff) > 1e-9 ? Math.sign(latOff) : 0;
+          cutInThreat = true;
+          if (entryCutTtc < cutInTtc) {
+            cutInTtc = entryCutTtc;
+            cutInSide = sideSign;
+          } else if (cutInSide === 0) {
+            cutInSide = sideSign;
+          }
+          const extraLongTtc = Math.max(0, rfAtEntry - nearEntryLim) / Math.max(8, ego.speed);
+          const cutFrontTtc = Math.max(0.65, tLat + 0.45 + extraLongTtc);
+          if (cutFrontTtc < frontTtc) {
+            frontTtc = cutFrontTtc;
+            if (!frontLead || rf > -2.0) frontLead = p;
+          }
+        }
+      }
+    }
     if (rf > 0.5 && rf < 24 && Math.abs(rr) <= halfW + 4.8 && p.confidence >= 0.2) {
-      // Cut-in intent is lane-relative: the neighbour's own lateral velocity, not ego heading drift.
-      const rrRef = (p.x - ego.x) * cRef - (p.z - ego.z) * sRef;
-      const vLatRef = p.vx * cRef - p.vz * sRef;
       const movingInward = Math.abs(vLatRef) >= 0.85 && Math.abs(vLatRef) > 0.8 * p.velocityStdMps && rrRef * vLatRef < -0.45;
       if (movingInward) {
         const latTtc = Math.max(0.1, (Math.abs(rrRef) - halfW - p.width * 0.5) / Math.abs(vLatRef));
@@ -1974,7 +2202,7 @@ function buildHazards(c, corridors, zones) {
         if (combined <= 3 && combined < cutInTtc) {
           cutInThreat = true;
           cutInTtc = combined;
-          cutInSide = Math.sign(rr || 0.01);
+          cutInSide = Math.abs(rr) > 1e-9 ? Math.sign(rr) : 0;
         }
       }
     }
@@ -2009,8 +2237,26 @@ function buildHazards(c, corridors, zones) {
 
   const forwardCorr = corridors.filter((x) => x.group === "forward");
   const passableForward = forwardCorr.filter((x) => x.passable);
-  const dynamicSafeCenter = Math.max(15.5, Math.max(0, ego.speed) * 1.42);
-  const centerBlocked = !byId.CENTER.passable || byId.CENTER.freeDistanceM < dynamicSafeCenter;
+  const egoStopNeedM =
+    (ego.speed * ego.speed) / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + ego.speed * 0.45 + 3.5;
+  const dynamicSafeCenter = clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
+  const inLaneLeadAlong = nearestInLaneLead ? nearestInLaneLead.vx * sh + nearestInLaneLead.vz * ch : null;
+  const inLaneLeadAccel = nearestInLaneLead
+    ? isNum(nearestInLaneLead.accelAlong)
+      ? nearestInLaneLead.accelAlong
+      : fin(nearestInLaneLead.ax) * sh + fin(nearestInLaneLead.az) * ch
+    : 0;
+  const peacefulCenterFollow =
+    nearestInLaneLead !== null &&
+    (byId.CENTER.blockerKind === "vehicle" ||
+      byId.CENTER.blockerKind === "heavy-tanker" ||
+      byId.CENTER.blockerKind === "police") &&
+    inLaneLeadAlong >= ego.speed - 2.0 &&
+    inLaneLeadAccel >= -1.5 &&
+    byId.CENTER.freeDistanceM >= Math.max(14, ego.speed * 0.90) &&
+    Math.abs(nearestInLaneLead.relForwardM - (ego.length + nearestInLaneLead.length) * 0.5 - byId.CENTER.freeDistanceM) <= 6.5;
+  const centerBlocked =
+    !byId.CENTER.passable || (!peacefulCenterFollow && byId.CENTER.freeDistanceM < dynamicSafeCenter);
   const allForwardSealed = passableForward.length === 0 && forwardCorr.every((x) => x.freeDistanceM < 6.8);
   const forbidReverse = rearClear < 2.2 || rearClosingSpeed > 2.2 || rearClosingTtc <= 2.6;
   const leftEscapePassable = (byId.SLIGHT_LEFT.passable || byId.MID_LEFT.passable || byId.HARD_LEFT.passable) && byId.REAR_LEFT.freeDistanceM >= 6.5 && byId.REAR_LEFT.passable !== false;
@@ -2018,7 +2264,18 @@ function buildHazards(c, corridors, zones) {
   const leftEscapeFree = Math.max(byId.SLIGHT_LEFT.freeDistanceM, byId.MID_LEFT.freeDistanceM);
   const rightEscapeFree = Math.max(byId.SLIGHT_RIGHT.freeDistanceM, byId.MID_RIGHT.freeDistanceM);
   const hasLateralEscape = leftEscapePassable || rightEscapePassable;
-  const escapeSide = rightEscapePassable && (!leftEscapePassable || rightEscapeFree >= leftEscapeFree - 1.5) ? -1 : leftEscapePassable ? 1 : 0;
+  const escapeSide =
+    leftEscapePassable && !rightEscapePassable
+      ? 1
+      : rightEscapePassable && !leftEscapePassable
+        ? -1
+        : leftEscapePassable && rightEscapePassable
+          ? leftEscapeFree > rightEscapeFree + 1e-6
+            ? 1
+            : rightEscapeFree > leftEscapeFree + 1e-6
+              ? -1
+              : 0
+          : 0;
 
   const pedForcesFullStop = vruInPath && vruMinDist < 15 && !leftEscapePassable && !rightEscapePassable;
   const forbidHardBrake = ego.speed >= 10 && hasLateralEscape && !pedForcesFullStop && rearBrakeMinGap <= 0.45;
@@ -2031,7 +2288,11 @@ function buildHazards(c, corridors, zones) {
   else if (req < -0.34) intended = byId.MID_RIGHT;
   else if (req < -0.12) intended = byId.SLIGHT_RIGHT;
   const intendedFree = Math.min(intended.freeDistanceM, Math.abs(req) <= 0.28 ? byId.CENTER.freeDistanceM : intended.freeDistanceM);
-  const driverProjectedTtc = ego.speed > 1 ? intendedFree / ego.speed : 6;
+  const effectiveCenterCloseMps =
+    intended === byId.CENTER && peacefulCenterFollow
+      ? Math.max(0.1, ego.speed - inLaneLeadAlong)
+      : ego.speed;
+  const driverProjectedTtc = ego.speed > 1 ? Math.min(6, intendedFree / Math.max(0.1, effectiveCenterCloseMps)) : 6;
   const driverWeaveConflict = ego.speed >= 8.5 && (!intended.passable || driverProjectedTtc <= 1.65 || (centerBlocked && Math.abs(req) <= 0.22));
   const conflictScore = driverWeaveConflict ? clampN(1 - driverProjectedTtc / 2.2, 0.25, 1) : 0;
 
@@ -2073,8 +2334,14 @@ function buildHazards(c, corridors, zones) {
     0.6 * criticalHazardScore,
   ));
 
+  if (byId.CENTER.blockerKind === "static" && ego.speed > 0.2) {
+    const staticTtc = byId.CENTER.freeDistanceM / ego.speed;
+    if (staticTtc < linearFrontTtc) linearFrontTtc = staticTtc;
+  }
+
   return {
     frontTtcS: frontTtc,
+    linearFrontTtcS: linearFrontTtc,
     rearTtcS: rearTtc,
     leftTtcS: leftTtc,
     rightTtcS: rightTtc,
@@ -2409,10 +2676,9 @@ function resetEstimatorState(state) {
 function acquireScan(state, world, tick, opts) {
   if (opts.scan) return opts.scan;
   if (opts.scanner) return opts.scanner.sample(world);
-  const ws = world.pursuit?.scan;
-  if (opts.preferWorldScan !== false && ws && isNum(ws.tick) && Math.abs(tick - ws.tick) <= PURSUIT_SCAN_TICKS) return ws;
-  if (!state.scanner) state.scanner = new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
-  return state.scanner.sample(world);
+  const ws = world?.sensorScan ?? world?.pursuit?.scan ?? world?.lastRangeScan ?? null;
+  if (opts.preferWorldScan !== false && ws && isNum(ws.tick) && Math.abs(tick - ws.tick) <= PURSUIT_SCAN_TICKS * 2) return ws;
+  return { tick, rangeM: PURSUIT_SCAN_RANGE_M, rays: [] };
 }
 
 /**
@@ -2499,7 +2765,7 @@ function ingestScan(state, scan, ego, refHeading, tick) {
     scannerTracks.push(t);
   }
   const measurements = [];
-  const clusters = splitClustersByShape(clusterRays(rays), rays, pose, refHeading);
+  const clusters = splitClustersByShape(clusterRays(rays, pose, refHeading), rays, pose, refHeading);
   for (let i = 0; i < clusters.length; i++) {
     if (clusters[i].kind === "static") continue;
     measurements.push(buildClusterMeasurement(clusters[i], rays, scannerTracks, pose, scan.longRangeForward, refHeading));
@@ -2536,12 +2802,26 @@ function estimateWithState(state, world, opts) {
   const oracle = opts.oracleMode === true || opts.allowGroundTruthOracle === true;
   const tS = tick * STEP;
   const roads = roadsOf(world);
+  const isMicrobusRaw = world.player.vehicleModel === KING_LONG_MICROBUS_ID;
+  const nominalGripRaw = isMicrobusRaw ? KING_LONG_MICROBUS.tireGripMps2 : 8;
+  const rawSpecTireGrip = world.player?.spec?.tireGripMps2;
+  const specAlreadyGripScaled =
+    opts.gripFactor === undefined &&
+    isNum(rawSpecTireGrip) &&
+    rawSpecTireGrip > 0 &&
+    rawSpecTireGrip < nominalGripRaw - 0.05;
+  const inferredGrip = specAlreadyGripScaled
+    ? clampN(rawSpecTireGrip / nominalGripRaw, 0.3, 1.0)
+    : opts.gripFactor;
   const surface = sampleSurfaceContext(
     world.terrain,
     { x: fin(world.player.x), z: fin(world.player.z), heading: fin(world.player.heading) },
-    opts.gripFactor,
+    inferredGrip,
   );
-  const ego = extractEgo(world, state, tick, { gripFactor: surface.gripFactor });
+  const ego = extractEgo(world, state, tick, {
+    gripFactor: surface.gripFactor,
+    specAlreadyGripScaled,
+  });
   const road = buildRoadContext(world, roads, ego);
   const statics = gatherStatics(state, world, ego, tick);
   const humanIntent = readHumanIntent(world, ego);
@@ -2668,7 +2948,8 @@ function synthParticipant(spec, index, ego, refHeading) {
     source,
     provenance: spec.provenance ?? provenanceForSource(source),
     x: fin(spec.x), z: fin(spec.z), vx, vz,
-    ax: fin(spec.ax), az: fin(spec.az),
+    ax: isNum(spec.ax) ? spec.ax : isNum(spec.accelAlong) ? Math.sin(ego.heading) * spec.accelAlong : 0,
+    az: isNum(spec.az) ? spec.az : isNum(spec.accelAlong) ? Math.cos(ego.heading) * spec.accelAlong : 0,
     heading: isNum(spec.heading) ? spec.heading : speed > 1 ? Math.atan2(vx, vz) : refHeading,
     speed,
     width, length,

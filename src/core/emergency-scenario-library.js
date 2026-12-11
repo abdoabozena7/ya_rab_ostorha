@@ -20,11 +20,13 @@ import { STEP, clamp } from "./config.js";
 import { angleDelta, bodyOnRoad, corners, overlaps, pointOnRoad } from "./geometry.js";
 import { integrateVehicle, seedVehicleMotion } from "./vehicle.js";
 import { KING_LONG_MICROBUS_ID } from "./vehicle-spec.js";
+import { getNativeContactDetail } from "./vehicle-state.js";
 import { SpatialIndex } from "./spatial-index.js";
 import { SURVIVE_SCENARIO_CATALOG } from "./ai-survive.js";
 import { initializeDistrictActor } from "./district-behavior.js";
 import { createPedestrian, enableNaturalPedestrian } from "./pedestrian.js";
 import { EMERGENCY_SCENARIO_FAMILY_IDS } from "../reinforcement/emergency-contracts.js";
+import { PURSUIT_SCAN_TICKS, PursuitScanner } from "../signal_processing/pursuit-scanner.js";
 import {
   AL_WARRAQ_SAFETY_RESEARCH_NOTICE,
   AL_WARRAQ_SCENARIO_META,
@@ -262,11 +264,11 @@ function buildFrontRearSqueeze(draft) {
     role: "braking-lead", preset: "sedan", s: egoDims.lengthM / 2 + gapM + sedan.lengthM / 2, lat: laneLat, speedMps: leadV0,
     behavior: laneDriver({
       laneLat, cruiseSpeedMps: leadV0, respondsToEgo: false, ignoreLeaders: true,
-      speedWaypoints: [{ t: tBrake, speedMps: rng.range(0, 2.5), accelMps2: rng.range(6.2, 7.6) }],
+      speedWaypoints: [{ t: tBrake, speedMps: rng.range(4.6, 6.4), accelMps2: rng.range(5.8, 7.0) }],
     }),
     force: true,
   });
-  addFastFollower(draft, { laneLat, vE, closing: rng.range(4.4, 6.0), gapM: rng.range(11.5, 15.5) });
+  addFastFollower(draft, { laneLat, vE, closing: rng.range(3.6, 4.8), gapM: rng.range(14.5, 18.5), maxBrake: 7.3 });
   addTrainOnRank(draft, re - 1, 3, vE - 0.4, 3, "blocked-flank");
   simpleFlow(draft, { rank: re + 1, s: gapM + rng.range(12, 30), speedMps: vE - rng.range(3.5, 6) });
   simpleFlow(draft, { rank: re + 1, s: -rng.range(40, 70), speedMps: vE - rng.range(0, 2), respondsToEgo: true });
@@ -1042,6 +1044,60 @@ function buildSimEntries(sim, plan, frame) {
   }
 }
 
+function applySensorDegradationToScan(rawScan, conds, tick, dt) {
+  if (
+    !rawScan ||
+    !conds ||
+    !((conds.dropoutProbability ?? 0) > 0 ||
+      (conds.rangeNoiseSigmaM ?? 0) > 0 ||
+      (conds.maxSensorRangeM ?? 999) < 95)
+  ) {
+    return rawScan;
+  }
+  const degradedRays = rawScan.rays.map((r, rIdx) => {
+    const deg = degradeEmergencyRangeReading(r.rangeM, rIdx, tick, conds, dt);
+    if (deg.dropped) return { ...r, rangeM: NaN, hit: false, kind: "none" };
+    if (deg.clipped) return { ...r, rangeM: Math.min(48, conds.maxSensorRangeM ?? 48), hit: false, kind: "none" };
+    return { ...r, rangeM: Math.max(0.2, deg.rangeM) };
+  });
+  return { ...rawScan, rays: degradedRays };
+}
+
+function updateStandaloneSensorScan(sim) {
+  sim.sensorScanner ??= new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+  sim.sensorWorldView ??= {
+    tick: 0,
+    player: sim.ego,
+    actors: sim.rawActors,
+    statics: sim.rawStatics,
+    staticIndex: sim.world.staticIndex,
+  };
+  sim.sensorWorldView.tick = sim.tick;
+  sim.sensorWorldView.staticIndex = sim.world.staticIndex;
+  const rawScan = sim.sensorScanner.sample(sim.sensorWorldView);
+  sim.world.sensorScan = applySensorDegradationToScan(rawScan, sim.world.sensorConditions, sim.tick, sim.dt);
+  return sim.world.sensorScan;
+}
+
+export function sampleLiveWorldRangeSensor(world, holder) {
+  if (!world || !world.player) return { tick: 0, rangeM: 48, rays: [] };
+  const tick = world.tick ?? 0;
+  holder.sensorScanner ??= new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+  if (tick < (holder.lastSensorTick ?? -999)) {
+    holder.sensorScanner.reset?.();
+    holder.lastSensorTick = -999;
+    holder.lastSensorScan = null;
+  }
+  if (!holder.lastSensorScan || tick - (holder.lastSensorTick ?? -999) >= PURSUIT_SCAN_TICKS) {
+    const rawScan = holder.sensorScanner.sample(world);
+    const conds = getEmergencyScenarioSensorConditions(world) ?? world.sensorConditions ?? null;
+    holder.lastSensorScan = applySensorDegradationToScan(rawScan, conds, tick, STEP);
+    holder.lastSensorTick = tick;
+  }
+  world.sensorScan = holder.lastSensorScan;
+  return holder.lastSensorScan;
+}
+
 /** Builds the standalone micro-world for a plan. Scenario identity is stored only in private state. */
 function instantiateStandaloneWorld(plan, meta, options = {}) {
   const frame = resolveStandaloneFrame(plan.seedKey, options.frame);
@@ -1109,6 +1165,9 @@ function instantiateStandaloneWorld(plan, meta, options = {}) {
   buildSimEntries(sim, plan, frame);
   // Neutral actor order is already shuffled by the plan; the ego sits first like the live World.
   world.staticIndex = new SpatialIndex(world.statics);
+  sim.rawActors = world.actors;
+  sim.rawStatics = world.statics;
+  updateStandaloneSensorScan(sim);
   resetMetrics(sim);
   SIMS.set(world, sim);
   return world;
@@ -1122,26 +1181,28 @@ function snapshotLocals(sim) {
   const f = sim.frame;
   const list = [];
   const byId = new Map();
-  const push = (id, body, cls) => {
+  const push = (id, body, cls, decelS = 0) => {
     const l = localOf(f, body);
     const v = body.speed ?? 0;
     const rec = {
       id, body, cls, s: l.s, lat: l.lat, psi: l.psi,
-      vs: v * Math.cos(l.psi), vlat: v * Math.sin(l.psi),
+      vs: v * Math.cos(l.psi), vlat: v * Math.sin(l.psi), decelS,
       len: body.length ?? (body.radius ?? 0.34) * 2, wid: body.width ?? (body.radius ?? 0.34) * 2,
     };
     list.push(rec);
     byId.set(id, rec);
     return rec;
   };
-  const ego = push("player", sim.ego, "ego");
-  for (const e of sim.entries) push(e.id, e.body, e.cls);
+  const ego = push("player", sim.ego, "ego", 0);
+  for (const e of sim.entries) push(e.id, e.body, e.cls, e.ctrl?.lastDecelMps2 ?? 0);
   for (const p of sim.peds) push(p.id, p.body, "vru");
   return { list, byId, ego };
 }
 
 function findLeader(locals, me, includeEgo) {
-  let best = null;
+  let nearest = null;
+  let urgent = null;
+  let maxReqDecel = 0;
   for (const o of locals.list) {
     if (o.id === me.id || o.cls === "vru") continue;
     if (!includeEgo && o.cls === "ego") continue;
@@ -1150,9 +1211,23 @@ function findLeader(locals, me, includeEgo) {
     const gap = ds - (o.len + me.len) / 2;
     if (gap < -1) continue;
     if ((o.wid + me.wid) / 2 + 0.3 - Math.abs(o.lat - me.lat) <= 0) continue;
-    if (!best || gap < best.gap) best = { o, gap, vs: o.vs };
+    const cand = { o, gap, vs: o.vs };
+    if (!nearest || gap < nearest.gap) nearest = cand;
+    // Highway drivers also perceive stopped/hard-braking brake lights down-lane within 68 m
+    if (gap <= 68 && me.vs - o.vs > 3.5) {
+      const reqDecel = ((me.vs - o.vs) * (me.vs - o.vs)) / (2 * Math.max(0.8, gap - 2.0));
+      if (reqDecel > maxReqDecel && reqDecel >= 2.8) {
+        maxReqDecel = reqDecel;
+        urgent = cand;
+      }
+    }
   }
-  return best;
+  if (urgent && (!nearest || urgent.o.id !== nearest.o.id)) {
+    const nearClosing = Math.max(0, me.vs - nearest.vs);
+    const nearReq = (nearClosing * nearClosing) / (2 * Math.max(0.8, nearest.gap - 2.0));
+    if (maxReqDecel > nearReq + 1.2) return urgent;
+  }
+  return nearest;
 }
 
 function lateralTargetAt(b, tS) {
@@ -1230,7 +1305,10 @@ function laneDriverCommand(sim, entry, dt, locals) {
   } else if (!b.ignoreLeaders) {
     const lead = findLeader(locals, me, b.respondsToEgo);
     if (lead) {
-      const closing = body.speed - lead.vs;
+      const straightHardBraking =
+        lead.o.decelS > 2.8 && Math.abs(lead.o.vlat) < 0.45 && Math.abs(lead.o.lat - me.lat) < 0.75;
+      const effLeadVs = straightHardBraking ? Math.max(0, lead.vs - lead.o.decelS * 1.1) : lead.vs;
+      const closing = body.speed - effLeadVs;
       const ttc = closing > 0.2 ? lead.gap / closing : Infinity;
       const need = closing > 0 ? (closing * closing) / (2 * Math.max(0.5, lead.gap - b.minGapM)) : 0;
       const threat = ttc < b.alertTtcS || lead.gap < b.alertGapM || need > comfort * 0.8;
@@ -1239,10 +1317,10 @@ function laneDriverCommand(sim, entry, dt, locals) {
       if (ctrl.braking) {
         decel = clamp(need * 1.15 + 0.6, comfort, maxBrake);
         if (lead.gap < b.minGapM) decel = maxBrake;
-        target = Math.max(0, Math.min(ctrl.cruise, lead.vs - 0.5));
+        target = Math.max(0, Math.min(ctrl.cruise, effLeadVs - 0.5));
         if (closing <= 0.3 && lead.gap > Math.max(b.minGapM, b.headwayS * body.speed * 0.6)) ctrl.braking = false;
       } else if (lead.gap < b.headwayS * body.speed && closing > -0.5) {
-        target = Math.min(target, Math.max(0, lead.vs));
+        target = Math.min(target, Math.max(0, effLeadVs));
         decel = clamp((body.speed - target) / 0.8, 0.3, comfort);
       }
     } else {
@@ -1253,6 +1331,7 @@ function laneDriverCommand(sim, entry, dt, locals) {
   if (decel === null && target < body.speed - 0.05) {
     decel = ctrl.rampRate > 0 ? Math.min(ctrl.rampRate, maxBrake) : clamp((body.speed - target) / 0.6, 0.3, comfort);
   }
+  ctrl.lastDecelMps2 = decel ?? 0;
   return { steer, targetSpeed: target, decelerationMps2: decel, gripScale: 1 };
 }
 
@@ -1385,6 +1464,18 @@ function scriptedHumanCommand(sim, locals) {
       const vSafe = -b * reaction + Math.sqrt(b * b * reaction * reaction + lead.vs * lead.vs + 2 * b * Math.max(0, lead.gap - 4));
       target = Math.min(h.v0, Math.max(0, vSafe));
       if (target < ego.speed - 0.05) decel = clamp((ego.speed - target) / 0.5, 0.5, 6);
+    }
+    for (const o of locals.list) {
+      if (o.id === me.id || o.cls === "vru") continue;
+      const behindGap = me.s - o.s - (me.len + o.len) / 2;
+      if (behindGap > 0 && behindGap < 26 && Math.abs(o.lat - me.lat) < (o.wid + me.wid) / 2 + 0.35 && o.vs > ego.speed + 0.5) {
+        if (!lead || lead.gap > 18) {
+          target = Math.max(target, Math.min(h.v0 + 2.5, o.vs + 0.5));
+          decel = null;
+        } else if (decel !== null) {
+          decel = Math.min(decel, 2.2);
+        }
+      }
     }
   }
   const latTarget = latOf(tS);
@@ -1642,7 +1733,6 @@ function resolveCollisions(sim) {
       const dx = st.x - a.x;
       const dz = st.z - a.z;
       if (dx * dx + dz * dz > reach * reach) continue;
-      if (egoManaged && A.cls === "ego") continue;
       const c = obbContact(a, st);
       if (c) collideStatic(sim, A, st, c, "static", null);
     }
@@ -1963,6 +2053,9 @@ export function stepStandaloneEmergencyScenario(world, egoCommand = null, dt = u
   sim.timeS += h;
   world.tick = sim.tick;
   world.timeS = sim.timeS;
+  if (sim.tick % PURSUIT_SCAN_TICKS === 0) {
+    updateStandaloneSensorScan(sim);
+  }
   sim.stoppedS = Math.abs(ego.speed) < 0.15 ? sim.stoppedS + h : 0;
   if (!sim.done) {
     if (sim.timeS >= world.horizonS) { sim.done = true; sim.doneReason = "horizon"; }
@@ -2383,6 +2476,7 @@ export function stageEmergencyScenarioInCity(world, options = {}) {
     eventStatics: [],
     counts: { total: world.actors.length, vehicles: world.actors.filter((a) => a.type === "vehicle" && a !== player).length, pedestrians: world.actors.filter((a) => a.type === "pedestrian").length },
     saved: { maxSpeed: player.maxSpeed, spec: player.spec },
+    lastObservedImpactCount: player.vehicle?.damage?.impactCount ?? 0,
     aheadLimit,
     horizonS: Number.isFinite(options.horizonS) ? options.horizonS : plan.horizonS,
   };
@@ -2458,8 +2552,10 @@ export function stageEmergencyScenarioInCity(world, options = {}) {
   const egoPos = toWorld(frame, plan.ego.s, plan.ego.lat);
   Object.assign(player, {
     x: egoPos.x, z: egoPos.z, y: 0, heading: frame.h0 + plan.ego.headingErrRad, speed: plan.ego.speedMps, steer: plan.ego.steerRad,
+    chaseSlipRad: 0, gtaSlipMps: 0, arcadeSlip: 0, crashed: false,
     path: [], cursor: 0, wait: 0, reason: "ready", blockedBy: null, supportHeightM: 0, curbSupportId: null,
   });
+  delete world.sensorScan;
   player.maxSpeed = Math.max(player.maxSpeed ?? 14.4, plan.ego.speedMps + 3.5);
   if (plan.conditions.gripFactor < 0.999 && player.spec) {
     player.spec = { ...player.spec, tireGripMps2: (player.spec.tireGripMps2 ?? 8) * plan.conditions.gripFactor };
@@ -2564,6 +2660,42 @@ function liveSubstep(sim) {
   for (const e of sim.entries) advanceNpc(sim, e, dt, locals);
   for (const p of sim.peds) advancePedestrian(sim, p, dt, locals);
   resolveCollisions(sim);
+  const wc = world.player?.vehicle?.contact ?? null;
+  const wcDetail = getNativeContactDetail(wc);
+  const wcClosing = wcDetail?.closingSpeedMps ?? wc?.closingSpeedMps;
+  const hasNativeContact = Boolean(wc && wc.hitId && (wcClosing === undefined || wcClosing > 0.04));
+  const curImpacts = world.player?.vehicle?.damage?.impactCount ?? 0;
+  const lastImp = world.player?.vehicle?.damage?.lastImpact ?? null;
+  if (curImpacts > (sim.lastObservedImpactCount ?? 0) || hasNativeContact) {
+    const hitId = String(wc?.hitId ?? lastImp?.hitId ?? `native-impact-${curImpacts}`);
+    const key = pairKey("player", hitId);
+    const latch = sim.contacts.get(key);
+    const isNew = !latch || sim.timeS - latch.lastT > CONTACT_LATCH_S;
+    const recentEgoEvent = sim.events.some((ev) => ev.egoInvolved && sim.timeS - ev.tS <= 0.12);
+    if (isNew && !recentEgoEvent) {
+      sim.contacts.set(key, { lastT: sim.timeS });
+      const closing = Math.max(0.05, wcClosing ?? lastImp?.closingSpeedMps ?? 0.25);
+      const rawType = wcDetail?.hitType ?? wc?.hitType ?? lastImp?.hitType ?? "static";
+      const hitKind = rawType === "vehicle" ? "vehicle" : "static";
+      const norm = wcDetail?.normal ?? wc?.normal ?? null;
+      pushEvent(sim, {
+        tick: sim.tick,
+        tS: sim.timeS,
+        kind: hitKind,
+        ids: ["player", hitId],
+        egoInvolved: true,
+        classes: ["ego", hitKind === "vehicle" ? "passenger" : "static"],
+        tankerInvolved: false,
+        closingSpeedMps: closing,
+        deltaVMps: [closing, 0],
+        deltaVEgoMps: closing,
+        energyJ: 0.5 * (sim.egoEntry.mass ?? 1950) * closing * closing,
+        side: norm ? egoSideOf(sim.ego, norm.x, norm.z, true) : "front",
+        point: { x: sim.ego.x, z: sim.ego.z },
+      });
+    }
+    sim.lastObservedImpactCount = curImpacts;
+  }
   snapshotAuthority(sim);
   updateMetrics(sim, snapshotLocals(sim), dt);
   sim.tick++;

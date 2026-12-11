@@ -168,6 +168,12 @@ function cascadedLateralSteer(ctx, target, shift, headErr, v, aggr, tauPsi) {
   return Math.atan((omega * ctx.spec.wheelbase) / vv) / ctx.spec.maxSteer;
 }
 
+function curbMarginForWorldState(worldState) {
+  const ego = worldState.ego;
+  const grip = clamp(worldState.surface?.gripFactor ?? ego?.gripFactor ?? 1, 0.3, 1.2);
+  return 1.18 + 0.90 * Math.max(0, 1 - Math.min(1, grip));
+}
+
 /**
  * Per-plan controller context. `startX/startZ` is the plan origin (lateral offsets are measured
  * relative to it along the lane reference); the context persists across closed-loop ticks.
@@ -176,8 +182,10 @@ export function createStrategyContext(worldState, strategy, options = {}) {
   const ego = worldState.ego;
   const road = worldState.road;
   const refHeading = options.refHeading ?? road.referenceHeading ?? ego.heading;
-  const leftClamp = road.known ? Math.max(0.35, road.leftMarginM - 1.15) : 6.5;
-  const rightClamp = road.known ? Math.max(0.35, road.rightMarginM - 1.15) : 6.5;
+  const grip = clamp(worldState.surface?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2);
+  const curbMarginM = 1.18 + 0.90 * Math.max(0, 1 - Math.min(1, grip));
+  const leftClamp = road.known ? Math.max(0.35, road.leftMarginM - curbMarginM) : 6.5;
+  const rightClamp = road.known ? Math.max(0.35, road.rightMarginM - curbMarginM) : 6.5;
   const clampTarget = (v) => clamp(v, -rightClamp, leftClamp);
   const requested1 = fin(strategy.lateralOffsetM);
   const requested2 = isNum(strategy.secondOffsetM) ? strategy.secondOffsetM : null;
@@ -200,11 +208,11 @@ export function createStrategyContext(worldState, strategy, options = {}) {
     clampLoss,
     capturedM: undefined,
     holdM: undefined,
-    gripNow: ego.spec.tireGripMps2 * clamp(worldState.surface?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2),
-    urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.48,
+    gripNow: ego.spec.tireGripMps2 * grip,
+    urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
     rearMatchSpeedMps:
-      (worldState.hazards?.rearClosingSpeedMps ?? 0) > 1.2 && (worldState.hazards?.frontTtcS ?? 99) > 2.1
-        ? Math.min(ego.maxSpeedMps ?? 24, ego.speed + (worldState.hazards?.rearClosingSpeedMps ?? 0) + 1.2)
+      (worldState.hazards?.rearLaneClosingMps ?? 0) > 1.2 && (worldState.hazards?.frontTtcS ?? 99) > 2.1
+        ? Math.min(ego.maxSpeedMps ?? 24, ego.speed + (worldState.hazards?.rearLaneClosingMps ?? 0) + 1.2)
         : 0,
     brakeScale: fin(params.brakeScale, 1),
     steerScale: fin(params.steerScale, 1),
@@ -223,7 +231,8 @@ function freerSide(worldState) {
   for (const c of worldState.corridors ?? []) byId[c.id] = c;
   const left = Math.max(byId.HARD_LEFT?.freeDistanceM ?? 0, byId.MID_LEFT?.freeDistanceM ?? 0, byId.SLIGHT_LEFT?.freeDistanceM ?? 0);
   const right = Math.max(byId.HARD_RIGHT?.freeDistanceM ?? 0, byId.MID_RIGHT?.freeDistanceM ?? 0, byId.SLIGHT_RIGHT?.freeDistanceM ?? 0);
-  return left >= right ? 1 : -1;
+  if (Math.abs(left - right) > 1e-6) return left > right ? 1 : -1;
+  return (worldState.road?.lateralOffsetM ?? 0) <= 0 ? 1 : -1;
 }
 
 /**
@@ -340,6 +349,11 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
     else if (family === "chicane") target = t2 ?? t1;
     else target = lateralFamily ? t1 : ctx.holdM;
   }
+  const boostUrgentLateral = Boolean(ctx.urgentFront) && lateralFamily && stage <= 1;
+  if (boostUrgentLateral) {
+    aggr = Math.min(0.98, aggr * 1.18);
+    tau = 0.16;
+  }
   let desired;
   if (target === null) {
     const vv = Math.max(v, 2.5);
@@ -348,7 +362,8 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   } else {
     desired = cascadedLateralSteer(ctx, target, shift, headErr, v, aggr, tau);
   }
-  desired = clamp(desired, -0.86, 0.86);
+  const steerLimit = boostUrgentLateral ? 0.96 : 0.86;
+  desired = clamp(desired, -steerLimit, steerLimit);
   ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, desired, v, dt);
   if (Math.abs(ctx.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
   cmd.steer = ctx.normSteer * maxSteer;
@@ -371,7 +386,13 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
     if (stopMode) decel = brakeRate(Math.max(0.85, phase.brake));
     else if (phase.brake > 0.05) decel = brakeRate(phase.brake);
   }
-  const allowAccel = family === "maintain" || family === "lateral-escape" || family === "evade" || family === "chicane" || family === "staged";
+  const allowAccel =
+    family === "maintain" ||
+    family === "lateral-escape" ||
+    family === "evade" ||
+    family === "chicane" ||
+    family === "staged" ||
+    (family === "combined" && stage === 2);
   if (!stopMode && allowAccel && (ctx.rearMatchSpeedMps ?? 0) > vT && (stage >= 1 || family === "maintain")) {
     vT = ctx.rearMatchSpeedMps;
     decel = 0;
@@ -521,7 +542,7 @@ function newPairResult() {
     front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, pairRisk: 0,
     rearEvent: 0, rearNear: 0,
     extraNear: 0, sigmaAtMin: 0,
-    contact: false, contactStep: -1, contactRelSpeed: 0, contactRole: "",
+    contact: false, physicalOverlap: false, overlapStep: -1, contactStep: -1, contactRelSpeed: 0, contactRole: "",
     phantomImpactSpeed: 0,
   };
 }
@@ -563,13 +584,23 @@ function evaluatePair(roll, tr, ped, heavy) {
     const relF = (tr.x[k] - ego.x[k]) * sh + (tr.z[k] - ego.z[k]) * ch;
     const relSpeed = Math.hypot(tr.vx[k] - sh * ev, tr.vz[k] - ch * ev);
     const sigma = tr.sigma[k];
+    const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
+    const partMoving = !ped && Math.hypot(tr.vx[k], tr.vz[k]) > 0.35;
     // Bounded uncertainty inflation of the gap (perception uncertainty makes near-misses riskier).
     const gapEff = gap - Math.min(ped ? 0.8 : 0.5, (ped ? 0.8 : 0.5) * sigma);
-    const gSafe = ped ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) : (heavy ? 0.9 : 0.5) + 0.05 * relSpeed;
+    const gSafe = ped
+      ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev)
+      : role !== "rear" && partMoving
+        ? (heavy ? 1.05 : 0.62) + 0.055 * relSpeed
+        : (heavy ? 0.9 : 0.5) + 0.05 * relSpeed;
     const nearRaw = nearRisk(gap, gSafe, ped);
     const nearEff = nearRisk(gapEff, gSafe, ped);
     if (nearEff - nearRaw > out.extraNear) out.extraNear = nearEff - nearRaw;
-    const contact = gap <= (ped ? 0.05 : 0.02);
+    const contact = gap <= (ped ? 0.12 : 0.16);
+    if (gap <= (ped ? 0.04 : 0.02)) {
+      if (!out.physicalOverlap) out.overlapStep = k;
+      out.physicalOverlap = true;
+    }
     let evSev = 0;
     if (contact) {
       evSev = (ped ? 1 : 0.7 + 0.3 * sat01(relSpeed / 10)) * (1 - 0.3 * (k / Math.max(1, H)));
@@ -577,11 +608,10 @@ function evaluatePair(roll, tr, ped, heavy) {
         out.contact = true;
         out.contactStep = k;
         out.contactRelSpeed = relSpeed;
-        out.contactRole = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
+        out.contactRole = role;
       }
     }
     const val = Math.max(evSev, 0.6 * nearEff);
-    const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
     if (val > out[role]) out[role] = val;
     if (heavy && val > out.heavy) out.heavy = val;
     if (role === "rear") {
@@ -773,7 +803,14 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
           residualModel: predictorKind === "learned" ? options.residualModel ?? null : null,
         });
   const hz = worldState.hazards ?? {};
-  const escapeAvailable = options.escapeAvailable ?? Boolean(hz.hasLateralEscape);
+  const adjPassable = Boolean(
+    worldState.corridors?.some(
+      (c) =>
+        (c.id === "SLIGHT_LEFT" || c.id === "MID_LEFT" || c.id === "SLIGHT_RIGHT" || c.id === "MID_RIGHT") &&
+        c.passable,
+    ),
+  );
+  const escapeAvailable = options.escapeAvailable ?? (Boolean(hz.hasLateralEscape) || adjPassable);
 
   // ---- pairwise results for every participant branch ---------------------------------------
   const pairs = pred.participants.map((part) =>
@@ -839,7 +876,10 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
     const centerFree = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
     if (!(hz.allForwardSealed || centerFree < 9)) { feasibility = 1; feasReasons.push("reverse-requires-sealed-forward-corridor"); }
   }
-  if (roll.ctx.clampLoss > 0.35) {
+  if (roll.ctx.clampLoss > 0.62) {
+    feasibility = 1;
+    feasReasons.push("lateral-target-clamped-by-road-margin");
+  } else if (roll.ctx.clampLoss > 0.35) {
     feasibility = Math.max(feasibility, 0.8 * roll.ctx.clampLoss);
     feasReasons.push("lateral-target-clamped-by-road-margin");
   }
@@ -874,6 +914,28 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   const exposure = sat01((12 - minGapAny) / 12);
   const uncertainty = sat01(0.7 * extraNear + 0.3 * (worldState.sensorHealth?.overallUncertainty ?? 0) * exposure);
   const induced = minAccel <= -2.2 || Math.abs(lateralShiftM) > 1.2;
+  const centerFreeM = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+  let rearApproachMps = hz.rearLaneClosingMps ?? 0;
+  const egoSh = Math.sin(worldState.ego.heading), egoCh = Math.cos(worldState.ego.heading);
+  for (const p of worldState.participants ?? []) {
+    if (p.kind === "pedestrian" || p.relForwardM >= 0.2 || p.relForwardM < -42 || Math.abs(p.relRightM) > 1.65) continue;
+    const closing = (p.vx ?? 0) * egoSh + (p.vz ?? 0) * egoCh - v0;
+    if (closing > rearApproachMps) rearApproachMps = closing;
+  }
+  const hasSqueezeLead =
+    (hz.frontTtcS ?? 99) < 3.8 ||
+    (Boolean(hz.forbidHardBrake) && (Boolean(hz.centerBlocked) || Boolean(hz.cutInThreat) || centerFreeM < 62));
+  const squeezeSightlineActive = rearApproachMps > 1.75 && hasSqueezeLead && escapeAvailable === true;
+  const sightlineOcclusionPenalty =
+    squeezeSightlineActive && (Math.abs(lateralShiftM) < 2.35 || strategy.family === "staged") ? 0.34 : 0;
+  const hasNearForwardTrack = (worldState.participants ?? []).some(
+    (p) => (p.relForwardM ?? 0) > 1.0 && (p.relForwardM ?? 99) < 39.5,
+  );
+  const longRangeUnverifiedQueue =
+    centerFreeM < 45 && v0 > 18.0 && !hasNearForwardTrack && rearApproachMps < 2.2;
+  const unverifiedFlankQueuePenalty =
+    longRangeUnverifiedQueue && endSpeed > v0 - 3.5 && Math.abs(lateralShiftM) > 1.4 ? 0.28 : 0;
+  const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty;
 
   // ---- per-scenario cumulative risk, CVaR --------------------------------------------------------
   const cumulative = new Float64Array(nScen);
@@ -881,8 +943,11 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   let worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
   for (let s = 0; s < nScen; s++) {
     const d = scenDims[s];
-    const secondary = induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0;
-    cumulative[s] = cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality);
+    const secondary = sat01((induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0) + sightlineOcclusionPenalty);
+    cumulative[s] = sat01(
+      cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality) +
+        extraHorizonPenalty,
+    );
     const w = scenWeights[s];
     for (const key of ["front", "rear", "lateral", "vru", "heavy"]) {
       expected[key] += w * d[key];
@@ -914,6 +979,7 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   let nominalVehicleCollision = false;
   let nominalVruContact = false;
   let nominalHeavyContact = false;
+  let nominalPhysicalOverlap = false;
   let phantomWorst = 0;
   let phantomViolation = false;
   const impacts = [];
@@ -931,9 +997,11 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
       if (part.isVru) {
         if (br.weight >= 0.05 && r.minGap < vruMinGap) vruMinGap = r.minGap;
         if (b === 0 && r.contact) nominalVruContact = true;
+        if (b === 0 && r.physicalOverlap) nominalPhysicalOverlap = true;
       } else if (b === 0) {
         if (part.isHeavy && r.minGap < heavyMinGap) heavyMinGap = r.minGap;
         if (r.minGap < vehicleMinGap) vehicleMinGap = r.minGap;
+        if (r.physicalOverlap) nominalPhysicalOverlap = true;
         if (r.contact) {
           nominalVehicleCollision = true;
           if (r.contactRole === "rear") nominalRearCollision = true;
@@ -941,7 +1009,7 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
         }
       }
       if (b === 0 && r.contact) {
-        impacts.push({ trackId: part.trackId, kind: part.kind, role: r.contactRole, relSpeedMps: r.contactRelSpeed, step: r.contactStep, mass: participantMass(part), isVru: part.isVru, isHeavy: part.isHeavy });
+        impacts.push({ trackId: part.trackId, kind: part.kind, role: r.contactRole, relSpeedMps: r.contactRelSpeed, step: r.contactStep, overlapStep: r.overlapStep, physicalOverlap: r.physicalOverlap, mass: participantMass(part), isVru: part.isVru, isHeavy: part.isHeavy });
       }
     }
   }
@@ -1002,6 +1070,7 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
       vru: roundTo(worstDims.vru, 4), heavy: roundTo(worstDims.heavy, 4), secondary: roundTo(worstDims.secondary, 4),
     },
     predictedTrajectory: trajectory,
+    physicalOverlap: nominalPhysicalOverlap || road.staticImpact,
     unavoidableCollision: nominalVehicleCollision || nominalVruContact || road.staticImpact,
     predictor: pred.model,
     scenarioCount: nScen,
@@ -1157,6 +1226,13 @@ function markAvoidableRearEnds(rollouts) {
 
 function harmOrder(a, b) {
   if ((a.harm.vru > 0) !== (b.harm.vru > 0)) return a.harm.vru > 0 ? 1 : -1;
+  if (Boolean(a.physicalOverlap) !== Boolean(b.physicalOverlap)) return a.physicalOverlap ? 1 : -1;
+  if (!a.physicalOverlap && !b.physicalOverlap) {
+    const aGap = Math.min(a.metrics?.minVehicleGapM ?? 99, a.metrics?.minStaticGapM ?? 99);
+    const bGap = Math.min(b.metrics?.minVehicleGapM ?? 99, b.metrics?.minStaticGapM ?? 99);
+    if (Math.abs(aGap - bGap) > 0.015) return bGap - aGap;
+    return a.cumulativeRisk - b.cumulativeRisk;
+  }
   if (a.harm.vru !== b.harm.vru) return a.harm.vru - b.harm.vru;
   if ((a.harm.tanker > 0) !== (b.harm.tanker > 0)) return a.harm.tanker > 0 ? 1 : -1;
   if (a.harm.tanker !== b.harm.tanker) return a.harm.tanker - b.harm.tanker;
@@ -1205,7 +1281,9 @@ function strategyVariants(base, worldState) {
   const variants = [];
   const road = worldState.road;
   const lateral = Math.abs(base.lateralOffsetM ?? 0) > 0.2;
-  const room = (side) => (road.known ? Math.max(0, (side > 0 ? road.leftMarginM : road.rightMarginM) - 1.15) : 6.5);
+  const curbMarginM = curbMarginForWorldState(worldState);
+  const room = (side) => (road.known ? Math.max(0, (side > 0 ? road.leftMarginM : road.rightMarginM) - curbMarginM) : 6.5);
+  const hasBrake = (base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05;
   if (lateral) {
     const side = Math.sign(base.lateralOffsetM);
     for (const delta of [-0.7, 0.7]) {
@@ -1216,9 +1294,15 @@ function strategyVariants(base, worldState) {
     for (const scale of [0.85, 1.12]) {
       variants.push({ strategy: { ...base, variantOf: base.index, id: `${base.id}~steer${scale}` }, params: { steerScale: scale } });
     }
+    if (hasBrake) {
+      variants.push({
+        strategy: { ...base, variantOf: base.index, id: `${base.id}~steer1.22_brake1.25` },
+        params: { steerScale: 1.22, brakeScale: 1.25 },
+      });
+    }
   }
   for (const scale of [0.7, 1.3]) {
-    if ((base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05) {
+    if (hasBrake) {
       variants.push({ strategy: { ...base, variantOf: base.index, id: `${base.id}~brake${scale}` }, params: { brakeScale: scale } });
     }
   }
@@ -1260,9 +1344,16 @@ export function planEmergencyStrategies(worldState, options = {}) {
   let refinedFrom = null;
   const topK = options.refineTopK ?? 0;
   if (topK > 0) {
-    const ordered = result.ranking
-      .filter((x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null)
-      .slice(0, topK);
+    const pool = result.ranking.filter(
+      (x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null,
+    );
+    const ordered = pool.slice(0, topK);
+    if (ordered.length === topK && pool.length > topK) {
+      const kthScore = ordered[topK - 1].score;
+      for (let i = topK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
+        ordered.push(pool[i]);
+      }
+    }
     const extra = [];
     for (const item of ordered) {
       const baseStrategy = RECOVERY_STRATEGY_CATALOG[item.r.strategyIndex];
@@ -1734,9 +1825,10 @@ function previewRollout(worldState, strategyIndex, context, params = {}) {
 }
 
 /** Continuous trims [steerDelta, throttleBrakeTrim, takeoverUrgency] of a recurrent policy -> controller scales. */
-function trimToParams(trim) {
+function trimToParams(trim, strategy = null) {
   if (!trim) return null;
-  return { steerScale: clamp(1 + 0.3 * trim[0], 0.7, 1.3), brakeScale: clamp(1 + 0.4 * trim[1], 0.6, 1.4) };
+  const sideSign = strategy ? Math.sign(fin(strategy.lateralOffsetM) || fin(strategy.phase1?.steerBias)) : 1;
+  return { steerScale: clamp(1 + 0.3 * trim[0] * sideSign, 0.7, 1.3), brakeScale: clamp(1 + 0.4 * trim[1], 0.6, 1.4) };
 }
 
 export const CandidateA_ExistingBaselineAdapter = Object.freeze({
@@ -1843,7 +1935,7 @@ export const CandidateB_TemporalRlAdapter = Object.freeze({
       value = pc.current.value;
     }
     const strategy = RECOVERY_STRATEGY_CATALOG[strategyIndex];
-    const trimParams = pc.current ? trimToParams(pc.current.continuousTrim) : null;
+    const trimParams = pc.current ? trimToParams(pc.current.continuousTrim, strategy) : null;
     const preview = context.includeRollout === false ? null : previewRollout(worldState, strategyIndex, context, trimParams ?? {});
     const intervene = available && strategyIndex !== MAINTAIN_STRATEGY_INDEX;
     return baseDecision(DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_B_TEMPORAL_RL, worldState, {
@@ -1918,7 +2010,16 @@ function tailValuesForTopStrategies(worldState, plan, pc, context, k = 6) {
   const values = new Map();
   if (!pc.policy || !pc.window) return values;
   const base = pc.window.frames.slice();
-  const candidates = plan.rollouts.filter((r) => r.strategyIndex >= 0 && r.variantOf === null).sort((a, b) => a.cumulativeRisk - b.cumulativeRisk).slice(0, k);
+  const sorted = plan.rollouts
+    .filter((r) => r.strategyIndex >= 0 && r.variantOf === null)
+    .sort((a, b) => a.cumulativeRisk - b.cumulativeRisk);
+  const candidates = sorted.slice(0, k);
+  if (candidates.length === k && sorted.length > k) {
+    const kthRisk = candidates[k - 1].cumulativeRisk;
+    for (let i = k; i < sorted.length && Math.abs(sorted[i].cumulativeRisk - kthRisk) <= 1e-9; i++) {
+      candidates.push(sorted[i]);
+    }
+  }
   for (const r of candidates) {
     const tailVec = projectObservationAtTail(worldState, r);
     const win = new TemporalObservationWindow();
@@ -1930,37 +2031,54 @@ function tailValuesForTopStrategies(worldState, plan, pc, context, k = 6) {
   return values;
 }
 
+function mirrorPartnerStrategyIndex(idx) {
+  if (idx >= 3 && idx <= 12) return idx % 2 === 1 ? idx + 1 : idx - 1;
+  return idx;
+}
+
 function runHybridPlanner(architecture, worldState, context, plannerOptions, extras) {
   const pc = mappedPolicyContext(worldState, context);
   const prior = pc.current?.probs ? Array.from(pc.current.probs) : null;
   const order = prior ? Object.fromEntries(Array.from({ length: STRATEGY_COUNT }, (_, i) => [i, -prior[i]])) : null;
   // 1) evaluate every strategy once (priority order by RL prior)
   const first = planEmergencyStrategies(worldState, { ...plannerOptions, order, refineTopK: 0, evaluateNoIntervention: true });
-  // 1b) the policy's own continuous action (trims) is evaluated as one more explicit candidate
-  const trimParams = pc.current && pc.current.strategyIndex !== MAINTAIN_STRATEGY_INDEX ? trimToParams(pc.current.continuousTrim) : null;
-  if (trimParams) {
-    const baseStrategy = RECOVERY_STRATEGY_CATALOG[pc.current.strategyIndex];
-    const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
-    const r = rolloutCandidateStrategy(worldState, variant, {
-      predictor: plannerOptions.predictor ?? "probabilistic",
-      residualModel: plannerOptions.residualModel ?? null,
-      horizonS: plannerOptions.horizonS,
-      dt: plannerOptions.dt,
-      params: trimParams,
-      allowGroundTruthOracle: plannerOptions.allowGroundTruthOracle,
-    });
-    r.params = trimParams;
-    r.refinedFrom = baseStrategy.id;
-    first.rollouts.push(r);
+  // 1b) the policy's own continuous action (trims) is evaluated symmetrically so Z2 ties never favor Left over Right
+  if (pc.current && pc.current.strategyIndex !== MAINTAIN_STRATEGY_INDEX && pc.current.continuousTrim) {
+    const idxA = pc.current.strategyIndex;
+    const idxB = mirrorPartnerStrategyIndex(idxA);
+    const trimIndices = idxB !== idxA ? [idxA, idxB] : [idxA];
+    for (const tIdx of trimIndices) {
+      const baseStrategy = RECOVERY_STRATEGY_CATALOG[tIdx];
+      const trimParams = trimToParams(pc.current.continuousTrim, baseStrategy);
+      if (!trimParams) continue;
+      const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
+      const r = rolloutCandidateStrategy(worldState, variant, {
+        predictor: plannerOptions.predictor ?? "probabilistic",
+        residualModel: plannerOptions.residualModel ?? null,
+        horizonS: plannerOptions.horizonS,
+        dt: plannerOptions.dt,
+        params: trimParams,
+        allowGroundTruthOracle: plannerOptions.allowGroundTruthOracle,
+      });
+      r.params = trimParams;
+      r.refinedFrom = baseStrategy.id;
+      first.rollouts.push(r);
+    }
   }
   // 2) RL value bootstrap at the rollout tails + prior shaping,
   // 3) continuous refinement around the top proposals (re-using the evaluated rollouts)
   const valueMap = tailValuesForTopStrategies(worldState, first, pc, context);
   const adjust = rlScoreAdjust(prior, valueMap, context.valueScale ?? 1);
+  const effectiveTopK =
+    context.refineTopK === 0
+      ? 0
+      : plannerOptions.refineTopK !== undefined
+        ? Math.max(context.refineTopK ?? plannerOptions.refineTopK, plannerOptions.refineTopK)
+        : (context.refineTopK ?? 3);
   const plan = planEmergencyStrategies(worldState, {
     ...plannerOptions,
     order,
-    refineTopK: context.refineTopK ?? plannerOptions.refineTopK ?? 3,
+    refineTopK: effectiveTopK,
     scoreAdjust: adjust,
     precomputed: { rollouts: first.rollouts, humanContinue: first.humanContinue },
     includePrediction: context.includePrediction === true,
@@ -1999,6 +2117,7 @@ export const CandidateD_HybridRlDecisionModel = Object.freeze({
         horizonS: context.horizonS,
         dt: context.dt,
         maxRollouts: context.maxRollouts,
+        refineTopK: context.refineTopK === 0 ? 0 : (context.refineTopK ?? 3),
       },
       { worldModel: { kind: WORLD_MODEL_IDS.PROBABILISTIC, residualModelTrained: false } },
     );
@@ -2026,7 +2145,7 @@ export const CandidateE_LearnedWorldModelPlanner = Object.freeze({
         allowGroundTruthOracle: context.allowGroundTruthOracle,
         horizonS: context.horizonS,
         dt: context.dt,
-        refineTopK: context.refineTopK ?? 2,
+        refineTopK: context.refineTopK === 0 ? 0 : 3,
       },
       { worldModel: { kind: WORLD_MODEL_IDS.LEARNED, residualModelTrained: model.trainSteps > 0, trainSteps: model.trainSteps } },
     );
@@ -2092,7 +2211,7 @@ export const ReactiveAebBaseline = Object.freeze({
   decide(worldState, context = {}) {
     assertLegalWorldState(worldState, context);
     const state = context.baselineState ?? null;
-    const ttc = worldState.hazards.frontTtcS;
+    const ttc = worldState.hazards.linearFrontTtcS ?? worldState.hazards.frontTtcS;
     const latched = state?.aebLatched === true && worldState.ego.speed > 0.3;
     const trigger = ttc < AEB_TTC_THRESHOLD_S || latched;
     if (state) state.aebLatched = trigger && worldState.ego.speed > 0.3;
@@ -2113,7 +2232,7 @@ export const ReactiveSteerBrakeBaseline = Object.freeze({
     assertLegalWorldState(worldState, context);
     const byId = Object.create(null);
     for (const c of worldState.corridors) byId[c.id] = c;
-    const ttc = worldState.hazards.frontTtcS;
+    const ttc = worldState.hazards.linearFrontTtcS ?? worldState.hazards.frontTtcS;
     const trigger = ttc < REACTIVE_STEER_BRAKE_TTC_S;
     let strategy = null;
     let reason = "frontal-ttc-above-threshold";
@@ -2206,6 +2325,7 @@ function cloneCtx(ctx, worldState, ageS) {
     ...ctx,
     targets: ctx.targets.slice(),
     normSteer: clamp(worldState.ego.steer, -1, 1),
+    urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
     timeOffsetS: ageS,
     steerSaturatedSteps: 0,
     cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 },
@@ -2306,21 +2426,38 @@ export function createEmergencyReplanner(options = {}) {
     if (age >= 0.36) {
       const shift = (ws.ego.x - plan.ctx.startX) * plan.ctx.refCos - (ws.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
       const target = plan.ctx.targets[0] ?? 0;
+      const headToward = angleDelta(ws.ego.heading, plan.ctx.refHeading) * Math.sign(target || 1);
       const enRoute = Math.abs(target) < 0.2 || Math.abs(shift) < 0.78 * Math.abs(target);
       const byId = corridorMap(ws);
+      const sameSideMergeClosing = Boolean(ws.hazards?.cutInThreat) && (ws.hazards?.cutInSide ?? 0) * target > 0;
+      const noseAimedOpen =
+        headToward > 0.08 &&
+        Math.abs(shift) > 0.55 &&
+        Boolean(byId.CENTER?.passable) &&
+        (byId.CENTER?.freeDistanceM ?? 0) >= 24 &&
+        !sameSideMergeClosing;
       const corridorSafe = (id) => {
         const freeM = byId[id]?.freeDistanceM ?? 0;
         const openNow = Boolean(byId[id]?.passable) || (age < 1.35 && freeM >= 22);
         const ttcOk = age > 0.74 || (byId[id]?.closingTtcS ?? 99) >= 1.65 || (age < 1.35 && freeM >= 22);
         return openNow && ttcOk;
       };
-      if (plan.corridorIds.length && plan.committedPassable && enRoute && !plan.corridorIds.some(corridorSafe)) {
+      if (
+        plan.corridorIds.length &&
+        plan.committedPassable &&
+        enRoute &&
+        (sameSideMergeClosing || (!noseAimedOpen && !plan.corridorIds.some(corridorSafe)))
+      ) {
         return "corridor-closed";
       }
+      const hasRearFollower = (ws.participants ?? []).some(
+        (p) => (p.relForwardM ?? 0) < -2 && (p.relForwardM ?? -99) > -35 && Math.abs(p.relRightM ?? 0) < 2.4,
+      );
+      const minCaptureAge = hasRearFollower ? 1.25 : 0.68;
       const stopNeedM = Math.max(18, (ws.ego.speed ?? 0) * 1.85);
       if (
         !enRoute &&
-        age >= 1.25 &&
+        age >= minCaptureAge &&
         plan.strategy.family !== "brake" &&
         ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)
       ) {
@@ -2364,7 +2501,8 @@ export function createEmergencyReplanner(options = {}) {
     st.deviationStreak = dev > REPLAN_DEVIATION_M ? st.deviationStreak + 1 : 0;
     if (st.deviationStreak >= 2) return "prediction-deviation";
     // 3) risk of the committed strategy spikes over its full receding horizon or becomes rejected
-    if (tS - st.lastRiskTS >= 0.1) {
+    const riskCadenceS = ws.hazards?.cutInThreat || (ws.hazards?.frontTtcS ?? 99) < 1.5 ? 0.05 : 0.1;
+    if (tS - st.lastRiskTS >= riskCadenceS) {
       st.lastRiskTS = tS;
       const r = rolloutCandidateStrategy(ws, plan.strategy, {
         ctx: cloneCtx(plan.ctx, ws, age),
@@ -2377,7 +2515,19 @@ export function createEmergencyReplanner(options = {}) {
       plan.lastRisk = r.cumulativeRisk;
       plan.lastCommittedRollout = r;
       const minImpactStep = (r.harm?.impacts ?? []).reduce((m, im) => Math.min(m, im.step ?? 999), 999);
-      const urgentHardViolation = age >= 1.25 || minImpactStep * (r.dt ?? DEFAULT_STEP_DT) <= 1.20;
+      const minOverlapStep = (r.harm?.impacts ?? []).reduce(
+        (m, im) => (im.physicalOverlap && im.overlapStep >= 0 ? Math.min(m, im.overlapStep) : m),
+        999,
+      );
+      const minImpactS = minImpactStep * (r.dt ?? DEFAULT_STEP_DT);
+      const minOverlapS = minOverlapStep * (r.dt ?? DEFAULT_STEP_DT);
+      const imminentThreat =
+        minImpactS <= 0.95 &&
+        (minOverlapS <= 0.95 || Boolean(ws.hazards?.cutInThreat) || (ws.hazards?.frontTtcS ?? 99) < 1.45);
+      if (imminentThreat && (r.hardViolations?.length ?? 0) > 0) {
+        return "committed-plan-unsafe";
+      }
+      const urgentHardViolation = age >= 1.25 || minOverlapS <= 1.20 || (minImpactS <= 1.20 && Boolean(ws.hazards?.cutInThreat));
       if (!plan.hadInitialHardViolation && (r.hardViolations?.length ?? 0) > 0 && urgentHardViolation) {
         return "committed-plan-unsafe";
       }
@@ -2425,8 +2575,10 @@ export function createEmergencyReplanner(options = {}) {
       } else {
         const plan = st.plan;
         plan.planAgeS = tS - plan.startTS;
+        const fastCooldown = Boolean(worldState.hazards?.cutInThreat) || (worldState.hazards?.frontTtcS ?? 99) < 1.4;
+        const effCooldownS = fastCooldown ? Math.min(options.cooldownS ?? 0.12, 0.05) : (options.cooldownS ?? 0.12);
         if (plan.planAgeS >= plan.horizonS) reason = "plan-horizon-complete";
-        else if (tS - st.lastReplanTS >= (options.cooldownS ?? 0.12)) reason = detectTrigger(worldState, tS);
+        else if (tS - st.lastReplanTS >= effCooldownS) reason = detectTrigger(worldState, tS);
         else st.deviationStreak = 0;
         if (reason) {
           const curRoll =
@@ -2443,8 +2595,11 @@ export function createEmergencyReplanner(options = {}) {
             ...decideCtx,
             previousStrategyIndex: plan.strategyIndex,
           });
-          const hazardClear = worldState.hazards.criticalHazardScore < 0.15 && worldState.hazards.emergingHazardScore < 0.25;
-          if (!decision.intervene && (reason === "plan-horizon-complete" || hazardClear)) {
+          const hazardClear =
+            worldState.hazards.criticalHazardScore < 0.15 &&
+            worldState.hazards.emergingHazardScore < 0.25 &&
+            !worldState.hazards.cutInThreat;
+          if (!decision.intervene && (reason === "plan-horizon-complete" || (hazardClear && plan.planAgeS >= 0.65))) {
             st.plan = null;
             st.lastReplanReason = reason === "plan-horizon-complete" ? "plan-complete-hazard-cleared" : "hazard-cleared";
             return { ...decision, activePlan: null, replanned: false, interventionEnded: true };
@@ -2455,22 +2610,41 @@ export function createEmergencyReplanner(options = {}) {
           const curLat = RECOVERY_STRATEGY_CATALOG[plan.strategyIndex]?.lateralOffsetM ?? 0;
           const nextLat = RECOVERY_STRATEGY_CATALOG[decision.strategyIndex]?.lateralOffsetM ?? 0;
           const signFlip = curLat * nextLat < 0;
+          const worsensOverlap = Boolean(nextRoll?.physicalOverlap) && !curRoll?.physicalOverlap;
+          const cutInFromOpposite =
+            Boolean(worldState.hazards?.cutInThreat) && (worldState.hazards?.cutInSide ?? 0) * curLat <= 0;
+          const abandoningLateralMidCutIn =
+            plan.planAgeS < 1.25 &&
+            Math.abs(curLat) > 1.5 &&
+            Math.abs(nextLat) < 0.2 &&
+            reason !== "corridor-closed" &&
+            (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
+          const unsafeSignFlip =
+            plan.planAgeS < 1.45 &&
+            signFlip &&
+            reason !== "corridor-closed" &&
+            !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
+          const blockedTransition = worsensOverlap || abandoningLateralMidCutIn || unsafeSignFlip;
           const shouldCommitReplan =
             Boolean(nextRoll) &&
             (reason === "plan-horizon-complete" ||
               // Explicit physical corridor closure or captured-lane blockage -> immediately switch to safe alternative!
               ((reason === "corridor-closed" || reason === "captured-lane-blocked") &&
+                !blockedTransition &&
                 nextHard <= curHard &&
-                decision.strategyIndex !== plan.strategyIndex) ||
+                decision.strategyId !== plan.selectedStrategy) ||
               // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
               ((reason === "prediction-deviation" || reason === "risk-spike") &&
+                !blockedTransition &&
                 nextHard <= curHard &&
-                decision.strategyIndex !== plan.strategyIndex &&
+                decision.strategyId !== plan.selectedStrategy &&
                 nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.08) ||
               // Current plan now collides / violates a hard rule -> must replan if next is better or safer!
-              (curHard > 0 && (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05)) ||
+              (curHard > 0 &&
+                !blockedTransition &&
+                (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05)) ||
               // Current plan has soft-only violation -> upgrade if next is fully accepted without worse hard violations
-              (!curRoll?.accepted && nextRoll.accepted && nextHard <= curHard) ||
+              (!curRoll?.accepted && nextRoll.accepted && nextHard <= curHard && !blockedTransition) ||
               // Current plan is still safe -> only refine in same direction with substantial risk reduction
               (curHard === 0 && nextHard === 0 && !signFlip && decision.strategyIndex !== plan.strategyIndex &&
                 nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 0) - 0.25));
@@ -2489,6 +2663,28 @@ export function createEmergencyReplanner(options = {}) {
       const plan = st.plan;
       plan.planAgeS = tS - plan.startTS;
       plan.stageIndex = stageIndexAt(plan.planAgeS);
+      if (
+        plan.stageIndex >= 1 &&
+        (worldState.hazards?.frontTtcS ?? 99) > 2.8 &&
+        !worldState.hazards?.vruInPath &&
+        !worldState.hazards?.centerBlocked
+      ) {
+        let rearInLaneV = (worldState.hazards?.rearClosingSpeedMps ?? 0) > 0.5
+          ? worldState.ego.speed + worldState.hazards.rearClosingSpeedMps
+          : 0;
+        const sh = Math.sin(worldState.ego.heading), ch = Math.cos(worldState.ego.heading);
+        for (const p of worldState.participants ?? []) {
+          if (p.kind === "pedestrian" || p.relForwardM >= 0 || p.relForwardM < -18 || Math.abs(p.relRightM) > 2.0) continue;
+          const vF = (p.vx ?? 0) * sh + (p.vz ?? 0) * ch;
+          if (vF > rearInLaneV) rearInLaneV = vF;
+        }
+        if (rearInLaneV > 4.0) {
+          plan.ctx.rearMatchSpeedMps = Math.max(
+            plan.ctx.rearMatchSpeedMps ?? 0,
+            Math.min(worldState.ego.maxSpeedMps ?? 24, rearInLaneV + 0.8),
+          );
+        }
+      }
       const probe = createProbe(worldState);
       const cmd = computeEmergencyStrategyCommand(plan.strategy, plan.ctx, probe, dtTick, plan.planAgeS);
       const command = finalizeCommand(cmd, plan.ctx);
