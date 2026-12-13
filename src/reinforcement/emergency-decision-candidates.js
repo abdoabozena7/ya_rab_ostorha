@@ -156,15 +156,19 @@ function cascadedLateralSteer(ctx, target, shift, headErr, v, aggr, tauPsi) {
   const vv = Math.max(v, 2.5);
   const aLat = Math.max(1.5, aggr * ctx.gripNow);
   const e = target - shift;
-  const vStop = Math.sqrt(2 * 0.7 * aLat * Math.abs(e));
-  const vNear = (Math.abs(e) / 0.35) * 1.2;
-  const vLatCap = Math.min(0.55 * vv, 7.5);
+  const hsActive = vv > 25;
+  const hsDamp = hsActive ? clamp(1 - 0.16 * ((vv - 25) / 15), 0.78, 1) : 1;
+  const vStop = Math.sqrt(2 * (hsActive ? 0.58 : 0.7) * aLat * hsDamp * Math.abs(e));
+  const vNear = (Math.abs(e) / (hsActive ? 0.42 : 0.35)) * 1.2;
+  const vLatCap = Math.min(0.55 * vv, hsActive ? 6.4 : 7.5);
   const yDotDes = Math.sign(e) * Math.min(vLatCap, vStop, vNear);
   const psiDes = Math.asin(clamp(yDotDes / vv, -0.7, 0.7));
-  // Apply rack lead compensation only on dry grip (gripNow >= 7.0); preserve conservative tire-bound gain on wet/low-friction surfaces
-  const leadGain = ctx.gripNow >= 7.0 && Math.abs(e) > 0.65 ? 1.45 : 1.0;
-  const omegaCap = (leadGain * 0.92 * ctx.gripNow) / vv;
-  const omega = clamp(((psiDes - headErr) / tauPsi) * leadGain, -omegaCap, omegaCap);
+  // Apply rack lead compensation only on dry grip (gripNow >= 7.0); at > 25 m/s taper leadGain and cap yaw demand inside 0.86 * gripNow
+  const rawLeadGain = ctx.gripNow >= 7.0 && Math.abs(e) > 0.65 ? 1.45 : 1.0;
+  const leadGain = hsActive ? 1.0 + (rawLeadGain - 1.0) * clamp(1 - (vv - 25) / 8, 0, 1) : rawLeadGain;
+  const omegaCap = ((hsActive ? 0.86 : leadGain * 0.92) * ctx.gripNow) / vv;
+  const effTau = hsActive ? Math.max(tauPsi, 0.22 + 0.04 * clamp((vv - 25) / 12, 0, 1)) : tauPsi;
+  const omega = clamp(((psiDes - headErr) / effTau) * leadGain, -omegaCap, omegaCap);
   return Math.atan((omega * ctx.spec.wheelbase) / vv) / ctx.spec.maxSteer;
 }
 
@@ -222,7 +226,8 @@ export function createStrategyContext(worldState, strategy, options = {}) {
     humanThrottle: fin(worldState.humanIntent?.throttle),
     timeOffsetS: fin(options.timeOffsetS),
     steerSaturatedSteps: 0,
-    cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 },
+    cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+    cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
   };
 }
 
@@ -249,11 +254,7 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   const dx = probe.x - ctx.startX, dz = probe.z - ctx.startZ;
   const shift = dx * ctx.refCos - dz * ctx.refSin;
   const headErr = angleDelta(probe.heading, ctx.refHeading);
-  const cmd = ctx.cmd;
-  cmd.stageIndex = stage;
-  delete cmd.decelerationMps2;
-  cmd.coasting = false;
-  cmd.reason = stage === 0 ? "stage1-immediate" : stage === 1 ? "stage2-capture" : "stage3-stabilize";
+  const defaultReason = stage === 0 ? "stage1-immediate" : stage === 1 ? "stage2-capture" : "stage3-stabilize";
   const mode = phase.mode ?? "primary";
   const family = strategy.family;
   const aMax = ctx.aMax;
@@ -263,16 +264,26 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   if (family === "human-continue") {
     const steerRad = clamp(ctx.humanSteerRad, -maxSteer, maxSteer);
     ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, steerRad / maxSteer, v, dt);
-    cmd.steer = ctx.normSteer * maxSteer;
-    cmd.gear = 1;
     if (ctx.humanBrake > 0.05) {
+      const cmd = ctx.cmdBrake;
+      cmd.stageIndex = stage;
+      cmd.coasting = false;
+      cmd.reason = defaultReason;
+      cmd.steer = ctx.normSteer * maxSteer;
+      cmd.gear = 1;
       cmd.targetSpeed = 0;
       cmd.decelerationMps2 = brakeRate(ctx.humanBrake);
-    } else if (ctx.humanThrottle > 0.05) {
-      cmd.targetSpeed = Math.min(probe.maxSpeed, v + 1.5 + 3 * ctx.humanThrottle);
-    } else {
-      cmd.targetSpeed = v;
+      cmd.brake = clamp(cmd.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
+      return cmd;
     }
+    const cmd = ctx.cmdDrive;
+    cmd.stageIndex = stage;
+    cmd.coasting = false;
+    cmd.reason = defaultReason;
+    cmd.steer = ctx.normSteer * maxSteer;
+    cmd.gear = 1;
+    cmd.brake = 0;
+    cmd.targetSpeed = ctx.humanThrottle > 0.05 ? Math.min(probe.maxSpeed, v + 1.5 + 3 * ctx.humanThrottle) : v;
     return cmd;
   }
 
@@ -280,11 +291,15 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   if (family === "reactive") {
     const u = clamp(phase.steerBias, -1, 1);
     ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, u, v, dt);
+    const cmd = ctx.cmdBrake;
+    cmd.stageIndex = stage;
+    cmd.coasting = false;
+    cmd.reason = "reactive-hold";
     cmd.steer = ctx.normSteer * maxSteer;
     cmd.gear = 1;
     cmd.targetSpeed = 0;
     cmd.decelerationMps2 = brakeRate(phase.brake);
-    cmd.reason = "reactive-hold";
+    cmd.brake = clamp(cmd.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
     return cmd;
   }
 
@@ -292,21 +307,39 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   if (family === "reverse") {
     const revSpeed = Math.min(spec.reverseSpeed, 3.2);
     if (stage <= 1) {
-      cmd.gear = -1;
       if (v > 0.35) {
+        ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, 0, v, dt);
+        const cmd = ctx.cmdBrake;
+        cmd.stageIndex = stage;
+        cmd.coasting = false;
+        cmd.reason = defaultReason;
+        cmd.gear = -1;
         cmd.targetSpeed = 0;
         cmd.decelerationMps2 = Math.min(aMax, spec.braking);
-        ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, 0, v, dt);
-      } else {
-        const factor = stage === 0 ? clamp(phase.throttle, 0.3, 1) : Math.abs(phase.speedFactor ?? 0.65);
-        cmd.targetSpeed = -revSpeed * factor;
-        ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, -ctx.reverseSign * 0.62, v, dt);
+        cmd.brake = clamp(cmd.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
+        cmd.steer = ctx.normSteer * maxSteer;
+        return cmd;
       }
-    } else {
-      cmd.gear = 1;
-      cmd.targetSpeed = clamp(0.5 * 8, 2.5, 5);
-      ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, ctx.reverseSign * 0.4, v, dt);
+      const factor = stage === 0 ? clamp(phase.throttle, 0.3, 1) : Math.abs(phase.speedFactor ?? 0.65);
+      ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, -ctx.reverseSign * 0.62, v, dt);
+      const cmd = ctx.cmdDrive;
+      cmd.stageIndex = stage;
+      cmd.coasting = false;
+      cmd.reason = defaultReason;
+      cmd.gear = -1;
+      cmd.brake = 0;
+      cmd.targetSpeed = -revSpeed * factor;
+      cmd.steer = ctx.normSteer * maxSteer;
+      return cmd;
     }
+    ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, ctx.reverseSign * 0.4, v, dt);
+    const cmd = ctx.cmdDrive;
+    cmd.stageIndex = stage;
+    cmd.coasting = false;
+    cmd.reason = defaultReason;
+    cmd.gear = 1;
+    cmd.brake = 0;
+    cmd.targetSpeed = clamp(0.5 * 8, 2.5, 5);
     cmd.steer = ctx.normSteer * maxSteer;
     return cmd;
   }
@@ -362,12 +395,15 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   } else {
     desired = cascadedLateralSteer(ctx, target, shift, headErr, v, aggr, tau);
   }
-  const steerLimit = boostUrgentLateral ? 0.96 : 0.86;
+  const baseSteerLimit = boostUrgentLateral ? 0.96 : 0.86;
+  const steerLimit =
+    v > 25
+      ? Math.min(baseSteerLimit, Math.max(0.06, Math.atan((0.86 * ctx.gripNow * spec.wheelbase) / (v * v)) / maxSteer))
+      : baseSteerLimit;
   desired = clamp(desired, -steerLimit, steerLimit);
   ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, desired, v, dt);
   if (Math.abs(ctx.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
-  cmd.steer = ctx.normSteer * maxSteer;
-  cmd.gear = 1;
+  const outSteer = ctx.normSteer * maxSteer;
 
   // ---- speed ---------------------------------------------------------------------------------
   const calmFloor = Math.min(ctx.v0, 4.5);
@@ -399,14 +435,25 @@ export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS
   }
   if (v > vT + 0.25) {
     const reqDecel = Math.min(decel > 0 ? decel : Math.min(1.8, spec.braking), spec.braking);
+    const cmd = ctx.cmdBrake;
+    cmd.stageIndex = stage;
+    cmd.coasting = false;
+    cmd.reason = defaultReason;
+    cmd.steer = outSteer;
+    cmd.gear = 1;
     cmd.targetSpeed = Math.max(vT, v - reqDecel * dt);
     cmd.decelerationMps2 = reqDecel;
     cmd.brake = clamp(reqDecel / Math.max(spec.braking, 1), 0, 1);
-  } else if (allowAccel && v < vT - 0.25) {
-    cmd.targetSpeed = Math.min(vT, probe.maxSpeed);
-  } else {
-    cmd.targetSpeed = v;
+    return cmd;
   }
+  const cmd = ctx.cmdDrive;
+  cmd.stageIndex = stage;
+  cmd.coasting = false;
+  cmd.reason = defaultReason;
+  cmd.steer = outSteer;
+  cmd.gear = 1;
+  cmd.brake = 0;
+  cmd.targetSpeed = allowAccel && v < vT - 0.25 ? Math.min(vT, probe.maxSpeed) : v;
   return cmd;
 }
 
@@ -450,11 +497,14 @@ export function rolloutEgoStrategy(worldState, strategy, options = {}) {
   const yaw = new Float64Array(H + 1);
   const grip = new Float64Array(H + 1);
   const stage = new Uint8Array(H + 1);
-  const terrain = worldState.map?.terrain ?? null;
+  const rawTerrain = worldState.map?.terrain ?? null;
+  const terrain = rawTerrain && worldState.surface?.flatDryAhead !== true ? rawTerrain : null;
   const gripOverride = worldState.surface?.gripFactor ?? 1;
   ego.x[0] = probe.x;
   ego.z[0] = probe.z;
   ego.heading[0] = probe.heading;
+  ego.sin[0] = Math.sin(probe.heading);
+  ego.cos[0] = Math.cos(probe.heading);
   ego.speed[0] = probe.speed;
   ego.accel[0] = worldState.ego.accelMps2 ?? 0;
   steer[0] = probe.steer;
@@ -463,19 +513,23 @@ export function rolloutEgoStrategy(worldState, strategy, options = {}) {
   stage[0] = stageIndexAt(ctx.timeOffsetS);
   let steerReversals = 0;
   let lastSteerSign = 0;
+  let cachedGm = gripOverride;
   for (let k = 1; k <= H; k++) {
     const cmd = computeEmergencyStrategyCommand(strategy, ctx, probe, dt, (k - 1) * dt);
     let gm = 1;
     if (terrain) {
-      sampleCitySurface(terrain, probe.x, probe.z, probe.heading, _surfaceScratch);
+      if ((k & 1) === 1) {
+        sampleCitySurface(terrain, probe.x, probe.z, probe.heading, _surfaceScratch);
+        cachedGm = _surfaceScratch.gripMultiplier;
+      }
       cmd.surface = _surfaceScratch;
-      gm = _surfaceScratch.gripMultiplier;
+      gm = cachedGm;
     } else if (gripOverride < 0.999) {
       _constSurface.gripMultiplier = gripOverride;
       cmd.surface = _constSurface;
       gm = gripOverride;
     } else {
-      delete cmd.surface;
+      cmd.surface = null;
     }
     const prevSpeed = probe.speed;
     const prevHeading = probe.heading;
@@ -484,6 +538,8 @@ export function rolloutEgoStrategy(worldState, strategy, options = {}) {
     ego.x[k] = probe.x;
     ego.z[k] = probe.z;
     ego.heading[k] = probe.heading;
+    ego.sin[k] = Math.sin(probe.heading);
+    ego.cos[k] = Math.cos(probe.heading);
     ego.speed[k] = probe.speed;
     ego.accel[k] = (probe.speed - prevSpeed) / dt;
     steer[k] = probe.steer;
@@ -536,15 +592,39 @@ function assertLegalWorldState(worldState, options) {
   }
 }
 
+function resetPairResult(out) {
+  out.minGap = Infinity;
+  out.minGapStep = -1;
+  out.role = "lateral";
+  out.front = 0;
+  out.rear = 0;
+  out.lateral = 0;
+  out.vru = 0;
+  out.heavy = 0;
+  out.pairRisk = 0;
+  out.rearEvent = 0;
+  out.rearNear = 0;
+  out.extraNear = 0;
+  out.sigmaAtMin = 0;
+  out.contact = false;
+  out.physicalOverlap = false;
+  out.overlapStep = -1;
+  out.contactStep = -1;
+  out.contactRelSpeed = 0;
+  out.contactRole = "";
+  out.phantomImpactSpeed = 0;
+  out.phantomSeverity = 0;
+  return out;
+}
+
 function newPairResult() {
-  return {
-    minGap: Infinity, minGapStep: -1, role: "lateral",
-    front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, pairRisk: 0,
-    rearEvent: 0, rearNear: 0,
-    extraNear: 0, sigmaAtMin: 0,
-    contact: false, physicalOverlap: false, overlapStep: -1, contactStep: -1, contactRelSpeed: 0, contactRole: "",
-    phantomImpactSpeed: 0,
-  };
+  return resetPairResult({});
+}
+
+const _pairPool = [];
+function acquirePairResult(slot) {
+  while (_pairPool.length <= slot) _pairPool.push(newPairResult());
+  return resetPairResult(_pairPool[slot]);
 }
 
 function nearRisk(gap, gSafe, ped) {
@@ -553,19 +633,33 @@ function nearRisk(gap, gSafe, ped) {
   return sat01((gSafe - gap) / gSafe) ** (ped ? 1.2 : 1.5);
 }
 
-function evaluatePair(roll, tr, ped, heavy) {
+function evaluatePair(roll, tr, ped, heavy, out = newPairResult()) {
   const ego = roll.ego;
-  const H = roll.H, dt = roll.dt;
-  const out = newPairResult();
+  const H = roll.H;
   _eb.width = ego.width;
   _eb.length = ego.length;
   _pb.width = tr.width;
   _pb.length = tr.length;
+  const rEgo = Math.hypot(ego.width * 0.5, ego.length * 0.5);
+  const pedRad = tr.radius || WORLD_MODEL_CONSTANTS.pedestrianRadiusM;
+  const rPart = ped ? pedRad : Math.hypot(tr.width * 0.5, tr.length * 0.5);
+  const rSum = rEgo + rPart;
   const roleThr = 0.45 * (ego.length + (ped ? 0 : tr.length));
+  const egoSin = ego.sin;
+  const egoCos = ego.cos;
   for (let k = 0; k <= H; k++) {
+    const dx = tr.x[k] - ego.x[k];
+    const dz = tr.z[k] - ego.z[k];
     const ev = ego.speed[k];
+    const maxRelUpper = Math.abs(ev) + tr.speed[k];
+    const gSafeUpper = ped
+      ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) + 0.85
+      : (heavy ? 1.05 : 0.62) + 0.055 * maxRelUpper + 0.55;
+    const checkNeed = (out.minGap < gSafeUpper ? gSafeUpper : out.minGap) + rSum + 0.05;
+    if (checkNeed < 1e6 && dx * dx + dz * dz > checkNeed * checkNeed) continue;
     const eh = ego.heading[k];
-    const sh = Math.sin(eh), ch = Math.cos(eh);
+    const sh = egoSin ? egoSin[k] : Math.sin(eh);
+    const ch = egoCos ? egoCos[k] : Math.cos(eh);
     _eb.x = ego.x[k];
     _eb.z = ego.z[k];
     _eb.heading = eh;
@@ -573,7 +667,7 @@ function evaluatePair(roll, tr, ped, heavy) {
     if (ped) {
       _pd.x = tr.x[k];
       _pd.z = tr.z[k];
-      _pd.radius = tr.radius || WORLD_MODEL_CONSTANTS.pedestrianRadiusM;
+      _pd.radius = pedRad;
       gap = pedestrianGapM(_eb, _pd);
     } else {
       _pb.x = tr.x[k];
@@ -581,11 +675,11 @@ function evaluatePair(roll, tr, ped, heavy) {
       _pb.heading = tr.heading[k];
       gap = obbSeparationGapM(_eb, _pb);
     }
-    const relF = (tr.x[k] - ego.x[k]) * sh + (tr.z[k] - ego.z[k]) * ch;
+    const relF = dx * sh + dz * ch;
     const relSpeed = Math.hypot(tr.vx[k] - sh * ev, tr.vz[k] - ch * ev);
     const sigma = tr.sigma[k];
     const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
-    const partMoving = !ped && Math.hypot(tr.vx[k], tr.vz[k]) > 0.35;
+    const partMoving = !ped && tr.speed[k] > 0.35;
     // Bounded uncertainty inflation of the gap (perception uncertainty makes near-misses riskier).
     const gapEff = gap - Math.min(ped ? 0.8 : 0.5, (ped ? 0.8 : 0.5) * sigma);
     const gSafe = ped
@@ -630,8 +724,7 @@ function evaluatePair(roll, tr, ped, heavy) {
 }
 
 /** Closed-form contingency evaluation of a phantom emerging from an occluded zone. */
-function evaluatePhantom(roll, phantom, worldState) {
-  const out = newPairResult();
+function evaluatePhantom(roll, phantom, worldState, out = newPairResult()) {
   const ego = roll.ego;
   const H = roll.H;
   const ped = phantom.kind === "pedestrian";
@@ -643,9 +736,12 @@ function evaluatePhantom(roll, phantom, worldState) {
   let worst = 0;
   let worstImpact = 0;
   let minMargin = Infinity;
+  const egoSin = ego.sin;
+  const egoCos = ego.cos;
   for (let ke = 0; ke <= H; ke += 2) {
     const eh = ego.heading[ke];
-    const sh = Math.sin(eh), ch = Math.cos(eh);
+    const sh = egoSin ? egoSin[ke] : Math.sin(eh);
+    const ch = egoCos ? egoCos[ke] : Math.cos(eh);
     const dxA = ax - ego.x[ke], dzA = az - ego.z[ke];
     const fwd = dxA * sh + dzA * ch;
     const lat = dxA * ch - dzA * sh;
@@ -703,6 +799,8 @@ function evaluatePhantom(roll, phantom, worldState) {
   return out;
 }
 
+const _nearRollStatics = [];
+
 function evaluateStaticsAndRoad(roll, worldState) {
   const ego = roll.ego;
   const H = roll.H;
@@ -716,12 +814,31 @@ function evaluateStaticsAndRoad(roll, worldState) {
   let nearStatic = 0;
   let offRoadSteps = 0;
   let nearCurbSteps = 0;
+  _nearRollStatics.length = 0;
+  if (statics.length > 0) {
+    let rMinX = ego.x[0], rMaxX = ego.x[0], rMinZ = ego.z[0], rMaxZ = ego.z[0];
+    for (let k = 1; k <= H; k++) {
+      const x = ego.x[k], z = ego.z[k];
+      if (x < rMinX) rMinX = x;
+      else if (x > rMaxX) rMaxX = x;
+      if (z < rMinZ) rMinZ = z;
+      else if (z > rMaxZ) rMaxZ = z;
+    }
+    for (let i = 0; i < statics.length; i++) {
+      const st = statics[i];
+      const reach = halfDiag + (st.halfExtent ?? 4) + 4.5;
+      if (st.x < rMinX - reach || st.x > rMaxX + reach || st.z < rMinZ - reach || st.z > rMaxZ + reach) continue;
+      _nearRollStatics.push(st);
+    }
+  }
+  const nNearStatics = _nearRollStatics.length;
+  const hasRoads = roads.length > 0;
   for (let k = 0; k <= H; k++) {
     _eb.x = ego.x[k];
     _eb.z = ego.z[k];
     _eb.heading = ego.heading[k];
-    for (let i = 0; i < statics.length; i++) {
-      const st = statics[i];
+    for (let i = 0; i < nNearStatics; i++) {
+      const st = _nearRollStatics[i];
       const reach = halfDiag + (st.halfExtent ?? 4) + 4.5;
       if (Math.abs(st.x - _eb.x) > reach || Math.abs(st.z - _eb.z) > reach) continue;
       const gap = obbSeparationGapM(_eb, st);
@@ -731,11 +848,12 @@ function evaluateStaticsAndRoad(roll, worldState) {
       const near = nearRisk(gap, gSafe, false);
       if (near > nearStatic) nearStatic = near;
     }
-    if (roads.length > 0) {
+    if (hasRoads && !bodyOnRoad(_eb, roads, 0.45)) {
       if (!bodyOnRoad(_eb, roads, 0.05)) offRoadSteps++;
-      else if (!bodyOnRoad(_eb, roads, 0.45)) nearCurbSteps++;
+      else nearCurbSteps++;
     }
   }
+  _nearRollStatics.length = 0;
   return { minStaticGap, staticImpact, nearStatic, offRoadSteps, nearCurbSteps };
 }
 
@@ -790,11 +908,18 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   if (!strategy) throw new TypeError(`Unknown recovery strategy: ${String(strategyRef)}`);
   assertLegalWorldState(worldState, options);
   const dt = options.dt ?? DEFAULT_STEP_DT;
-  const H = Math.max(2, Math.round((options.horizonS ?? DEFAULT_HORIZON_S) / dt));
+  const hz = worldState.hazards ?? {};
+  const defaultHorizonS =
+    worldState.ego.speed > 25 && (Boolean(hz.centerBlocked) || (hz.frontTtcS ?? 6) < 2.8)
+      ? 2.8
+      : DEFAULT_HORIZON_S;
+  const H = Math.max(2, Math.round((options.horizonS ?? defaultHorizonS) / dt));
   const roll = rolloutEgoStrategy(worldState, strategy, { dt, horizonSteps: H, ctx: options.ctx, timeOffsetS: options.timeOffsetS, params: options.params });
   const ego = roll.ego;
   const predictorKind = options.predictor ?? "probabilistic";
-  const predOptions = options.predictorOptions ?? {};
+  const predOptions = options.predictorOptions
+    ? { pruneOffCorridor: true, ...options.predictorOptions }
+    : { pruneOffCorridor: true };
   const pred =
     predictorKind === "deterministic"
       ? predictWorldDeterministicKinematic(worldState, ego, H, dt, predOptions)
@@ -802,7 +927,6 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
           ...predOptions,
           residualModel: predictorKind === "learned" ? options.residualModel ?? null : null,
         });
-  const hz = worldState.hazards ?? {};
   const adjPassable = Boolean(
     worldState.corridors?.some(
       (c) =>
@@ -812,29 +936,57 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   );
   const escapeAvailable = options.escapeAvailable ?? (Boolean(hz.hasLateralEscape) || adjPassable);
 
-  // ---- pairwise results for every participant branch ---------------------------------------
-  const pairs = pred.participants.map((part) =>
-    part.branches.map((br) => {
-      if (br.phantom) return evaluatePhantom(roll, br.phantom, worldState);
-      return evaluatePair(roll, br, part.isVru, part.isHeavy);
-    }),
-  );
+  // ---- pairwise results for every participant branch (zero-GC pooled pair records) -----------
+  const nParts = pred.participants.length;
+  const pairs = new Array(nParts);
+  let pairSlot = 0;
+  for (let i = 0; i < nParts; i++) {
+    const part = pred.participants[i];
+    const nBr = part.branches.length;
+    const row = new Array(nBr);
+    for (let b = 0; b < nBr; b++) {
+      const br = part.branches[b];
+      const slotOut = acquirePairResult(pairSlot++);
+      row[b] = br.phantom ? evaluatePhantom(roll, br.phantom, worldState, slotOut) : evaluatePair(roll, br, part.isVru, part.isHeavy, slotOut);
+    }
+    pairs[i] = row;
+  }
 
   // Scenario aggregation (nominal + single deviations)
   const nScen = pred.scenarios.length;
-  const scenDims = new Array(nScen);
   const scenWeights = new Float64Array(nScen);
+  const sFront = new Float64Array(nScen);
+  const sRear = new Float64Array(nScen);
+  const sLat = new Float64Array(nScen);
+  const sVru = new Float64Array(nScen);
+  const sHeavy = new Float64Array(nScen);
+  const sRearEv = new Float64Array(nScen);
+  const sRearNear = new Float64Array(nScen);
+  const sPairKeep = new Float64Array(nScen);
   for (let s = 0; s < nScen; s++) {
     const sc = pred.scenarios[s];
-    const dims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, rearEvent: 0, rearNear: 0, pairKeep: 1 };
-    for (let i = 0; i < pairs.length; i++) {
-      let b = 0;
-      if (sc.picks.length && sc.picks[0][0] === i) b = sc.picks[0][1];
-      const r = pairs[i][b];
-      for (const key of ["front", "rear", "lateral", "vru", "heavy", "rearEvent", "rearNear"]) if (r[key] > dims[key]) dims[key] = r[key];
-      dims.pairKeep *= 1 - sat01(r.pairRisk);
+    const pickIdx = sc.picks.length ? sc.picks[0][0] : -1;
+    const pickBr = sc.picks.length ? sc.picks[0][1] : 0;
+    let dFront = 0, dRear = 0, dLat = 0, dVru = 0, dHeavy = 0, dRearEv = 0, dRearNear = 0, keep = 1;
+    for (let i = 0; i < nParts; i++) {
+      const r = pairs[i][i === pickIdx ? pickBr : 0];
+      if (r.front > dFront) dFront = r.front;
+      if (r.rear > dRear) dRear = r.rear;
+      if (r.lateral > dLat) dLat = r.lateral;
+      if (r.vru > dVru) dVru = r.vru;
+      if (r.heavy > dHeavy) dHeavy = r.heavy;
+      if (r.rearEvent > dRearEv) dRearEv = r.rearEvent;
+      if (r.rearNear > dRearNear) dRearNear = r.rearNear;
+      keep *= 1 - sat01(r.pairRisk);
     }
-    scenDims[s] = dims;
+    sFront[s] = dFront;
+    sRear[s] = dRear;
+    sLat[s] = dLat;
+    sVru[s] = dVru;
+    sHeavy[s] = dHeavy;
+    sRearEv[s] = dRearEv;
+    sRearNear[s] = dRearNear;
+    sPairKeep[s] = keep;
     scenWeights[s] = sc.weight;
   }
 
@@ -932,28 +1084,55 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
     (p) => (p.relForwardM ?? 0) > 1.0 && (p.relForwardM ?? 99) < 39.5,
   );
   const longRangeUnverifiedQueue =
-    centerFreeM < 45 && v0 > 18.0 && !hasNearForwardTrack && rearApproachMps < 2.2;
+    v0 > 23.5
+      ? Boolean(hz.centerBlocked) && centerFreeM < 96 && !hasNearForwardTrack
+      : centerFreeM < 45 && v0 > 18.0 && !hasNearForwardTrack && rearApproachMps < 2.2;
   const unverifiedFlankQueuePenalty =
-    longRangeUnverifiedQueue && endSpeed > v0 - 3.5 && Math.abs(lateralShiftM) > 1.4 ? 0.28 : 0;
-  const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty;
+    longRangeUnverifiedQueue && Math.abs(lateralShiftM) > 1.4
+      ? rearApproachMps < 2.2
+        ? endSpeed > (v0 > 23.5 ? Math.min(v0 - 4.0, 26.0) : v0 - 3.5)
+          ? 0.28
+          : 0
+        : v0 > 26.5 && endSpeed > v0 - 2.2
+          ? 0.12
+          : 0
+      : 0;
+  let postHorizonFrontalRisk = 0;
+  if (v0 > 23.5 && tail.frontGapM !== null && tail.frontClosingMps > 4.0) {
+    const reqTailGap = (tail.frontClosingMps * tail.frontClosingMps) / (2 * Math.max(2.5, aMax * 0.92));
+    if (tail.frontGapM < reqTailGap * 0.92) {
+      postHorizonFrontalRisk = 0.72 * sat01((reqTailGap - tail.frontGapM) / Math.max(8, reqTailGap));
+    }
+  }
+  const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty + postHorizonFrontalRisk;
 
   // ---- per-scenario cumulative risk, CVaR --------------------------------------------------------
   const cumulative = new Float64Array(nScen);
   const expected = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
-  let worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
+  const worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
   for (let s = 0; s < nScen; s++) {
-    const d = scenDims[s];
-    const secondary = sat01((induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0) + sightlineOcclusionPenalty);
+    const dFront = Math.max(sFront[s], postHorizonFrontalRisk);
+    const dRear = sRear[s];
+    const dLat = sLat[s];
+    const dVru = sVru[s];
+    const dHeavy = sHeavy[s];
+    const secondary = sat01((induced ? Math.max(sRearEv[s], 0.5 * sRearNear[s]) : 0) + sightlineOcclusionPenalty);
     cumulative[s] = sat01(
-      cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality) +
+      cumulativeFromRisks(sPairKeep[s], { boundary, stability, feasibility, uncertainty }, recoveryQuality) +
         extraHorizonPenalty,
     );
     const w = scenWeights[s];
-    for (const key of ["front", "rear", "lateral", "vru", "heavy"]) {
-      expected[key] += w * d[key];
-      if (d[key] > worstDims[key]) worstDims[key] = d[key];
-    }
+    expected.front += w * dFront;
+    expected.rear += w * dRear;
+    expected.lateral += w * dLat;
+    expected.vru += w * dVru;
+    expected.heavy += w * dHeavy;
     expected.secondary += w * secondary;
+    if (dFront > worstDims.front) worstDims.front = dFront;
+    if (dRear > worstDims.rear) worstDims.rear = dRear;
+    if (dLat > worstDims.lateral) worstDims.lateral = dLat;
+    if (dVru > worstDims.vru) worstDims.vru = dVru;
+    if (dHeavy > worstDims.heavy) worstDims.heavy = dHeavy;
     if (secondary > worstDims.secondary) worstDims.secondary = secondary;
   }
   let cumulativeRisk = 0;
@@ -1109,6 +1288,8 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
     strategyDef: strategy,
     ctx: options.keepContext ? roll.ctx : undefined,
   };
+  Object.defineProperty(result, "_roll", { value: roll, enumerable: false, configurable: true });
+  Object.defineProperty(result, "_pred", { value: pred, enumerable: false, configurable: true });
   if (options.includePrediction) result.prediction = pred;
   return result;
 }
@@ -1327,7 +1508,8 @@ export function planEmergencyStrategies(worldState, options = {}) {
     dt: options.dt,
     escapeAvailable: options.escapeAvailable,
     allowGroundTruthOracle: options.allowGroundTruthOracle,
-    predictorOptions: options.predictorOptions,
+    predictorOptions: options.predictorOptions ?? { maxAlternateParticipants: 4 },
+    includeTrajectory: options.includeAllTrajectories === true,
   };
   const rollouts = options.precomputed ? options.precomputed.rollouts.slice() : [];
   if (!options.precomputed) {
@@ -1347,10 +1529,11 @@ export function planEmergencyStrategies(worldState, options = {}) {
     const pool = result.ranking.filter(
       (x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null,
     );
-    const ordered = pool.slice(0, topK);
-    if (ordered.length === topK && pool.length > topK) {
-      const kthScore = ordered[topK - 1].score;
-      for (let i = topK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
+    const effK = pool.length > 0 && pool[0].r.accepted && pool[0].r.cumulativeRisk < 0.008 ? 1 : topK;
+    const ordered = pool.slice(0, effK);
+    if (ordered.length === effK && pool.length > effK) {
+      const kthScore = ordered[effK - 1].score;
+      for (let i = effK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
         ordered.push(pool[i]);
       }
     }
@@ -1371,12 +1554,19 @@ export function planEmergencyStrategies(worldState, options = {}) {
       if (result.selected !== bestBefore.selected && result.selected.variantOf !== null) refinedFrom = bestBefore.selected.strategyId;
     }
   }
-  if (options.includePrediction) {
-    const sel = result.selected;
-    const again = rolloutCandidateStrategy(worldState, sel.strategyDef, { ...base, params: sel.params, includePrediction: true });
-    again.params = sel.params;
-    again.refinedFrom = sel.refinedFrom;
-    result = { ...result, selected: again };
+  if (result.selected && !result.selected.predictedTrajectory && result.selected._roll) {
+    result.selected.predictedTrajectory = buildTrajectory(result.selected._roll);
+  }
+  if (options.includePrediction && result.selected) {
+    if (result.selected._pred) {
+      result.selected.prediction = result.selected._pred;
+    } else {
+      const sel = result.selected;
+      const again = rolloutCandidateStrategy(worldState, sel.strategyDef, { ...base, includeTrajectory: true, params: sel.params, includePrediction: true });
+      again.params = sel.params;
+      again.refinedFrom = sel.refinedFrom;
+      result = { ...result, selected: again };
+    }
   }
   let humanContinue = options.precomputed?.humanContinue ?? null;
   if (!humanContinue && options.evaluateNoIntervention !== false) {
@@ -1667,12 +1857,17 @@ export function invokeTemporalPolicy(policy, obsWindow, observation, extra = {})
   return normalizePolicyResult(raw);
 }
 
+const OBS_NAME_TO_INDEX = Object.freeze(
+  Object.fromEntries(EMERGENCY_OBS_FEATURE_NAMES.map((n, i) => [n, i])),
+);
+const _tailFlatScratch = new Float32Array(EMERGENCY_TEMPORAL_WINDOW * EMERGENCY_OBS_DIM);
+
 /** Approximate observation vector at the end of a rollout (for RL value bootstrapping). */
-export function projectObservationAtTail(worldState, rollout) {
-  const v = Float32Array.from(worldState.observationVector);
-  const idx = (n) => EMERGENCY_OBS_FEATURE_NAMES.indexOf(n);
+export function projectObservationAtTail(worldState, rollout, outVec = null) {
+  const v = outVec ?? Float32Array.from(worldState.observationVector);
+  if (outVec) v.set(worldState.observationVector);
   const set = (n, x) => {
-    v[idx(n)] = clamp(fin(x), -1, 1);
+    v[OBS_NAME_TO_INDEX[n]] = clamp(fin(x), -1, 1);
   };
   const t = rollout.tail;
   const road = worldState.road;
@@ -2006,10 +2201,13 @@ function rlScoreAdjust(prior, valueByStrategy, valueScale) {
   };
 }
 
+const _tailVecScratch = new Float32Array(EMERGENCY_OBS_DIM);
+
 function tailValuesForTopStrategies(worldState, plan, pc, context, k = 6) {
   const values = new Map();
   if (!pc.policy || !pc.window) return values;
-  const base = pc.window.frames.slice();
+  const base = pc.window.frames;
+  const winSize = pc.window.size;
   const sorted = plan.rollouts
     .filter((r) => r.strategyIndex >= 0 && r.variantOf === null)
     .sort((a, b) => a.cumulativeRisk - b.cumulativeRisk);
@@ -2020,12 +2218,19 @@ function tailValuesForTopStrategies(worldState, plan, pc, context, k = 6) {
       candidates.push(sorted[i]);
     }
   }
+  const flatBuf = winSize === EMERGENCY_TEMPORAL_WINDOW ? _tailFlatScratch : new Float32Array(winSize * EMERGENCY_OBS_DIM);
+  const prevCount = Math.max(0, base.length - 1);
+  for (let slot = 0; slot < winSize - 1; slot++) {
+    const src = prevCount === 0 ? null : base[Math.max(0, prevCount - (winSize - 1) + slot)] ?? base[0];
+    if (src) flatBuf.set(src, slot * EMERGENCY_OBS_DIM);
+  }
   for (const r of candidates) {
-    const tailVec = projectObservationAtTail(worldState, r);
-    const win = new TemporalObservationWindow();
-    for (let i = 0; i < Math.max(0, base.length - 1); i++) win.push(base[i]);
-    win.push(tailVec);
-    const res = invokeTemporalPolicy(pc.policy, win.flatten(), tailVec, { worldState, context, tail: true, hiddenState: pc.current?.hiddenState ?? null });
+    const tailVec = projectObservationAtTail(worldState, r, _tailVecScratch);
+    if (prevCount === 0) {
+      for (let slot = 0; slot < winSize - 1; slot++) flatBuf.set(tailVec, slot * EMERGENCY_OBS_DIM);
+    }
+    flatBuf.set(tailVec, (winSize - 1) * EMERGENCY_OBS_DIM);
+    const res = invokeTemporalPolicy(pc.policy, flatBuf, tailVec, { worldState, context, tail: true, hiddenState: pc.current?.hiddenState ?? null });
     if (res && res.value !== null) values.set(r.strategyIndex, res.value);
   }
   return values;
@@ -2145,7 +2350,7 @@ export const CandidateE_LearnedWorldModelPlanner = Object.freeze({
         allowGroundTruthOracle: context.allowGroundTruthOracle,
         horizonS: context.horizonS,
         dt: context.dt,
-        refineTopK: context.refineTopK === 0 ? 0 : 3,
+        refineTopK: context.refineTopK === 0 ? 0 : (context.refineTopK ?? 3),
       },
       { worldModel: { kind: WORLD_MODEL_IDS.LEARNED, residualModelTrained: model.trainSteps > 0, trainSteps: model.trainSteps } },
     );
@@ -2320,6 +2525,23 @@ export function decideEmergencyStrategy(worldState, context = {}) {
 export const REPLAN_DEVIATION_M = 1.1;
 export const REPLAN_RISK_SPIKE = 0.35;
 
+export function isWorldStateCalmForMonitoring(worldState) {
+  const hz = worldState?.hazards;
+  if (!hz) return false;
+  return (
+    (hz.frontTtcS ?? 6) >= 3.8 &&
+    (hz.rearTtcS ?? 6) >= 2.8 &&
+    !hz.cutInThreat &&
+    !hz.vruInPath &&
+    (hz.criticalHazardScore ?? 0) < 0.12 &&
+    (hz.emergingHazardScore ?? 0) < 0.16 &&
+    (hz.conflictScore ?? 0) < 0.15 &&
+    !hz.centerBlocked &&
+    !hz.allForwardSealed &&
+    (hz.occlusionMaxProb ?? 0) < HIGH_RISK_ZONE_PROB
+  );
+}
+
 function cloneCtx(ctx, worldState, ageS) {
   return {
     ...ctx,
@@ -2328,7 +2550,8 @@ function cloneCtx(ctx, worldState, ageS) {
     urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
     timeOffsetS: ageS,
     steerSaturatedSteps: 0,
-    cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 },
+    cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+    cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
   };
 }
 
@@ -2351,6 +2574,17 @@ function plannedCorridorIds(strategy) {
  * a participant deviates from its prediction by > 1.1 m (two consecutive checks), or the committed
  * strategy's risk spikes by > 0.35. New plans start from the live steering state (continuity).
  */
+function corridorPassableMask(ws) {
+  let mask = 0;
+  const corrs = ws?.corridors;
+  if (!corrs) return 0;
+  const n = Math.min(corrs.length, 16);
+  for (let i = 0; i < n; i++) {
+    if (corrs[i]?.passable) mask |= 1 << i;
+  }
+  return mask;
+}
+
 export function createEmergencyReplanner(options = {}) {
   const st = {
     plan: null,
@@ -2358,7 +2592,17 @@ export function createEmergencyReplanner(options = {}) {
     lastReplanReason: null,
     lastTS: null,
     lastReplanTS: -1e9,
+    lastReplanCheckTS: -1e9,
+    lastReplanCheckScanTick: -999,
+    lastRejectedReplanTS: -1e9,
+    lastRejectedReason: null,
+    lastRejectedCorridorMask: 0,
+    lastRejectedCutIn: false,
+    lastRejectedVru: false,
+    lastNonInterveneScanTick: -999,
+    lastNonInterveneDecision: null,
     lastRiskTS: -1e9,
+    lastRiskScanTick: -999,
     deviationStreak: 0,
   };
 
@@ -2417,6 +2661,11 @@ export function createEmergencyReplanner(options = {}) {
     };
     st.deviationStreak = 0;
     st.lastRiskTS = tS;
+    st.lastRejectedReplanTS = -1e9;
+    st.lastRejectedReason = null;
+    st.lastRejectedCorridorMask = 0;
+    st.lastRejectedCutIn = false;
+    st.lastRejectedVru = false;
   }
 
   function detectTrigger(ws, tS) {
@@ -2454,9 +2703,21 @@ export function createEmergencyReplanner(options = {}) {
         (p) => (p.relForwardM ?? 0) < -2 && (p.relForwardM ?? -99) > -35 && Math.abs(p.relRightM ?? 0) < 2.4,
       );
       const minCaptureAge = hasRearFollower ? 1.25 : 0.68;
-      const stopNeedM = Math.max(18, (ws.ego.speed ?? 0) * 1.85);
+      const vNow = ws.ego.speed ?? 0;
+      const hsCenterClearInLane =
+        vNow > 23.5 && (ws.hazards?.frontTtcS ?? 6) >= 3.5 && (byId.CENTER?.freeDistanceM ?? 99) > 26;
+      const baseStopNeedM = Math.max(18, vNow <= 23.5 ? vNow * 1.85 : 43);
+      const hsInLaneStopNeedM =
+        vNow > 23.5 && (ws.hazards?.frontTtcS ?? 6) < 2.8
+          ? Math.min(
+              94,
+              (vNow * vNow) / (2 * Math.max(2.5, (ws.ego.maxBrakeMps2 ?? 8) * 0.88)) + 0.4 * vNow + 3,
+            )
+          : 0;
+      const stopNeedM = Math.max(baseStopNeedM, hsInLaneStopNeedM);
       if (
         !enRoute &&
+        !hsCenterClearInLane &&
         age >= minCaptureAge &&
         plan.strategy.family !== "brake" &&
         ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)
@@ -2501,9 +2762,13 @@ export function createEmergencyReplanner(options = {}) {
     st.deviationStreak = dev > REPLAN_DEVIATION_M ? st.deviationStreak + 1 : 0;
     if (st.deviationStreak >= 2) return "prediction-deviation";
     // 3) risk of the committed strategy spikes over its full receding horizon or becomes rejected
-    const riskCadenceS = ws.hazards?.cutInThreat || (ws.hazards?.frontTtcS ?? 99) < 1.5 ? 0.05 : 0.1;
-    if (tS - st.lastRiskTS >= riskCadenceS) {
+    const scanTickNow = ws.sources?.scanTick ?? -1;
+    const urgentRiskCheck = Boolean(ws.hazards?.cutInThreat) || (ws.hazards?.frontTtcS ?? 99) < 1.5;
+    const riskCadenceS = urgentRiskCheck ? 0.05 : 0.1;
+    const newScanForRisk = urgentRiskCheck || scanTickNow < 0 || scanTickNow !== st.lastRiskScanTick || Boolean(ws.sources?.camera);
+    if (newScanForRisk && tS - st.lastRiskTS >= riskCadenceS) {
       st.lastRiskTS = tS;
+      st.lastRiskScanTick = scanTickNow;
       const r = rolloutCandidateStrategy(ws, plan.strategy, {
         ctx: cloneCtx(plan.ctx, ws, age),
         horizonS: DEFAULT_HORIZON_S,
@@ -2547,6 +2812,18 @@ export function createEmergencyReplanner(options = {}) {
       st.replanCount = 0;
       st.lastReplanReason = null;
       st.lastTS = null;
+      st.lastReplanTS = -1e9;
+      st.lastReplanCheckTS = -1e9;
+      st.lastReplanCheckScanTick = -999;
+      st.lastRejectedReplanTS = -1e9;
+      st.lastRejectedReason = null;
+      st.lastRejectedCorridorMask = 0;
+      st.lastRejectedCutIn = false;
+      st.lastRejectedVru = false;
+      st.lastNonInterveneScanTick = -999;
+      st.lastNonInterveneDecision = null;
+      st.lastRiskTS = -1e9;
+      st.lastRiskScanTick = -999;
       st.deviationStreak = 0;
     },
     /** Advance one control tick and return the current decision with a fresh executable command. */
@@ -2556,31 +2833,112 @@ export function createEmergencyReplanner(options = {}) {
       const tS = worldState.tS;
       const dtTick = st.lastTS === null ? STEP : Math.max(1e-3, tS - st.lastTS);
       st.lastTS = tS;
-      const decideCtx = { ...context, includePrediction: true, candidate: undefined, replanner: undefined };
+      const scanTick = worldState.sources?.scanTick ?? -1;
+      const hzNow = worldState.hazards ?? {};
       let decision = null;
       let replanned = false;
       let reason = null;
 
       if (!st.plan) {
+        if (context.allowCalmSkip === true && isWorldStateCalmForMonitoring(worldState)) {
+          const maintainStrat = RECOVERY_STRATEGY_CATALOG[MAINTAIN_STRATEGY_INDEX];
+          return baseDecision(candidate.id, worldState, {
+            strategyIndex: MAINTAIN_STRATEGY_INDEX,
+            strategyId: maintainStrat.id,
+            strategyLabel: maintainStrat.label,
+            family: maintainStrat.family,
+            intervene: false,
+            interventionReason: "calm-cruise-fast-path",
+            confidence: 1,
+            accepted: true,
+            rejectionReason: null,
+            unavoidableEmergency: false,
+            minimumRiskMitigation: false,
+            command: null,
+            rollout: null,
+            baselineRisk: 0,
+            evaluations: [],
+            computeMs: 0,
+            activePlan: null,
+            replanned: false,
+          });
+        }
+        if (
+          st.lastNonInterveneDecision &&
+          scanTick >= 0 &&
+          scanTick === st.lastNonInterveneScanTick &&
+          !worldState.sources?.camera &&
+          (hzNow.frontTtcS ?? 6) >= 2.1 &&
+          !hzNow.cutInThreat &&
+          !hzNow.vruInPath &&
+          !hzNow.allForwardSealed
+        ) {
+          return {
+            ...st.lastNonInterveneDecision,
+            tick: worldState.tick,
+            tS,
+            activePlan: null,
+            replanned: false,
+          };
+        }
+        const decideCtx = { ...context, includePrediction: true, candidate: undefined, replanner: undefined };
         decision = candidate.decide(worldState, decideCtx);
         if (decision.intervene && decision.rollout) {
           st.replanCount = 0;
           st.lastReplanReason = "initial-commit";
+          st.lastNonInterveneDecision = null;
+          st.lastNonInterveneScanTick = -999;
           startPlan(worldState, decision, tS);
           st.lastReplanTS = tS;
+          st.lastReplanCheckTS = tS;
+          st.lastReplanCheckScanTick = scanTick;
           replanned = true;
         } else {
+          st.lastNonInterveneScanTick = scanTick;
+          st.lastNonInterveneDecision = decision;
           return { ...decision, activePlan: null, replanned: false };
         }
       } else {
         const plan = st.plan;
         plan.planAgeS = tS - plan.startTS;
-        const fastCooldown = Boolean(worldState.hazards?.cutInThreat) || (worldState.hazards?.frontTtcS ?? 99) < 1.4;
+        const fastCooldown = Boolean(hzNow.cutInThreat) || (hzNow.frontTtcS ?? 99) < 1.4;
         const effCooldownS = fastCooldown ? Math.min(options.cooldownS ?? 0.12, 0.05) : (options.cooldownS ?? 0.12);
         if (plan.planAgeS >= plan.horizonS) reason = "plan-horizon-complete";
-        else if (tS - st.lastReplanTS >= effCooldownS) reason = detectTrigger(worldState, tS);
-        else st.deviationStreak = 0;
+        else if (tS - st.lastReplanTS >= effCooldownS) {
+          reason = detectTrigger(worldState, tS);
+        } else {
+          st.deviationStreak = 0;
+        }
+        const sameScanAlreadyChecked =
+          !fastCooldown &&
+          scanTick >= 0 &&
+          scanTick === st.lastReplanCheckScanTick &&
+          !worldState.sources?.camera &&
+          tS - st.lastReplanCheckTS < 0.11;
+        if (reason && reason !== "plan-horizon-complete" && sameScanAlreadyChecked) {
+          reason = null;
+        }
+        const inLaneBrakePlan = plan.strategy.family === "brake";
+        if (
+          inLaneBrakePlan &&
+          reason &&
+          reason !== "plan-horizon-complete" &&
+          !hzNow.hasLateralEscape &&
+          tS - st.lastRejectedReplanTS < 0.45
+        ) {
+          const curMask = corridorPassableMask(worldState);
+          if (
+            (curMask & ~st.lastRejectedCorridorMask) === 0 &&
+            (!hzNow.cutInThreat || st.lastRejectedCutIn) &&
+            (!hzNow.vruInPath || st.lastRejectedVru)
+          ) {
+            reason = null;
+            st.deviationStreak = 0;
+          }
+        }
         if (reason) {
+          st.lastReplanCheckTS = tS;
+          st.lastReplanCheckScanTick = scanTick;
           const curRoll =
             reason === "plan-horizon-complete"
               ? null
@@ -2591,10 +2949,16 @@ export function createEmergencyReplanner(options = {}) {
                   predictor: options.riskPredictor ?? "probabilistic",
                   includeTrajectory: false,
                 }));
-          decision = candidate.decide(worldState, {
-            ...decideCtx,
+          const recentlyRejected = tS - st.lastRejectedReplanTS < 0.25 && plan.planAgeS > 0.35;
+          const decideCtx = {
+            ...context,
+            includePrediction: true,
+            candidate: undefined,
+            replanner: undefined,
             previousStrategyIndex: plan.strategyIndex,
-          });
+            ...(recentlyRejected && context.refineTopK !== 0 ? { refineTopK: 1 } : {}),
+          };
+          decision = candidate.decide(worldState, decideCtx);
           const hazardClear =
             worldState.hazards.criticalHazardScore < 0.15 &&
             worldState.hazards.emergingHazardScore < 0.25 &&
@@ -2655,6 +3019,19 @@ export function createEmergencyReplanner(options = {}) {
             st.lastReplanTS = tS;
             replanned = true;
           } else {
+            if (reason === "prediction-deviation" && curRoll?._pred) {
+              plan.predicted.clear();
+              for (const part of curRoll._pred.participants) {
+                plan.predicted.set(part.trackId, { x: part.branches[0].x, z: part.branches[0].z, dt: curRoll._pred.stepDt });
+              }
+              plan.predictedAnchorTS = tS;
+            }
+            st.lastRejectedReplanTS = tS;
+            st.lastRejectedReason = reason;
+            st.lastRejectedCorridorMask = corridorPassableMask(worldState);
+            st.lastRejectedCutIn = Boolean(hzNow.cutInThreat);
+            st.lastRejectedVru = Boolean(hzNow.vruInPath);
+            st.deviationStreak = 0;
             decision = null;
           }
         }

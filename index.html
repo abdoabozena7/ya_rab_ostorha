@@ -213,6 +213,27 @@
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg>
         </button>
       </div>
+      <details id="vehicleSpeedSettings" class="graphics-settings" open>
+        <summary><span>Vehicle Speed</span><span id="settingsVehicleSpeedSummary">1.45× · All Cars</span></summary>
+        <p>Scales physical vehicle top speed (km/h), acceleration, and high-speed braking without altering the 60 Hz simulation clock.</p>
+        <div class="graphics-slider">
+          <label for="settingsVehicleSpeedRange">Physical speed multiplier</label>
+          <output id="settingsVehicleSpeedValue" for="settingsVehicleSpeedRange">1.45× · 102 km/h</output>
+          <input id="settingsVehicleSpeedRange" type="range" min="0.75" max="3.0" step="0.05" value="1.45" aria-label="Settings physical vehicle speed multiplier" />
+        </div>
+        <div class="vehicle-speed-presets vehicle-speed-presets--drawer" role="group" aria-label="Settings vehicle speed presets">
+          <button type="button" data-speed-preset="1">1×</button>
+          <button type="button" data-speed-preset="1.45" aria-pressed="true">1.45×</button>
+          <button type="button" data-speed-preset="2">2×</button>
+          <button type="button" data-speed-preset="2.5">2.5×</button>
+        </div>
+        <label for="settingsVehicleSpeedScope">Speed scope
+          <select id="settingsVehicleSpeedScope">
+            <option value="all" selected>All Cars (Player + Traffic + Police)</option>
+            <option value="player">My Car Only</option>
+          </select>
+        </label>
+      </details>
       <details id="graphicsSettings" class="graphics-settings">
         <summary><span>Graphics</span><span id="graphicsSummaryValue">Auto</span></summary>
         <p>Applies instantly. The current drive and camera sensing stay unchanged.</p>
@@ -662,6 +683,22 @@
       <div class="drive-state">
         <button id="aiToggleBtn">Manual drive</button
         ><span id="safetyStatus">Ready</span>
+      </div>
+      <div id="vehicleSpeedHud" class="vehicle-speed-hud" role="group" aria-label="Physical vehicle speed control" title="Physical car speed (Hotkeys: [ slower · ] faster)">
+        <div class="vehicle-speed-hud__top">
+          <label class="vehicle-speed-hud__label" for="vehicleSpeedRange">Speed</label>
+          <output id="vehicleSpeedValue" for="vehicleSpeedRange">1.45× · 102 km/h</output>
+          <button id="vehicleSpeedScopeBtn" type="button" aria-pressed="true" title="Toggle All Vehicles vs My Car Only">All Cars</button>
+        </div>
+        <div class="vehicle-speed-hud__controls">
+          <input id="vehicleSpeedRange" type="range" min="0.75" max="3.0" step="0.05" value="1.45" aria-label="Physical vehicle speed multiplier" />
+          <div class="vehicle-speed-presets" role="group" aria-label="Quick vehicle speed presets">
+            <button type="button" data-speed-preset="1">1×</button>
+            <button type="button" data-speed-preset="1.45" aria-pressed="true">1.45×</button>
+            <button type="button" data-speed-preset="2">2×</button>
+            <button type="button" data-speed-preset="2.5">2.5×</button>
+          </div>
+        </div>
       </div>
     </section>
     <footer>

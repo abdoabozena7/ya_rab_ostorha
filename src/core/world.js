@@ -101,7 +101,7 @@ import {
   recordHighwayFollowerGuardImpact,
   stepSequentialDecisionCoPilot,
 } from "../reinforcement/sequential-copilot.js";
-import { stepEmergencyScenarioActors } from "./emergency-scenario-library.js";
+import { getActiveEmergencyScenarioRun, stepEmergencyScenarioActors } from "./emergency-scenario-library.js";
 import {
   EMERGENCY_INTELLIGENCE_VERSION,
   getLiveEmergencySession,
@@ -136,9 +136,15 @@ import {
   isNitroEngaged,
   nitroBoostLimits,
   pursuitCommand,
+  setActorSpeedControlInfo,
   stepNitroTank,
   validatePursuitAction,
 } from "./pursuit-controls.js";
+import {
+  patrolSpeedScaleFactor,
+  setGtaSpeedControlMeta,
+  syncGtaPursuitSpeedControl,
+} from "./pursuit-gta.js";
 import {
   observePursuit, selectPursuitRoute, selectStreetPursuitRoute,
   createArcadeLearner, decidePursuit, validatePursuitPolicy, PURSUIT_DECISION_TICKS,
@@ -265,9 +271,13 @@ function freezePath(path) {
 const manualControlMap = new WeakMap();
 const driveNitroMap = new WeakMap();
 const pinnedActors = new WeakMap();
+const vehicleSpeedControlMap = new WeakMap();
+const actorBaseMaxSpeedMap = new WeakMap();
+const actorBaseSpecMap = new WeakMap();
 const actorTerrainMap = new WeakMap();
 const distantStaticClearCache = new WeakMap();
 const distantWorldVehicleCmdCache = new WeakMap();
+const distantPedClearUntilMap = new WeakMap();
 const vehicleSingleRoadCache = new WeakMap();
 const worldRoadGridCache = new WeakMap();
 const worldMovedPosePool = new WeakMap();
@@ -714,6 +724,57 @@ function bodyInsideSingleRoadFast(body, road, margin) {
   return false;
 }
 
+function computeUnscaledFreePlayerMaxSpeed(world, model) {
+  const dims = playerVehicleDimensions({ vehicleModel: model });
+  const microbus = model === KING_LONG_MICROBUS_ID;
+  const cityLimit = world.config.speedLimit / 3.6;
+  return microbus ? Math.min(cityLimit, dims.maxSpeedMps) : cityLimit;
+}
+
+function computeScaledFreePlayerMaxSpeed(world, model, scale) {
+  const dims = playerVehicleDimensions({ vehicleModel: model });
+  const microbus = model === KING_LONG_MICROBUS_ID;
+  const cityLimit = world.config.speedLimit / 3.6;
+  const baseFreeMaxSpeed = microbus ? Math.min(cityLimit, dims.maxSpeedMps) : cityLimit;
+  if (scale > 1.0 && world.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+    return Math.max(cityLimit, microbus ? 16.5 : 19.5) * scale;
+  }
+  if (scale > 1.0 && world.environment === "metro") {
+    return (microbus ? dims.maxSpeedMps : cityLimit) * scale;
+  }
+  return baseFreeMaxSpeed * scale;
+}
+
+function computeScaledPlayerSpec(baseSpec, scale, scope) {
+  const accelMult = Math.max(0.5, 1 + 0.85 * (scale - 1));
+  const next = { ...baseSpec };
+  next.acceleration = (baseSpec.acceleration ?? VEHICLE.acceleration) * accelMult;
+  if (Number.isFinite(baseSpec.liveManualAcceleration)) {
+    next.liveManualAcceleration = baseSpec.liveManualAcceleration * accelMult;
+  }
+  if (scale > 1.0) {
+    next.braking = (baseSpec.braking ?? VEHICLE.braking) * (1 + 0.38 * (scale - 1));
+    if (Number.isFinite(baseSpec.tireGripMps2) || baseSpec.realisticDynamics) {
+      next.tireGripMps2 = (baseSpec.tireGripMps2 ?? 8) * (1 + 0.42 * (scale - 1));
+    }
+  }
+  next.speedControlScale = scale;
+  next.speedControlScope = scope;
+  return next;
+}
+
+function buildScaledDrivingRoads(baseRoads, mult) {
+  if (!Array.isArray(baseRoads) || mult === 1) return baseRoads;
+  return Object.freeze(
+    baseRoads.map((r) =>
+      Object.freeze({
+        ...r,
+        ...(Number.isFinite(r.speedLimitMps) ? { speedLimitMps: r.speedLimitMps * mult } : {}),
+      }),
+    ),
+  );
+}
+
 /** Authoritative, DOM-free simulation. Only step() commits movement. */
 export class World {
   constructor(options = {}, environment = "city") {
@@ -971,7 +1032,200 @@ export class World {
       if (this.terrain) actorTerrainMap.set(actor, this.terrain);
     }
     this.sensorProcessor = new RangeSignalProcessor();
+    if (options.vehicleSpeedScale !== undefined || options.vehicleSpeedScope !== undefined) {
+      const initState = this.setVehicleSpeedControl({
+        scale: options.vehicleSpeedScale ?? 1.0,
+        scope: options.vehicleSpeedScope ?? "all",
+      });
+      this.config.vehicleSpeedScale = initState.scale;
+      this.config.vehicleSpeedScope = initState.scope;
+    }
     this.updateSensors();
+  }
+  getVehicleSpeedControl() {
+    const state = vehicleSpeedControlMap.get(this);
+    const scale = state ? state.scale : 1.0;
+    const scope = state ? state.scope : "all";
+    const maxSpeed = this.player?.maxSpeed ?? 0;
+    return {
+      scale,
+      scope,
+      playerMaxSpeedMps: Number(maxSpeed.toFixed(2)),
+      playerMaxSpeedKmh: Math.round(maxSpeed * 3.6),
+      simTimeScale: 1,
+      stepDt: STEP,
+    };
+  }
+  setVehicleSpeedControl(options) {
+    const prev = vehicleSpeedControlMap.get(this);
+    const resetDefaults =
+      options === undefined ||
+      (options && typeof options === "object" && options.scale === undefined && options.scope === undefined);
+    const rawScale = resetDefaults
+      ? 1.0
+      : options?.scale !== undefined
+        ? Number(options.scale)
+        : (prev?.scale ?? 1.0);
+    const scale = Math.round(clamp(Number.isFinite(rawScale) ? rawScale : 1.0, 0.75, 3.0) * 100) / 100;
+    const rawScope = resetDefaults
+      ? "all"
+      : options?.scope !== undefined
+        ? options.scope
+        : (prev?.scope ?? "all");
+    const scope = rawScope === "player" ? "player" : "all";
+    let state = prev;
+    if (!state) {
+      state = {
+        scale,
+        scope,
+        baseDistrictDrivingRoads: this.district?.drivingRoads ?? null,
+        baseDrivingRoads: this.drivingRoads,
+        roadsScale: 1,
+        roadsTrafficScale: 1,
+        trafficDrivingRoads: this.district?.drivingRoads ?? this.drivingRoads,
+        playerDrivingRoads: this.district?.drivingRoads ?? this.drivingRoads,
+        baseChaseMaxSpeed: null,
+        baseChaseSpec: null,
+        surviveSpecialCaps: null,
+        lastEmgRun: null,
+      };
+      vehicleSpeedControlMap.set(this, state);
+    } else {
+      state.scale = scale;
+      state.scope = scope;
+    }
+    this._applyVehicleSpeedControl(state);
+    return this.getVehicleSpeedControl();
+  }
+  _applyVehicleSpeedControl(state = vehicleSpeedControlMap.get(this)) {
+    if (!state || !this.player) return;
+    const { scale: s, scope } = state;
+    const sTraffic = scope === "all" ? s : 1.0;
+    const model =
+      this.player.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+    setActorSpeedControlInfo(this.player, { scale: s, scope });
+
+    if (this.district && state.baseDistrictDrivingRoads) {
+      if (state.roadsTrafficScale !== sTraffic || state.roadsScale !== s) {
+        state.trafficDrivingRoads = buildScaledDrivingRoads(state.baseDistrictDrivingRoads, sTraffic);
+        state.playerDrivingRoads =
+          s === sTraffic
+            ? state.trafficDrivingRoads
+            : buildScaledDrivingRoads(state.baseDistrictDrivingRoads, s);
+        state.roadsTrafficScale = sTraffic;
+        state.roadsScale = s;
+        for (let i = 0; i < this.actors.length; i++) {
+          distantWorldVehicleCmdCache.delete(this.actors[i]);
+        }
+      }
+      this.district.drivingRoads = state.trafficDrivingRoads;
+      if (!this.pursuit) {
+        this.drivingRoads = state.trafficDrivingRoads;
+      }
+    }
+
+    const trafficAccelMult = Math.max(0.75, 1 + (sTraffic - 1) * 0.85);
+    for (let i = 0; i < this.actors.length; i++) {
+      const actor = this.actors[i];
+      if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+      if (this.pursuit?.patrols?.has(actor)) continue;
+      let baseSpecEntry = actorBaseSpecMap.get(actor);
+      let base = actorBaseMaxSpeedMap.get(actor);
+      if (baseSpecEntry === undefined) {
+        base = actor.maxSpeed;
+        actorBaseMaxSpeedMap.set(actor, base);
+        baseSpecEntry = {
+          hadSpec: actor.spec != null,
+          spec: actor.spec ? { ...actor.spec } : null,
+          appliedSpec: actor.spec,
+          appliedScale: 1,
+        };
+        actorBaseSpecMap.set(actor, baseSpecEntry);
+      } else {
+        // Detect external physics swaps (e.g. Cairo Traffic street-chaos classSpec / maxSpeed replacement)
+        if (actor.spec !== baseSpecEntry.appliedSpec) {
+          baseSpecEntry.hadSpec = actor.spec != null;
+          baseSpecEntry.spec = actor.spec ? { ...actor.spec } : null;
+        }
+        const prevScale = baseSpecEntry.appliedScale || 1;
+        if (base === undefined || Math.abs(actor.maxSpeed - base * prevScale) > 1e-6) {
+          base = actor.maxSpeed / prevScale;
+          actorBaseMaxSpeedMap.set(actor, base);
+        }
+      }
+      if (this.pursuit?.survive && state.surviveSpecialCaps?.has(actor)) continue;
+      actor.maxSpeed = base * sTraffic;
+      if (Math.abs(sTraffic - 1.0) <= 1e-6) {
+        actor.spec = baseSpecEntry.hadSpec ? { ...baseSpecEntry.spec } : null;
+      } else {
+        const baseAccel = baseSpecEntry.spec?.acceleration ?? VEHICLE.acceleration;
+        actor.spec = {
+          ...(baseSpecEntry.spec ?? {}),
+          acceleration: Number((baseAccel * trafficAccelMult).toFixed(4)),
+        };
+      }
+      baseSpecEntry.appliedSpec = actor.spec;
+      baseSpecEntry.appliedScale = sTraffic;
+    }
+
+    const scaledFreeMaxSpeed = computeScaledFreePlayerMaxSpeed(this, model, s);
+    const baseFreeSpec = cityPlayerSpec(this.config, model);
+    const scaledFreeSpec = computeScaledPlayerSpec(baseFreeSpec, s, scope);
+
+    if (this.pursuit?.phase === "running" && this.pursuit.gta) {
+      this.pursuit.gta.normalMaxSpeed = scaledFreeMaxSpeed;
+      state.baseChaseMaxSpeed ??= this.player.maxSpeed;
+      state.baseChaseSpec ??= { ...this.player.spec };
+      this.player.maxSpeed = state.baseChaseMaxSpeed * s;
+      this.player.spec = computeScaledPlayerSpec(state.baseChaseSpec, s, scope);
+      syncGtaPursuitSpeedControl(this.pursuit, this.player, { scale: s, scope });
+    } else {
+      const activeEmgRun = getActiveEmergencyScenarioRun(this);
+      state.lastEmgRun = activeEmgRun;
+      if (activeEmgRun) {
+        const gripFactor = activeEmgRun.plan?.conditions?.gripFactor ?? 1;
+        this.player.spec =
+          gripFactor < 0.999 && Number.isFinite(scaledFreeSpec.tireGripMps2)
+            ? { ...scaledFreeSpec, tireGripMps2: scaledFreeSpec.tireGripMps2 * gripFactor }
+            : scaledFreeSpec;
+        this.player.maxSpeed = Math.max(
+          scaledFreeMaxSpeed,
+          (activeEmgRun.plan?.ego?.speedMps ?? 0) + 3.5,
+        );
+        if (activeEmgRun.saved) {
+          activeEmgRun.saved.maxSpeed = scaledFreeMaxSpeed;
+          activeEmgRun.saved.spec = scaledFreeSpec;
+        }
+      } else {
+        this.player.maxSpeed = scaledFreeMaxSpeed;
+        this.player.spec = scaledFreeSpec;
+      }
+      if (this.pursuit?.phase === "running" && !this.pursuit.gta && this.pursuit.patrols) {
+        const patrolMult = patrolSpeedScaleFactor(sTraffic);
+        for (const patrol of this.pursuit.patrols) {
+          let pBase = actorBaseMaxSpeedMap.get(patrol);
+          if (pBase === undefined) {
+            pBase = patrol.maxSpeed;
+            actorBaseMaxSpeedMap.set(patrol, pBase);
+          }
+          patrol.maxSpeed = pBase * patrolMult;
+        }
+      }
+    }
+
+    if (this.mode === "manual") {
+      const explicitManual = manualControlMap.get(this);
+      if (explicitManual && explicitManual.throttle > 0 && explicitManual.brake === 0) {
+        const preview = pursuitCommand(this.player, explicitManual, STEP);
+        this.input = {
+          ...this.input,
+          targetSpeed: preview.targetSpeed,
+          steer: preview.steer,
+        };
+      } else if (this.input && this.input.targetSpeed > this.player.maxSpeed) {
+        this.input = { ...this.input, targetSpeed: this.player.maxSpeed };
+      }
+    }
   }
   setPinnedActorId(actorId) {
     return setPinnedActorId(this, actorId);
@@ -987,7 +1241,18 @@ export class World {
     const playerDims = id === "player" ? playerVehicleDimensions({ vehicleModel: initialModel }) : PLAYER_VEHICLE;
     const playerMicrobus = initialModel === KING_LONG_MICROBUS_ID;
     const baseMaxSpeed = (this.config.speedLimit / 3.6) * (tuk ? 0.7 : 1);
-    return {
+    const speedCtrlState = id !== "player" ? vehicleSpeedControlMap.get(this) : null;
+    const trafficMult = speedCtrlState && speedCtrlState.scope === "all" ? speedCtrlState.scale : 1;
+    const trafficAccelMult = Math.max(0.75, 1 + (trafficMult - 1) * 0.85);
+    const baseAmbSpec = tuk ? { wheelbase: 1.9 } : null;
+    const scaledAmbSpec =
+      Math.abs(trafficMult - 1.0) <= 1e-6
+        ? baseAmbSpec
+        : {
+            ...(baseAmbSpec ?? {}),
+            acceleration: Number(((baseAmbSpec?.acceleration ?? VEHICLE.acceleration) * trafficAccelMult).toFixed(4)),
+          };
+    const car = {
       id,
       type: "vehicle",
       kind,
@@ -996,8 +1261,10 @@ export class World {
       steer: 0,
       length: id === "player" ? playerDims.lengthM : tuk ? 2.9 : VEHICLE.length,
       width: id === "player" ? playerDims.widthM : tuk ? 1.5 : VEHICLE.width,
-      spec: id === "player" ? cityPlayerSpec(this.config, initialModel) : tuk ? { wheelbase: 1.9 } : null,
-      maxSpeed: id === "player" && playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed,
+      spec: id === "player" ? cityPlayerSpec(this.config, initialModel) : scaledAmbSpec,
+      maxSpeed: id === "player"
+        ? (playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed)
+        : baseMaxSpeed * trafficMult,
       path: [],
       cursor: 0,
       distance: 0,
@@ -1019,6 +1286,19 @@ export class World {
           }
         : {}),
     };
+    if (speedCtrlState) {
+      actorBaseMaxSpeedMap.set(car, baseMaxSpeed);
+    }
+    if (id !== "player") {
+      actorBaseMaxSpeedMap.set(car, baseMaxSpeed);
+      actorBaseSpecMap.set(car, {
+        hadSpec: baseAmbSpec != null,
+        spec: baseAmbSpec ? { ...baseAmbSpec } : null,
+        appliedSpec: car.spec,
+        appliedScale: trafficMult,
+      });
+    }
+    return car;
   }
   get crowdAheadCount() {
     return getCrowdAheadCount(this);
@@ -1371,25 +1651,85 @@ export class World {
     this.districtSpeedState = createDistrictSpeedState();
     if (this.visualPredictor.streamId !== null) this.visualPredictor.reset(this.visualPredictor.streamId);
     this.visualDecision = this.visualState = null;
+    if (vehicleSpeedControlMap.has(this)) {
+      this._applyVehicleSpeedControl();
+    }
     this.sensorProcessor = new RangeSignalProcessor();
     this.actorIndex = new SpatialIndex(this.actors);
     this.updateSensors();
     if (record) this.events.push({ tick: this.tick, command: { type: "player-vehicle", model } });
     return { ok: true, changed: true };
   }
+  _registerAmbientVehicleBaseline(actor) {
+    if (!actor || actor === this.player || actor.type !== "vehicle") return;
+    const unscaledMax = actor.maxSpeed;
+    const hadSpec = actor.spec != null;
+    const unscaledSpec = actor.spec ? { ...actor.spec } : null;
+    actorBaseMaxSpeedMap.set(actor, unscaledMax);
+    const speedState = vehicleSpeedControlMap.get(this);
+    const sTraffic = speedState && speedState.scope === "all" ? speedState.scale : 1;
+    const trafficAccelMult = Math.max(0.75, 1 + (sTraffic - 1) * 0.85);
+    actor.maxSpeed = unscaledMax * sTraffic;
+    if (Math.abs(sTraffic - 1.0) <= 1e-6) {
+      actor.spec = hadSpec ? { ...unscaledSpec } : null;
+    } else {
+      const baseAccel = unscaledSpec?.acceleration ?? VEHICLE.acceleration;
+      actor.spec = {
+        ...(unscaledSpec ?? {}),
+        acceleration: Number((baseAccel * trafficAccelMult).toFixed(4)),
+      };
+    }
+    actorBaseSpecMap.set(actor, {
+      hadSpec,
+      spec: unscaledSpec,
+      appliedSpec: actor.spec,
+      appliedScale: sTraffic,
+    });
+  }
+  _unscaleAmbientVehiclesForModeSwap() {
+    for (let i = 0; i < this.actors.length; i++) {
+      const actor = this.actors[i];
+      if (!actor || actor === this.player || actor.type !== "vehicle" || this.pursuit?.patrols?.has(actor)) continue;
+      const base = actorBaseMaxSpeedMap.get(actor);
+      const entry = actorBaseSpecMap.get(actor);
+      if (entry !== undefined) {
+        if (actor.spec === entry.appliedSpec) {
+          actor.spec = entry.hadSpec ? { ...entry.spec } : null;
+        }
+        const prevScale = entry.appliedScale || 1;
+        if (base !== undefined && Math.abs(actor.maxSpeed - base * prevScale) <= 1e-6) {
+          actor.maxSpeed = base;
+        }
+        actorBaseSpecMap.delete(actor);
+      }
+      if (base !== undefined) actorBaseMaxSpeedMap.delete(actor);
+    }
+  }
   command(command, record = true) {
+    if (command.type === "vehicle-speed-control") {
+      const res = this.setVehicleSpeedControl({ scale: command.scale, scope: command.scope });
+      if (record) {
+        const payload = { type: "vehicle-speed-control", scale: res.scale, scope: res.scope };
+        this.events.push({ tick: this.tick, command: payload });
+      }
+      return res;
+    }
     if (command.type === "player-vehicle") return this.selectPlayerVehicle(command.model, record);
     if (typeof command.type === "string" && command.type.startsWith("street-chaos-")) {
       if (this.environment !== "metro") throw new Error("Cairo Traffic is only available in City");
       let result = true;
       if (command.type === "street-chaos-start") {
+        if (vehicleSpeedControlMap.has(this)) this._unscaleAmbientVehiclesForModeSwap();
         beginStreetChaos(this, command);
+        if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
         if (this.mode === "auto") {
           manualControlMap.delete(this);
           driveNitroMap.delete(this);
         }
       } else if (command.type === "street-chaos-stop") {
+        if (vehicleSpeedControlMap.has(this)) this._unscaleAmbientVehiclesForModeSwap();
         endStreetChaos(this);
+        if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
         if (this.mode === "manual") {
           manualControlMap.delete(this);
           driveNitroMap.delete(this);
@@ -1397,6 +1737,7 @@ export class World {
         }
       } else if (command.type === "street-chaos-event") {
         result = Boolean(triggerStreetChaosEvent(this, command.kind));
+        if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
       } else if (command.type === "street-chaos-driver") {
         const mode = command.mode ?? command.driverMode ?? command.driver;
         setStreetChaosDriver(this, mode);
@@ -1422,8 +1763,60 @@ export class World {
         validatePracticeCommand(command, training || command.variant === "arcade", training);
         const resumeMode = this.mode;
         const resumeTrip = resumeMode === "auto" && Boolean(this.destination) && this.player.path.length > 1;
-        beginStreetPursuit(this, command.level, command.variant, command.config);
+        const speedState = vehicleSpeedControlMap.get(this);
+        if (speedState) {
+          const curModel =
+            this.player.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+          this.player.maxSpeed = computeUnscaledFreePlayerMaxSpeed(this, curModel);
+          this.player.spec = cityPlayerSpec(this.config, curModel);
+          setActorSpeedControlInfo(this.player, null);
+          if (this.district && speedState.baseDistrictDrivingRoads) {
+            this.district.drivingRoads = speedState.baseDistrictDrivingRoads;
+            this.drivingRoads = speedState.baseDistrictDrivingRoads;
+          }
+          for (let i = 0; i < this.actors.length; i++) {
+            const actor = this.actors[i];
+            if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+            const base = actorBaseMaxSpeedMap.get(actor);
+            if (base !== undefined) actor.maxSpeed = base;
+          }
+          speedState.baseChaseMaxSpeed = null;
+          speedState.baseChaseSpec = null;
+          speedState.surviveSpecialCaps = null;
+        }
+        try {
+          beginStreetPursuit(this, command.level, command.variant, command.config);
+        } catch (err) {
+          if (speedState) this._applyVehicleSpeedControl(speedState);
+          throw err;
+        }
         const { pursuit } = this;
+        if (speedState) {
+          if (pursuit.gta) {
+            speedState.baseChaseMaxSpeed = this.player.maxSpeed;
+            speedState.baseChaseSpec = { ...this.player.spec };
+            setGtaSpeedControlMeta(pursuit.gta, {
+              scale: speedState.scale,
+              scope: speedState.scope,
+              trafficScale: speedState.scope === "all" ? speedState.scale : 1,
+              baseFairPatrolMaxSpeedMps: pursuit.gta.fairPatrolMaxSpeedMps,
+            });
+          }
+          if (pursuit.survive) {
+            const special = new Set();
+            for (let i = 0; i < this.actors.length; i++) {
+              const actor = this.actors[i];
+              if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+              if (pursuit.patrols?.has(actor)) continue;
+              const base = actorBaseMaxSpeedMap.get(actor);
+              if (base !== undefined && Math.abs(actor.maxSpeed - base) > 1e-4) {
+                special.add(actor);
+              }
+            }
+            speedState.surviveSpecialCaps = special;
+          }
+          this._applyVehicleSpeedControl(speedState);
+        }
         if (pack) this.configurePackDriver(command);
         else if (command.learn) pursuit.learner = this.arcadeLearner ??= createArcadeLearner(this.config.seed);
         pursuit.resumeMode = resumeMode;
@@ -1718,6 +2111,13 @@ export class World {
     if (record)
       this.events.push({ tick: this.tick, command: structuredClone(command) });
     if (command.type === "drive") {
+      const speedState = vehicleSpeedControlMap.get(this);
+      if (speedState) {
+        const emgRun = getActiveEmergencyScenarioRun(this);
+        if (emgRun !== speedState.lastEmgRun) {
+          this._applyVehicleSpeedControl(speedState);
+        }
+      }
       manualControlMap.delete(this);
       const rawTargetSpeed = Number(command.targetSpeed) || 0;
       const microbus = this.player.vehicleModel === KING_LONG_MICROBUS_ID;
@@ -1845,13 +2245,31 @@ export class World {
       actor === this.player &&
       this.mode === "manual";
     if (liveManualPlayer) initializeDistrictActor(this, actor);
-    const behavior = liveManualPlayer
-      ? {
-          ...requested,
-          reason: requested.reason ?? manualDriveReason(actor, requested),
-          blockedBy: requested.blockedBy ?? null,
-        }
-      : capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+    const speedState = !liveManualPlayer && actor === this.player ? vehicleSpeedControlMap.get(this) : null;
+    const swapPlayerRoads = Boolean(
+      speedState &&
+      this.district &&
+      speedState.playerDrivingRoads &&
+      speedState.playerDrivingRoads !== this.district.drivingRoads,
+    );
+    let behavior;
+    if (liveManualPlayer) {
+      behavior = {
+        ...requested,
+        reason: requested.reason ?? manualDriveReason(actor, requested),
+        blockedBy: requested.blockedBy ?? null,
+      };
+    } else if (swapPlayerRoads) {
+      const prevRoads = this.district.drivingRoads;
+      this.district.drivingRoads = speedState.playerDrivingRoads;
+      try {
+        behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+      } finally {
+        this.district.drivingRoads = prevRoads;
+      }
+    } else {
+      behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+    }
     const previousState = this.districtSpeedState;
     const predictive = actor === this.player && this.mode === "auto";
     const composed = predictive ? composeDistrictSpeed(behavior, {
@@ -1918,6 +2336,13 @@ export class World {
   resumeStreetDrive() {
     this.mode = this.pursuit.resumeMode;
     this.input = { targetSpeed: 0, steer: 0 };
+    const speedState = vehicleSpeedControlMap.get(this);
+    if (speedState) {
+      speedState.baseChaseMaxSpeed = null;
+      speedState.baseChaseSpec = null;
+      speedState.surviveSpecialCaps = null;
+      this._applyVehicleSpeedControl(speedState);
+    }
     const goal = this.destination;
     const path = goal && this.pursuit.resumeTrip ? this.planDistrictTrip(this.player, goal) : [];
     this.player.path = path;
@@ -2209,6 +2634,13 @@ export class World {
     }
   }
   step() {
+    const speedState = vehicleSpeedControlMap.get(this);
+    if (speedState && !(this.pursuit?.phase === "running" && this.pursuit.gta)) {
+      const emgRun = getActiveEmergencyScenarioRun(this);
+      if (emgRun !== speedState.lastEmgRun) {
+        this._applyVehicleSpeedControl(speedState);
+      }
+    }
     if (this.pursuit?.gta && this.pursuit.phase !== "running") this.pursuit.stepEvents.length = 0;
     if (stepPackReview(this)) return;
     if (this.environment === "pursuit" && this.pursuit.phase !== "running") return;
@@ -2365,8 +2797,24 @@ export class World {
     _stepCtx.reserved = reserved;
     _stepCtx.movedPosePool = movedPosePool;
     _stepCtx.movedPoseIdx = movedPoseIdx;
+    const activeEmgRun = metroV5 && !chaosOn ? Boolean(getActiveEmergencyScenarioRun(this)) : false;
     for (let actorIdx = 0; actorIdx < this.actors.length; actorIdx++) {
       const actor = this.actors[actorIdx];
+      if (
+        activeEmgRun &&
+        actor !== this.player &&
+        !actor.emergencyRole &&
+        ((this.tick + actorIdx) & 7) !== 0 &&
+        (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 > 140 * 140
+      ) {
+        if (actor.previous) {
+          actor.previous.x = actor.x;
+          actor.previous.z = actor.z;
+          actor.previous.heading = actor.heading;
+          actor.previous.speed = actor.speed;
+        }
+        continue;
+      }
       if (actor.type === "pedestrian") {
         this._stepPedestrianActor(actor, actorIdx, _stepCtx);
       } else if (
@@ -2405,10 +2853,10 @@ export class World {
     const actorDistSq = ambientMetroV5
       ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2
       : 0;
-    const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
+    const strideMask = actorDistSq > 115 * 115 ? 15 : actorDistSq > 62 * 62 ? 7 : 3;
     const nonStrideTick = ambientMetroV5 && ((this.tick + actorIdx) & strideMask) !== 0;
     const cachedCarEntry =
-      nonStrideTick && actorDistSq > 95 * 95
+      nonStrideTick && actorDistSq > 48 * 48 && !actor.emergencyRole
         ? distantWorldVehicleCmdCache.get(actor)
         : null;
     let next;
@@ -2650,12 +3098,13 @@ export class World {
     const actorDistSq = ambientMetroV5 && actor !== this.player && !isExplicitMotionActor
       ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2
       : 0;
-    const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
+    const strideMask = actorDistSq > 115 * 115 ? 31 : actorDistSq > 60 * 60 ? 15 : 3;
     const nonStrideTick = ambientMetroV5 && !isExplicitMotionActor && ((this.tick + actorIdx) & strideMask) !== 0;
     let next;
     const farPedFast =
       nonStrideTick &&
-      actorDistSq > 80 * 80 &&
+      actorDistSq > 36 * 36 &&
+          !actor.emergencyRole &&
           !isCrowdAheadPedestrian(actor) &&
           actor.motionMode !== "stop";
         const canRampFromRest =
@@ -2710,17 +3159,31 @@ export class World {
             const stepM = nextSpeed * STEP;
             const candX = actor.x + Math.sin(nextH) * stepM;
             const candZ = actor.z + Math.cos(nextH) * stepM;
+            const veryFarPed = !chaosOn && !actor.emergencyRole && actorDistSq > 50 * 50;
+            if (veryFarPed && (distantPedClearUntilMap.get(actor) ?? -99) >= this.tick) {
+              actor.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
+              actor.accelerationMps2 = (nextSpeed - actor.speed) / STEP;
+              actor.speed = nextSpeed;
+              actor.heading = nextH;
+              actor.x = candX;
+              actor.z = candZ;
+              actor.motionTimeS = (this.tick + 1) * STEP;
+              actor.distance += stepM;
+              actor.wait = cityIntegrity && stepM < 0.001 ? actor.wait + STEP : 0;
+              return;
+            }
             const cacheKey = actor.body ?? actor;
             const stCache = cachedContactStatics(this, actor, cacheKey, (actor.radius ?? 0.38) + 1.38, 0.12);
             const nearRes = reserved.nearInto(actor, chaosOn ? 6.5 : 4, _reservedNearScratch);
             const rSelf = actor.radius ?? 0.38;
+            const extraFarPad = veryFarPed ? 0.12 : 0;
             let hasCloseBody = false;
             if (stCache.statics.length > 0) {
               const pedMinX = actor.x < candX ? actor.x : candX;
               const pedMaxX = actor.x > candX ? actor.x : candX;
               const pedMinZ = actor.z < candZ ? actor.z : candZ;
               const pedMaxZ = actor.z > candZ ? actor.z : candZ;
-              const pedPadBase = Math.abs(rSelf) + 0.12 + 1e-5;
+              const pedPadBase = Math.abs(rSelf) + 0.12 + extraFarPad + 1e-5;
               const candProbe = _pedEndProbe, startProbe = _pedStartProbe;
               candProbe.x = candX; candProbe.z = candZ; candProbe.radius = rSelf;
               startProbe.x = actor.x; startProbe.z = actor.z; startProbe.radius = rSelf;
@@ -2735,7 +3198,7 @@ export class World {
                 ) {
                   continue;
                 }
-                if (overlaps(candProbe, st, 0.12) || overlaps(startProbe, st, 0.12)) {
+                if (overlaps(candProbe, st, 0.12 + extraFarPad) || overlaps(startProbe, st, 0.12 + extraFarPad)) {
                   hasCloseBody = true;
                   break;
                 }
@@ -2748,13 +3211,13 @@ export class World {
                 const dx = other.x - candX;
                 const dz = other.z - candZ;
                 if (other.type === "pedestrian") {
-                  const lim = rSelf + (other.radius ?? 0.38) + 0.13;
+                  const lim = rSelf + (other.radius ?? 0.38) + 0.13 + extraFarPad;
                   if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
                     hasCloseBody = true;
                     break;
                   }
                 } else {
-                  const vReach = chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65;
+                  const vReach = (chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65) + extraFarPad;
                   if (Math.abs(dx) <= vReach && Math.abs(dz) <= vReach) {
                     hasCloseBody = true;
                     break;
@@ -2763,6 +3226,10 @@ export class World {
               }
             }
             if (!hasCloseBody) {
+              if (veryFarPed) {
+                const completelyOpen = stCache.statics.length === 0 && nearRes.length === 0;
+                distantPedClearUntilMap.set(actor, this.tick + (completelyOpen ? 11 : 3));
+              }
               const actualMoved = stCache.statics.length > 0
                 ? Math.hypot(actor.x - candX, actor.z - candZ)
                 : stepM;
@@ -3162,7 +3629,25 @@ export class World {
           this.config?.vehicleDynamics === "city-realism-v1" && this.config.unifiedDriver !== false &&
           !(this.districtCase && this.districtCase.id !== "ambient") && actor.path.length > 1
         ) {
-          const unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+          const pSpeedState = vehicleSpeedControlMap.get(this);
+          const swapUnifiedRoads = Boolean(
+            pSpeedState &&
+            this.district &&
+            pSpeedState.playerDrivingRoads &&
+            pSpeedState.playerDrivingRoads !== this.district.drivingRoads,
+          );
+          let unified;
+          if (swapUnifiedRoads) {
+            const prevRoads = this.district.drivingRoads;
+            this.district.drivingRoads = pSpeedState.playerDrivingRoads;
+            try {
+              unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+            } finally {
+              this.district.drivingRoads = prevRoads;
+            }
+          } else {
+            unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+          }
           if (this.district) freezePath(actor.path);
           command = {
             ...command, steer: unified.steer, targetSpeed: unified.targetSpeed,
@@ -4026,6 +4511,7 @@ export class World {
           "street-chaos-stop",
           "street-chaos-event",
           "street-chaos-driver",
+          "vehicle-speed-control",
           "manual",
         ].includes(event.command?.type) ||
         (event.command.type === "vehicle-test" &&

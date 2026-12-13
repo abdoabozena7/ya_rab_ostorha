@@ -895,7 +895,8 @@ body.chase-active #loadingStatus {
   color: var(--ink);
 }
 
-#graphicsSummaryValue {
+#graphicsSummaryValue,
+#settingsVehicleSpeedSummary {
   float: right;
   color: var(--gold);
   font-size: 12px;
@@ -1490,13 +1491,13 @@ body:has(#inspectorPanel:not([hidden])) .map-label {
 .driving-hud {
   position: fixed;
   z-index: 2;
-  left: 20px;
+  left: 16px;
   bottom: 16px;
   display: flex;
   direction: ltr;
-  gap: 11px;
+  gap: 8px;
   align-items: center;
-  padding: 6px 14px 6px 12px;
+  padding: 5px 10px 5px 10px;
   background-color: rgba(24, 21, 18, 0.92);
   background-image: linear-gradient(180deg, #2d2721 0%, #191613 100%);
   border: 1.5px solid rgba(217, 195, 156, 0.42);
@@ -1612,6 +1613,11 @@ body:has(#inspectorPanel:not([hidden])) .map-label {
 }
 
 .drive-state span {
+  display: block;
+  max-width: 142px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-display);
   font-size: 11px;
   font-weight: 700;
@@ -1620,16 +1626,122 @@ body:has(#inspectorPanel:not([hidden])) .map-label {
   font-variant-numeric: tabular-nums;
 }
 
+.vehicle-speed-hud {
+  display: grid;
+  gap: 3px;
+  direction: ltr;
+  min-width: 156px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.vehicle-speed-hud__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vehicle-speed-hud__label {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #dfbe86;
+}
+
+#vehicleSpeedValue {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #faf2e4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#vehicleSpeedScopeBtn {
+  padding: 1px 7px;
+  min-height: 19px;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 164, 56, 0.48);
+  background-color: #2a2117;
+  color: #f4d69c;
+  font-family: var(--font-display);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  box-shadow: 0 1px 0 #0d0b0a;
+  white-space: nowrap;
+}
+
+#vehicleSpeedScopeBtn[data-scope="player"] {
+  border-color: rgba(110, 163, 123, 0.65);
+  background-color: #1f3124;
+  color: #dff3e4;
+}
+
+.vehicle-speed-hud__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#vehicleSpeedRange {
+  width: 64px;
+  min-height: 18px;
+  margin: 0;
+  accent-color: #eba438;
+}
+
+.vehicle-speed-presets {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vehicle-speed-presets button {
+  padding: 1px 5px;
+  min-height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(216, 202, 178, 0.24);
+  background-color: var(--panel-elevated);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 0 #0d0b0a;
+}
+
+.vehicle-speed-presets button[aria-pressed="true"] {
+  border-color: #eba438;
+  background-color: #3a2a16;
+  color: #fff6e5;
+}
+
+.vehicle-speed-presets--drawer {
+  margin-block: 4px 8px;
+  gap: 6px;
+}
+
+.vehicle-speed-presets--drawer button {
+  flex: 1;
+  min-height: 24px;
+  font-size: 11px;
+}
+
 /* Slim Floating Translucent Pill Footer Strip */
 footer {
   position: fixed;
   z-index: 3;
   bottom: 8px;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
+  left: 546px;
+  right: 224px;
+  margin-inline: auto;
   width: fit-content;
-  max-width: calc(100vw - 440px);
+  max-width: min(468px, calc(100vw - 770px));
   display: flex;
   direction: ltr;
   align-items: center;
@@ -1760,6 +1872,11 @@ footer span {
     left: 14px;
     bottom: 14px;
     padding: 6px 12px;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 28px);
+  }
+  .vehicle-speed-hud {
+    min-width: 156px;
   }
 }
 

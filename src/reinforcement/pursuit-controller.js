@@ -1,4 +1,5 @@
 import { PURSUIT_STOP, validatePursuitAction } from "../core/pursuit-controls.js";
+import { stageAiSurviveEncirclement } from "../core/ai-survive.js";
 import { PURSUIT_SCAN_TICKS } from "../signal_processing/pursuit-scanner.js";
 import { getDispatchObservation } from "./gta-pursuit-env.js";
 import { guardDispatchAction, selectDispatchMovement, requireDispatchScan } from "./pursuit-shield.js";
@@ -90,44 +91,255 @@ function buildIgnorePedestrianScanWorld(baseWorld, scan) {
   });
 }
 
+const boundaryWorldCache = new WeakMap();
+const nullVisualProxyCache = new WeakMap();
+const controllerRoadGridCache = new WeakMap();
+const CONTROLLER_ROAD_CELL_M = 64;
+const CONTROLLER_ROAD_PAD_M = 136;
+const DEFAULT_SMART_ESCAPE_OPTS = Object.freeze({ recognitionMode: "v2-full", deferFinalBrakeShield: true });
+const defaultSmartEscapeRunner = (w, act) => planSmartEscapeAction(w, act, DEFAULT_SMART_ESCAPE_OPTS);
+let _pursuitEscapeJitWarm = false;
+
+export function prewarmPursuitControllerJit(refWorld, policy, observation) {
+  if (_pursuitEscapeJitWarm || !refWorld || !policy) return false;
+  const WorldCtor = refWorld?.constructor;
+  if (typeof WorldCtor !== "function" || WorldCtor.name !== "World" || (refWorld.config?.cityVersion ?? 0) < 5) {
+    return false;
+  }
+  _pursuitEscapeJitWarm = true;
+  try {
+    const warmWorld = new WorldCtor(
+      { ...refWorld.config, seed: "__pursuit_jit_warm__", traffic: 16, pedestrians: 12 },
+      "metro",
+    );
+    stageAiSurviveEncirclement(warmWorld, { seed: "__pursuit_jit_warm__", scenario: "pincer-crossfire" });
+    warmWorld.pursuit.cityChase = true;
+    const warmDriver = (warmWorld.pursuit.frozenDriver = {
+      status: "active",
+      policy,
+      observation: observation ?? policy.observation,
+      lastTick: -1,
+      decisions: 0,
+      recoverStale: true,
+      evasion: true,
+      evasiveControl: SMART_ESCAPE_CONTROL,
+    });
+    for (let t = 0; t < 114; t++) {
+      applyFrozenDispatchAction(warmWorld, warmDriver);
+      if (t % PURSUIT_SCAN_TICKS === 0) {
+        guardDispatchAction(warmWorld, { steer: 0, throttle: 0, brake: 1, gear: 1 });
+        guardDispatchAction(warmWorld, { steer: 0.35, throttle: 1, brake: 0, gear: 1 }, { allowCurbLip: true });
+      }
+      warmWorld.step();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureMonomorphicPursuitJitWarm(refWorld, driver) {
+  if (_pursuitEscapeJitWarm) return;
+  const WorldCtor = refWorld?.constructor;
+  if (typeof WorldCtor !== "function" || WorldCtor.name !== "World" || (refWorld.config?.cityVersion ?? 0) < 5) {
+    return;
+  }
+  const gtaCfg = refWorld.pursuit?.gta?.config;
+  if (!gtaCfg || !driver?.policy) return;
+  _pursuitEscapeJitWarm = true;
+  try {
+    const warmWorld = new WorldCtor(
+      { ...refWorld.config, seed: "__pursuit_jit_warm__", traffic: 4, pedestrians: 4 },
+      "metro",
+    );
+    warmWorld.command({ type: "street-pursuit-start", variant: "gta", level: 5, config: { ...gtaCfg, maxActivePatrols: 4 } }, false);
+    warmWorld.command({ type: "pursuit-driver-physics", active: true }, false);
+    warmWorld.pursuit.cityChase = true;
+    const warmDriver = (warmWorld.pursuit.frozenDriver = {
+      status: "active",
+      policy: driver.policy,
+      observation: driver.observation,
+      lastTick: -1,
+      decisions: 0,
+      recoverStale: true,
+      evasion: true,
+      evasiveControl: SMART_ESCAPE_CONTROL,
+    });
+    warmWorld.player.speed = 11.5;
+    if (refWorld.pursuit?.survive) {
+      warmWorld.pursuit.survive = { ...refWorld.pursuit.survive };
+    }
+    for (let t = 0; t <= 6; t++) {
+      applyFrozenDispatchAction(warmWorld, warmDriver);
+      if (t % PURSUIT_SCAN_TICKS === 0) {
+        guardDispatchAction(warmWorld, { steer: 0, throttle: 0, brake: 1, gear: 1 });
+        guardDispatchAction(warmWorld, { steer: 0.35, throttle: 1, brake: 0, gear: 1 }, { allowCurbLip: true });
+      }
+      warmWorld.step();
+    }
+  } catch {
+    // Ignore optional prewarm errors
+  }
+}
+
+function getLocalControllerRoads(roads, player) {
+  if (!Array.isArray(roads) || roads.length <= 18 || !player) return roads;
+  let grid = controllerRoadGridCache.get(roads);
+  if (!grid || grid.len !== roads.length) {
+    const map = new Map();
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if (!r) continue;
+      const pad = (r.width ?? 14) * 0.5 + CONTROLLER_ROAD_PAD_M;
+      let minX, maxX, minZ, maxZ;
+      if (r.axis === "z") {
+        minX = r.fixed - pad; maxX = r.fixed + pad;
+        minZ = r.min - pad; maxZ = r.max + pad;
+      } else if (r.axis === "x") {
+        minX = r.min - pad; maxX = r.max + pad;
+        minZ = r.fixed - pad; maxZ = r.fixed + pad;
+      } else if (r.axis === "diag") {
+        const rx2 = r.x2 ?? r.x1 + r.ux * r.length;
+        const rz2 = r.z2 ?? r.z1 + r.uz * r.length;
+        minX = Math.min(r.x1, rx2) - pad; maxX = Math.max(r.x1, rx2) + pad;
+        minZ = Math.min(r.z1, rz2) - pad; maxZ = Math.max(r.z1, rz2) + pad;
+      } else {
+        continue;
+      }
+      const x0 = Math.floor(minX / CONTROLLER_ROAD_CELL_M);
+      const x1 = Math.floor(maxX / CONTROLLER_ROAD_CELL_M);
+      const z0 = Math.floor(minZ / CONTROLLER_ROAD_CELL_M);
+      const z1 = Math.floor(maxZ / CONTROLLER_ROAD_CELL_M);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = (cx << 16) ^ (cz & 0xffff);
+          let bucket = map.get(key);
+          if (!bucket) { bucket = []; map.set(key, bucket); }
+          bucket.push(r);
+        }
+      }
+    }
+    grid = { len: roads.length, map };
+    controllerRoadGridCache.set(roads, grid);
+  }
+  const cx = Math.floor(player.x / CONTROLLER_ROAD_CELL_M);
+  const cz = Math.floor(player.z / CONTROLLER_ROAD_CELL_M);
+  const subset = grid.map.get((cx << 16) ^ (cz & 0xffff));
+  return subset && subset.length ? subset : roads;
+}
+
 function stabilizeBoundaryWorld(baseWorld) {
   const cachedPursuit = baseWorld.pursuit;
   if (!cachedPursuit) return baseWorld;
-  return new Proxy(baseWorld, {
+  const hit = boundaryWorldCache.get(baseWorld);
+  if (hit && hit.pursuit === cachedPursuit) return hit.proxy;
+  const proxy = new Proxy(baseWorld, {
     get(target, prop, receiver) {
       if (prop === "pursuit") return cachedPursuit;
       return Reflect.get(target, prop, receiver);
     },
   });
+  boundaryWorldCache.set(baseWorld, { pursuit: cachedPursuit, proxy });
+  return proxy;
 }
 
-function currentVisualWorld(world, cameraStream) {
-  const visual = world.visualState;
-  if (!visual || (cameraStream && visual.source === "visual-prediction" && visual.streamId === cameraStream &&
-      Number.isSafeInteger(visual.frameId) && Number.isFinite(visual.ageMs) &&
-      visual.ageMs >= 0 && visual.ageMs <= 650 && visual.available && visual.status === "ready")) return world;
-  // Keep the accepted tracker snapshot for UI/replay; exclude it from this decision and every guard.
-  return Object.create(world, { visualState: { value: null } });
+function isFreshReadyVisual(visual, cameraStream) {
+  return Boolean(
+    cameraStream &&
+    visual?.source === "visual-prediction" &&
+    visual.streamId === cameraStream &&
+    Number.isSafeInteger(visual.frameId) &&
+    Number.isFinite(visual.ageMs) &&
+    visual.ageMs >= 0 &&
+    visual.ageMs <= 650 &&
+    visual.available &&
+    visual.status === "ready",
+  );
+}
+
+function getNullVisualFallbackProxy(world) {
+  let proxy = nullVisualProxyCache.get(world);
+  if (!proxy) {
+    proxy = new Proxy(world, {
+      get(target, prop) {
+        if (prop === "visualState") return null;
+        return Reflect.get(target, prop, target);
+      },
+    });
+    nullVisualProxyCache.set(world, proxy);
+  }
+  return proxy;
 }
 
 export function applyFrozenDispatchAction(world, driver, cameraStream = null, options = {}) {
   if (driver?.status !== "active" && driver?.status !== "waiting-for-scan") return false;
   let action = null;
   const start = performance.now();
+  const hasBoundaryProxy = Boolean(options?.boundaryProxy);
   const rawBaseWorld = options?.boundaryProxy ?? world;
-  const baseWorld = options?.boundaryProxy ? stabilizeBoundaryWorld(rawBaseWorld) : rawBaseWorld;
+  const baseWorld = hasBoundaryProxy ? stabilizeBoundaryWorld(rawBaseWorld) : rawBaseWorld;
+  let mutedVisualOnWorld = false;
+  let hadOwnVisual = false;
+  let savedVisual = null;
+  let scopedRoadsOnWorld = false;
+  let savedRoads = null;
+  let savedDrivingRoads = null;
+  const restoreMutedVisual = () => {
+    if (scopedRoadsOnWorld) {
+      baseWorld.roads = savedRoads;
+      baseWorld.drivingRoads = savedDrivingRoads;
+      scopedRoadsOnWorld = false;
+    }
+    if (!mutedVisualOnWorld) return;
+    if (hadOwnVisual) baseWorld.visualState = savedVisual;
+    else delete baseWorld.visualState;
+    mutedVisualOnWorld = false;
+  };
   try {
+    if (!hasBoundaryProxy && (driver.evasiveControl === SMART_ESCAPE_CONTROL || isAsphaltWeave(baseWorld))) {
+      ensureMonomorphicPursuitJitWarm(baseWorld, driver);
+    }
     const scan = requireDispatchScan(baseWorld);
     if (driver.lastTick === scan.tick && driver.lastScan === scan) return false;
+    if (!hasBoundaryProxy && Array.isArray(baseWorld.roads) && baseWorld.roads.length > 18 && baseWorld.player) {
+      const rDesc = Object.getOwnPropertyDescriptor(baseWorld, "roads");
+      const drDesc = Object.getOwnPropertyDescriptor(baseWorld, "drivingRoads");
+      if (rDesc?.writable && (!drDesc || drDesc.writable)) {
+        savedRoads = baseWorld.roads;
+        savedDrivingRoads = baseWorld.drivingRoads;
+        baseWorld.roads = getLocalControllerRoads(savedRoads, baseWorld.player);
+        if (Array.isArray(savedDrivingRoads)) {
+          baseWorld.drivingRoads = getLocalControllerRoads(savedDrivingRoads, baseWorld.player);
+        }
+        scopedRoadsOnWorld = true;
+      }
+    }
     const ignorePedCol = Boolean(driver._faultIgnorePedestrianCollisionOnly);
-    const plannerWorld = baseWorld.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE
-      ? currentVisualWorld(baseWorld, ignorePedCol ? null : cameraStream) : baseWorld;
+    let plannerWorld = baseWorld;
+    if (baseWorld.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE) {
+      const visual = baseWorld.visualState;
+      if (visual && !isFreshReadyVisual(visual, ignorePedCol ? null : cameraStream)) {
+        // Keep the accepted tracker snapshot for UI/replay; exclude it from this decision and every guard
+        // without allocating an Object.create(world) prototype wrapper that breaks WeakMap caches & V8 ICs.
+        const desc = !hasBoundaryProxy ? Object.getOwnPropertyDescriptor(baseWorld, "visualState") : null;
+        if (!hasBoundaryProxy && ((desc && desc.writable) || (!desc && Object.isExtensible(baseWorld)))) {
+          savedVisual = visual;
+          hadOwnVisual = Boolean(desc);
+          baseWorld.visualState = null;
+          mutedVisualOnWorld = true;
+        } else {
+          plannerWorld = getNullVisualFallbackProxy(baseWorld);
+        }
+      }
+    }
     const obsWorld = ignorePedCol ? buildIgnorePedestrianScanWorld(plannerWorld, scan) : plannerWorld;
     const obs = getDispatchObservation(obsWorld, driver.policy.observation);
     action = driver.policy.action(obs);
     const asphaltWeave = isAsphaltWeave(obsWorld);
     const recognitionMode = options?.recognitionMode ?? driver?.plannerOptions?.recognitionMode ?? "v2-full";
-    const smartEscapeRunner = (w, act) => planSmartEscapeAction(w, act, { recognitionMode });
+    const smartEscapeRunner = recognitionMode === "v2-full"
+      ? defaultSmartEscapeRunner
+      : (w, act) => planSmartEscapeAction(w, act, { recognitionMode, deferFinalBrakeShield: true });
     const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? smartEscapeRunner
       : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction
       : driver.evasion ? planDispatchEvasion
@@ -144,6 +356,7 @@ export function applyFrozenDispatchAction(world, driver, cameraStream = null, op
     if (!recordState) setPedestrianNitroHold(world.player, pedestrianNitroHold);
     driver.inferenceMs = performance.now() - start;
     const goal = obsWorld.pursuit?.gta?.escapeGoal;
+    restoreMutedVisual();
     world.command({ type: "pursuit-drive", action: dispatchCommandAction(submitted),
       ...(recordState ? { pedestrianNitroHold,
         ...(goal?.sensorPlanned && goal.id !== previousGoalId ? { sensorEscapeGoal: goal } : {}) } : {}) });
@@ -197,5 +410,7 @@ export function applyFrozenDispatchAction(world, driver, cameraStream = null, op
     driver.policy = null;
     world.command({ type: "pursuit-drive", action: PURSUIT_STOP });
     return true;
+  } finally {
+    restoreMutedVisual();
   }
 }

@@ -1491,19 +1491,41 @@ function envelopeViolations(ws, threats, act, c, ctx, out) {
 }
 
 function buildCandidates(c, act, ctx) {
+  const loSteer = Math.max(-act.steerLimit, act.prev.steer - act.maxStep);
+  const hiSteer = Math.min(act.steerLimit, act.prev.steer + act.maxStep);
+  const steerRaw = [];
+  for (const m of [1, 0.8, 0.6, 0.4, 0.2, 0, -0.4]) steerRaw.push(c.steer * m);
+  for (const f of [-0.4, -0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2, 0.4]) {
+    steerRaw.push(clamp(f * act.steerLimit, -act.steerLimit, act.steerLimit));
+  }
+  const steerBestDist = new Map();
+  for (let i = 0; i < steerRaw.length; i++) {
+    const rawS = steerRaw[i];
+    const clampedS = clamp(rawS, loSteer, hiSteer);
+    const keyS = Math.round(clampedS * 1e6);
+    const dS = Math.abs(rawS - c.steer) / Math.max(0.2 * act.steerLimit, 1e-3);
+    const prev = steerBestDist.get(keyS);
+    if (!prev || dS < prev.dS) steerBestDist.set(keyS, { steer: clampedS, dS });
+  }
+  const accelRaw = [];
+  for (const d of [0, -0.75, -1.5, -2.5, -4, -act.avail, 0.75, 1.5, 2.5, 4]) {
+    accelRaw.push(clamp(c.aDem + d, -act.avail, act.accelMax));
+  }
+  for (const a of [0, -1, -2, -3, -4, -5, -6]) if (a >= -act.avail) accelRaw.push(a);
+  if (ctx.rearCap !== undefined) accelRaw.push(clamp(-ctx.rearCap, -act.avail, act.accelMax));
+  const accelBestDist = new Map();
+  for (let i = 0; i < accelRaw.length; i++) {
+    const clampedA = clamp(accelRaw[i], -act.avail, act.accelMax);
+    const keyA = Math.round(clampedA * 1e6);
+    const dA = Math.abs(clampedA - c.aDem) / 2.5;
+    const prev = accelBestDist.get(keyA);
+    if (!prev || dA < prev.dA) accelBestDist.set(keyA, { aDem: clampedA, dA });
+  }
   const list = [];
-  const steerSet = new Set();
-  for (const m of [1, 0.8, 0.6, 0.4, 0.2, 0, -0.4]) steerSet.add(c.steer * m);
-  for (const f of [-0.4, -0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2, 0.4]) steerSet.add(clamp(f * act.steerLimit, -act.steerLimit, act.steerLimit));
-  const accelSet = new Set();
-  for (const d of [0, -0.75, -1.5, -2.5, -4, -act.avail, 0.75, 1.5, 2.5, 4]) accelSet.add(clamp(c.aDem + d, -act.avail, act.accelMax));
-  for (const a of [0, -1, -2, -3, -4, -5, -6]) if (a >= -act.avail) accelSet.add(a);
-  if (ctx.rearCap !== undefined) accelSet.add(-ctx.rearCap);
-  for (const steer of steerSet) {
-    for (const aDem of accelSet) {
+  for (const { steer, dS } of steerBestDist.values()) {
+    for (const { aDem, dA } of accelBestDist.values()) {
       if (Math.abs(steer - c.steer) < 1e-9 && Math.abs(aDem - c.aDem) < 1e-9) continue;
-      const dist = Math.abs(steer - c.steer) / Math.max(0.2 * act.steerLimit, 1e-3) + Math.abs(aDem - c.aDem) / 2.5;
-      list.push({ steer, aDem, dist });
+      list.push({ steer, aDem, dist: dS + dA });
     }
   }
   list.sort((a, b) => a.dist - b.dist);
@@ -1591,7 +1613,9 @@ export function certifyActionWithIndependentSafetyLayer(proposal, context = {}) 
     control = clampPhysical({ steer: 0, aDem: control.aDem }, act, []);
   }
   const finalResiduals = [];
-  envelopeViolations(ws, threats, act, control, ctx, finalResiduals);
+  if (control !== conditioned || envelope.length > 0) {
+    envelopeViolations(ws, threats, act, control, ctx, finalResiduals);
+  }
   if (Number.isFinite(constraints.minADem) && control.aDem < constraints.minADem - 1e-6) {
     finalResiduals.push({ id: "rear-impact-cap-residual", class: "envelope", magnitude: constraints.minADem - control.aDem });
   }
@@ -1710,6 +1734,8 @@ export class EmergencyInterventionFsm {
     this.fresh = true;
     this.constraints = null;
     this.takeoverSnapshot = null;
+    this._cachedHumanPred = null;
+    this._cachedHumanPredStep = -999;
     this.entrySpeedMps = null;
     this.planRisk = 0;
     this.memory = new Map();
@@ -1891,13 +1917,17 @@ export class EmergencyInterventionFsm {
         if (dwell >= cfg.interventionMinDwellS && (this.planRisk < cfg.criticalRisk || dwell >= PHASE_TIMES_S.immediate)) this.transition(S.RECOVERY, "immediate-threat-handled");
         break;
       case S.RECOVERY: {
-        const hold = this.holdPrediction(ws, threats);
-        const immediate =
+        const preImmediate =
+          dwell >= 0.4 &&
           threats.frontTtcS >= Math.max(cfg.criticalTtcS, 3.2) &&
-          threats.requiredDecelMps2 < 2.0 &&
-          hold.collisionS === Infinity;
-        const secondary = threats.rearTtcS >= cfg.criticalTtcS && threats.leftTtcS >= cfg.criticalTtcS && threats.rightTtcS >= cfg.criticalTtcS;
-        if (immediate && secondary && hold.risk < 0.1 && dwell >= 0.4) {
+          threats.requiredDecelMps2 < 2.0;
+        const secondary =
+          preImmediate &&
+          threats.rearTtcS >= cfg.criticalTtcS &&
+          threats.leftTtcS >= cfg.criticalTtcS &&
+          threats.rightTtcS >= cfg.criticalTtcS;
+        const hold = secondary ? this.holdPrediction(ws, threats) : null;
+        if (secondary && hold.collisionS === Infinity && hold.risk < 0.1) {
           T.recovered += dt;
           if (T.recovered >= 0.2) this.transition(S.STABILIZE, "immediate-and-secondary-threats-resolved");
         } else T.recovered = 0;
@@ -2073,31 +2103,47 @@ export class EmergencyInterventionFsm {
       const act = actuatorLimits(ws, prev, dt, SAFETY_LAYER_LIMITS);
       out = clampPhysical(out, act, []);
       if (alpha >= 0.999) {
-        const finalCert = certifyActionWithIndependentSafetyLayer(
-          {
+        const unchangedFromAiCert =
+          ai.cert.certified &&
+          !ai.cert.envelopeOverride &&
+          !ai.cert.actuatorConditioned &&
+          Math.hypot(ai.cert.control.steer - out.steer, ai.cert.control.aDem - out.aDem) <= 1e-6;
+        if (unchangedFromAiCert) {
+          out = ai.cert.control;
+        } else {
+          const finalCert = certifyActionWithIndependentSafetyLayer(
+            {
+              control: out,
+              policyControl: ai.proposal?.policyControl ?? null,
+              strategyId: ai.proposal?.strategyId ?? null,
+              source: ai.source ?? "fsm-final",
+            },
+            { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha },
+          );
+          out = finalCert.control;
+          const finalUnchanged =
+            finalCert.certified &&
+            !finalCert.envelopeOverride &&
+            !finalCert.actuatorConditioned &&
+            Math.hypot(finalCert.control.steer - out.steer, finalCert.control.aDem - out.aDem) <= 1e-6;
+          const postFinal = finalUnchanged
+            ? finalCert
+            : certifyActionWithIndependentSafetyLayer(
+                { control: out, source: "fsm-final-verify" },
+                { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha },
+              );
+          const exactValid =
+            postFinal.certified &&
+            !postFinal.envelopeOverride &&
+            !postFinal.actuatorConditioned &&
+            Math.hypot(postFinal.control.steer - out.steer, postFinal.control.aDem - out.aDem) <= 1e-6;
+          ai.cert = {
+            ...finalCert,
             control: out,
-            policyControl: ai.proposal?.policyControl ?? null,
-            strategyId: ai.proposal?.strategyId ?? null,
-            source: ai.source ?? "fsm-final",
-          },
-          { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha },
-        );
-        out = finalCert.control;
-        const postFinal = certifyActionWithIndependentSafetyLayer(
-          { control: out, source: "fsm-final-verify" },
-          { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha },
-        );
-        const exactValid =
-          postFinal.certified &&
-          !postFinal.envelopeOverride &&
-          !postFinal.actuatorConditioned &&
-          Math.hypot(postFinal.control.steer - out.steer, postFinal.control.aDem - out.aDem) <= 1e-6;
-        ai.cert = {
-          ...finalCert,
-          control: out,
-          certified: exactValid,
-          violations: exactValid ? [] : postFinal.violations.length ? postFinal.violations : finalCert.violations,
-        };
+            certified: exactValid,
+            violations: exactValid ? [] : postFinal.violations.length ? postFinal.violations : finalCert.violations,
+          };
+        }
       } else {
         const rampCheck = certifyActionWithIndependentSafetyLayer(
           {
@@ -2222,7 +2268,15 @@ export class EmergencyInterventionFsm {
     const human = resolveHumanControl(frame.humanCommand, e, dt);
     const threats = analyzeThreats(ws);
     this.updateHome(ws);
-    const humanPred = predictHumanTrajectory(ws, human);
+    const canReuseHumanPred =
+      (this.state === S.AUTONOMOUS || this.state === S.RECOVERY) &&
+      this._cachedHumanPred &&
+      this.steps - this._cachedHumanPredStep < 3;
+    const humanPred = canReuseHumanPred
+      ? this._cachedHumanPred
+      : ((this._cachedHumanPred = predictHumanTrajectory(ws, human)),
+        (this._cachedHumanPredStep = this.steps),
+        this._cachedHumanPred);
     const tc = Math.min(humanPred.collisionS, threats.minTtcS);
     const flags = this.classify(ws, threats, humanPred, tc);
     const previousState = this.state;

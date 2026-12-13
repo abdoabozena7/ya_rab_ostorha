@@ -1116,9 +1116,10 @@ function createParkedTukTukCargoGeometry() {
 }
 
 export class MetroSilhouettes {
-  constructor(scene, { markPatrols = false } = {}) {
+  constructor(scene, { markPatrols = false, lowPower = false } = {}) {
     this.scene = scene;
     this.markPatrols = markPatrols;
+    this.lowPower = Boolean(lowPower);
     this.groups = new Map();
     this.material = applyCelMaterial(
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.08 }),
@@ -1227,7 +1228,7 @@ export class MetroSilhouettes {
         mesh = group.mesh = new THREE.InstancedMesh(group.geometry, this.material, cap);
         mesh.name = `metro-silhouettes-${kind}`;
         mesh.visible = old?.visible ?? true;
-        mesh.castShadow = true;
+        mesh.castShadow = !this.lowPower;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1852,11 +1853,11 @@ export class WorldView {
     const scene = (this.scene = new THREE.Scene());
     this.metro = world.environment === "metro";
     this.cityStreetFinish = usesCityV4StreetFinish(world);
-    this.facadeRelief = this.cityStreetFinish ? facadeRelief() : null;
+    this.facadeRelief = this.cityStreetFinish && !this.lowPower ? facadeRelief() : null;
     this.reliefMaterials = new WeakSet();
     if (this.metro) {
       this.loadAsset = loadAsset;
-      this.metroSilhouettes = new MetroSilhouettes(scene);
+      this.metroSilhouettes = new MetroSilhouettes(scene, { lowPower: this.lowPower });
       this.metroModels = new MetroTrafficModels();
       this.metroParked = [];
       this.metroStalls = [];
@@ -2044,7 +2045,9 @@ export class WorldView {
         this.streetSurfaces.diagnostics.totalTriangles = this._terrainRoadDiagnostics.totalTriangles;
       }
     }
-    this.cityProps = world.config?.cityPropProfile === CITY_PROP_PROFILE ? createCityPropsView(scene, world) : null;
+    this.cityProps = world.config?.cityPropProfile === CITY_PROP_PROFILE
+      ? createCityPropsView(scene, world, { lowPower: this.lowPower })
+      : null;
     if (this.cityProps) {
       for (const name of ["street-trees-trunks-instanced", "street-trees-canopies-instanced"]) {
         const mesh = scene.getObjectByName(name);
@@ -3075,35 +3078,49 @@ export class WorldView {
     this.metroPedestrianPoolSeeded ??= new Set();
     this.metroPedestrianPoolCount ??= 0;
     let seeded = 0;
-    for (const [url, source] of this.metroAssets) {
-      if (seeded >= limit) break;
-      if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
-      let list = this.metroPedestrianPool.get(url);
-      if (!list) {
-        list = [];
-        this.metroPedestrianPool.set(url, list);
-      }
-      if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
-        this.metroPedestrianPoolSeeded.add(url);
-        continue;
-      }
-      const name = source.name ?? "casual_man";
-      const dummyActor = { id: `pool-${name}`, type: "pedestrian", kind: name, speed: 1.2, phase: 0 };
-      dummyActor.body = createPedestrianBody(dummyActor);
-      try {
-        const visual = fit(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
-        const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
-        list.push({ visual, rig });
-        this.metroPedestrianPoolCount++;
-        seeded++;
+    const samplePhases = [0.08, 0.52, 0.88];
+    while (seeded < limit && this.metroPedestrianPoolCount < 96) {
+      let progressed = false;
+      for (const [url, source] of this.metroAssets) {
+        if (seeded >= limit || this.metroPedestrianPoolCount >= 96) break;
+        if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
+        let list = this.metroPedestrianPool.get(url);
+        if (!list) {
+          list = [];
+          this.metroPedestrianPool.set(url, list);
+        }
         if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
           this.metroPedestrianPoolSeeded.add(url);
+          continue;
         }
-      } catch {
-        this.metroSkinnedCompiled ??= new Set();
-        this.metroSkinnedCompiled.add(url);
-        this.metroPedestrianPoolSeeded.add(url);
+        const name = source.name ?? "casual_man";
+        const slotIdx = list.length;
+        const dummyActor = {
+          id: `pool-${name}-${slotIdx}`,
+          type: "pedestrian",
+          kind: name,
+          speed: 1.2,
+          phase: samplePhases[slotIdx % samplePhases.length],
+        };
+        dummyActor.body = createPedestrianBody(dummyActor);
+        try {
+          const visual = fit(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
+          const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
+          rig.update(dummyActor, 0);
+          list.push({ visual, rig });
+          this.metroPedestrianPoolCount++;
+          seeded++;
+          progressed = true;
+          if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
+            this.metroPedestrianPoolSeeded.add(url);
+          }
+        } catch {
+          this.metroSkinnedCompiled ??= new Set();
+          this.metroSkinnedCompiled.add(url);
+          this.metroPedestrianPoolSeeded.add(url);
+        }
       }
+      if (!progressed) break;
     }
   }
   // Settles (loaded or failed) once the HDR environment and the first pedestrian rigs exist, so one
@@ -3129,18 +3146,40 @@ export class WorldView {
       const puddle = this.world.terrain?.waterPuddles?.[0] ?? this.streetSurfaces?.reflectionPlanes?.[0];
       const origins = [this.world.player, { x: 0, z: 0 }, puddle];
       loads.push(this.egyptStreets.prebuildNearbyCells?.({ origins, radiusM: 3000, budgetMs: 3000, chunks: 6, signal: abort.signal }));
+    } else if (typeof window !== "undefined") {
+      const origins = [
+        this.world.player,
+        { x: -110, z: -109 },
+        { x: 40, z: -109 },
+        { x: 0, z: 0 },
+        { x: 300, z: -180 },
+        { x: 300, z: -60 },
+        { x: -260, z: 180 },
+        { x: 220, z: 220 },
+      ];
+      loads.push(this.egyptStreets.prebuildNearbyCells?.({ origins, radiusM: 760, budgetMs: this.lowPower ? 2200 : 4200, chunks: 6, signal: abort.signal }));
     }
-    const settled = Promise.all(loads.map(load => Promise.resolve(load).catch(() => {}))).then(() => {
-      if (this.disposed) return;
+    let startupSeeded = false;
+    const seedOnce = () => {
+      if (startupSeeded || this.disposed) return;
+      startupSeeded = true;
       this.ensureSkinnedPrototypes();
-      this.seedPedestrianPool(Math.max(1, urls.size));
+      this.seedPedestrianPool(Math.max(3, urls.size * 3));
+    };
+    const abortTimer = setTimeout(() => abort.abort(), 14000);
+    abortTimer.unref?.();
+    const settled = Promise.all(loads.map(load => Promise.resolve(load).catch(() => {}))).then(() => {
+      clearTimeout(abortTimer);
+      seedOnce();
     });
     const timeout = new Promise(resolve => {
-      const timer = setTimeout(resolve, 20000);
+      const timer = setTimeout(resolve, 25000);
       timer.unref?.();
     });
     this.whenAssetsReady = Promise.race([settled, timeout]).then(() => {
+      clearTimeout(abortTimer);
       abort.abort();
+      seedOnce();
       this.assetsReady = true;
     });
   }
@@ -3183,7 +3222,35 @@ export class WorldView {
     }
     return admitted;
   }
-  prepareMetro(cameras, compactCrowd) {
+  admitLowPowerPoliceRigs(anchors, cap = 7) {
+    const keys = this._policeRigKeys ??= new Float64Array(cap);
+    const winners = this._policeRigActors ??= new Array(cap).fill(null);
+    const admitted = this._policeRigAdmit ??= new Set();
+    admitted.clear();
+    let count = 0;
+    for (const actor of this.world.actors) {
+      if (actor.pursuitRole !== "police" || actor.hiddenByTimeline) continue;
+      const distance2 = distanceToAnchors2(actor.x, actor.z, anchors);
+      if (distance2 > 56 * 56) continue;
+      const key = this.roots.has(actor.id) ? distance2 * 0.72 : distance2;
+      let slot = count < cap ? count++ : (key < keys[cap - 1] ? cap - 1 : -1);
+      if (slot < 0) continue;
+      keys[slot] = key;
+      winners[slot] = actor;
+      while (slot > 0 && keys[slot] < keys[slot - 1]) {
+        const swapKey = keys[slot - 1], swapActor = winners[slot - 1];
+        keys[slot - 1] = keys[slot]; winners[slot - 1] = winners[slot];
+        keys[slot] = swapKey; winners[slot] = swapActor;
+        slot--;
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      admitted.add(winners[i]);
+      winners[i] = null;
+    }
+    return admitted;
+  }
+  prepareMetro(cameras, compactCrowd, skipResidency = false) {
     const { world, metroAnchors: anchors, metroLead: lead, metroAlpha: alpha } = this;
     const player = world.player;
     const playerRoot = this.roots.get(player.id)?.root;
@@ -3210,8 +3277,10 @@ export class WorldView {
       }
       const camY = primaryCam.position?.y ?? 0;
       const groundY = playerAnchor.y ?? 0.12;
-      if (this.sun && camY > 20) {
-        const elevT = THREE.MathUtils.clamp((camY - 20) / 38, 0, 1);
+      const camAboveGround = camY - groundY;
+      const overheadActive = this._overheadShadowExtent > 0 ? camAboveGround > 19.0 : camAboveGround > 23.5;
+      if (this.sun && overheadActive) {
+        const elevT = THREE.MathUtils.clamp((camAboveGround - 20) / 38, 0, 1);
         const halfExt = Math.round(THREE.MathUtils.lerp(66, 185, elevT));
         const dynFar = Math.round(THREE.MathUtils.lerp(340, 470, elevT));
         const pullback = Math.round(THREE.MathUtils.lerp(165, 220, elevT));
@@ -3266,53 +3335,106 @@ export class WorldView {
     }
     // At the avenue limit this prepares roughly one second of travel, but
     // never lets the approximate lead replace the real camera safety disk.
-    const advance = THREE.MathUtils.clamp((player.speed ?? 0) * .85, -13, 13);
+    const advance = THREE.MathUtils.clamp((player.speed ?? 0) * .85, -28, 28);
     lead.set(playerAnchor.x + Math.sin(playerHeading) * advance, 0, playerAnchor.z + Math.cos(playerHeading) * advance);
-    this.egyptStreets.updateResidency?.(anchors, lead);
-    const egChildren = this.egyptStreets.root.children;
-    if (egChildren.length) {
-      this.egyptStreets.root.updateMatrix();
-      for (let cIdx = 0; cIdx < egChildren.length; cIdx++) {
-        const blockGroup = egChildren[cIdx];
-        if (!blockGroup || blockGroup.userData?._reliefChecked) continue;
-        blockGroup.userData ??= {};
-        blockGroup.userData._reliefChecked = true;
-        if (this.facadeRelief) {
-          blockGroup.traverse(part => {
-            const material = part.material;
-            if (material?.name !== "egypt-authored-facade-atlas" || this.reliefMaterials.has(material)) return;
-            material.bumpMap = material.roughnessMap = this.facadeRelief;
-            material.bumpScale = .012;
-            if (this.metroMaterialDetail) this.metroMaterialDetail.apply(material, true);
-            else material.needsUpdate = true;
-            this.reliefMaterials.add(material);
-          });
+    const deferResidency = Boolean(skipResidency && this._residencyPrimedOnce);
+    if (!deferResidency) {
+      this._residencyPrimedOnce = true;
+      this.egyptStreets.updateResidency?.(anchors, lead);
+      const egChildren = this.egyptStreets.root.children;
+      if (egChildren.length) {
+        this.egyptStreets.root.updateMatrix();
+        for (let cIdx = 0; cIdx < egChildren.length; cIdx++) {
+          const blockGroup = egChildren[cIdx];
+          if (!blockGroup || blockGroup.userData?._reliefChecked) continue;
+          blockGroup.userData ??= {};
+          blockGroup.userData._reliefChecked = true;
+          if (this.facadeRelief) {
+            blockGroup.traverse(part => {
+              const material = part.material;
+              if (material?.name !== "egypt-authored-facade-atlas" || this.reliefMaterials.has(material)) return;
+              material.bumpMap = material.roughnessMap = this.facadeRelief;
+              material.bumpScale = .012;
+              if (this.metroMaterialDetail) this.metroMaterialDetail.apply(material, true);
+              else material.needsUpdate = true;
+              this.reliefMaterials.add(material);
+            });
+          }
+          blockGroup.updateMatrixWorld(true);
+          blockGroup.matrixAutoUpdate = false;
+          blockGroup.matrixWorldAutoUpdate = false;
         }
-        blockGroup.updateMatrixWorld(true);
-        blockGroup.matrixAutoUpdate = false;
-        blockGroup.matrixWorldAutoUpdate = false;
       }
     }
     const frame = ++this.metroFrame, pending = this.metroPending;
     const pursuit = world.pursuit?.phase === "running";
+    if (deferResidency && this._silhouettesPrimedOnce) {
+      for (const [id, record] of this.roots) {
+        if (id === player.id) continue;
+        const actor = record.actor;
+        if (!actor || actor.hiddenByTimeline || !record.root.visible) continue;
+        const person = actor.type === "pedestrian";
+        const previous = actor.previous && Math.hypot(actor.x - actor.previous.x, actor.z - actor.previous.z) < 12
+          ? actor.previous
+          : actor;
+        const x = THREE.MathUtils.lerp(previous.x, actor.x, alpha);
+        const z = THREE.MathUtils.lerp(previous.z, actor.z, alpha);
+        const heading = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
+        const ground = !person && this.cachedTrafficGround(actor, x, z, heading);
+        const y = person
+          ? this.metroGroundHeight(x, z)
+          : ground.height + (pursuit ? THREE.MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
+        record.frame = frame;
+        record.root.position.set(x, y, z);
+        if (ground) {
+          record.root.rotation.order = "YXZ";
+          record.root.rotation.set(ground.pitch, heading, ground.roll);
+        } else {
+          record.root.rotation.y = heading;
+        }
+        if (!person) animateWheelsIfChanged(record, actor);
+      }
+      this.pursuitView?.update(world, alpha);
+      this.scene.matrixWorldAutoUpdate = false;
+      if (this.scene.matrixAutoUpdate) this.scene.updateMatrix();
+      const children = this.scene.children;
+      const streetsRoot = this.egyptStreets?.root;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (
+          !child ||
+          child === streetsRoot ||
+          child.userData?._staticWorldFrozen ||
+          (child.isInstancedMesh && !child.matrixAutoUpdate) ||
+          (!child.visible && !child.matrixWorldNeedsUpdate)
+        ) {
+          continue;
+        }
+        child.updateMatrixWorld();
+      }
+      return;
+    }
+    this._silhouettesPrimedOnce = true;
     this.metroSilhouettes.begin();
-    this.contactShadows?.begin();
-    if (this.contactShadows && player) {
-      const pElev = player.ground
-        ? THREE.MathUtils.lerp((player.previous?.ground ?? player.ground).heightM, player.ground.heightM, alpha)
-        : ((this.sampleRoadElevationAt ?? world.terrainElevationAt)?.(playerAnchor.x, playerAnchor.z) ?? 0);
-      const pPitch = playerRoot ? playerRoot.rotation.x : 0;
-      const pRoll = playerRoot ? playerRoot.rotation.z : 0;
-      this.contactShadows.add(
-        playerAnchor.x,
-        (0.12 + pElev) + 0.020,
-        playerAnchor.z,
-        player.width ?? 1.94,
-        player.length ?? 4.78,
-        playerHeading,
-        pPitch,
-        pRoll,
-      );
+    if (!deferResidency) {
+      this.contactShadows?.begin();
+      if (this.contactShadows && player) {
+        const pElev = player.ground
+          ? THREE.MathUtils.lerp((player.previous?.ground ?? player.ground).heightM, player.ground.heightM, alpha)
+          : ((this.sampleRoadElevationAt ?? world.terrainElevationAt)?.(playerAnchor.x, playerAnchor.z) ?? 0);
+        const pPitch = playerRoot ? playerRoot.rotation.x : 0;
+        const pRoll = playerRoot ? playerRoot.rotation.z : 0;
+        this.contactShadows.add(
+          playerAnchor.x,
+          (0.12 + pElev) + 0.020,
+          playerAnchor.z,
+          player.width ?? 1.94,
+          player.length ?? 4.78,
+          playerHeading,
+          pPitch,
+          pRoll,
+        );
+      }
     }
     this.metroTrafficKinds.clear();
     this.metroPresented = 1; // The always-present original player rig.
@@ -3333,6 +3455,7 @@ export class WorldView {
       this.metroPrimedActorsLen = world.actors.length;
     }
     const rigAdmit = fastCrowd ? this.admitFastCrowdRigs(anchors, player, compactCrowd) : null;
+    const policeRigAdmit = this.lowPower && pursuit ? this.admitLowPowerPoliceRigs(anchors, 6) : null;
     for (const actor of world.actors) {
       if (actor === player) continue;
       if (actor.hiddenByTimeline) {
@@ -3374,14 +3497,18 @@ export class WorldView {
       const ordinaryFastCar = fastCrowd && !person && !chaosWreck && !actor.pursuitRole && !actor.chaosAccident &&
         !actor.chaosManeuver && !String(actor.id ?? "").startsWith("chaos-") &&
         this.metroFocus?.actor !== actor && !getPatrolVisualDamage(actor);
-      const vehicleNearM = isPoliceUnit ? 95 : ordinaryFastCar ? (world.pursuit ? PURSUIT_VEHICLE_NEAR_M : FAST_VEHICLE_NEAR_M) : METRO_NEAR_M;
-      const vehicleReleaseM = isPoliceUnit ? 104 : ordinaryFastCar ? (world.pursuit ? PURSUIT_VEHICLE_RELEASE_M : FAST_VEHICLE_RELEASE_M) : METRO_RELEASE_M;
+      const policeNearM = this.lowPower ? 28 : 95;
+      const policeReleaseM = this.lowPower ? 34 : 104;
+      const ambientPursuitNearM = this.lowPower ? 22 : PURSUIT_VEHICLE_NEAR_M;
+      const ambientPursuitReleaseM = this.lowPower ? 28 : PURSUIT_VEHICLE_RELEASE_M;
+      const vehicleNearM = isPoliceUnit ? policeNearM : ordinaryFastCar ? (world.pursuit ? ambientPursuitNearM : FAST_VEHICLE_NEAR_M) : (this.lowPower ? 38 : METRO_NEAR_M);
+      const vehicleReleaseM = isPoliceUnit ? policeReleaseM : ordinaryFastCar ? (world.pursuit ? ambientPursuitReleaseM : FAST_VEHICLE_RELEASE_M) : (this.lowPower ? 45 : METRO_RELEASE_M);
       const nearM = (person ? personNearBaseM : vehicleNearM) * crowdScale;
       const releaseM = (person ? personReleaseBaseM : vehicleReleaseM) * crowdScale;
       const baseReach = (record ? releaseM : nearM) + (person ? .3 : actor.length * .5);
       const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
       const impactedPerson = person && fastCrowd && Boolean(actor.impact);
-      const rigAllowed = !rigAdmit || !person || rigAdmit.has(actor);
+      const rigAllowed = (!rigAdmit || !person || rigAdmit.has(actor)) && (!policeRigAdmit || !isPoliceUnit || policeRigAdmit.has(actor));
       if (pinned || impactedPerson || (distance2 <= reach * reach && rigAllowed)) {
         record ??= this.addMetroActor(actor);
         record.frame = frame;
@@ -3395,16 +3522,18 @@ export class WorldView {
           record.root.rotation.y = heading;
         }
         if (!person) {
-          this.contactShadows?.add(
-            x,
-            (ground ? ground.height : y) + 0.020,
-            z,
-            actor.width ?? 1.88,
-            actor.length ?? 4.45,
-            heading,
-            ground?.pitch ?? 0,
-            ground?.roll ?? 0,
-          );
+          if (!deferResidency) {
+            this.contactShadows?.add(
+              x,
+              (ground ? ground.height : y) + 0.020,
+              z,
+              actor.width ?? 1.88,
+              actor.length ?? 4.45,
+              heading,
+              ground?.pitch ?? 0,
+              ground?.roll ?? 0,
+            );
+          }
           animateWheelsIfChanged(record, actor);
           const yawDelta = angleDelta(actor.heading ?? 0, previous.heading ?? 0);
           const latG = THREE.MathUtils.clamp((actor.speed ?? 0) * yawDelta * 60, -9, 9);
@@ -3453,6 +3582,7 @@ export class WorldView {
           if (source.gltf && !source.failed)
             pending.push({ record, source, priority: pinned ? -1 : distance2 });
         } else if (
+          !deferResidency &&
           (pinned || distance2 <= PEDESTRIAN_ANIM_LOD_SQ) &&
           (record.poseTick !== world.tick || record.poseAlpha !== alpha)
         ) {
@@ -3466,7 +3596,7 @@ export class WorldView {
           applyPedestrianImpact(record.root, actor, world.tick, alpha);
       } else {
         this.metroSilhouettes.put(actor, x, y, z, heading, ground?.pitch, ground?.roll);
-        if (!person && distance2 <= 95 * 95) {
+        if (!person && !deferResidency && distance2 <= 95 * 95) {
           this.contactShadows?.add(
             x,
             (ground ? ground.height : y) + 0.020,
@@ -3499,15 +3629,17 @@ export class WorldView {
     const hadUnpooledWork = unpooledClones > 0;
     pending.length = 0;
     if (this.grandCity) this.ensureSkinnedPrototypes();
-    if (this.grandCity && !hadUnpooledWork) this.seedPedestrianPool(3);
+    if (this.grandCity && !hadUnpooledWork && !deferResidency) this.seedPedestrianPool(3);
     for (const [id, record] of this.roots)
       if (id !== player.id && record.frame !== frame) this.removeMetroActor(id, record);
-    this.prepareMetroProps(anchors);
-    this.cityProps?.update(anchors);
+    if (!deferResidency) {
+      this.prepareMetroProps(anchors);
+      this.cityProps?.update(anchors);
+    }
     this.metroSilhouettes.end(this.grandCity ? cameras[0] : null);
-    this.contactShadows?.end();
+    if (!deferResidency) this.contactShadows?.end();
     this.pursuitView?.update(world, alpha);
-    this.stepCrashEffects(alpha, cameras?.[0] ?? null);
+    if (!deferResidency) this.stepCrashEffects(alpha, cameras?.[0] ?? null);
     this.scene.matrixWorldAutoUpdate = false;
     if (this.scene.matrixAutoUpdate) this.scene.updateMatrix();
     if (!this._staticSceneFrozenOnce) {
@@ -3585,7 +3717,7 @@ export class WorldView {
       this.sun.intensity = isLowKey
         ? Math.max(0.28, cand.sunIntensity ?? 0.42)
         : Math.max(3.0, cand.sunIntensity ?? 3.15);
-      const targetShadowSize = this.lowPower ? 2048 : 4096;
+      const targetShadowSize = this.lowPower ? 1024 : 4096;
       if (
         this.sun.shadow.mapSize.x !== targetShadowSize ||
         this.sun.shadow.mapSize.y !== targetShadowSize
@@ -3900,21 +4032,45 @@ export class WorldView {
 
     updateNoirPracticalLights(slots);
 
-    this.rainAtmosphere?.update?.({
-      camera,
-      timeS,
-      rainRate,
-      wetness,
-      nightWeight,
-      cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
-      player,
-      lamps,
-      practicalAnchors: anchors,
-      lampColorHex: lampHex,
-      elevationAt: elevAt,
-    });
-    this.skylineLandmarks?.update?.(timeS, nightWeight, false);
-    this.streetStorytelling?.update?.(camera?.position ?? null, timeS, nightWeight, false);
+    if (rainRate < 0.01 && wetness < 0.02) {
+      if (!this._noirDryIdle) {
+        this._noirDryIdle = true;
+        this.rainAtmosphere?.update?.({
+          camera,
+          timeS,
+          rainRate: 0,
+          wetness: 0,
+          nightWeight,
+          cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
+          player,
+          lamps,
+          practicalAnchors: anchors,
+          lampColorHex: lampHex,
+          elevationAt: elevAt,
+        });
+      }
+    } else {
+      this._noirDryIdle = false;
+      this.rainAtmosphere?.update?.({
+        camera,
+        timeS,
+        rainRate,
+        wetness,
+        nightWeight,
+        cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
+        player,
+        lamps,
+        practicalAnchors: anchors,
+        lampColorHex: lampHex,
+        elevationAt: elevAt,
+      });
+    }
+    const daySteady = nightWeight <= 0.12 && this._lastNoirNightWeight === nightWeight;
+    this._lastNoirNightWeight = nightWeight;
+    if (!daySteady || (((this._noirDayFrame = (this._noirDayFrame ?? 0) + 1) & 3) === 0)) {
+      this.skylineLandmarks?.update?.(timeS, nightWeight, false);
+      this.streetStorytelling?.update?.(camera?.position ?? null, timeS, nightWeight, false);
+    }
   }
   atmosphereDiagnostics() {
     const roadMat = this.surfaces.road[0]?.material ?? null;
@@ -4694,9 +4850,9 @@ export class WorldView {
   aimSun(player) {
     this.updateSunShadowAnchor(player.position.x, player.position.z);
   }
-  prepareFrame({ cameras = [], compactCrowd = false } = {}) {
+  prepareFrame({ cameras = [], compactCrowd = false, skipResidency = false } = {}) {
     if (this.metro) {
-      this.prepareMetro(cameras, compactCrowd);
+      this.prepareMetro(cameras, compactCrowd, skipResidency);
       if (this.contactShadows?.mesh && this.contactShadows.mesh.count > 0 && CEL_GLOBAL_UNIFORMS.uCelSensorClean.value < 0.5) {
         this.contactShadows.mesh.visible = true;
       }

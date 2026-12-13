@@ -548,9 +548,12 @@ function makeEventVehicle(world, state, kind, frame, s, lat, speed, pathLenM) {
   const car = world.makeVehicle(`chaos-event-${++state.serial.temp}`, kind,
     { x: p.x, z: p.z, heading: frame.laneHeading }, state.rng);
   const cls = classOfVehicle(car);
-  originals.set(car, { spec: car.spec, maxSpeed: car.maxSpeed });
-  car.spec = classSpec(cls, false);
-  car.maxSpeed = (world.config.speedLimit / 3.6) * (kind === "tuktuk" ? 0.7 : 1) * VEHICLE_CLASS_DYNAMICS[cls].speedFactor;
+  const unscaledSpec = classSpec(cls, false);
+  const unscaledMaxSpeed = (world.config.speedLimit / 3.6) * (kind === "tuktuk" ? 0.7 : 1) * VEHICLE_CLASS_DYNAMICS[cls].speedFactor;
+  originals.set(car, { spec: unscaledSpec, maxSpeed: unscaledMaxSpeed });
+  car.spec = unscaledSpec;
+  car.maxSpeed = unscaledMaxSpeed;
+  world._registerAmbientVehicleBaseline?.(car);
   car.speed = speed;
   car.reckless = false;
   car.path = straightLanePath(frame, s, lat, pathLenM);

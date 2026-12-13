@@ -18,7 +18,11 @@ import {
   stepEmergencyScenarioActors,
   stepStandaloneEmergencyScenario,
 } from "../src/core/emergency-scenario-library.js";
-import { EMERGENCY_SCENARIO_FAMILY_IDS, INTERVENTION_STATES } from "../src/reinforcement/emergency-contracts.js";
+import {
+  EMERGENCY_INTELLIGENCE_VERSION,
+  EMERGENCY_SCENARIO_FAMILY_IDS,
+  INTERVENTION_STATES,
+} from "../src/reinforcement/emergency-contracts.js";
 import {
   createIntegratedEmergencyController,
   setDefaultEmergencyModels,
@@ -26,8 +30,10 @@ import {
 import {
   buildEmergencyGruNetworkFrame,
   getLiveEmergencyDiagnostics,
+  getLiveEmergencySession,
   replayLiveEmergencyWithSystem,
   startLiveEmergencyScenario,
+  stepLiveWorldEmergencySession,
   stopLiveEmergencyScenario,
 } from "../src/reinforcement/emergency-live-session.js";
 import { EmergencyTemporalActorCritic } from "../src/reinforcement/emergency-temporal-ppo.js";
@@ -421,4 +427,233 @@ test("linearFrontTtcS uses pure constant-velocity range-rate TTC, missing-scan p
   assert.equal(liveOut.egoCollisionFree, false, "Sub-0.35 m/s native World static contact must mark egoCollisionFree=false");
   assert.equal(liveOut.collisionFree, false, "Sub-0.35 m/s native World static contact must mark collisionFree=false");
 });
+
+test("physical vehicle speed controller preserves unprofiled 1x defaults, isolates scope, and 104m legal range-rate lookahead detects high-speed hazards", () => {
+  const unprofiled = new World({ seed: "stock-speed-default", traffic: 8, pedestrians: 6 }, "metro");
+  assert.equal(unprofiled.getVehicleSpeedControl().scale, 1);
+  const basePlayerMax = unprofiled.player.maxSpeed;
+  const baseAmb = unprofiled.actors.find((a) => a !== unprofiled.player && a.type === "vehicle");
+  const baseAmbMax = baseAmb.maxSpeed;
+
+  unprofiled.setVehicleSpeedControl({ scale: 2.2, scope: "player" });
+  assert.equal(unprofiled.getVehicleSpeedControl().simTimeScale, 1);
+  assert.ok(unprofiled.player.maxSpeed > basePlayerMax * 2.0, "Player maxSpeed must scale physically");
+  assert.ok(Math.abs(baseAmb.maxSpeed - baseAmbMax) < 1e-6, "Player-only scope must leave ambient traffic maxSpeed unchanged");
+  assert.equal(baseAmb.spec, null, "Player-only scope must leave default ambient spec null");
+
+  unprofiled.command({ type: "vehicle-speed-control", scale: 2.2, scope: "all" });
+  assert.ok(baseAmb.maxSpeed > baseAmbMax * 2.0, "All-vehicles scope must scale ambient vehicle maxSpeed");
+  assert.ok((baseAmb.spec?.acceleration ?? 0) > 4.2, "All-vehicles scope must scale ambient vehicle acceleration");
+
+  unprofiled.command({ type: "vehicle-speed-control", scale: 2.2, scope: "player" });
+  assert.equal(baseAmb.spec, null, "Switching back to player scope must restore original ambient spec");
+
+  // Cairo Traffic (street-chaos) classSpec + maxSpeed preservation across speed scale & scope transitions
+  const wChaos = new World({ seed: "cairo-chaos-speed-spec", cityVersion: 5, traffic: 8, pedestrians: 4 }, "metro");
+  wChaos.command({ type: "street-chaos-start" });
+  const chaosSedan = wChaos.actors.find((a) => a !== wChaos.player && a.type === "vehicle" && a.kind === "sedan" && a.spec);
+  assert.ok(chaosSedan?.spec?.braking > 0 && chaosSedan?.spec?.massKg > 0, "Cairo Traffic sedan must carry full classSpec");
+  const origChaosSpec = { ...chaosSedan.spec };
+  const origChaosMax = chaosSedan.maxSpeed;
+  wChaos.command({ type: "vehicle-speed-control", scale: 2.4, scope: "all" });
+  assert.ok(chaosSedan.maxSpeed > origChaosMax * 2.2, "Cairo Traffic sedan maxSpeed must scale under 2.4x all");
+  assert.equal(chaosSedan.spec.braking, origChaosSpec.braking, "Cairo Traffic sedan braking must be preserved while scaled");
+  assert.equal(chaosSedan.spec.massKg, origChaosSpec.massKg, "Cairo Traffic sedan massKg must be preserved while scaled");
+  wChaos.command({ type: "vehicle-speed-control", scale: 1.0, scope: "player" });
+  assert.deepEqual(chaosSedan.spec, origChaosSpec, "Restoring player scope must preserve full Cairo Traffic classSpec");
+  assert.ok(Math.abs(chaosSedan.maxSpeed - origChaosMax) < 1e-6, "Restoring player scope must restore Cairo Traffic maxSpeed");
+
+  // Cairo Traffic event-spawned vehicle (`lane-change`) while 2.4x all is active -> reset to 1.0x player
+  const wChaosSpawn = new World({ seed: "cairo-spawn-check", cityVersion: 5, traffic: 0, pedestrians: 0 }, "metro");
+  wChaosSpawn.command({ type: "vehicle-speed-control", scale: 2.4, scope: "all" });
+  wChaosSpawn.command({ type: "street-chaos-start", driverMode: "manual" });
+  wChaosSpawn.command({ type: "street-chaos-event", kind: "lane-change" });
+  const spawnedEvtCar = wChaosSpawn.actors.find((a) => String(a.id).startsWith("chaos-event-"));
+  assert.ok(spawnedEvtCar, "street-chaos lane-change event must spawn an event vehicle");
+  const expectedUnscaledEvtMax = (wChaosSpawn.config.speedLimit / 3.6) * 1.12;
+  assert.ok(Math.abs(spawnedEvtCar.maxSpeed - expectedUnscaledEvtMax * 2.4) < 1e-4, "Event-spawned vehicle must scale by 2.4x under all scope");
+  wChaosSpawn.command({ type: "vehicle-speed-control", scale: 1.0, scope: "player" });
+  assert.ok(Math.abs(spawnedEvtCar.maxSpeed - expectedUnscaledEvtMax) < 1e-4, "Event-spawned vehicle must restore exact unscaled maxSpeed under player scope");
+  assert.ok(spawnedEvtCar.spec?.braking > 0 && spawnedEvtCar.spec?.massKg > 0, "Event-spawned vehicle must retain full classSpec");
+
+  // Mid-run AND same-tick (2.4x -> 1.0x -> 2.4x) speed transition replay fidelity
+  const wLive = new World({ seed: "midrun-speed-replay", traffic: 6, pedestrians: 4 }, "metro");
+  wLive.command({ type: "vehicle-speed-control", scale: 2.4, scope: "all" });
+  wLive.command({ type: "drive", targetSpeed: 30, steer: 0 });
+  for (let t = 0; t < 24; t++) wLive.step();
+  // Same-tick 1.0x -> 2.4x clamps current drive targetSpeed at 1.0x before raising ceiling back to 2.4x
+  wLive.command({ type: "vehicle-speed-control", scale: 1.0, scope: "all" });
+  wLive.command({ type: "vehicle-speed-control", scale: 2.4, scope: "all" });
+  for (let t = 0; t < 48; t++) wLive.step();
+  const wRec = World.fromReplay(wLive.replay());
+  assert.deepEqual(wRec.snapshot(), wLive.snapshot(), "Same-tick speed transitions must replay with identical snapshot");
+
+  // Outer live-session shortcut (stepLiveWorldEmergencySession):
+  // 1) Prove genuine calm-cache hit on tick 1, then separately test heading, dropout, and scan-age invalidation!
+  const liveHeadingWorld = {
+    tick: 0,
+    mode: "manual",
+    config: { emergencyIntelligenceProfile: EMERGENCY_INTELLIGENCE_VERSION, seed: "heading-only-live" },
+    player: {
+      id: "player",
+      type: "vehicle",
+      x: 3.8,
+      z: 0,
+      heading: 0,
+      speed: 18,
+      steer: 0,
+      width: 1.85,
+      length: 4.2,
+      spec: { braking: 7.4, tireGripMps2: 8.0, maxSteer: 0.56, wheelbase: 2.65, steerRate: 2.65, acceleration: 4.2 },
+    },
+    actors: [],
+    roads: [{ id: "r-live-hdg", axis: "z", fixed: 0, min: -100, max: 400, width: 14 }],
+    drivingRoads: [{ id: "r-live-hdg", axis: "z", fixed: 0, min: -100, max: 400, width: 14 }],
+    district: { drivingRoads: [{ id: "r-live-hdg", axis: "z", fixed: 0, min: -100, max: 400, width: 14 }] },
+    statics: [],
+  };
+  liveHeadingWorld.actors = [liveHeadingWorld.player];
+  const manualKeepCmd = { steer: 0, targetSpeed: 18, maxSpeed: 22, reason: "manual-drive" };
+  const liveCmd0 = stepLiveWorldEmergencySession(liveHeadingWorld, liveHeadingWorld.player, manualKeepCmd);
+  assert.equal(liveCmd0.reason, "manual-drive");
+  const outRefTick0 = getLiveEmergencySession(liveHeadingWorld)?.lastStepOut;
+  assert.equal(outRefTick0?.estimatedWorldState?.tick, 0);
+
+  // Genuine calm-cache hit on tick 1 (unchanged straight pose -> lastStepOut reference is NOT recomputed!)
+  liveHeadingWorld.tick = 1;
+  liveHeadingWorld.player.z = 0.30;
+  const liveCmdCalmHit = stepLiveWorldEmergencySession(liveHeadingWorld, liveHeadingWorld.player, manualKeepCmd);
+  assert.equal(liveCmdCalmHit, manualKeepCmd, "Calm subtick must return manualKeepCmd fast-path");
+  assert.equal(getLiveEmergencySession(liveHeadingWorld)?.lastStepOut, outRefTick0, "Calm subtick must hit outer calm cache without re-running controller");
+
+  // Scan-age invalidation (>= 6 ticks since last scan must bypass outer calm cache and re-sample)
+  liveHeadingWorld.tick = 6;
+  liveHeadingWorld.player.z = 1.80;
+  stepLiveWorldEmergencySession(liveHeadingWorld, liveHeadingWorld.player, manualKeepCmd);
+  const outRefTick6 = getLiveEmergencySession(liveHeadingWorld)?.lastStepOut;
+  assert.notEqual(outRefTick6, outRefTick0, "Scan age >= 6 ticks must invalidate outer calm cache");
+  assert.equal(outRefTick6?.estimatedWorldState?.tick, 6);
+
+  // Sensor dropout invalidation on tick 7 (must bypass outer calm cache when dropoutActive is flagged)
+  outRefTick6.estimatedWorldState.sensorHealth.dropoutActive = true;
+  liveHeadingWorld.tick = 7;
+  liveHeadingWorld.player.z = 2.10;
+  stepLiveWorldEmergencySession(liveHeadingWorld, liveHeadingWorld.player, manualKeepCmd);
+  const outRefTick7 = getLiveEmergencySession(liveHeadingWorld)?.lastStepOut;
+  assert.notEqual(outRefTick7, outRefTick6, "dropoutActive must invalidate outer calm cache");
+
+  // Heading-only invalidation on tick 8 (pure heading jump 0 -> 0.30 rad on fresh tick-7 cache hit window!)
+  assert.equal(outRefTick7?.fsmState, "MANUAL_DRIVING");
+  liveHeadingWorld.tick = 8;
+  liveHeadingWorld.player.heading = 0.30;
+  const liveCmdHdg = stepLiveWorldEmergencySession(liveHeadingWorld, liveHeadingWorld.player, manualKeepCmd);
+  const liveSessAfterHdg = getLiveEmergencySession(liveHeadingWorld);
+  assert.notEqual(liveSessAfterHdg?.lastStepOut, outRefTick7, "Heading-only jump must invalidate outer calm cache");
+  assert.notEqual(liveSessAfterHdg?.lastStepOut?.fsmState, "MANUAL_DRIVING", "Heading-only jump must transition FSM out of MANUAL_DRIVING");
+  assert.ok((liveSessAfterHdg?.lastStepOut?.authority ?? 0) > 0 && liveCmdHdg !== manualKeepCmd, "Outer live session must engage emergency authority on heading jump");
+
+  // Passive calm-cache must invalidate on stalled scan age (>= 6 ticks) or road-boundary pose drift
+  const passiveCtrl = createIntegratedEmergencyController({
+    systemId: "selected-multistep-decision-model",
+    passiveMonitoringMode: true,
+    recordTrace: false,
+  });
+  const freshCtrl = createIntegratedEmergencyController({
+    systemId: "selected-multistep-decision-model",
+    passiveMonitoringMode: true,
+    recordTrace: false,
+  });
+  const calmRoad = { id: "r-calm", axis: "z", fixed: 0, min: -100, max: 400, width: 14 };
+  const calmPlayer = {
+    id: "player",
+    type: "vehicle",
+    x: 0,
+    z: 0,
+    heading: 0,
+    speed: 18,
+    steer: 0,
+    width: 1.85,
+    length: 4.2,
+    spec: { braking: 7.4, tireGripMps2: 8.0, maxSteer: 0.56, wheelbase: 2.65, steerRate: 2.65, acceleration: 4.2 },
+  };
+  const calmRays = Array.from({ length: 72 }, () => ({ rangeM: 48, kind: "none", hit: false }));
+  const calmScan0 = { tick: 0, rangeM: 48, rays: calmRays, tracks: [] };
+  const calmWorld = {
+    tick: 0,
+    mode: "manual",
+    player: calmPlayer,
+    drivingRoads: [calmRoad],
+    district: { drivingRoads: [calmRoad] },
+    statics: [],
+    sensorScan: calmScan0,
+  };
+  const step0 = passiveCtrl.step(calmWorld, { steer: 0, targetSpeed: 18 });
+  assert.equal(step0.fsmState, "MANUAL_DRIVING");
+  // Advance to tick 120 with stalled tick-0 scan and ego drifted near road boundary (x = 6.2 m on 7.0 m half-width)
+  calmWorld.tick = 120;
+  calmPlayer.x = 6.2;
+  calmPlayer.heading = 0.22;
+  const cachedStaleOut = passiveCtrl.step(calmWorld, { steer: 0, targetSpeed: 18 });
+  const freshStaleOut = freshCtrl.step(calmWorld, { steer: 0, targetSpeed: 18 });
+  assert.equal(
+    cachedStaleOut.estimatedWorldState.sensorHealth?.dropoutActive,
+    true,
+    "Stalled 2.0s scan must invalidate passive calm cache and flag dropoutActive",
+  );
+  assert.equal(cachedStaleOut.fsmState, freshStaleOut.fsmState, "Passive controller must match fresh controller on stalled-scan hazard");
+  assert.ok(cachedStaleOut.authority > 0 && cachedStaleOut.authority === freshStaleOut.authority, "Passive controller must ramp authority identically to fresh controller");
+
+  // High-speed 33 m/s (118.8 km/h) stopped obstacle at 68 m (> 48 m short radial scan, within 104 m longRangeForward)
+  const scanner = new PursuitScanner({ flexibleCadence: true, egoCompensated: true });
+  const est = createSensorWorldEstimator();
+  const egoHs = {
+    id: "player",
+    type: "vehicle",
+    x: 0,
+    z: 0,
+    heading: 0,
+    speed: 33,
+    steer: 0,
+    width: 1.85,
+    length: 4.2,
+    spec: { braking: 7.4, tireGripMps2: 8.0, maxSteer: 0.56 },
+  };
+  const stopped68 = {
+    id: "stopped-68m",
+    type: "vehicle",
+    kind: "sedan",
+    x: 0,
+    z: 68,
+    heading: 0,
+    speed: 0,
+    vx: 0,
+    vz: 0,
+    width: 1.85,
+    length: 4.4,
+  };
+  const wHs = {
+    tick: 0,
+    player: egoHs,
+    actors: [egoHs, stopped68],
+    roads: [{ id: "r0", axis: "z", fixed: 0, min: -100, max: 300, width: 14 }],
+    statics: [],
+  };
+  const scan0 = scanner.sample(wHs);
+  wHs.tick = 6;
+  egoHs.z = 33 * 0.1;
+  const scan6 = scanner.sample(wHs);
+  const proxyNoActors = new Proxy(wHs, {
+    get(target, prop, receiver) {
+      if (prop === "actors" || prop === "actorIndex") throw new Error("FORBIDDEN_ACTORS");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  est.estimate(proxyNoActors, { scan: scan0 });
+  const wsHs = est.estimate(proxyNoActors, { scan: scan6 });
+  const centerCorridor = wsHs.corridors.find((c) => c.id === "CENTER");
+  assert.equal(wsHs.legalSensorOnly, true);
+  assert.ok(centerCorridor.freeDistanceM > 50 && centerCorridor.freeDistanceM < 70, `104 m longRangeForward must resolve 68 m obstacle beyond 48 m short scan (freeDistanceM=${centerCorridor.freeDistanceM})`);
+  assert.ok(wsHs.hazards.frontTtcS < 2.6, `104 m longRangeForward lookahead must flag 68 m stopped vehicle at 33 m/s (frontTtcS=${wsHs.hazards.frontTtcS})`);
+});
+
 

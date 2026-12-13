@@ -15274,7 +15274,10 @@
     const base = clamp2(Number.isFinite(baseSteer) ? baseSteer : 0, -maxSteer, maxSteer);
     if (Number.isSafeInteger(world2.tick)) {
       const cached = overtakeDecisionCache.get(car2);
-      if (cached && world2.tick > cached.tick && world2.tick - cached.tick <= 3 && cached.actorsLen === (world2.actors?.length ?? 0) && Math.abs(cached.base - base) <= 0.08) {
+      const p = world2.player;
+      const dSq = p ? (car2.x - p.x) ** 2 + (car2.z - p.z) ** 2 : 0;
+      const maxAge = dSq > 36 * 36 ? 6 : 3;
+      if (cached && world2.tick > cached.tick && world2.tick - cached.tick <= maxAge && cached.actorsLen === (world2.actors?.length ?? 0) && Math.abs(cached.base - base) <= 0.08) {
         return cached.result;
       }
     }
@@ -15443,6 +15446,27 @@
       }
     }
     if (!blockerFound) return saveOvertake(null);
+    if (_ovVehX.length < vehicleCount) {
+      const vCap = vehicleCount * 2;
+      _ovVehX = new Float64Array(vCap);
+      _ovVehZ = new Float64Array(vCap);
+      _ovVehVx = new Float64Array(vCap);
+      _ovVehVz = new Float64Array(vCap);
+      _ovVehReach = new Float64Array(vCap);
+    }
+    for (let v3 = 0; v3 < vehicleCount; v3++) {
+      const veh = vehicles[v3];
+      _ovVehX[v3] = veh.x;
+      _ovVehZ[v3] = veh.z;
+      const h = veh.heading ?? 0;
+      const spd = veh.speed;
+      const moving = Number.isFinite(spd) && spd !== 0;
+      _ovVehVx[v3] = Number.isFinite(veh.vx) ? veh.vx : moving ? Math.sin(h) * spd : 0;
+      _ovVehVz[v3] = Number.isFinite(veh.vz) ? veh.vz : moving ? Math.cos(h) * spd : 0;
+      const vw = veh.width ?? VEHICLE.width;
+      const vl = veh.length ?? VEHICLE.length;
+      _ovVehReach[v3] = probeHalfSpan + (Math.abs(vw) + Math.abs(vl)) * 0.5 + 0.5;
+    }
     const candidateSteers = _ovSteers;
     let steerCount = 0;
     for (let i = 0; i <= OVERTAKE_STEER_OFFSETS.length; i++) {
@@ -15539,11 +15563,38 @@
             }
           }
           if (!clear) break;
-          for (let v3 = 0; v3 < vehicles.length; v3++) {
+          for (let v3 = 0; v3 < vehicleCount; v3++) {
+            const vReach = _ovVehReach[v3];
+            const vx0 = _ovVehX[v3], vz0 = _ovVehZ[v3];
+            const vxT = vx0 + _ovVehVx[v3] * elapsed, vzT = vz0 + _ovVehVz[v3] * elapsed;
+            const nearNow = Math.abs(prX - vx0) <= vReach && Math.abs(prZ - vz0) <= vReach;
+            const nearMoved = Math.abs(prX - vxT) <= vReach && Math.abs(prZ - vzT) <= vReach;
+            if (!nearNow && !nearMoved) continue;
             const veh = vehicles[v3];
-            if (gapBetween(probe, veh) < 0.42 || gapBetween(probe, advanceActorPose(veh, elapsed)) < 0.42) {
+            if (nearNow && gapBetween(probe, veh) < 0.42) {
               clear = false;
               break;
+            }
+            if (nearMoved) {
+              if (_ovVehVx[v3] === 0 && _ovVehVz[v3] === 0) {
+                if (!nearNow && gapBetween(probe, veh) < 0.42) {
+                  clear = false;
+                  break;
+                }
+              } else {
+                movedActorScratch.x = vxT;
+                movedActorScratch.z = vzT;
+                movedActorScratch.heading = veh.heading ?? 0;
+                movedActorScratch.width = veh.width;
+                movedActorScratch.length = veh.length;
+                movedActorScratch.radius = veh.radius;
+                movedActorScratch.type = veh.type;
+                movedActorScratch.kind = veh.kind;
+                if (gapBetween(probe, movedActorScratch) < 0.42) {
+                  clear = false;
+                  break;
+                }
+              }
             }
           }
           if (!clear) break;
@@ -15613,7 +15664,7 @@
       fanAngle: fanOffset
     };
   }
-  var TACTICAL_PURSUIT_MODE, CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, CITY_FAIR_POLICE_SPEED_MPS, SQUAD_BY_STAR, SEARCH_FAN_ANGLES, OVERTAKE_STEER_OFFSETS, LOOKAHEAD_DISTANCES, staticReachCache, tacticalRoadListCache, staticRectCache, rectHalfDiagCache, tacticalRoadFrameCache, singleRoadArrCache, _cornersA, _cornersB, _directRawStatics, _directNearbyStatics, _directNearbyActors, _directProbe, _aimStaticsScratch, _aimProbe, _candScratch, _shiftedScratch, _candBoxScratch, _sampleX, _sampleZ, _roadDistAim, _roadDistCar, _ovCandX, _ovCandZ, _ovCandReach, _ovActors, _ovPeds, _ovVehs, _ovFwdBlockers, _ovParked, _ovNearStatics, _ovCandStatics, _ovCornerStatics, _ovSteers, _ovSpeeds, _ovStartBox, _ovCmd, _ovProbe, roadJunctionCache, circleHeading, circleCos, circleSin, walkHeading, walkSin, walkCos, movedActorScratch, overtakeDecisionCache;
+  var TACTICAL_PURSUIT_MODE, CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, CITY_FAIR_POLICE_SPEED_MPS, SQUAD_BY_STAR, SEARCH_FAN_ANGLES, OVERTAKE_STEER_OFFSETS, LOOKAHEAD_DISTANCES, staticReachCache, tacticalRoadListCache, staticRectCache, rectHalfDiagCache, tacticalRoadFrameCache, singleRoadArrCache, _cornersA, _cornersB, _directRawStatics, _directNearbyStatics, _directNearbyActors, _directProbe, _aimStaticsScratch, _aimProbe, _candScratch, _shiftedScratch, _candBoxScratch, _sampleX, _sampleZ, _roadDistAim, _roadDistCar, _ovCandX, _ovCandZ, _ovCandReach, _ovVehX, _ovVehZ, _ovVehVx, _ovVehVz, _ovVehReach, _ovActors, _ovPeds, _ovVehs, _ovFwdBlockers, _ovParked, _ovNearStatics, _ovCandStatics, _ovCornerStatics, _ovSteers, _ovSpeeds, _ovStartBox, _ovCmd, _ovProbe, roadJunctionCache, circleHeading, circleCos, circleSin, walkHeading, walkSin, walkCos, movedActorScratch, overtakeDecisionCache;
   var init_pako_tactical_police = __esm({
     "src/core/pako-tactical-police.js"() {
       init_config();
@@ -15653,6 +15704,11 @@
       _ovCandX = new Float64Array(256);
       _ovCandZ = new Float64Array(256);
       _ovCandReach = new Float64Array(256);
+      _ovVehX = new Float64Array(128);
+      _ovVehZ = new Float64Array(128);
+      _ovVehVx = new Float64Array(128);
+      _ovVehVz = new Float64Array(128);
+      _ovVehReach = new Float64Array(128);
       _ovActors = [];
       _ovPeds = [];
       _ovVehs = [];
@@ -16006,10 +16062,48 @@
   });
 
   // src/core/pursuit-controls.js
+  function setActorSpeedControlInfo(actor, info) {
+    if (!actor || typeof actor !== "object") return;
+    if (!info) {
+      actorSpeedControlMap.delete(actor);
+      return;
+    }
+    actorSpeedControlMap.set(actor, {
+      scale: Number.isFinite(info.scale) ? info.scale : 1,
+      scope: info.scope === "player" ? "player" : "all"
+    });
+  }
+  function getActorSpeedControlInfo(body2) {
+    if (!body2 || typeof body2 !== "object") return null;
+    const specScale = body2.spec?.speedControlScale;
+    if (Number.isFinite(specScale)) {
+      return {
+        scale: specScale,
+        scope: body2.spec.speedControlScope === "player" ? "player" : "all"
+      };
+    }
+    const mapped = actorSpeedControlMap.get(body2);
+    if (mapped) return mapped;
+    if (Number.isFinite(body2._speedControlScale)) {
+      return {
+        scale: body2._speedControlScale,
+        scope: body2._speedControlScope === "player" ? "player" : "all"
+      };
+    }
+    return null;
+  }
+  function getActorSpeedControlScale(body2) {
+    const info = getActorSpeedControlInfo(body2);
+    return info ? info.scale : 1;
+  }
   function nitroBoostLimits(body2) {
     const baseMaxSpeed = body2.maxSpeed ?? 9.72;
+    const speedScale = getActorSpeedControlScale(body2);
     return body2.vehicleModel === KING_LONG_MICROBUS_ID ? { maxSpeed: baseMaxSpeed, accelMultiplier: KING_LONG_MICROBUS.nitroAccelerationMultiplier } : {
-      maxSpeed: Math.min(NITRO_SPEC.maxBoostSpeedMps, baseMaxSpeed * NITRO_SPEC.speedMultiplier),
+      maxSpeed: Math.min(
+        NITRO_SPEC.maxBoostSpeedMps * speedScale,
+        baseMaxSpeed * NITRO_SPEC.speedMultiplier
+      ),
       accelMultiplier: NITRO_SPEC.accelMultiplier
     };
   }
@@ -16168,7 +16262,7 @@
     const targetSpeed = action.throttle === 0 ? Math.sign(speed) * Math.max(0, Math.abs(speed) - 0.18 * dt) : action.gear * clamp2(speed * action.gear + acceleration * dt, acceleration * dt, limit);
     return manualDrive ? { steer, targetSpeed, manualDrive: true } : { steer, targetSpeed };
   }
-  var PURSUIT_STOP, OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT, NITRO_SPEC, _boostedSpecCache, _defaultCmdPair;
+  var PURSUIT_STOP, OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT, NITRO_SPEC, actorSpeedControlMap, _boostedSpecCache, _defaultCmdPair;
   var init_pursuit_controls = __esm({
     "src/core/pursuit-controls.js"() {
       init_config();
@@ -16184,6 +16278,7 @@
         accelMultiplier: 1.72,
         maxBoostSpeedMps: 38.5
       });
+      actorSpeedControlMap = /* @__PURE__ */ new WeakMap();
       _boostedSpecCache = /* @__PURE__ */ new WeakMap();
       _defaultCmdPair = {
         drive: { steer: 0, targetSpeed: 0, coasting: false, manualDrive: false, accelMultiplier: void 0, maxSpeed: void 0 },
@@ -16321,12 +16416,31 @@
       if (typeof config[key3] !== "boolean") throw new TypeError(`${key3} must be a boolean`);
     return Object.freeze(config);
   }
+  function patrolSpeedScaleFactor(sTraffic = 1) {
+    if (!Number.isFinite(sTraffic) || sTraffic === 1) return 1;
+    return sTraffic < 1 ? Math.max(0.5, sTraffic) : 1 + 0.65 * (sTraffic - 1);
+  }
+  function setGtaSpeedControlMeta(gta, meta) {
+    if (!gta || typeof gta !== "object") return;
+    if (!meta) {
+      gtaSpeedControlMetaMap.delete(gta);
+      return;
+    }
+    gtaSpeedControlMetaMap.set(gta, meta);
+  }
+  function getGtaSpeedControlMeta(gta) {
+    return gta && typeof gta === "object" ? gtaSpeedControlMetaMap.get(gta) ?? null : null;
+  }
   function initializeGtaPursuit(state, player, config) {
     const dispatch = config.ruleset === DISPATCH_RULESET;
     const highTempo = config.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE;
     const relentless = isRelentlessRamPursuit(config);
     const baseChaseMaxSpeed = playerVehicleDimensions(player).chaseMaxSpeedMps;
-    const fairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) && !relentless ? highTempo && baseChaseMaxSpeed !== void 0 ? 31 : baseChaseMaxSpeed : void 0;
+    const speedCtrl = getActorSpeedControlInfo(player);
+    const trafficScale = speedCtrl ? speedCtrl.scope === "all" ? speedCtrl.scale : 1 : 1;
+    const patrolMult = patrolSpeedScaleFactor(trafficScale);
+    const rawFairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) && !relentless ? highTempo && baseChaseMaxSpeed !== void 0 ? 31 : baseChaseMaxSpeed : void 0;
+    const fairPatrolMaxSpeedMps = rawFairPatrolMaxSpeedMps === void 0 ? void 0 : rawFairPatrolMaxSpeedMps * patrolMult;
     state.wantedLevel = config.wantedLevelStart;
     state.stepEvents = [];
     state.gta = {
@@ -16349,6 +16463,14 @@
         ...isSustainedCityPack(config) ? { arrivals: 0 } : {}
       } } : {}
     };
+    if (speedCtrl && (speedCtrl.scale !== 1 || speedCtrl.scope !== "all")) {
+      setGtaSpeedControlMeta(state.gta, {
+        scale: speedCtrl.scale,
+        scope: speedCtrl.scope,
+        trafficScale,
+        baseFairPatrolMaxSpeedMps: rawFairPatrolMaxSpeedMps
+      });
+    }
     if (state.gta.pressure) state.metrics.civilianVehicleContacts = 0;
     if (dispatch) state.response.dispatch = createDispatchResponse();
   }
@@ -16365,11 +16487,26 @@
       config.npcSpeedMultiplier,
       sustained || relentless ? void 0 : config.policeFairness
     );
+    const meta = getGtaSpeedControlMeta(state.gta);
+    const patrolMult = meta ? patrolSpeedScaleFactor(meta.trafficScale) : 1;
+    if (patrolMult === 1) {
+      return {
+        ...spec,
+        maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (relentless ? 38 : sustained ? 36 : Infinity)),
+        acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1),
+        braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1)
+      };
+    }
+    const accelScale = patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult;
+    const brakeScale = patrolMult > 1 ? 1 + 0.3 * (patrolMult - 1) : 1;
     return {
       ...spec,
-      maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (relentless ? 38 : sustained ? 36 : Infinity)),
-      acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1),
-      braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1)
+      maxSpeed: Math.min(
+        spec.maxSpeed * patrolMult,
+        fairPatrolMaxSpeedMps ?? (relentless ? 38 * patrolMult : sustained ? 36 * patrolMult : Infinity)
+      ),
+      acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1) * accelScale,
+      braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1) * brakeScale
     };
   }
   function initializeGtaPatrol(car2, unitType, state) {
@@ -16377,6 +16514,8 @@
     const { config, fairPatrolMaxSpeedMps } = state.gta;
     const tactical = isTacticalPursuit(state);
     const faster = config.ruleset === DISPATCH_RULESET && DISPATCH_LIGHT_PACE[unitType];
+    const meta = getGtaSpeedControlMeta(state.gta);
+    const patrolMult = meta ? patrolSpeedScaleFactor(meta.trafficScale) : 1;
     car2.unitType = unitType;
     car2.aiState = "APPROACH";
     car2.squadRole = "SUPPORT";
@@ -16400,12 +16539,16 @@
       };
       car2.maxSpeed = spec.maxSpeed;
     } else {
+      const baseAccel = faster?.acceleration ?? profile.acceleration;
+      const baseMaxSpeed = faster ? Math.min(DISPATCH_LIGHT_CAP, faster.speed * config.npcSpeedMultiplier) : profile.speed * config.npcSpeedMultiplier;
+      const accelScale = patrolMult === 1 ? 1 : patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult;
+      gtaNonTacticalPatrolBaseMap.set(car2, { baseMaxSpeed, baseAccel });
       car2.spec = {
-        acceleration: faster?.acceleration ?? profile.acceleration,
+        acceleration: baseAccel * accelScale,
         steerRate: profile.steerRate,
         wheelbase: unitType === "swat" ? 3.15 : VEHICLE.wheelbase
       };
-      car2.maxSpeed = faster ? Math.min(DISPATCH_LIGHT_CAP, faster.speed * config.npcSpeedMultiplier) : profile.speed * config.npcSpeedMultiplier;
+      car2.maxSpeed = baseMaxSpeed * patrolMult;
     }
     car2.gtaAI = { order: state.gta.serial, nextPlan: tactical ? state.gta.serial % 12 : 0, stuckTicks: 0, behindTicks: 0 };
     initializeGtaDurability(car2, profile.health, profile.mass);
@@ -16423,6 +16566,35 @@
         reverseSpeed: spec.reverseSpeed
       };
       car2.maxSpeed = spec.maxSpeed;
+    }
+  }
+  function syncGtaPursuitSpeedControl(state, _player, { scale = 1, scope = "all" } = {}) {
+    if (!state?.gta) return;
+    const trafficScale = scope === "all" ? scale : 1;
+    const patrolMult = patrolSpeedScaleFactor(trafficScale);
+    const prevMeta = getGtaSpeedControlMeta(state.gta);
+    const baseFair = prevMeta && Object.hasOwn(prevMeta, "baseFairPatrolMaxSpeedMps") ? prevMeta.baseFairPatrolMaxSpeedMps : state.gta.fairPatrolMaxSpeedMps;
+    setGtaSpeedControlMeta(state.gta, {
+      scale,
+      scope,
+      trafficScale,
+      baseFairPatrolMaxSpeedMps: baseFair
+    });
+    if (baseFair !== void 0) {
+      state.gta.fairPatrolMaxSpeedMps = baseFair * patrolMult;
+    }
+    if (isTacticalPursuit(state)) {
+      refreshTacticalPatrolSpecs(state);
+    } else if (state.patrols) {
+      const accelScale = patrolMult === 1 ? 1 : patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult;
+      for (const car2 of state.patrols) {
+        if (car2.aiState === "WRECKED") continue;
+        const base = gtaNonTacticalPatrolBaseMap.get(car2);
+        if (base) {
+          car2.maxSpeed = base.baseMaxSpeed * patrolMult;
+          if (car2.spec) car2.spec = { ...car2.spec, acceleration: base.baseAccel * accelScale };
+        }
+      }
     }
   }
   function gtaOffset(from, forward3, right = 0) {
@@ -16715,7 +16887,7 @@
     const activeContact = (s.response?.unitsInContact ?? 0) > 0;
     const relentless = isRelentlessRamPursuit(config);
     const reportHeadingErr = Math.abs(angleDelta(headingTo2(car2, report), car2.heading ?? 0));
-    const pace = relentless && tracked && activeContact ? car2.maxSpeed : tactical && tracked && activeContact ? Math.max(aggressivePatrolPace(s, car2, reportSpeed, range), tacticalSurgePace(s, car2, reportSpeed, range, reportHeadingErr)) : (isAggressiveChase(s) || tactical) && tracked ? aggressivePatrolPace(s, car2, reportSpeed, range) : tactical && !tracked ? Math.min(car2.maxSpeed, 25.5 * config.npcSpeedMultiplier) : Math.min(car2.maxSpeed, Math.max(
+    const pace = relentless && tracked && activeContact ? car2.maxSpeed : tactical && tracked && activeContact ? Math.max(aggressivePatrolPace(s, car2, reportSpeed, range), tacticalSurgePace(s, car2, reportSpeed, range, reportHeadingErr)) : (isAggressiveChase(s) || tactical) && tracked ? aggressivePatrolPace(s, car2, reportSpeed, range) : tactical && !tracked ? Math.min(car2.maxSpeed, 25.5 * config.npcSpeedMultiplier * patrolSpeedScaleFactor(getGtaSpeedControlMeta(s.gta)?.trafficScale ?? 1)) : Math.min(car2.maxSpeed, Math.max(
       5.5,
       (dispatch && tracked ? reportSpeed * 1.14 : reportSpeed) + 2.8 + range * 0.15
     ) * config.npcSpeedMultiplier);
@@ -17173,7 +17345,7 @@
       if (dispatch) dispatch.state = "ESCAPED";
     } else if (metrics.survivalS >= gta.config.episodeMaxSeconds) s.phase = "timeout";
   }
-  var gtaScrapeState, civilianGtaSlip, GtaChaseConfig, GTA_MAX_SPEED, GTA_PIN_SECONDS, CIVILIAN_MOTION_PREVIEW, CIVILIAN_TIMED_YIELD, PATROL_TRAFFIC_PREVIEW, DISPATCH_DAMAGE_FEEDBACK, ASPHALT_WEAVE_PROFILE, HIGH_TEMPO_CHASE_PROFILE, RELENTLESS_RAM_PURSUIT, GTA_UNIT_TYPES, GTA_AI_STATES, GTA_PATROL_PROFILES, DISPATCH_LIGHT_PACE, DISPATCH_LIGHT_CAP, PURSUIT_LATERAL_ACCEL, PIN_TICKS, FADE_TICKS2, LOST_GRACE_TICKS, GTA_SLIP_LIMIT, GTA_YAW_LIMIT, STUCK_TICKS, RECOVER_TICKS, headingTo2, recoveryWorldGrids, recoveryStaticCandidates, recoveryActorCandidates, recoveryProbeA, recoveryProbeB;
+  var gtaScrapeState, civilianGtaSlip, GtaChaseConfig, GTA_MAX_SPEED, GTA_PIN_SECONDS, CIVILIAN_MOTION_PREVIEW, CIVILIAN_TIMED_YIELD, PATROL_TRAFFIC_PREVIEW, DISPATCH_DAMAGE_FEEDBACK, ASPHALT_WEAVE_PROFILE, HIGH_TEMPO_CHASE_PROFILE, RELENTLESS_RAM_PURSUIT, GTA_UNIT_TYPES, GTA_AI_STATES, GTA_PATROL_PROFILES, DISPATCH_LIGHT_PACE, DISPATCH_LIGHT_CAP, PURSUIT_LATERAL_ACCEL, PIN_TICKS, FADE_TICKS2, LOST_GRACE_TICKS, GTA_SLIP_LIMIT, GTA_YAW_LIMIT, STUCK_TICKS, RECOVER_TICKS, headingTo2, gtaSpeedControlMetaMap, gtaNonTacticalPatrolBaseMap, recoveryWorldGrids, recoveryStaticCandidates, recoveryActorCandidates, recoveryProbeA, recoveryProbeB;
   var init_pursuit_gta = __esm({
     "src/core/pursuit-gta.js"() {
       init_config();
@@ -17246,6 +17418,8 @@
       STUCK_TICKS = Math.round(1.4 / STEP);
       RECOVER_TICKS = Math.round(0.9 / STEP);
       headingTo2 = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+      gtaSpeedControlMetaMap = /* @__PURE__ */ new WeakMap();
+      gtaNonTacticalPatrolBaseMap = /* @__PURE__ */ new WeakMap();
       recoveryWorldGrids = /* @__PURE__ */ new WeakMap();
       recoveryStaticCandidates = [];
       recoveryActorCandidates = [];
@@ -29905,19 +30079,41 @@
     if (c.aDem > 0.1 && ws.visibilityRangeM < stopDist + 5) out.push({ id: "visibility-speed", class: "envelope", magnitude: stopDist + 5 - ws.visibilityRangeM });
   }
   function buildCandidates(c, act2, ctx) {
+    const loSteer = Math.max(-act2.steerLimit, act2.prev.steer - act2.maxStep);
+    const hiSteer = Math.min(act2.steerLimit, act2.prev.steer + act2.maxStep);
+    const steerRaw = [];
+    for (const m of [1, 0.8, 0.6, 0.4, 0.2, 0, -0.4]) steerRaw.push(c.steer * m);
+    for (const f of [-0.4, -0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2, 0.4]) {
+      steerRaw.push(clamp2(f * act2.steerLimit, -act2.steerLimit, act2.steerLimit));
+    }
+    const steerBestDist = /* @__PURE__ */ new Map();
+    for (let i = 0; i < steerRaw.length; i++) {
+      const rawS = steerRaw[i];
+      const clampedS = clamp2(rawS, loSteer, hiSteer);
+      const keyS = Math.round(clampedS * 1e6);
+      const dS = Math.abs(rawS - c.steer) / Math.max(0.2 * act2.steerLimit, 1e-3);
+      const prev = steerBestDist.get(keyS);
+      if (!prev || dS < prev.dS) steerBestDist.set(keyS, { steer: clampedS, dS });
+    }
+    const accelRaw = [];
+    for (const d of [0, -0.75, -1.5, -2.5, -4, -act2.avail, 0.75, 1.5, 2.5, 4]) {
+      accelRaw.push(clamp2(c.aDem + d, -act2.avail, act2.accelMax));
+    }
+    for (const a of [0, -1, -2, -3, -4, -5, -6]) if (a >= -act2.avail) accelRaw.push(a);
+    if (ctx.rearCap !== void 0) accelRaw.push(clamp2(-ctx.rearCap, -act2.avail, act2.accelMax));
+    const accelBestDist = /* @__PURE__ */ new Map();
+    for (let i = 0; i < accelRaw.length; i++) {
+      const clampedA = clamp2(accelRaw[i], -act2.avail, act2.accelMax);
+      const keyA = Math.round(clampedA * 1e6);
+      const dA = Math.abs(clampedA - c.aDem) / 2.5;
+      const prev = accelBestDist.get(keyA);
+      if (!prev || dA < prev.dA) accelBestDist.set(keyA, { aDem: clampedA, dA });
+    }
     const list = [];
-    const steerSet = /* @__PURE__ */ new Set();
-    for (const m of [1, 0.8, 0.6, 0.4, 0.2, 0, -0.4]) steerSet.add(c.steer * m);
-    for (const f of [-0.4, -0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2, 0.4]) steerSet.add(clamp2(f * act2.steerLimit, -act2.steerLimit, act2.steerLimit));
-    const accelSet = /* @__PURE__ */ new Set();
-    for (const d of [0, -0.75, -1.5, -2.5, -4, -act2.avail, 0.75, 1.5, 2.5, 4]) accelSet.add(clamp2(c.aDem + d, -act2.avail, act2.accelMax));
-    for (const a of [0, -1, -2, -3, -4, -5, -6]) if (a >= -act2.avail) accelSet.add(a);
-    if (ctx.rearCap !== void 0) accelSet.add(-ctx.rearCap);
-    for (const steer of steerSet) {
-      for (const aDem of accelSet) {
+    for (const { steer, dS } of steerBestDist.values()) {
+      for (const { aDem, dA } of accelBestDist.values()) {
         if (Math.abs(steer - c.steer) < 1e-9 && Math.abs(aDem - c.aDem) < 1e-9) continue;
-        const dist = Math.abs(steer - c.steer) / Math.max(0.2 * act2.steerLimit, 1e-3) + Math.abs(aDem - c.aDem) / 2.5;
-        list.push({ steer, aDem, dist });
+        list.push({ steer, aDem, dist: dS + dA });
       }
     }
     list.sort((a, b) => a.dist - b.dist);
@@ -29989,7 +30185,9 @@
       control = clampPhysical({ steer: 0, aDem: control.aDem }, act2, []);
     }
     const finalResiduals = [];
-    envelopeViolations(ws, threats, act2, control, ctx, finalResiduals);
+    if (control !== conditioned || envelope.length > 0) {
+      envelopeViolations(ws, threats, act2, control, ctx, finalResiduals);
+    }
     if (Number.isFinite(constraints.minADem) && control.aDem < constraints.minADem - 1e-6) {
       finalResiduals.push({ id: "rear-impact-cap-residual", class: "envelope", magnitude: constraints.minADem - control.aDem });
     }
@@ -30201,6 +30399,8 @@
           this.fresh = true;
           this.constraints = null;
           this.takeoverSnapshot = null;
+          this._cachedHumanPred = null;
+          this._cachedHumanPredStep = -999;
           this.entrySpeedMps = null;
           this.planRisk = 0;
           this.memory = /* @__PURE__ */ new Map();
@@ -30372,10 +30572,10 @@
               if (dwell >= cfg.interventionMinDwellS && (this.planRisk < cfg.criticalRisk || dwell >= PHASE_TIMES_S.immediate)) this.transition(S.RECOVERY, "immediate-threat-handled");
               break;
             case S.RECOVERY: {
-              const hold = this.holdPrediction(ws, threats);
-              const immediate = threats.frontTtcS >= Math.max(cfg.criticalTtcS, 3.2) && threats.requiredDecelMps2 < 2 && hold.collisionS === Infinity;
-              const secondary = threats.rearTtcS >= cfg.criticalTtcS && threats.leftTtcS >= cfg.criticalTtcS && threats.rightTtcS >= cfg.criticalTtcS;
-              if (immediate && secondary && hold.risk < 0.1 && dwell >= 0.4) {
+              const preImmediate = dwell >= 0.4 && threats.frontTtcS >= Math.max(cfg.criticalTtcS, 3.2) && threats.requiredDecelMps2 < 2;
+              const secondary = preImmediate && threats.rearTtcS >= cfg.criticalTtcS && threats.leftTtcS >= cfg.criticalTtcS && threats.rightTtcS >= cfg.criticalTtcS;
+              const hold = secondary ? this.holdPrediction(ws, threats) : null;
+              if (secondary && hold.collisionS === Infinity && hold.risk < 0.1) {
                 T.recovered += dt;
                 if (T.recovered >= 0.2) this.transition(S.STABILIZE, "immediate-and-secondary-threats-resolved");
               } else T.recovered = 0;
@@ -30533,27 +30733,33 @@
             const act2 = actuatorLimits(ws, prev, dt, SAFETY_LAYER_LIMITS);
             out = clampPhysical(out, act2, []);
             if (alpha >= 0.999) {
-              const finalCert = certifyActionWithIndependentSafetyLayer(
-                {
+              const unchangedFromAiCert = ai.cert.certified && !ai.cert.envelopeOverride && !ai.cert.actuatorConditioned && Math.hypot(ai.cert.control.steer - out.steer, ai.cert.control.aDem - out.aDem) <= 1e-6;
+              if (unchangedFromAiCert) {
+                out = ai.cert.control;
+              } else {
+                const finalCert = certifyActionWithIndependentSafetyLayer(
+                  {
+                    control: out,
+                    policyControl: ai.proposal?.policyControl ?? null,
+                    strategyId: ai.proposal?.strategyId ?? null,
+                    source: ai.source ?? "fsm-final"
+                  },
+                  { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha }
+                );
+                out = finalCert.control;
+                const finalUnchanged = finalCert.certified && !finalCert.envelopeOverride && !finalCert.actuatorConditioned && Math.hypot(finalCert.control.steer - out.steer, finalCert.control.aDem - out.aDem) <= 1e-6;
+                const postFinal = finalUnchanged ? finalCert : certifyActionWithIndependentSafetyLayer(
+                  { control: out, source: "fsm-final-verify" },
+                  { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha }
+                );
+                const exactValid = postFinal.certified && !postFinal.envelopeOverride && !postFinal.actuatorConditioned && Math.hypot(postFinal.control.steer - out.steer, postFinal.control.aDem - out.aDem) <= 1e-6;
+                ai.cert = {
+                  ...finalCert,
                   control: out,
-                  policyControl: ai.proposal?.policyControl ?? null,
-                  strategyId: ai.proposal?.strategyId ?? null,
-                  source: ai.source ?? "fsm-final"
-                },
-                { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha }
-              );
-              out = finalCert.control;
-              const postFinal = certifyActionWithIndependentSafetyLayer(
-                { control: out, source: "fsm-final-verify" },
-                { worldState: ws, previousControl: prev, dt, threats, humanControl: human, authority: alpha }
-              );
-              const exactValid = postFinal.certified && !postFinal.envelopeOverride && !postFinal.actuatorConditioned && Math.hypot(postFinal.control.steer - out.steer, postFinal.control.aDem - out.aDem) <= 1e-6;
-              ai.cert = {
-                ...finalCert,
-                control: out,
-                certified: exactValid,
-                violations: exactValid ? [] : postFinal.violations.length ? postFinal.violations : finalCert.violations
-              };
+                  certified: exactValid,
+                  violations: exactValid ? [] : postFinal.violations.length ? postFinal.violations : finalCert.violations
+                };
+              }
             } else {
               const rampCheck = certifyActionWithIndependentSafetyLayer(
                 {
@@ -30665,7 +30871,8 @@
           const human = resolveHumanControl(frame2.humanCommand, e, dt);
           const threats = analyzeThreats(ws);
           this.updateHome(ws);
-          const humanPred = predictHumanTrajectory(ws, human);
+          const canReuseHumanPred = (this.state === S.AUTONOMOUS || this.state === S.RECOVERY) && this._cachedHumanPred && this.steps - this._cachedHumanPredStep < 3;
+          const humanPred = canReuseHumanPred ? this._cachedHumanPred : (this._cachedHumanPred = predictHumanTrajectory(ws, human), this._cachedHumanPredStep = this.steps, this._cachedHumanPred);
           const tc = Math.min(humanPred.collisionS, threats.minTtcS);
           const flags = this.classify(ws, threats, humanPred, tc);
           const previousState = this.state;
@@ -30940,15 +31147,16 @@
   function buildRoadContext(world2, roads, ego) {
     const known = roads.length > 0;
     const body2 = { x: ego.x, z: ego.z, heading: ego.heading, width: ego.width, length: ego.length };
-    const onRoad2 = known ? bodyOnRoad(body2, roads, 0.05) : true;
     const frame2 = known ? laneFrame(world2 ?? { drivingRoads: roads }, body2, { maxPsi: 1.35 }) : null;
     const halfEgo = ego.width * 0.5;
     const roadWidthM = frame2?.road?.width ?? 12;
     const halfW = frame2?.halfW ?? roadWidthM * 0.5;
     const lat = frame2 ? frame2.lat : 0;
+    const headingErrorRad = frame2 ? frame2.psi : 0;
+    const clearlyInsideFrameRoad = Boolean(frame2) && Math.abs(lat) + halfEgo * Math.abs(Math.cos(headingErrorRad)) + ego.length * 0.5 * Math.abs(Math.sin(headingErrorRad)) <= halfW - 0.08 && body2.x >= (frame2.road.axis === "z" ? frame2.road.fixed - halfW : frame2.road.min + ego.length * 0.5) && body2.x <= (frame2.road.axis === "z" ? frame2.road.fixed + halfW : frame2.road.max - ego.length * 0.5) && body2.z >= (frame2.road.axis === "z" ? frame2.road.min + ego.length * 0.5 : frame2.road.fixed - halfW) && body2.z <= (frame2.road.axis === "z" ? frame2.road.max - ego.length * 0.5 : frame2.road.fixed + halfW);
+    const onRoad2 = known ? clearlyInsideFrameRoad ? true : bodyOnRoad(body2, roads, 0.05) : true;
     const leftMarginM = known ? clampN(halfW - lat - halfEgo, -2, 24) : 8;
     const rightMarginM = known ? clampN(halfW + lat - halfEgo, -2, 24) : 8;
-    const headingErrorRad = frame2 ? frame2.psi : 0;
     return {
       known,
       hasLaneFrame: Boolean(frame2),
@@ -30975,20 +31183,25 @@
         gradeSin: 0,
         rollingDragMps2: 0,
         lookaheadKind: "asphalt",
-        fromTerrain: false
+        fromTerrain: false,
+        flatDryAhead: g2 >= 0.999
       };
     }
     const here = sampleCitySurface(terrain, ego.x, ego.z, ego.heading, _surfScratchA);
     let minGrip = here.gripMultiplier;
     let kind = here.surfaceKind;
+    let allFlatDry = here.surfaceKind === "asphalt" && here.gripMultiplier >= 0.999 && Math.abs(fin(here.gradeSin)) < 1e-4 && fin(here.rollingDragMps2) < 1e-4 && fin(here.waterDepthM) < 1e-4 && fin(here.sandDepthM) < 1e-4;
     const hs = Math.sin(ego.heading), hc = Math.cos(ego.heading);
-    const lookahead = [6, 14, 26];
+    const lookahead = [6, 14, 26, 44, 64];
     for (let i = 0; i < lookahead.length; i++) {
       const d = lookahead[i];
       const s = sampleCitySurface(terrain, ego.x + hs * d, ego.z + hc * d, ego.heading, _surfScratchB);
-      if (s.gripMultiplier < minGrip) {
+      if (i < 3 && s.gripMultiplier < minGrip) {
         minGrip = s.gripMultiplier;
         kind = s.surfaceKind;
+      }
+      if (allFlatDry && (s.surfaceKind !== "asphalt" || s.gripMultiplier < 0.999 || Math.abs(fin(s.gradeSin)) >= 1e-4 || fin(s.rollingDragMps2) >= 1e-4 || fin(s.waterDepthM) >= 1e-4 || fin(s.sandDepthM) >= 1e-4)) {
+        allFlatDry = false;
       }
     }
     const g = clampN(gripOverride ?? here.gripMultiplier, 0.3, 1.2);
@@ -31001,7 +31214,8 @@
       gradeSin: fin(here.gradeSin),
       rollingDragMps2: fin(here.rollingDragMps2),
       lookaheadKind: kind,
-      fromTerrain: true
+      fromTerrain: true,
+      flatDryAhead: allFlatDry && g >= 0.999
     };
   }
   function gatherStatics(state, world2, ego, tick) {
@@ -32026,14 +32240,24 @@
     if (Math.abs(dx0) > 130 || Math.abs(dz0) > 130) return horizon;
     const evx = Math.sin(ego.heading) * ego.speed;
     const evz = Math.cos(ego.heading) * ego.speed;
+    const ped = p.kind === "pedestrian";
+    const rvx = p.vx - evx, rvz = p.vz - evz;
+    const rEgo = Math.hypot(ego.width * 0.5, ego.length * 0.5);
+    const rPart = ped ? p.radius ?? MODEL_CONSTANTS.pedestrianRadiusM : Math.hypot(p.width * 0.5, p.length * 0.5);
+    const rSum = rEgo + rPart + 0.25;
+    const rv2 = rvx * rvx + rvz * rvz;
+    const tClosest = rv2 > 1e-8 ? clampN(-(dx0 * rvx + dz0 * rvz) / rv2, 0, horizon) : 0;
+    const minDx = dx0 + rvx * tClosest, minDz = dz0 + rvz * tClosest;
+    if (minDx * minDx + minDz * minDz > rSum * rSum) return horizon;
     _ttcA.heading = ego.heading;
     _ttcA.width = ego.width;
     _ttcA.length = ego.length;
     _ttcB.heading = p.heading;
     _ttcB.width = p.width;
     _ttcB.length = p.length;
-    const ped = p.kind === "pedestrian";
     for (let t = 0; t <= horizon + 1e-9; t += step) {
+      const cx = dx0 + rvx * t, cz = dz0 + rvz * t;
+      if (cx * cx + cz * cz > rSum * rSum) continue;
       _ttcA.x = ego.x + evx * t;
       _ttcA.z = ego.z + evz * t;
       const bx = p.x + p.vx * t;
@@ -32235,7 +32459,7 @@
   function buildOcclusionZones(ego, participants, statics) {
     const zones = [];
     const c = Math.cos(ego.heading), s = Math.sin(ego.heading);
-    const corners2 = new Float64Array(8);
+    const corners2 = _occCorners;
     const halfPath = ego.width * 0.5 + 0.3;
     const decel = Math.max(2.5, 0.85 * ego.maxBrakeMps2);
     const consider = (b, key3) => {
@@ -32328,7 +32552,8 @@
       const st = statics[i];
       const big = Math.max(st.width, st.length);
       if (big > 10 || big < 1.2) continue;
-      if (Math.hypot(st.x - ego.x, st.z - ego.z) > 40) continue;
+      const sdx = st.x - ego.x, sdz = st.z - ego.z;
+      if (sdx * sdx + sdz * sdz > 1600) continue;
       consider({ kind: "static", x: st.x, z: st.z, heading: st.heading, width: st.width, length: st.length, speed: 0, heavy: false, trackId: -1 }, `s${i}`);
     }
     zones.sort((a, b) => b.phantomEntryProb / (1 + b.startRangeM / 25) - a.phantomEntryProb / (1 + a.startRangeM / 25));
@@ -32356,6 +32581,7 @@
   function buildCorridors(c, zones) {
     const { ego, road: road4, participants } = c;
     const rays = c.rays ?? [];
+    const usePrecomputedRays = rays.length === PURSUIT_SCAN_RAYS;
     const halfL = ego.length * 0.5;
     const halfW = ego.width * 0.5;
     const sh = Math.sin(ego.heading);
@@ -32383,23 +32609,44 @@
       let inWindow = 0;
       let dropped = 0;
       let rayHit = false;
-      for (let i = 0; i < rays.length; i++) {
-        const bearing = wrapPi(i * RAY_STEP_RAD2);
-        if (Math.abs(angleDelta(bearing, centerRad)) > halfSpan + 1e-6) continue;
-        inWindow++;
-        const r = rays[i];
-        if (rayIsDropped(r)) {
-          dropped++;
-          continue;
+      if (usePrecomputedRays) {
+        const rayIdxs = CORRIDOR_RAY_INDICES[d];
+        inWindow = rayIdxs.length;
+        for (let m = 0; m < inWindow; m++) {
+          const r = rays[rayIdxs[m]];
+          if (rayIsDropped(r)) {
+            dropped++;
+            continue;
+          }
+          const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
+          const net = Math.max(0, r.rangeM - halfL * 0.85);
+          if (kind !== "none") rayHit = true;
+          const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+          const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+          if (net < free - 0.15 || Math.abs(net - free) <= 0.15 && (sev > curSev || sev === curSev && net < free)) {
+            free = net;
+            blocker = kind;
+          }
         }
-        const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
-        const net = Math.max(0, r.rangeM - halfL * 0.85);
-        if (kind !== "none") rayHit = true;
-        const sev = RAY_KIND_SEVERITY[kind] ?? 0;
-        const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
-        if (net < free - 0.15 || Math.abs(net - free) <= 0.15 && (sev > curSev || sev === curSev && net < free)) {
-          free = net;
-          blocker = kind;
+      } else {
+        for (let i = 0; i < rays.length; i++) {
+          const bearing = wrapPi(i * RAY_STEP_RAD2);
+          if (Math.abs(angleDelta(bearing, centerRad)) > halfSpan + 1e-6) continue;
+          inWindow++;
+          const r = rays[i];
+          if (rayIsDropped(r)) {
+            dropped++;
+            continue;
+          }
+          const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
+          const net = Math.max(0, r.rangeM - halfL * 0.85);
+          if (kind !== "none") rayHit = true;
+          const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+          const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+          if (net < free - 0.15 || Math.abs(net - free) <= 0.15 && (sev > curSev || sev === curSev && net < free)) {
+            free = net;
+            blocker = kind;
+          }
         }
       }
       if (def.centerDeg === 0 && !rayHit && c.longRange && Array.isArray(c.longRange.beams)) {
@@ -32494,14 +32741,24 @@
       const shadow = zoneShadowFor(zones, centerRad, halfSpan, !forward3);
       entryRisk = Math.max(entryRisk, 0.5 * shadow);
       let minPass = forward3 ? Math.max(6.2, halfW * 3.1) : 4.2;
-      if (def.id === "CENTER" && (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static")) {
-        const normalHeadwayFollow = blocker !== "static" && centerLead !== null && centerLeadSpeedAlong >= ego.speed - 2 && centerLeadAccelAlong >= -1.5 && Math.abs(centerLead.relForwardM - (ego.length + centerLead.length) * 0.5 - free) <= 6.5;
+      if (def.id === "CENTER" && (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static" || Boolean(c.longCenterThreat))) {
+        const normalHeadwayFollow = !c.longCenterThreat && blocker !== "static" && centerLead !== null && centerLeadSpeedAlong >= ego.speed - 2 && centerLeadAccelAlong >= -1.5 && Math.abs(centerLead.relForwardM - (ego.length + centerLead.length) * 0.5 - free) <= 6.5;
         if (!normalHeadwayFollow) {
-          const stopThresh = Math.min(
-            PURSUIT_SCAN_RANGE_M - 3.5,
-            Math.max(14, ego.speed * ego.speed / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3)
-          );
-          minPass = Math.max(minPass, stopThresh);
+          const hsLongActive = ego.speed > 23.5 && (Boolean(c.longCenterThreat) || centerLead !== null && centerLead.relForwardM > 45 && centerLeadSpeedAlong < ego.speed - 7.5);
+          if (hsLongActive) {
+            const egoStopNeedM = ego.speed * ego.speed / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + 0.45 * ego.speed + 3.5;
+            minPass = Math.max(minPass, Math.min(96, egoStopNeedM));
+            if (c.longCenterThreat) {
+              free = Math.min(free, Math.max(0, c.longCenterThreat.curLongMinM - halfL * 0.85));
+              closingTtc = Math.min(closingTtc, c.longCenterThreat.longTtc);
+            }
+          } else {
+            const stopThresh = Math.min(
+              PURSUIT_SCAN_RANGE_M - 3.5,
+              Math.max(14, ego.speed * ego.speed / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3)
+            );
+            minPass = Math.max(minPass, stopThresh);
+          }
         }
       }
       closingTtc = Math.min(6, closingTtc);
@@ -32733,10 +32990,15 @@
     const forwardCorr = corridors.filter((x) => x.group === "forward");
     const passableForward = forwardCorr.filter((x) => x.passable);
     const egoStopNeedM = ego.speed * ego.speed / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + ego.speed * 0.45 + 3.5;
-    const dynamicSafeCenter = clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
     const inLaneLeadAlong = nearestInLaneLead ? nearestInLaneLead.vx * sh + nearestInLaneLead.vz * ch : null;
     const inLaneLeadAccel = nearestInLaneLead ? isNum(nearestInLaneLead.accelAlong) ? nearestInLaneLead.accelAlong : fin(nearestInLaneLead.ax) * sh + fin(nearestInLaneLead.az) * ch : 0;
-    const peacefulCenterFollow = nearestInLaneLead !== null && (byId.CENTER.blockerKind === "vehicle" || byId.CENTER.blockerKind === "heavy-tanker" || byId.CENTER.blockerKind === "police") && inLaneLeadAlong >= ego.speed - 2 && inLaneLeadAccel >= -1.5 && byId.CENTER.freeDistanceM >= Math.max(14, ego.speed * 0.9) && Math.abs(nearestInLaneLead.relForwardM - (ego.length + nearestInLaneLead.length) * 0.5 - byId.CENTER.freeDistanceM) <= 6.5;
+    const hsLongActive = ego.speed > 23.5 && (Boolean(c.longCenterThreat) || nearestInLaneLead !== null && nearestInLaneLead.relForwardM > 45 && inLaneLeadAlong < ego.speed - 7.5);
+    const dynamicSafeCenter = hsLongActive ? clampN(Math.max(15.5, egoStopNeedM), 15.5, Math.min(96, Math.max(PURSUIT_SCAN_RANGE_M - 1.5, egoStopNeedM))) : clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
+    if (c.longCenterThreat) {
+      frontTtc = Math.min(frontTtc, c.longCenterThreat.longTtc, c.longCenterThreat.longDeficitTtc);
+      linearFrontTtc = Math.min(linearFrontTtc, c.longCenterThreat.longTtc);
+    }
+    const peacefulCenterFollow = !c.longCenterThreat && nearestInLaneLead !== null && (byId.CENTER.blockerKind === "vehicle" || byId.CENTER.blockerKind === "heavy-tanker" || byId.CENTER.blockerKind === "police") && inLaneLeadAlong >= ego.speed - 2 && inLaneLeadAccel >= -1.5 && byId.CENTER.freeDistanceM >= Math.max(14, ego.speed * 0.9) && Math.abs(nearestInLaneLead.relForwardM - (ego.length + nearestInLaneLead.length) * 0.5 - byId.CENTER.freeDistanceM) <= 6.5;
     const centerBlocked = !byId.CENTER.passable || !peacefulCenterFollow && byId.CENTER.freeDistanceM < dynamicSafeCenter;
     const allForwardSealed = passableForward.length === 0 && forwardCorr.every((x) => x.freeDistanceM < 6.8);
     const forbidReverse = rearClear < 2.2 || rearClosingSpeed > 2.2 || rearClosingTtc <= 2.6;
@@ -33002,7 +33264,16 @@
       poseData: new Float64Array(POSE_RING * 5),
       prevEgo: null,
       staticCache: { x: NaN, z: NaN, tick: -1e9, list: null, source: null },
-      lastState: null
+      lastState: null,
+      prevLongCenterMinM: Infinity,
+      prevLongCenterTick: -1,
+      longCenterMinM: Infinity,
+      longCenterClosingMps: 0,
+      longCenterKind: "none",
+      longCenterOffsetRightM: 0,
+      longCenterBeamCount: 0,
+      longCenterScanTick: -1,
+      longCenterValid: false
     };
   }
   function resetEstimatorState(state) {
@@ -33015,6 +33286,15 @@
     state.prevEgo = null;
     state.staticCache = { x: NaN, z: NaN, tick: -1e9, list: null, source: null };
     state.lastState = null;
+    state.prevLongCenterMinM = Infinity;
+    state.prevLongCenterTick = -1;
+    state.longCenterMinM = Infinity;
+    state.longCenterClosingMps = 0;
+    state.longCenterKind = "none";
+    state.longCenterOffsetRightM = 0;
+    state.longCenterBeamCount = 0;
+    state.longCenterScanTick = -1;
+    state.longCenterValid = false;
     if (state.options.scanner == null) state.scanner = null;
   }
   function acquireScan(state, world2, tick, opts) {
@@ -33164,10 +33444,66 @@
     }
     const cam = readCameraTracks(world2);
     let participants;
+    let longCenterThreat = null;
     if (oracle) {
       participants = limitParticipants(buildOracleParticipants(world2, ego, road4.referenceHeading), ego);
     } else {
       if (scan && scan.tick !== state.lastScanTick) {
+        const beams3 = scan.longRangeForward?.beams;
+        if (Array.isArray(beams3) && beams3.length > 0) {
+          let curLongMinM = Infinity;
+          let curLongKind = "none";
+          for (let i = 0; i < beams3.length; i++) {
+            const b = beams3[i];
+            if (!b || b.kind === "none" || b.kind === "dropout") continue;
+            if (Math.abs(b.offsetRightM ?? 0) > 1.1) continue;
+            const d = isNum(b.forwardM) ? b.forwardM : b.rangeM;
+            if (isNum(d) && d < 102 && d < curLongMinM) {
+              curLongMinM = d;
+              curLongKind = b.kind;
+            }
+          }
+          if (curLongMinM < 102) {
+            let nearOffSum = 0;
+            let nearCnt = 0;
+            for (let i = 0; i < beams3.length; i++) {
+              const b = beams3[i];
+              if (!b || b.kind === "none" || b.kind === "dropout") continue;
+              const off = b.offsetRightM ?? 0;
+              if (Math.abs(off) > 1.1) continue;
+              const d = isNum(b.forwardM) ? b.forwardM : b.rangeM;
+              if (isNum(d) && Math.abs(d - curLongMinM) <= 1.8) {
+                nearOffSum += off;
+                nearCnt++;
+              }
+            }
+            const dtLong = state.prevLongCenterTick >= 0 ? (scan.tick - state.prevLongCenterTick) * STEP : 0;
+            if (dtLong >= 0.08 && dtLong <= 0.65 && isNum(state.prevLongCenterMinM) && state.prevLongCenterMinM < 102) {
+              const rawClosing = (state.prevLongCenterMinM - curLongMinM) / dtLong;
+              if (rawClosing >= -15 && rawClosing <= ego.speed + 14) {
+                state.longCenterMinM = curLongMinM;
+                state.longCenterClosingMps = rawClosing;
+                state.longCenterKind = curLongKind;
+                state.longCenterOffsetRightM = nearCnt > 0 ? nearOffSum / nearCnt : 0;
+                state.longCenterBeamCount = nearCnt;
+                state.longCenterScanTick = scan.tick;
+                state.longCenterValid = true;
+              } else {
+                state.longCenterValid = false;
+              }
+            } else {
+              state.longCenterValid = false;
+            }
+            state.prevLongCenterMinM = curLongMinM;
+            state.prevLongCenterTick = scan.tick;
+          } else {
+            state.prevLongCenterMinM = Infinity;
+            state.prevLongCenterTick = scan.tick;
+            state.longCenterValid = false;
+            state.longCenterMinM = Infinity;
+            state.longCenterClosingMps = 0;
+          }
+        }
         ingestScan(state, scan, ego, road4.referenceHeading, tick);
         state.lastScanTick = scan.tick;
       }
@@ -33182,6 +33518,81 @@
         const p = snapshotTrack(tr, tS, ego, road4.referenceHeading);
         if (p.confidence < 0.1 || Math.hypot(p.x - ego.x, p.z - ego.z) > 115) continue;
         participants.push(p);
+      }
+      if (ego.speed > 23.5 && state.longCenterValid && state.longCenterScanTick >= 0) {
+        const scanAgeLong = Math.max(0, (tick - state.longCenterScanTick) * STEP);
+        if (scanAgeLong <= 0.25) {
+          const curLongMinM = Math.max(1, state.longCenterMinM - state.longCenterClosingMps * Math.min(scanAgeLong, 0.12));
+          const longClosingMps = state.longCenterClosingMps;
+          if (curLongMinM > 45 && curLongMinM < 98 && longClosingMps >= Math.max(7.5, ego.speed * 0.35)) {
+            const egoStopNeedM = ego.speed * ego.speed / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + 0.45 * ego.speed + 3.5;
+            const longTtc = curLongMinM / longClosingMps;
+            const longDeficitTtc = clampN(
+              0.85 + 1.05 * (curLongMinM / Math.max(20, egoStopNeedM)),
+              0.72,
+              1.9
+            );
+            longCenterThreat = {
+              curLongMinM,
+              longClosingMps,
+              egoStopNeedM,
+              longTtc,
+              longDeficitTtc,
+              kind: state.longCenterKind
+            };
+            const alreadyTrackedInCenter = participants.some(
+              (p) => Math.abs(p.relRightM) <= 1.85 && Math.abs(p.relForwardM - curLongMinM) <= 8
+            );
+            if (!alreadyTrackedInCenter) {
+              const isPed = state.longCenterKind === "pedestrian";
+              const isHeavy = !isPed && state.longCenterBeamCount >= 5;
+              const proxyLen = isPed ? 0.7 : isHeavy ? MODEL_CONSTANTS.heavyPriorLengthM : MODEL_CONSTANTS.defaultVehicleLengthM;
+              const proxyWid = isPed ? 0.7 : isHeavy ? MODEL_CONSTANTS.tankerWidthM : MODEL_CONSTANTS.defaultVehicleWidthM;
+              const vLeadAlong = state.longCenterKind === "static" || isPed ? 0 : Math.max(0, ego.speed - longClosingMps);
+              const sh = Math.sin(ego.heading), ch = Math.cos(ego.heading);
+              const relFwdCenter = curLongMinM + proxyLen * 0.5;
+              const relRightCenter = state.longCenterOffsetRightM;
+              const px2 = ego.x + relRightCenter * ch + relFwdCenter * sh;
+              const pz2 = ego.z - relRightCenter * sh + relFwdCenter * ch;
+              participants.push(
+                finalizeParticipant(
+                  {
+                    trackId: 900001,
+                    scannerTrackId: -1,
+                    kind: participantKindLabel(
+                      isPed ? "pedestrian" : state.longCenterKind === "police" ? "police" : "vehicle",
+                      isHeavy
+                    ),
+                    source: "range",
+                    provenance: OBSERVATION_PROVENANCE.SENSOR_DERIVED,
+                    x: px2,
+                    z: pz2,
+                    vx: sh * vLeadAlong,
+                    vz: ch * vLeadAlong,
+                    ax: 0,
+                    az: 0,
+                    heading: road4.referenceHeading,
+                    speed: vLeadAlong,
+                    width: proxyWid,
+                    length: proxyLen,
+                    positionStdM: 0.45,
+                    velocityStdMps: 0.9,
+                    confidence: 0.78,
+                    ageS: scanAgeLong,
+                    lifetimeS: 0.2,
+                    observed: scanAgeLong <= 0.2,
+                    isHeavyVehicle: isHeavy,
+                    heavyScore: isHeavy ? 0.75 : 0,
+                    relForwardM: 0,
+                    relRightM: 0,
+                    ttcS: 6
+                  },
+                  ego
+                )
+              );
+            }
+          }
+        }
       }
       limitParticipants(participants, ego);
     }
@@ -33202,10 +33613,18 @@
       participants,
       rays,
       longRange: scan ? scan.longRangeForward : null,
+      longCenterThreat,
       sensor,
       humanIntent,
       provenance: oracle ? OBSERVATION_PROVENANCE.GROUND_TRUTH_ORACLE : OBSERVATION_PROVENANCE.ESTIMATED_WORLD_STATE,
-      sources: { range: Boolean(scan), camera: cam.tracks.length > 0, odometry: true, roadMap: roads.length > 0, oracle },
+      sources: {
+        range: Boolean(scan),
+        scanTick: scan && isNum(scan.tick) ? scan.tick : -1,
+        camera: cam.tracks.length > 0,
+        odometry: true,
+        roadMap: roads.length > 0,
+        oracle
+      },
       fsm: interventionContext(opts),
       cameraAlert: cam.alert
     });
@@ -33245,6 +33664,8 @@
       x: new Float64Array(n),
       z: new Float64Array(n),
       heading: new Float64Array(n),
+      sin: new Float64Array(n),
+      cos: new Float64Array(n),
       speed: new Float64Array(n),
       accel: new Float64Array(n),
       width: ego ? ego.width : 1.85,
@@ -33252,7 +33673,18 @@
     };
   }
   function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps, stepDt) {
-    if (egoStepCommands && egoStepCommands.isEgoTrajectory) return egoStepCommands;
+    if (egoStepCommands && egoStepCommands.isEgoTrajectory) {
+      if (!egoStepCommands.sin) {
+        const n = egoStepCommands.heading.length;
+        egoStepCommands.sin = new Float64Array(n);
+        egoStepCommands.cos = new Float64Array(n);
+        for (let k = 0; k < n; k++) {
+          egoStepCommands.sin[k] = Math.sin(egoStepCommands.heading[k]);
+          egoStepCommands.cos[k] = Math.cos(egoStepCommands.heading[k]);
+        }
+      }
+      return egoStepCommands;
+    }
     const ego = worldState.ego;
     const traj = createEgoTrajectory(horizonSteps, stepDt, ego);
     const wheelbase = ego.spec?.wheelbase ?? 2.6;
@@ -33261,6 +33693,8 @@
     traj.x[0] = ego.x;
     traj.z[0] = ego.z;
     traj.heading[0] = ego.heading;
+    traj.sin[0] = Math.sin(ego.heading);
+    traj.cos[0] = Math.cos(ego.heading);
     traj.speed[0] = ego.speed;
     traj.accel[0] = ego.accelMps2 ?? 0;
     for (let k = 1; k <= horizonSteps; k++) {
@@ -33269,6 +33703,8 @@
         traj.x[k] = cmd.x;
         traj.z[k] = cmd.z;
         traj.heading[k] = isNum(cmd.heading) ? cmd.heading : traj.heading[k - 1];
+        traj.sin[k] = Math.sin(traj.heading[k]);
+        traj.cos[k] = Math.cos(traj.heading[k]);
         traj.speed[k] = isNum(cmd.speed) ? cmd.speed : Math.hypot(cmd.x - traj.x[k - 1], cmd.z - traj.z[k - 1]) / stepDt;
         traj.accel[k] = isNum(cmd.accelMps2) ? cmd.accelMps2 : (traj.speed[k] - traj.speed[k - 1]) / stepDt;
         continue;
@@ -33289,6 +33725,8 @@
       const hm = traj.heading[k - 1] + 0.5 * yaw * stepDt;
       const vm = 0.5 * (v0 + v1);
       traj.heading[k] = traj.heading[k - 1] + yaw * stepDt;
+      traj.sin[k] = Math.sin(traj.heading[k]);
+      traj.cos[k] = Math.cos(traj.heading[k]);
       traj.x[k] = traj.x[k - 1] + Math.sin(hm) * vm * stepDt;
       traj.z[k] = traj.z[k - 1] + Math.cos(hm) * vm * stepDt;
       traj.speed[k] = v1;
@@ -33296,9 +33734,19 @@
     }
     return traj;
   }
-  function prepareParticipants(worldState) {
+  function prepareParticipants(worldState, pruneOffCorridor = false) {
+    let entry2 = _preparedParticipantsCache.get(worldState);
+    if (entry2) return pruneOffCorridor ? entry2.pruned : entry2.full;
     const list = Array.isArray(worldState.participants) ? worldState.participants : [];
-    const out = [];
+    const full = [];
+    const pruned = [];
+    const ego = worldState.ego;
+    const road4 = worldState.road;
+    const roadKnown = Boolean(road4?.known);
+    const halfRoadKeep = (road4?.roadWidthM ?? 16) * 0.5 + 7.5;
+    const refCos = roadKnown ? Math.cos(road4.referenceHeading ?? ego.heading) : 1;
+    const refSin = roadKnown ? Math.sin(road4.referenceHeading ?? ego.heading) : 0;
+    const maxFwdHorizon = Math.max(72, (ego?.speed ?? 0) * 3.3 + 16);
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (!p || !isNum(p.x) || !isNum(p.z)) continue;
@@ -33307,7 +33755,8 @@
       const heavy = !ped && (Boolean(p.isHeavyVehicle) || p.kind === "heavy-tanker");
       const vx = fin(p.vx), vz = fin(p.vz);
       const speed = Math.hypot(vx, vz);
-      out.push({
+      const dist = ego ? Math.hypot(p.x - ego.x, p.z - ego.z) : 0;
+      const item = {
         index: i,
         id: p.trackId ?? i,
         src: p,
@@ -33320,6 +33769,7 @@
         vx,
         vz,
         speed,
+        dist,
         heading: isNum(p.heading) ? p.heading : speed > 0.5 ? Math.atan2(vx, vz) : 0,
         width: fin(p.width, ped ? 0.7 : MODEL_CONSTANTS.defaultVehicleWidthM),
         length: fin(p.length, ped ? 0.7 : MODEL_CONSTANTS.defaultVehicleLengthM),
@@ -33330,13 +33780,39 @@
         sigmaV: Math.max(0.1, fin(p.velocityStdMps, 0.5)),
         sigmaA: ped ? MODEL_CONSTANTS.sigmaAccelPedestrianMps2 : heavy ? MODEL_CONSTANTS.sigmaAccelHeavyMps2 : MODEL_CONSTANTS.sigmaAccelVehicleMps2,
         confidence: fin(p.confidence, 1)
-      });
+      };
+      full.push(item);
+      let relevant = true;
+      if (ego) {
+        const rf = fin(p.relForwardM, 0);
+        if (rf < -44 && speed <= Math.max(0, (ego.speed ?? 0) - 1.5)) relevant = false;
+        else if (rf > maxFwdHorizon + speed * 1.5) relevant = false;
+        else if (roadKnown) {
+          const dx = p.x - ego.x, dz = p.z - ego.z;
+          const pRoadLat = (road4.lateralOffsetM ?? 0) + (dx * refCos - dz * refSin);
+          const vToward = Math.abs(vx * refCos - vz * refSin);
+          if (Math.abs(pRoadLat) > halfRoadKeep + vToward * 3.2) relevant = false;
+        }
+      }
+      if (relevant) pruned.push(item);
     }
-    return out;
+    const addOrder = (arr) => {
+      const orderIdx = Array.from({ length: arr.length }, (_, k) => k).sort((a, b) => arr[a].dist - arr[b].dist);
+      arr.orderIdx = orderIdx;
+      return arr;
+    };
+    entry2 = { full: addOrder(full), pruned: addOrder(pruned) };
+    _preparedParticipantsCache.set(worldState, entry2);
+    return pruneOffCorridor ? entry2.pruned : entry2.full;
   }
   function createPredTrajectory(H, p) {
     const n = H + 1;
     return {
+      id: null,
+      weight: 1,
+      altType: void 0,
+      zoneProb: void 0,
+      phantom: void 0,
       x: new Float64Array(n),
       z: new Float64Array(n),
       vx: new Float64Array(n),
@@ -33357,16 +33833,22 @@
     tr.heading[0] = p.heading;
     tr.speed[0] = p.speed;
   }
+  function ensureNomScratch(n) {
+    if (_nomSimScratch.cap < n) {
+      const cap = Math.max(n, 24);
+      _nomSimScratch.cap = cap;
+      _nomSimScratch.spd = new Float64Array(cap);
+      _nomSimScratch.ux = new Float64Array(cap);
+      _nomSimScratch.uz = new Float64Array(cap);
+      _nomSimScratch.alert = new Float64Array(cap);
+      _nomSimScratch.a0 = new Float64Array(cap);
+      _nomSimScratch.latLeft = new Float64Array(cap);
+    }
+    return _nomSimScratch;
+  }
   function initSimState(P) {
     const n = P.length;
-    const st = {
-      spd: new Float64Array(n),
-      ux: new Float64Array(n),
-      uz: new Float64Array(n),
-      alert: new Float64Array(n),
-      a0: new Float64Array(n),
-      latLeft: new Float64Array(n)
-    };
+    const st = ensureNomScratch(n);
     for (let i = 0; i < n; i++) initSimStateAt(st, P, i);
     return st;
   }
@@ -33406,7 +33888,8 @@
     out.found = false;
     out.gap = Infinity;
     const p = P[i];
-    const eh = ego.heading[k1];
+    const es = ego.sin ? ego.sin[k1] : Math.sin(ego.heading[k1]);
+    const ec = ego.cos ? ego.cos[k1] : Math.cos(ego.heading[k1]);
     considerLeader(
       out,
       px2,
@@ -33417,8 +33900,8 @@
       p.width,
       ego.x[k1],
       ego.z[k1],
-      Math.sin(eh) * ego.speed[k1],
-      Math.cos(eh) * ego.speed[k1],
+      es * ego.speed[k1],
+      ec * ego.speed[k1],
       ego.accel[k1],
       ego.length,
       ego.width
@@ -33496,6 +33979,19 @@
     void st;
   }
   function fillSigma(tr, p, H, dt, factor = 1) {
+    if (factor === 1 && dt === 0.05 && H <= 64) {
+      let base = p._sigma05;
+      if (!base) {
+        base = new Float64Array(65);
+        for (let k = 0; k <= 64; k++) {
+          const t = k * 0.05;
+          base[k] = Math.min(MODEL_CONSTANTS.maxSigmaM, p.sigma0 + p.sigmaV * t + 0.5 * p.sigmaA * t * t);
+        }
+        p._sigma05 = base;
+      }
+      tr.sigma.set(base.subarray(0, H + 1));
+      return;
+    }
     for (let k = 0; k <= H; k++) {
       const t = k * dt;
       const s = (p.sigma0 + p.sigmaV * t + 0.5 * p.sigmaA * t * t) * factor;
@@ -33518,18 +34014,33 @@
     for (let i = 0; i < P.length; i++) fillSigma(view2[i], P[i], H, dt);
     return view2;
   }
+  function ensureAltScratch(n) {
+    if (_altSimScratch.cap < n) {
+      const cap = Math.max(n, 24);
+      _altSimScratch.cap = cap;
+      _altSimScratch.spd = new Float64Array(cap);
+      _altSimScratch.ux = new Float64Array(cap);
+      _altSimScratch.uz = new Float64Array(cap);
+      _altSimScratch.alert = new Float64Array(cap);
+      _altSimScratch.a0 = new Float64Array(cap);
+      _altSimScratch.latLeft = new Float64Array(cap);
+    }
+    return _altSimScratch;
+  }
   function simulateAlternate(P, i, alt, ego, H, dt, nominalView, thirdParty) {
     const p = P[i];
     const tr = createPredTrajectory(H, p);
     seedPredTrajectory(tr, p);
-    const view2 = nominalView.slice();
-    view2[i] = tr;
-    const st = initSimState(P);
+    const prevView = nominalView[i];
+    nominalView[i] = tr;
+    const st = ensureAltScratch(i + 1);
+    initSimStateAt(st, P, i);
     if (alt.type === "cutin") st.latLeft[i] = alt.maxShift;
     for (let k = 1; k <= H; k++) {
-      if (p.ped) stepPedestrian(P, i, k, dt, view2, st, alt);
-      else stepVehicle(P, i, k, dt, ego, view2, st, alt, thirdParty, MODEL_CONSTANTS.perceptionReactionS);
+      if (p.ped) stepPedestrian(P, i, k, dt, nominalView, st, alt);
+      else stepVehicle(P, i, k, dt, ego, nominalView, st, alt, thirdParty, MODEL_CONSTANTS.perceptionReactionS);
     }
+    nominalView[i] = prevView;
     fillSigma(tr, p, H, dt, 1.15);
     return tr;
   }
@@ -33612,22 +34123,51 @@
     };
   }
   function packPrediction(model, worldState, P, ego, H, dt, nominal, alternates, phantoms, residual) {
-    const participants = [];
+    const nP = P.length;
+    const participants = new Array(nP);
     const scenarios = [];
-    const weights = [];
-    for (let i = 0; i < P.length; i++) {
+    let nominalW = 1;
+    for (let i = 0; i < nP; i++) {
       const p = P[i];
       const alt = alternates[i];
       const ph = phantoms[i];
       const wAlt = alt ? alt.weight : 0;
       const wPh = ph ? Math.min(ph.weight, MODEL_CONSTANTS.phantomScenarioWeightCap) : 0;
-      const branches = [{ id: BRANCH.KEEP, weight: Math.max(0.2, 1 - wAlt - wPh), ...nominal[i] }];
-      if (alt) branches.push({ id: BRANCH.ALT, weight: wAlt, altType: alt.type, ...alt.traj });
-      if (ph) branches.push({ id: BRANCH.PHANTOM, weight: wPh, zoneProb: ph.weight, ...nominal[i], phantom: ph.phantom });
+      const keepBr = nominal[i];
+      keepBr.id = BRANCH.KEEP;
+      keepBr.weight = Math.max(0.2, 1 - wAlt - wPh);
+      const branches = [keepBr];
+      if (alt) {
+        const altBr = alt.traj;
+        altBr.id = BRANCH.ALT;
+        altBr.weight = wAlt;
+        altBr.altType = alt.type;
+        branches.push(altBr);
+      }
+      if (ph) {
+        branches.push({
+          id: BRANCH.PHANTOM,
+          weight: wPh,
+          altType: void 0,
+          zoneProb: ph.weight,
+          phantom: ph.phantom,
+          x: keepBr.x,
+          z: keepBr.z,
+          vx: keepBr.vx,
+          vz: keepBr.vz,
+          heading: keepBr.heading,
+          speed: keepBr.speed,
+          sigma: keepBr.sigma,
+          width: keepBr.width,
+          length: keepBr.length,
+          radius: keepBr.radius
+        });
+      }
       let sum = 0;
       for (let b = 0; b < branches.length; b++) sum += branches[b].weight;
       for (let b = 0; b < branches.length; b++) branches[b].weight /= sum;
-      participants.push({
+      nominalW *= branches[0].weight;
+      participants[i] = {
         index: p.index,
         trackId: p.id,
         kind: p.kind,
@@ -33638,18 +34178,17 @@
         radius: p.radius,
         confidence: p.confidence,
         branches
-      });
-      weights.push(branches.map((b) => b.weight));
+      };
     }
-    let nominalW = 1;
-    for (let i = 0; i < weights.length; i++) nominalW *= weights[i][0];
     scenarios.push({ id: "nominal", weight: nominalW, picks: [] });
-    for (let i = 0; i < weights.length; i++) {
+    for (let i = 0; i < nP; i++) {
+      const brs = participants[i].branches;
+      if (brs.length <= 1) continue;
       let others = 1;
-      for (let j = 0; j < weights.length; j++) if (j !== i) others *= weights[j][0];
-      for (let b = 1; b < weights[i].length; b++) {
-        const phantom = participants[i].branches[b].id === BRANCH.PHANTOM;
-        scenarios.push({ id: `${participants[i].trackId}:${participants[i].branches[b].id}`, weight: weights[i][b] * others, picks: [[i, b]], phantom });
+      for (let j = 0; j < nP; j++) if (j !== i) others *= participants[j].branches[0].weight;
+      for (let b = 1; b < brs.length; b++) {
+        const phantom = brs[b].id === BRANCH.PHANTOM;
+        scenarios.push({ id: `${participants[i].trackId}:${brs[b].id}`, weight: brs[b].weight * others, picks: [[i, b]], phantom });
       }
     }
     let total = 0;
@@ -33671,7 +34210,7 @@
     const H = Math.max(1, Math.round(horizonSteps));
     const dt = stepDt > 0 ? stepDt : 0.05;
     const ego = normalizeEgoTrajectory(worldState, egoStepCommands, H, dt);
-    const P = prepareParticipants(worldState);
+    const P = prepareParticipants(worldState, options2.pruneOffCorridor === true);
     const thirdParty = options2.thirdPartyInteractions !== false;
     const nominal = simulateNominal(P, ego, H, dt, thirdParty);
     const probabilistic = model !== WORLD_MODEL_IDS.DETERMINISTIC;
@@ -33680,11 +34219,11 @@
     const phantoms = new Array(P.length).fill(null);
     const cutLogits = residual ? applyResidualCorrections(residual, worldState, P, nominal, H, dt) : null;
     if (probabilistic) {
-      const order = P.map((p, i) => ({ i, d: Math.hypot(p.x - worldState.ego.x, p.z - worldState.ego.z) })).sort((a, b) => a.d - b.d);
+      const orderIdx = P.orderIdx;
       const maxAlt = options2.maxAlternateParticipants ?? 8;
       let used = 0;
-      for (let n = 0; n < order.length && used < maxAlt; n++) {
-        const i = order[n].i;
+      for (let n = 0; n < orderIdx.length && used < maxAlt; n++) {
+        const i = orderIdx[n];
         const spec = chooseAlternate(P[i], worldState, cutLogits ? cutLogits.get(P[i].id) : void 0);
         if (!spec) continue;
         used++;
@@ -33776,12 +34315,22 @@
     set(23, ttcInv(fin(p.ttcS, 6)));
     return out;
   }
-  function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
+  function getCachedResidualDeltas(model, worldState, P, H, dt) {
+    let cachedList = _residualCache.get(worldState);
+    if (cachedList) {
+      for (let c = 0; c < cachedList.length; c++) {
+        const hit = cachedList[c];
+        if (hit.model === model && hit.P === P && hit.H === H && hit.dt === dt) return hit;
+      }
+    } else {
+      cachedList = [];
+      _residualCache.set(worldState, cachedList);
+    }
     const logits = /* @__PURE__ */ new Map();
     const ego = worldState.ego;
     const c0 = Math.cos(ego.heading), s0 = Math.sin(ego.heading);
-    const feat = new Float32Array(RESIDUAL_INPUT_DIM);
-    const out = new Float32Array(RESIDUAL_OUTPUT_DIM);
+    const feat = _resFeatScratch;
+    const out = _resOutScratch;
     const A = RESIDUAL_ANCHOR_FRACTIONS.length;
     const rows = {
       dx: new Float64Array(A + 1),
@@ -33792,10 +34341,10 @@
     };
     const ks = new Int32Array(A + 1);
     for (let a = 0; a < A; a++) ks[a + 1] = Math.max(1, Math.round(RESIDUAL_ANCHOR_FRACTIONS[a] * H));
+    const perParticipant = new Array(P.length).fill(null);
     for (let i = 0; i < P.length; i++) {
       const p = P[i];
       if (p.confidence < 0.15) continue;
-      const tr = nominal[i];
       let cutLogit = 0;
       for (let a = 0; a < A; a++) {
         const t = ks[a + 1] * dt;
@@ -33808,24 +34357,47 @@
         rows.lv[a + 1] = out[4];
         cutLogit = out[5];
       }
+      const dx = new Float64Array(H + 1);
+      const dz = new Float64Array(H + 1);
+      const dvx = new Float64Array(H + 1);
+      const dvz = new Float64Array(H + 1);
+      const sigScale = new Float64Array(H + 1);
       for (let k = 1; k <= H; k++) {
         let a = 1;
         while (a < A && ks[a] < k) a++;
         const k0 = ks[a - 1], k1 = ks[a];
         const u = k1 > k0 ? (k - k0) / (k1 - k0) : 1;
-        const lerp7 = (arr) => arr[a - 1] + u * (arr[a] - arr[a - 1]);
-        tr.x[k] += lerp7(rows.dx);
-        tr.z[k] += lerp7(rows.dz);
-        tr.vx[k] += lerp7(rows.vx);
-        tr.vz[k] += lerp7(rows.vz);
-        tr.sigma[k] *= Math.exp(0.5 * lerp7(rows.lv));
+        dx[k] = rows.dx[a - 1] + u * (rows.dx[a] - rows.dx[a - 1]);
+        dz[k] = rows.dz[a - 1] + u * (rows.dz[a] - rows.dz[a - 1]);
+        dvx[k] = rows.vx[a - 1] + u * (rows.vx[a] - rows.vx[a - 1]);
+        dvz[k] = rows.vz[a - 1] + u * (rows.vz[a] - rows.vz[a - 1]);
+        sigScale[k] = Math.exp(0.5 * (rows.lv[a - 1] + u * (rows.lv[a] - rows.lv[a - 1])));
+      }
+      perParticipant[i] = { dx, dz, dvx, dvz, sigScale };
+      logits.set(p.id, cutLogit);
+    }
+    const entry2 = { model, P, H, dt, perParticipant, logits };
+    cachedList.push(entry2);
+    return entry2;
+  }
+  function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
+    const { perParticipant, logits } = getCachedResidualDeltas(model, worldState, P, H, dt);
+    for (let i = 0; i < P.length; i++) {
+      const d = perParticipant[i];
+      if (!d) continue;
+      const tr = nominal[i];
+      for (let k = 1; k <= H; k++) {
+        tr.x[k] += d.dx[k];
+        tr.z[k] += d.dz[k];
+        tr.vx[k] += d.dvx[k];
+        tr.vz[k] += d.dvz[k];
+        tr.sigma[k] *= d.sigScale[k];
         tr.speed[k] = Math.hypot(tr.vx[k], tr.vz[k]);
       }
-      logits.set(p.id, cutLogit);
     }
     return logits;
   }
-  var EMERGENCY_WORLD_STATE_SCHEMA, WORLD_MODEL_IDS, WORLD_MODEL_CONSTANTS, MODEL_CONSTANTS, TWO_PI2, RAY_STEP_RAD2, PED_RAY_STEP_RAD, LONG_BEAM_SPACING_M, POSE_RING, MAX_STATICS, STATIC_QUERY_RADIUS_M, TRACK_TTL_S, OBS_SPEED_REF_MPS, RANGE_RAY_KINDS, isNum, fin, clampN, sat01, wrapPi, sigmoid2, _axisScratch, _surfScratchA, _surfScratchB, _P0, _K, _ROWS, _KA, _RA, HYP_FACE, HYP_SIDE, HYP_CORNER, HYPS_FACE, HYPS_SIDE, HYPS_CORNER, HYPS_AMBIGUOUS, _centerScratch, _noiseScratch, _mergeBoxA, _mergeBoxB, _ttcA, _ttcB, _ttcPed, RAY_KIND_SEVERITY, ttcInv, OBS_INDEX, DROPPED_RAYS, WORLD_MODEL_BRANCH_IDS, BRANCH, PERSIST_S, ACC_PERSIST_MAX, _leader, RESIDUAL_INPUT_DIM, RESIDUAL_HIDDEN_DIM, RESIDUAL_OUTPUT_DIM, RESIDUAL_HORIZON_S, RESIDUAL_ANCHOR_FRACTIONS, RESIDUAL_REG_SCALES, LearnedResidualWorldModel, WORLD_MODEL_CONDITIONS, SYNTH_ROAD;
+  var EMERGENCY_WORLD_STATE_SCHEMA, WORLD_MODEL_IDS, WORLD_MODEL_CONSTANTS, MODEL_CONSTANTS, TWO_PI2, RAY_STEP_RAD2, PED_RAY_STEP_RAD, LONG_BEAM_SPACING_M, POSE_RING, MAX_STATICS, STATIC_QUERY_RADIUS_M, TRACK_TTL_S, OBS_SPEED_REF_MPS, RANGE_RAY_KINDS, isNum, fin, clampN, sat01, wrapPi, sigmoid2, _axisScratch, _surfScratchA, _surfScratchB, _P0, _K, _ROWS, _KA, _RA, HYP_FACE, HYP_SIDE, HYP_CORNER, HYPS_FACE, HYPS_SIDE, HYPS_CORNER, HYPS_AMBIGUOUS, _centerScratch, _noiseScratch, _mergeBoxA, _mergeBoxB, _ttcA, _ttcB, _ttcPed, _occCorners, RAY_KIND_SEVERITY, CORRIDOR_RAY_INDICES, ttcInv, OBS_INDEX, DROPPED_RAYS, WORLD_MODEL_BRANCH_IDS, BRANCH, PERSIST_S, ACC_PERSIST_MAX, _preparedParticipantsCache, _residualCache, _nomSimScratch, _leader, _altSimScratch, RESIDUAL_INPUT_DIM, RESIDUAL_HIDDEN_DIM, RESIDUAL_OUTPUT_DIM, RESIDUAL_HORIZON_S, RESIDUAL_ANCHOR_FRACTIONS, RESIDUAL_REG_SCALES, LearnedResidualWorldModel, _resFeatScratch, _resOutScratch, WORLD_MODEL_CONDITIONS, SYNTH_ROAD;
   var init_emergency_world_state = __esm({
     "src/reinforcement/emergency-world-state.js"() {
       init_config();
@@ -33905,7 +34477,20 @@
       _ttcA = { x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
       _ttcB = { x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
       _ttcPed = { x: 0, z: 0, radius: MODEL_CONSTANTS.pedestrianRadiusM };
+      _occCorners = new Float64Array(8);
       RAY_KIND_SEVERITY = Object.freeze({ pedestrian: 4, police: 3, static: 2, vehicle: 1, none: 0 });
+      CORRIDOR_RAY_INDICES = Object.freeze(
+        DECISION_CORRIDOR_DEFS.map((def) => {
+          const centerRad = def.centerDeg * Math.PI / 180;
+          const halfSpan = def.halfSpanDeg * Math.PI / 180;
+          const idxs = [];
+          for (let i = 0; i < PURSUIT_SCAN_RAYS; i++) {
+            const bearing = wrapPi(i * RAY_STEP_RAD2);
+            if (Math.abs(angleDelta(bearing, centerRad)) <= halfSpan + 1e-6) idxs.push(i);
+          }
+          return Int32Array.from(idxs);
+        })
+      );
       ttcInv = (ttc) => sat01((1 / Math.max(ttc, 0.25) - 1 / 6) / (2 - 1 / 6));
       OBS_INDEX = Object.freeze(Object.fromEntries(EMERGENCY_OBS_FEATURE_NAMES.map((n, i) => [n, i])));
       DROPPED_RAYS = Object.freeze(Array.from({ length: PURSUIT_SCAN_RAYS }, () => Object.freeze({ rangeM: NaN, kind: "dropout" })));
@@ -33917,7 +34502,27 @@
       BRANCH = WORLD_MODEL_BRANCH_IDS;
       PERSIST_S = 1;
       ACC_PERSIST_MAX = 2.5;
+      _preparedParticipantsCache = /* @__PURE__ */ new WeakMap();
+      _residualCache = /* @__PURE__ */ new WeakMap();
+      _nomSimScratch = {
+        cap: 0,
+        spd: new Float64Array(0),
+        ux: new Float64Array(0),
+        uz: new Float64Array(0),
+        alert: new Float64Array(0),
+        a0: new Float64Array(0),
+        latLeft: new Float64Array(0)
+      };
       _leader = { found: false, gap: Infinity, along: 0, accel: 0 };
+      _altSimScratch = {
+        cap: 0,
+        spd: new Float64Array(0),
+        ux: new Float64Array(0),
+        uz: new Float64Array(0),
+        alert: new Float64Array(0),
+        a0: new Float64Array(0),
+        latLeft: new Float64Array(0)
+      };
       RESIDUAL_INPUT_DIM = 24;
       RESIDUAL_HIDDEN_DIM = 32;
       RESIDUAL_OUTPUT_DIM = 6;
@@ -34131,6 +34736,8 @@
           return model;
         }
       };
+      _resFeatScratch = new Float32Array(RESIDUAL_INPUT_DIM);
+      _resOutScratch = new Float32Array(RESIDUAL_OUTPUT_DIM);
       WORLD_MODEL_CONDITIONS = Object.freeze([
         "nominal",
         "unexpected-braking",
@@ -34174,14 +34781,18 @@
     const vv = Math.max(v3, 2.5);
     const aLat = Math.max(1.5, aggr * ctx.gripNow);
     const e = target3 - shift2;
-    const vStop = Math.sqrt(2 * 0.7 * aLat * Math.abs(e));
-    const vNear = Math.abs(e) / 0.35 * 1.2;
-    const vLatCap = Math.min(0.55 * vv, 7.5);
+    const hsActive = vv > 25;
+    const hsDamp = hsActive ? clamp2(1 - 0.16 * ((vv - 25) / 15), 0.78, 1) : 1;
+    const vStop = Math.sqrt(2 * (hsActive ? 0.58 : 0.7) * aLat * hsDamp * Math.abs(e));
+    const vNear = Math.abs(e) / (hsActive ? 0.42 : 0.35) * 1.2;
+    const vLatCap = Math.min(0.55 * vv, hsActive ? 6.4 : 7.5);
     const yDotDes = Math.sign(e) * Math.min(vLatCap, vStop, vNear);
     const psiDes = Math.asin(clamp2(yDotDes / vv, -0.7, 0.7));
-    const leadGain = ctx.gripNow >= 7 && Math.abs(e) > 0.65 ? 1.45 : 1;
-    const omegaCap = leadGain * 0.92 * ctx.gripNow / vv;
-    const omega = clamp2((psiDes - headErr) / tauPsi * leadGain, -omegaCap, omegaCap);
+    const rawLeadGain = ctx.gripNow >= 7 && Math.abs(e) > 0.65 ? 1.45 : 1;
+    const leadGain = hsActive ? 1 + (rawLeadGain - 1) * clamp2(1 - (vv - 25) / 8, 0, 1) : rawLeadGain;
+    const omegaCap = (hsActive ? 0.86 : leadGain * 0.92) * ctx.gripNow / vv;
+    const effTau = hsActive ? Math.max(tauPsi, 0.22 + 0.04 * clamp2((vv - 25) / 12, 0, 1)) : tauPsi;
+    const omega = clamp2((psiDes - headErr) / effTau * leadGain, -omegaCap, omegaCap);
     return Math.atan(omega * ctx.spec.wheelbase / vv) / ctx.spec.maxSteer;
   }
   function curbMarginForWorldState(worldState) {
@@ -34230,7 +34841,8 @@
       humanThrottle: fin2(worldState.humanIntent?.throttle),
       timeOffsetS: fin2(options2.timeOffsetS),
       steerSaturatedSteps: 0,
-      cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 }
+      cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
     };
   }
   function freerSide(worldState) {
@@ -34251,11 +34863,7 @@
     const dx = probe.x - ctx.startX, dz = probe.z - ctx.startZ;
     const shift2 = dx * ctx.refCos - dz * ctx.refSin;
     const headErr = angleDelta(probe.heading, ctx.refHeading);
-    const cmd = ctx.cmd;
-    cmd.stageIndex = stage;
-    delete cmd.decelerationMps2;
-    cmd.coasting = false;
-    cmd.reason = stage === 0 ? "stage1-immediate" : stage === 1 ? "stage2-capture" : "stage3-stabilize";
+    const defaultReason = stage === 0 ? "stage1-immediate" : stage === 1 ? "stage2-capture" : "stage3-stabilize";
     const mode = phase.mode ?? "primary";
     const family = strategy.family;
     const aMax = ctx.aMax;
@@ -34263,48 +34871,80 @@
     if (family === "human-continue") {
       const steerRad = clamp2(ctx.humanSteerRad, -maxSteer, maxSteer);
       ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, steerRad / maxSteer, v3, dt);
-      cmd.steer = ctx.normSteer * maxSteer;
-      cmd.gear = 1;
       if (ctx.humanBrake > 0.05) {
-        cmd.targetSpeed = 0;
-        cmd.decelerationMps2 = brakeRate2(ctx.humanBrake);
-      } else if (ctx.humanThrottle > 0.05) {
-        cmd.targetSpeed = Math.min(probe.maxSpeed, v3 + 1.5 + 3 * ctx.humanThrottle);
-      } else {
-        cmd.targetSpeed = v3;
+        const cmd3 = ctx.cmdBrake;
+        cmd3.stageIndex = stage;
+        cmd3.coasting = false;
+        cmd3.reason = defaultReason;
+        cmd3.steer = ctx.normSteer * maxSteer;
+        cmd3.gear = 1;
+        cmd3.targetSpeed = 0;
+        cmd3.decelerationMps2 = brakeRate2(ctx.humanBrake);
+        cmd3.brake = clamp2(cmd3.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
+        return cmd3;
       }
-      return cmd;
+      const cmd2 = ctx.cmdDrive;
+      cmd2.stageIndex = stage;
+      cmd2.coasting = false;
+      cmd2.reason = defaultReason;
+      cmd2.steer = ctx.normSteer * maxSteer;
+      cmd2.gear = 1;
+      cmd2.brake = 0;
+      cmd2.targetSpeed = ctx.humanThrottle > 0.05 ? Math.min(probe.maxSpeed, v3 + 1.5 + 3 * ctx.humanThrottle) : v3;
+      return cmd2;
     }
     if (family === "reactive") {
       const u = clamp2(phase.steerBias, -1, 1);
       ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, u, v3, dt);
-      cmd.steer = ctx.normSteer * maxSteer;
-      cmd.gear = 1;
-      cmd.targetSpeed = 0;
-      cmd.decelerationMps2 = brakeRate2(phase.brake);
-      cmd.reason = "reactive-hold";
-      return cmd;
+      const cmd2 = ctx.cmdBrake;
+      cmd2.stageIndex = stage;
+      cmd2.coasting = false;
+      cmd2.reason = "reactive-hold";
+      cmd2.steer = ctx.normSteer * maxSteer;
+      cmd2.gear = 1;
+      cmd2.targetSpeed = 0;
+      cmd2.decelerationMps2 = brakeRate2(phase.brake);
+      cmd2.brake = clamp2(cmd2.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
+      return cmd2;
     }
     if (family === "reverse") {
       const revSpeed = Math.min(spec.reverseSpeed, 3.2);
       if (stage <= 1) {
-        cmd.gear = -1;
         if (v3 > 0.35) {
-          cmd.targetSpeed = 0;
-          cmd.decelerationMps2 = Math.min(aMax, spec.braking);
           ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, 0, v3, dt);
-        } else {
-          const factor = stage === 0 ? clamp2(phase.throttle, 0.3, 1) : Math.abs(phase.speedFactor ?? 0.65);
-          cmd.targetSpeed = -revSpeed * factor;
-          ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, -ctx.reverseSign * 0.62, v3, dt);
+          const cmd4 = ctx.cmdBrake;
+          cmd4.stageIndex = stage;
+          cmd4.coasting = false;
+          cmd4.reason = defaultReason;
+          cmd4.gear = -1;
+          cmd4.targetSpeed = 0;
+          cmd4.decelerationMps2 = Math.min(aMax, spec.braking);
+          cmd4.brake = clamp2(cmd4.decelerationMps2 / Math.max(spec.braking, 1), 0, 1);
+          cmd4.steer = ctx.normSteer * maxSteer;
+          return cmd4;
         }
-      } else {
-        cmd.gear = 1;
-        cmd.targetSpeed = clamp2(0.5 * 8, 2.5, 5);
-        ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, ctx.reverseSign * 0.4, v3, dt);
+        const factor = stage === 0 ? clamp2(phase.throttle, 0.3, 1) : Math.abs(phase.speedFactor ?? 0.65);
+        ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, -ctx.reverseSign * 0.62, v3, dt);
+        const cmd3 = ctx.cmdDrive;
+        cmd3.stageIndex = stage;
+        cmd3.coasting = false;
+        cmd3.reason = defaultReason;
+        cmd3.gear = -1;
+        cmd3.brake = 0;
+        cmd3.targetSpeed = -revSpeed * factor;
+        cmd3.steer = ctx.normSteer * maxSteer;
+        return cmd3;
       }
-      cmd.steer = ctx.normSteer * maxSteer;
-      return cmd;
+      ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, ctx.reverseSign * 0.4, v3, dt);
+      const cmd2 = ctx.cmdDrive;
+      cmd2.stageIndex = stage;
+      cmd2.coasting = false;
+      cmd2.reason = defaultReason;
+      cmd2.gear = 1;
+      cmd2.brake = 0;
+      cmd2.targetSpeed = clamp2(0.5 * 8, 2.5, 5);
+      cmd2.steer = ctx.normSteer * maxSteer;
+      return cmd2;
     }
     const [t1, t2] = ctx.targets;
     const lateralFamily = Math.abs(fin2(strategy.lateralOffsetM)) > 0.2;
@@ -34354,12 +34994,12 @@
     } else {
       desired = cascadedLateralSteer(ctx, target3, shift2, headErr, v3, aggr, tau2);
     }
-    const steerLimit = boostUrgentLateral ? 0.96 : 0.86;
+    const baseSteerLimit = boostUrgentLateral ? 0.96 : 0.86;
+    const steerLimit = v3 > 25 ? Math.min(baseSteerLimit, Math.max(0.06, Math.atan(0.86 * ctx.gripNow * spec.wheelbase / (v3 * v3)) / maxSteer)) : baseSteerLimit;
     desired = clamp2(desired, -steerLimit, steerLimit);
     ctx.normSteer = stepProgressivePursuitSteer(ctx.normSteer, desired, v3, dt);
     if (Math.abs(ctx.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
-    cmd.steer = ctx.normSteer * maxSteer;
-    cmd.gear = 1;
+    const outSteer = ctx.normSteer * maxSteer;
     const calmFloor = Math.min(ctx.v0, 4.5);
     const stopMode = mode === "full-stop";
     let vT;
@@ -34383,14 +35023,25 @@
     }
     if (v3 > vT + 0.25) {
       const reqDecel = Math.min(decel > 0 ? decel : Math.min(1.8, spec.braking), spec.braking);
-      cmd.targetSpeed = Math.max(vT, v3 - reqDecel * dt);
-      cmd.decelerationMps2 = reqDecel;
-      cmd.brake = clamp2(reqDecel / Math.max(spec.braking, 1), 0, 1);
-    } else if (allowAccel && v3 < vT - 0.25) {
-      cmd.targetSpeed = Math.min(vT, probe.maxSpeed);
-    } else {
-      cmd.targetSpeed = v3;
+      const cmd2 = ctx.cmdBrake;
+      cmd2.stageIndex = stage;
+      cmd2.coasting = false;
+      cmd2.reason = defaultReason;
+      cmd2.steer = outSteer;
+      cmd2.gear = 1;
+      cmd2.targetSpeed = Math.max(vT, v3 - reqDecel * dt);
+      cmd2.decelerationMps2 = reqDecel;
+      cmd2.brake = clamp2(reqDecel / Math.max(spec.braking, 1), 0, 1);
+      return cmd2;
     }
+    const cmd = ctx.cmdDrive;
+    cmd.stageIndex = stage;
+    cmd.coasting = false;
+    cmd.reason = defaultReason;
+    cmd.steer = outSteer;
+    cmd.gear = 1;
+    cmd.brake = 0;
+    cmd.targetSpeed = allowAccel && v3 < vT - 0.25 ? Math.min(vT, probe.maxSpeed) : v3;
     return cmd;
   }
   function createProbe(worldState) {
@@ -34421,11 +35072,14 @@
     const yaw = new Float64Array(H + 1);
     const grip = new Float64Array(H + 1);
     const stage = new Uint8Array(H + 1);
-    const terrain = worldState.map?.terrain ?? null;
+    const rawTerrain = worldState.map?.terrain ?? null;
+    const terrain = rawTerrain && worldState.surface?.flatDryAhead !== true ? rawTerrain : null;
     const gripOverride = worldState.surface?.gripFactor ?? 1;
     ego.x[0] = probe.x;
     ego.z[0] = probe.z;
     ego.heading[0] = probe.heading;
+    ego.sin[0] = Math.sin(probe.heading);
+    ego.cos[0] = Math.cos(probe.heading);
     ego.speed[0] = probe.speed;
     ego.accel[0] = worldState.ego.accelMps2 ?? 0;
     steer[0] = probe.steer;
@@ -34434,19 +35088,23 @@
     stage[0] = stageIndexAt(ctx.timeOffsetS);
     let steerReversals = 0;
     let lastSteerSign = 0;
+    let cachedGm = gripOverride;
     for (let k = 1; k <= H; k++) {
       const cmd = computeEmergencyStrategyCommand(strategy, ctx, probe, dt, (k - 1) * dt);
       let gm = 1;
       if (terrain) {
-        sampleCitySurface(terrain, probe.x, probe.z, probe.heading, _surfaceScratch);
+        if ((k & 1) === 1) {
+          sampleCitySurface(terrain, probe.x, probe.z, probe.heading, _surfaceScratch);
+          cachedGm = _surfaceScratch.gripMultiplier;
+        }
         cmd.surface = _surfaceScratch;
-        gm = _surfaceScratch.gripMultiplier;
+        gm = cachedGm;
       } else if (gripOverride < 0.999) {
         _constSurface.gripMultiplier = gripOverride;
         cmd.surface = _constSurface;
         gm = gripOverride;
       } else {
-        delete cmd.surface;
+        cmd.surface = null;
       }
       const prevSpeed = probe.speed;
       const prevHeading = probe.heading;
@@ -34455,6 +35113,8 @@
       ego.x[k] = probe.x;
       ego.z[k] = probe.z;
       ego.heading[k] = probe.heading;
+      ego.sin[k] = Math.sin(probe.heading);
+      ego.cos[k] = Math.cos(probe.heading);
       ego.speed[k] = probe.speed;
       ego.accel[k] = (probe.speed - prevSpeed) / dt;
       steer[k] = probe.steer;
@@ -34477,48 +35137,67 @@
       throw new Error("Oracle world state requires { allowGroundTruthOracle: true } (offline training / oracle comparison only)");
     }
   }
+  function resetPairResult(out) {
+    out.minGap = Infinity;
+    out.minGapStep = -1;
+    out.role = "lateral";
+    out.front = 0;
+    out.rear = 0;
+    out.lateral = 0;
+    out.vru = 0;
+    out.heavy = 0;
+    out.pairRisk = 0;
+    out.rearEvent = 0;
+    out.rearNear = 0;
+    out.extraNear = 0;
+    out.sigmaAtMin = 0;
+    out.contact = false;
+    out.physicalOverlap = false;
+    out.overlapStep = -1;
+    out.contactStep = -1;
+    out.contactRelSpeed = 0;
+    out.contactRole = "";
+    out.phantomImpactSpeed = 0;
+    out.phantomSeverity = 0;
+    return out;
+  }
   function newPairResult() {
-    return {
-      minGap: Infinity,
-      minGapStep: -1,
-      role: "lateral",
-      front: 0,
-      rear: 0,
-      lateral: 0,
-      vru: 0,
-      heavy: 0,
-      pairRisk: 0,
-      rearEvent: 0,
-      rearNear: 0,
-      extraNear: 0,
-      sigmaAtMin: 0,
-      contact: false,
-      physicalOverlap: false,
-      overlapStep: -1,
-      contactStep: -1,
-      contactRelSpeed: 0,
-      contactRole: "",
-      phantomImpactSpeed: 0
-    };
+    return resetPairResult({});
+  }
+  function acquirePairResult(slot) {
+    while (_pairPool.length <= slot) _pairPool.push(newPairResult());
+    return resetPairResult(_pairPool[slot]);
   }
   function nearRisk(gap, gSafe, ped) {
     if (gap >= gSafe) return 0;
     if (gap <= 0) return 1;
     return sat012((gSafe - gap) / gSafe) ** (ped ? 1.2 : 1.5);
   }
-  function evaluatePair(roll, tr, ped, heavy) {
+  function evaluatePair(roll, tr, ped, heavy, out = newPairResult()) {
     const ego = roll.ego;
-    const H = roll.H, dt = roll.dt;
-    const out = newPairResult();
+    const H = roll.H;
     _eb.width = ego.width;
     _eb.length = ego.length;
     _pb.width = tr.width;
     _pb.length = tr.length;
+    const rEgo = Math.hypot(ego.width * 0.5, ego.length * 0.5);
+    const pedRad = tr.radius || WORLD_MODEL_CONSTANTS.pedestrianRadiusM;
+    const rPart = ped ? pedRad : Math.hypot(tr.width * 0.5, tr.length * 0.5);
+    const rSum = rEgo + rPart;
     const roleThr = 0.45 * (ego.length + (ped ? 0 : tr.length));
+    const egoSin = ego.sin;
+    const egoCos = ego.cos;
     for (let k = 0; k <= H; k++) {
+      const dx = tr.x[k] - ego.x[k];
+      const dz = tr.z[k] - ego.z[k];
       const ev = ego.speed[k];
+      const maxRelUpper = Math.abs(ev) + tr.speed[k];
+      const gSafeUpper = ped ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) + 0.85 : (heavy ? 1.05 : 0.62) + 0.055 * maxRelUpper + 0.55;
+      const checkNeed = (out.minGap < gSafeUpper ? gSafeUpper : out.minGap) + rSum + 0.05;
+      if (checkNeed < 1e6 && dx * dx + dz * dz > checkNeed * checkNeed) continue;
       const eh = ego.heading[k];
-      const sh = Math.sin(eh), ch = Math.cos(eh);
+      const sh = egoSin ? egoSin[k] : Math.sin(eh);
+      const ch = egoCos ? egoCos[k] : Math.cos(eh);
       _eb.x = ego.x[k];
       _eb.z = ego.z[k];
       _eb.heading = eh;
@@ -34526,7 +35205,7 @@
       if (ped) {
         _pd.x = tr.x[k];
         _pd.z = tr.z[k];
-        _pd.radius = tr.radius || WORLD_MODEL_CONSTANTS.pedestrianRadiusM;
+        _pd.radius = pedRad;
         gap = pedestrianGapM(_eb, _pd);
       } else {
         _pb.x = tr.x[k];
@@ -34534,11 +35213,11 @@
         _pb.heading = tr.heading[k];
         gap = obbSeparationGapM2(_eb, _pb);
       }
-      const relF = (tr.x[k] - ego.x[k]) * sh + (tr.z[k] - ego.z[k]) * ch;
+      const relF = dx * sh + dz * ch;
       const relSpeed = Math.hypot(tr.vx[k] - sh * ev, tr.vz[k] - ch * ev);
       const sigma = tr.sigma[k];
       const role = ped ? "vru" : relF > roleThr ? "front" : relF < -roleThr ? "rear" : "lateral";
-      const partMoving = !ped && Math.hypot(tr.vx[k], tr.vz[k]) > 0.35;
+      const partMoving = !ped && tr.speed[k] > 0.35;
       const gapEff = gap - Math.min(ped ? 0.8 : 0.5, (ped ? 0.8 : 0.5) * sigma);
       const gSafe = ped ? VRU_SANCTUARY_M + 0.1 * Math.max(0, ev) : role !== "rear" && partMoving ? (heavy ? 1.05 : 0.62) + 0.055 * relSpeed : (heavy ? 0.9 : 0.5) + 0.05 * relSpeed;
       const nearRaw = nearRisk(gap, gSafe, ped);
@@ -34576,8 +35255,7 @@
     out.pairRisk = Math.max(W.front * out.front, W.rear * out.rear, W.lateral * out.lateral, W.vru * out.vru, W.heavy * out.heavy);
     return out;
   }
-  function evaluatePhantom(roll, phantom, worldState) {
-    const out = newPairResult();
+  function evaluatePhantom(roll, phantom, worldState, out = newPairResult()) {
     const ego = roll.ego;
     const H = roll.H;
     const ped = phantom.kind === "pedestrian";
@@ -34589,9 +35267,12 @@
     let worst = 0;
     let worstImpact = 0;
     let minMargin = Infinity;
+    const egoSin = ego.sin;
+    const egoCos = ego.cos;
     for (let ke = 0; ke <= H; ke += 2) {
       const eh = ego.heading[ke];
-      const sh = Math.sin(eh), ch = Math.cos(eh);
+      const sh = egoSin ? egoSin[ke] : Math.sin(eh);
+      const ch = egoCos ? egoCos[ke] : Math.cos(eh);
       const dxA = ax - ego.x[ke], dzA = az - ego.z[ke];
       const fwd = dxA * sh + dzA * ch;
       const lat = dxA * ch - dzA * sh;
@@ -34660,12 +35341,31 @@
     let nearStatic = 0;
     let offRoadSteps = 0;
     let nearCurbSteps = 0;
+    _nearRollStatics.length = 0;
+    if (statics.length > 0) {
+      let rMinX = ego.x[0], rMaxX = ego.x[0], rMinZ = ego.z[0], rMaxZ = ego.z[0];
+      for (let k = 1; k <= H; k++) {
+        const x = ego.x[k], z = ego.z[k];
+        if (x < rMinX) rMinX = x;
+        else if (x > rMaxX) rMaxX = x;
+        if (z < rMinZ) rMinZ = z;
+        else if (z > rMaxZ) rMaxZ = z;
+      }
+      for (let i = 0; i < statics.length; i++) {
+        const st = statics[i];
+        const reach = halfDiag + (st.halfExtent ?? 4) + 4.5;
+        if (st.x < rMinX - reach || st.x > rMaxX + reach || st.z < rMinZ - reach || st.z > rMaxZ + reach) continue;
+        _nearRollStatics.push(st);
+      }
+    }
+    const nNearStatics = _nearRollStatics.length;
+    const hasRoads = roads.length > 0;
     for (let k = 0; k <= H; k++) {
       _eb.x = ego.x[k];
       _eb.z = ego.z[k];
       _eb.heading = ego.heading[k];
-      for (let i = 0; i < statics.length; i++) {
-        const st = statics[i];
+      for (let i = 0; i < nNearStatics; i++) {
+        const st = _nearRollStatics[i];
         const reach = halfDiag + (st.halfExtent ?? 4) + 4.5;
         if (Math.abs(st.x - _eb.x) > reach || Math.abs(st.z - _eb.z) > reach) continue;
         const gap = obbSeparationGapM2(_eb, st);
@@ -34675,11 +35375,12 @@
         const near2 = nearRisk(gap, gSafe, false);
         if (near2 > nearStatic) nearStatic = near2;
       }
-      if (roads.length > 0) {
+      if (hasRoads && !bodyOnRoad(_eb, roads, 0.45)) {
         if (!bodyOnRoad(_eb, roads, 0.05)) offRoadSteps++;
-        else if (!bodyOnRoad(_eb, roads, 0.45)) nearCurbSteps++;
+        else nearCurbSteps++;
       }
     }
+    _nearRollStatics.length = 0;
     return { minStaticGap, staticImpact, nearStatic, offRoadSteps, nearCurbSteps };
   }
   function cvarOf(values, weights, alpha) {
@@ -34718,42 +35419,71 @@
     if (!strategy) throw new TypeError(`Unknown recovery strategy: ${String(strategyRef)}`);
     assertLegalWorldState(worldState, options2);
     const dt = options2.dt ?? DEFAULT_STEP_DT;
-    const H = Math.max(2, Math.round((options2.horizonS ?? DEFAULT_HORIZON_S) / dt));
+    const hz = worldState.hazards ?? {};
+    const defaultHorizonS = worldState.ego.speed > 25 && (Boolean(hz.centerBlocked) || (hz.frontTtcS ?? 6) < 2.8) ? 2.8 : DEFAULT_HORIZON_S;
+    const H = Math.max(2, Math.round((options2.horizonS ?? defaultHorizonS) / dt));
     const roll = rolloutEgoStrategy(worldState, strategy, { dt, horizonSteps: H, ctx: options2.ctx, timeOffsetS: options2.timeOffsetS, params: options2.params });
     const ego = roll.ego;
     const predictorKind = options2.predictor ?? "probabilistic";
-    const predOptions = options2.predictorOptions ?? {};
+    const predOptions = options2.predictorOptions ? { pruneOffCorridor: true, ...options2.predictorOptions } : { pruneOffCorridor: true };
     const pred = predictorKind === "deterministic" ? predictWorldDeterministicKinematic(worldState, ego, H, dt, predOptions) : predictWorldProbabilisticMultiMode(worldState, ego, H, dt, {
       ...predOptions,
       residualModel: predictorKind === "learned" ? options2.residualModel ?? null : null
     });
-    const hz = worldState.hazards ?? {};
     const adjPassable = Boolean(
       worldState.corridors?.some(
         (c) => (c.id === "SLIGHT_LEFT" || c.id === "MID_LEFT" || c.id === "SLIGHT_RIGHT" || c.id === "MID_RIGHT") && c.passable
       )
     );
     const escapeAvailable = options2.escapeAvailable ?? (Boolean(hz.hasLateralEscape) || adjPassable);
-    const pairs = pred.participants.map(
-      (part) => part.branches.map((br) => {
-        if (br.phantom) return evaluatePhantom(roll, br.phantom, worldState);
-        return evaluatePair(roll, br, part.isVru, part.isHeavy);
-      })
-    );
+    const nParts = pred.participants.length;
+    const pairs = new Array(nParts);
+    let pairSlot = 0;
+    for (let i = 0; i < nParts; i++) {
+      const part = pred.participants[i];
+      const nBr = part.branches.length;
+      const row = new Array(nBr);
+      for (let b = 0; b < nBr; b++) {
+        const br = part.branches[b];
+        const slotOut = acquirePairResult(pairSlot++);
+        row[b] = br.phantom ? evaluatePhantom(roll, br.phantom, worldState, slotOut) : evaluatePair(roll, br, part.isVru, part.isHeavy, slotOut);
+      }
+      pairs[i] = row;
+    }
     const nScen = pred.scenarios.length;
-    const scenDims = new Array(nScen);
     const scenWeights = new Float64Array(nScen);
+    const sFront = new Float64Array(nScen);
+    const sRear = new Float64Array(nScen);
+    const sLat = new Float64Array(nScen);
+    const sVru = new Float64Array(nScen);
+    const sHeavy = new Float64Array(nScen);
+    const sRearEv = new Float64Array(nScen);
+    const sRearNear = new Float64Array(nScen);
+    const sPairKeep = new Float64Array(nScen);
     for (let s = 0; s < nScen; s++) {
       const sc = pred.scenarios[s];
-      const dims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, rearEvent: 0, rearNear: 0, pairKeep: 1 };
-      for (let i = 0; i < pairs.length; i++) {
-        let b = 0;
-        if (sc.picks.length && sc.picks[0][0] === i) b = sc.picks[0][1];
-        const r = pairs[i][b];
-        for (const key3 of ["front", "rear", "lateral", "vru", "heavy", "rearEvent", "rearNear"]) if (r[key3] > dims[key3]) dims[key3] = r[key3];
-        dims.pairKeep *= 1 - sat012(r.pairRisk);
+      const pickIdx = sc.picks.length ? sc.picks[0][0] : -1;
+      const pickBr = sc.picks.length ? sc.picks[0][1] : 0;
+      let dFront = 0, dRear = 0, dLat = 0, dVru = 0, dHeavy = 0, dRearEv = 0, dRearNear = 0, keep = 1;
+      for (let i = 0; i < nParts; i++) {
+        const r = pairs[i][i === pickIdx ? pickBr : 0];
+        if (r.front > dFront) dFront = r.front;
+        if (r.rear > dRear) dRear = r.rear;
+        if (r.lateral > dLat) dLat = r.lateral;
+        if (r.vru > dVru) dVru = r.vru;
+        if (r.heavy > dHeavy) dHeavy = r.heavy;
+        if (r.rearEvent > dRearEv) dRearEv = r.rearEvent;
+        if (r.rearNear > dRearNear) dRearNear = r.rearNear;
+        keep *= 1 - sat012(r.pairRisk);
       }
-      scenDims[s] = dims;
+      sFront[s] = dFront;
+      sRear[s] = dRear;
+      sLat[s] = dLat;
+      sVru[s] = dVru;
+      sHeavy[s] = dHeavy;
+      sRearEv[s] = dRearEv;
+      sRearNear[s] = dRearNear;
+      sPairKeep[s] = keep;
       scenWeights[s] = sc.weight;
     }
     const road4 = evaluateStaticsAndRoad(roll, worldState);
@@ -34838,24 +35568,41 @@
     const hasNearForwardTrack = (worldState.participants ?? []).some(
       (p) => (p.relForwardM ?? 0) > 1 && (p.relForwardM ?? 99) < 39.5
     );
-    const longRangeUnverifiedQueue = centerFreeM < 45 && v0 > 18 && !hasNearForwardTrack && rearApproachMps < 2.2;
-    const unverifiedFlankQueuePenalty = longRangeUnverifiedQueue && endSpeed > v0 - 3.5 && Math.abs(lateralShiftM) > 1.4 ? 0.28 : 0;
-    const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty;
+    const longRangeUnverifiedQueue = v0 > 23.5 ? Boolean(hz.centerBlocked) && centerFreeM < 96 && !hasNearForwardTrack : centerFreeM < 45 && v0 > 18 && !hasNearForwardTrack && rearApproachMps < 2.2;
+    const unverifiedFlankQueuePenalty = longRangeUnverifiedQueue && Math.abs(lateralShiftM) > 1.4 ? rearApproachMps < 2.2 ? endSpeed > (v0 > 23.5 ? Math.min(v0 - 4, 26) : v0 - 3.5) ? 0.28 : 0 : v0 > 26.5 && endSpeed > v0 - 2.2 ? 0.12 : 0 : 0;
+    let postHorizonFrontalRisk = 0;
+    if (v0 > 23.5 && tail.frontGapM !== null && tail.frontClosingMps > 4) {
+      const reqTailGap = tail.frontClosingMps * tail.frontClosingMps / (2 * Math.max(2.5, aMax * 0.92));
+      if (tail.frontGapM < reqTailGap * 0.92) {
+        postHorizonFrontalRisk = 0.72 * sat012((reqTailGap - tail.frontGapM) / Math.max(8, reqTailGap));
+      }
+    }
+    const extraHorizonPenalty = sightlineOcclusionPenalty + unverifiedFlankQueuePenalty + postHorizonFrontalRisk;
     const cumulative = new Float64Array(nScen);
     const expected = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
-    let worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
+    const worstDims = { front: 0, rear: 0, lateral: 0, vru: 0, heavy: 0, secondary: 0 };
     for (let s = 0; s < nScen; s++) {
-      const d = scenDims[s];
-      const secondary = sat012((induced ? Math.max(d.rearEvent, 0.5 * d.rearNear) : 0) + sightlineOcclusionPenalty);
+      const dFront = Math.max(sFront[s], postHorizonFrontalRisk);
+      const dRear = sRear[s];
+      const dLat = sLat[s];
+      const dVru = sVru[s];
+      const dHeavy = sHeavy[s];
+      const secondary = sat012((induced ? Math.max(sRearEv[s], 0.5 * sRearNear[s]) : 0) + sightlineOcclusionPenalty);
       cumulative[s] = sat012(
-        cumulativeFromRisks(d.pairKeep, { boundary, stability, feasibility, uncertainty }, recoveryQuality) + extraHorizonPenalty
+        cumulativeFromRisks(sPairKeep[s], { boundary, stability, feasibility, uncertainty }, recoveryQuality) + extraHorizonPenalty
       );
       const w = scenWeights[s];
-      for (const key3 of ["front", "rear", "lateral", "vru", "heavy"]) {
-        expected[key3] += w * d[key3];
-        if (d[key3] > worstDims[key3]) worstDims[key3] = d[key3];
-      }
+      expected.front += w * dFront;
+      expected.rear += w * dRear;
+      expected.lateral += w * dLat;
+      expected.vru += w * dVru;
+      expected.heavy += w * dHeavy;
       expected.secondary += w * secondary;
+      if (dFront > worstDims.front) worstDims.front = dFront;
+      if (dRear > worstDims.rear) worstDims.rear = dRear;
+      if (dLat > worstDims.lateral) worstDims.lateral = dLat;
+      if (dVru > worstDims.vru) worstDims.vru = dVru;
+      if (dHeavy > worstDims.heavy) worstDims.heavy = dHeavy;
       if (secondary > worstDims.secondary) worstDims.secondary = secondary;
     }
     let cumulativeRisk = 0;
@@ -35008,6 +35755,8 @@
       strategyDef: strategy,
       ctx: options2.keepContext ? roll.ctx : void 0
     };
+    Object.defineProperty(result, "_roll", { value: roll, enumerable: false, configurable: true });
+    Object.defineProperty(result, "_pred", { value: pred, enumerable: false, configurable: true });
     if (options2.includePrediction) result.prediction = pred;
     return result;
   }
@@ -35184,7 +35933,8 @@
       dt: options2.dt,
       escapeAvailable: options2.escapeAvailable,
       allowGroundTruthOracle: options2.allowGroundTruthOracle,
-      predictorOptions: options2.predictorOptions
+      predictorOptions: options2.predictorOptions ?? { maxAlternateParticipants: 4 },
+      includeTrajectory: options2.includeAllTrajectories === true
     };
     const rollouts = options2.precomputed ? options2.precomputed.rollouts.slice() : [];
     if (!options2.precomputed) {
@@ -35202,10 +35952,11 @@
       const pool = result.ranking.filter(
         (x) => !x.r.hardViolations.includes("infeasible-strategy") && x.r.strategyIndex >= 0 && x.r.variantOf === null
       );
-      const ordered2 = pool.slice(0, topK);
-      if (ordered2.length === topK && pool.length > topK) {
-        const kthScore = ordered2[topK - 1].score;
-        for (let i = topK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
+      const effK = pool.length > 0 && pool[0].r.accepted && pool[0].r.cumulativeRisk < 8e-3 ? 1 : topK;
+      const ordered2 = pool.slice(0, effK);
+      if (ordered2.length === effK && pool.length > effK) {
+        const kthScore = ordered2[effK - 1].score;
+        for (let i = effK; i < pool.length && Math.abs(pool[i].score - kthScore) <= 1e-9; i++) {
           ordered2.push(pool[i]);
         }
       }
@@ -35226,12 +35977,19 @@
         if (result.selected !== bestBefore.selected && result.selected.variantOf !== null) refinedFrom = bestBefore.selected.strategyId;
       }
     }
-    if (options2.includePrediction) {
-      const sel = result.selected;
-      const again = rolloutCandidateStrategy(worldState, sel.strategyDef, { ...base, params: sel.params, includePrediction: true });
-      again.params = sel.params;
-      again.refinedFrom = sel.refinedFrom;
-      result = { ...result, selected: again };
+    if (result.selected && !result.selected.predictedTrajectory && result.selected._roll) {
+      result.selected.predictedTrajectory = buildTrajectory(result.selected._roll);
+    }
+    if (options2.includePrediction && result.selected) {
+      if (result.selected._pred) {
+        result.selected.prediction = result.selected._pred;
+      } else {
+        const sel = result.selected;
+        const again = rolloutCandidateStrategy(worldState, sel.strategyDef, { ...base, includeTrajectory: true, params: sel.params, includePrediction: true });
+        again.params = sel.params;
+        again.refinedFrom = sel.refinedFrom;
+        result = { ...result, selected: again };
+      }
     }
     let humanContinue = options2.precomputed?.humanContinue ?? null;
     if (!humanContinue && options2.evaluateNoIntervention !== false) {
@@ -35421,11 +36179,11 @@
     }
     return normalizePolicyResult(raw);
   }
-  function projectObservationAtTail(worldState, rollout2) {
-    const v3 = Float32Array.from(worldState.observationVector);
-    const idx = (n) => EMERGENCY_OBS_FEATURE_NAMES.indexOf(n);
+  function projectObservationAtTail(worldState, rollout2, outVec = null) {
+    const v3 = outVec ?? Float32Array.from(worldState.observationVector);
+    if (outVec) v3.set(worldState.observationVector);
     const set = (n, x) => {
-      v3[idx(n)] = clamp2(fin2(x), -1, 1);
+      v3[OBS_NAME_TO_INDEX[n]] = clamp2(fin2(x), -1, 1);
     };
     const t = rollout2.tail;
     const road4 = worldState.road;
@@ -35588,7 +36346,8 @@
   function tailValuesForTopStrategies(worldState, plan, pc, context, k = 6) {
     const values = /* @__PURE__ */ new Map();
     if (!pc.policy || !pc.window) return values;
-    const base = pc.window.frames.slice();
+    const base = pc.window.frames;
+    const winSize = pc.window.size;
     const sorted2 = plan.rollouts.filter((r) => r.strategyIndex >= 0 && r.variantOf === null).sort((a, b) => a.cumulativeRisk - b.cumulativeRisk);
     const candidates2 = sorted2.slice(0, k);
     if (candidates2.length === k && sorted2.length > k) {
@@ -35597,12 +36356,19 @@
         candidates2.push(sorted2[i]);
       }
     }
+    const flatBuf = winSize === EMERGENCY_TEMPORAL_WINDOW ? _tailFlatScratch : new Float32Array(winSize * EMERGENCY_OBS_DIM);
+    const prevCount = Math.max(0, base.length - 1);
+    for (let slot = 0; slot < winSize - 1; slot++) {
+      const src = prevCount === 0 ? null : base[Math.max(0, prevCount - (winSize - 1) + slot)] ?? base[0];
+      if (src) flatBuf.set(src, slot * EMERGENCY_OBS_DIM);
+    }
     for (const r of candidates2) {
-      const tailVec = projectObservationAtTail(worldState, r);
-      const win = new TemporalObservationWindow();
-      for (let i = 0; i < Math.max(0, base.length - 1); i++) win.push(base[i]);
-      win.push(tailVec);
-      const res = invokeTemporalPolicy(pc.policy, win.flatten(), tailVec, { worldState, context, tail: true, hiddenState: pc.current?.hiddenState ?? null });
+      const tailVec = projectObservationAtTail(worldState, r, _tailVecScratch);
+      if (prevCount === 0) {
+        for (let slot = 0; slot < winSize - 1; slot++) flatBuf.set(tailVec, slot * EMERGENCY_OBS_DIM);
+      }
+      flatBuf.set(tailVec, (winSize - 1) * EMERGENCY_OBS_DIM);
+      const res = invokeTemporalPolicy(pc.policy, flatBuf, tailVec, { worldState, context, tail: true, hiddenState: pc.current?.hiddenState ?? null });
       if (res && res.value !== null) values.set(r.strategyIndex, res.value);
     }
     return values;
@@ -35711,6 +36477,11 @@
     if (context.replanner) return context.replanner.step(worldState, { ...context, candidate: candidate2 });
     return candidate2.decide(worldState, context);
   }
+  function isWorldStateCalmForMonitoring(worldState) {
+    const hz = worldState?.hazards;
+    if (!hz) return false;
+    return (hz.frontTtcS ?? 6) >= 3.8 && (hz.rearTtcS ?? 6) >= 2.8 && !hz.cutInThreat && !hz.vruInPath && (hz.criticalHazardScore ?? 0) < 0.12 && (hz.emergingHazardScore ?? 0) < 0.16 && (hz.conflictScore ?? 0) < 0.15 && !hz.centerBlocked && !hz.allForwardSealed && (hz.occlusionMaxProb ?? 0) < HIGH_RISK_ZONE_PROB;
+  }
   function cloneCtx(ctx, worldState, ageS) {
     return {
       ...ctx,
@@ -35719,7 +36490,8 @@
       urgentFront: (worldState.hazards?.frontTtcS ?? 99) < 1.75 || Boolean(worldState.hazards?.cutInThreat),
       timeOffsetS: ageS,
       steerSaturatedSteps: 0,
-      cmd: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0 }
+      cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
     };
   }
   function lerpTrack(arr, dt, t) {
@@ -35733,6 +36505,16 @@
     if (side < 0) return ["SLIGHT_RIGHT", "MID_RIGHT"];
     return strategy.family === "maintain" || strategy.family === "decelerate" ? ["CENTER"] : [];
   }
+  function corridorPassableMask(ws) {
+    let mask = 0;
+    const corrs = ws?.corridors;
+    if (!corrs) return 0;
+    const n = Math.min(corrs.length, 16);
+    for (let i = 0; i < n; i++) {
+      if (corrs[i]?.passable) mask |= 1 << i;
+    }
+    return mask;
+  }
   function createEmergencyReplanner(options2 = {}) {
     const st = {
       plan: null,
@@ -35740,7 +36522,17 @@
       lastReplanReason: null,
       lastTS: null,
       lastReplanTS: -1e9,
+      lastReplanCheckTS: -1e9,
+      lastReplanCheckScanTick: -999,
+      lastRejectedReplanTS: -1e9,
+      lastRejectedReason: null,
+      lastRejectedCorridorMask: 0,
+      lastRejectedCutIn: false,
+      lastRejectedVru: false,
+      lastNonInterveneScanTick: -999,
+      lastNonInterveneDecision: null,
       lastRiskTS: -1e9,
+      lastRiskScanTick: -999,
       deviationStreak: 0
     };
     const corridorMap = (ws) => {
@@ -35796,6 +36588,11 @@
       };
       st.deviationStreak = 0;
       st.lastRiskTS = tS;
+      st.lastRejectedReplanTS = -1e9;
+      st.lastRejectedReason = null;
+      st.lastRejectedCorridorMask = 0;
+      st.lastRejectedCutIn = false;
+      st.lastRejectedVru = false;
     }
     function detectTrigger(ws, tS) {
       const plan = st.plan;
@@ -35821,8 +36618,15 @@
           (p) => (p.relForwardM ?? 0) < -2 && (p.relForwardM ?? -99) > -35 && Math.abs(p.relRightM ?? 0) < 2.4
         );
         const minCaptureAge = hasRearFollower ? 1.25 : 0.68;
-        const stopNeedM = Math.max(18, (ws.ego.speed ?? 0) * 1.85);
-        if (!enRoute && age >= minCaptureAge && plan.strategy.family !== "brake" && ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)) {
+        const vNow = ws.ego.speed ?? 0;
+        const hsCenterClearInLane = vNow > 23.5 && (ws.hazards?.frontTtcS ?? 6) >= 3.5 && (byId.CENTER?.freeDistanceM ?? 99) > 26;
+        const baseStopNeedM = Math.max(18, vNow <= 23.5 ? vNow * 1.85 : 43);
+        const hsInLaneStopNeedM = vNow > 23.5 && (ws.hazards?.frontTtcS ?? 6) < 2.8 ? Math.min(
+          94,
+          vNow * vNow / (2 * Math.max(2.5, (ws.ego.maxBrakeMps2 ?? 8) * 0.88)) + 0.4 * vNow + 3
+        ) : 0;
+        const stopNeedM = Math.max(baseStopNeedM, hsInLaneStopNeedM);
+        if (!enRoute && !hsCenterClearInLane && age >= minCaptureAge && plan.strategy.family !== "brake" && ((byId.CENTER?.freeDistanceM ?? 99) < stopNeedM || (byId.CENTER?.closingTtcS ?? 99) < 2.65)) {
           return "captured-lane-blocked";
         }
       }
@@ -35858,9 +36662,13 @@
       }
       st.deviationStreak = dev > REPLAN_DEVIATION_M ? st.deviationStreak + 1 : 0;
       if (st.deviationStreak >= 2) return "prediction-deviation";
-      const riskCadenceS = ws.hazards?.cutInThreat || (ws.hazards?.frontTtcS ?? 99) < 1.5 ? 0.05 : 0.1;
-      if (tS - st.lastRiskTS >= riskCadenceS) {
+      const scanTickNow = ws.sources?.scanTick ?? -1;
+      const urgentRiskCheck = Boolean(ws.hazards?.cutInThreat) || (ws.hazards?.frontTtcS ?? 99) < 1.5;
+      const riskCadenceS = urgentRiskCheck ? 0.05 : 0.1;
+      const newScanForRisk = urgentRiskCheck || scanTickNow < 0 || scanTickNow !== st.lastRiskScanTick || Boolean(ws.sources?.camera);
+      if (newScanForRisk && tS - st.lastRiskTS >= riskCadenceS) {
         st.lastRiskTS = tS;
+        st.lastRiskScanTick = scanTickNow;
         const r = rolloutCandidateStrategy(ws, plan.strategy, {
           ctx: cloneCtx(plan.ctx, ws, age),
           horizonS: DEFAULT_HORIZON_S,
@@ -35901,6 +36709,18 @@
         st.replanCount = 0;
         st.lastReplanReason = null;
         st.lastTS = null;
+        st.lastReplanTS = -1e9;
+        st.lastReplanCheckTS = -1e9;
+        st.lastReplanCheckScanTick = -999;
+        st.lastRejectedReplanTS = -1e9;
+        st.lastRejectedReason = null;
+        st.lastRejectedCorridorMask = 0;
+        st.lastRejectedCutIn = false;
+        st.lastRejectedVru = false;
+        st.lastNonInterveneScanTick = -999;
+        st.lastNonInterveneDecision = null;
+        st.lastRiskTS = -1e9;
+        st.lastRiskScanTick = -999;
         st.deviationStreak = 0;
       },
       /** Advance one control tick and return the current decision with a fresh executable command. */
@@ -35910,40 +36730,103 @@
         const tS = worldState.tS;
         const dtTick = st.lastTS === null ? STEP : Math.max(1e-3, tS - st.lastTS);
         st.lastTS = tS;
-        const decideCtx = { ...context, includePrediction: true, candidate: void 0, replanner: void 0 };
+        const scanTick = worldState.sources?.scanTick ?? -1;
+        const hzNow = worldState.hazards ?? {};
         let decision2 = null;
         let replanned = false;
         let reason = null;
         if (!st.plan) {
+          if (context.allowCalmSkip === true && isWorldStateCalmForMonitoring(worldState)) {
+            const maintainStrat = RECOVERY_STRATEGY_CATALOG[MAINTAIN_STRATEGY_INDEX];
+            return baseDecision(candidate2.id, worldState, {
+              strategyIndex: MAINTAIN_STRATEGY_INDEX,
+              strategyId: maintainStrat.id,
+              strategyLabel: maintainStrat.label,
+              family: maintainStrat.family,
+              intervene: false,
+              interventionReason: "calm-cruise-fast-path",
+              confidence: 1,
+              accepted: true,
+              rejectionReason: null,
+              unavoidableEmergency: false,
+              minimumRiskMitigation: false,
+              command: null,
+              rollout: null,
+              baselineRisk: 0,
+              evaluations: [],
+              computeMs: 0,
+              activePlan: null,
+              replanned: false
+            });
+          }
+          if (st.lastNonInterveneDecision && scanTick >= 0 && scanTick === st.lastNonInterveneScanTick && !worldState.sources?.camera && (hzNow.frontTtcS ?? 6) >= 2.1 && !hzNow.cutInThreat && !hzNow.vruInPath && !hzNow.allForwardSealed) {
+            return {
+              ...st.lastNonInterveneDecision,
+              tick: worldState.tick,
+              tS,
+              activePlan: null,
+              replanned: false
+            };
+          }
+          const decideCtx = { ...context, includePrediction: true, candidate: void 0, replanner: void 0 };
           decision2 = candidate2.decide(worldState, decideCtx);
           if (decision2.intervene && decision2.rollout) {
             st.replanCount = 0;
             st.lastReplanReason = "initial-commit";
+            st.lastNonInterveneDecision = null;
+            st.lastNonInterveneScanTick = -999;
             startPlan(worldState, decision2, tS);
             st.lastReplanTS = tS;
+            st.lastReplanCheckTS = tS;
+            st.lastReplanCheckScanTick = scanTick;
             replanned = true;
           } else {
+            st.lastNonInterveneScanTick = scanTick;
+            st.lastNonInterveneDecision = decision2;
             return { ...decision2, activePlan: null, replanned: false };
           }
         } else {
           const plan2 = st.plan;
           plan2.planAgeS = tS - plan2.startTS;
-          const fastCooldown = Boolean(worldState.hazards?.cutInThreat) || (worldState.hazards?.frontTtcS ?? 99) < 1.4;
+          const fastCooldown = Boolean(hzNow.cutInThreat) || (hzNow.frontTtcS ?? 99) < 1.4;
           const effCooldownS = fastCooldown ? Math.min(options2.cooldownS ?? 0.12, 0.05) : options2.cooldownS ?? 0.12;
           if (plan2.planAgeS >= plan2.horizonS) reason = "plan-horizon-complete";
-          else if (tS - st.lastReplanTS >= effCooldownS) reason = detectTrigger(worldState, tS);
-          else st.deviationStreak = 0;
+          else if (tS - st.lastReplanTS >= effCooldownS) {
+            reason = detectTrigger(worldState, tS);
+          } else {
+            st.deviationStreak = 0;
+          }
+          const sameScanAlreadyChecked = !fastCooldown && scanTick >= 0 && scanTick === st.lastReplanCheckScanTick && !worldState.sources?.camera && tS - st.lastReplanCheckTS < 0.11;
+          if (reason && reason !== "plan-horizon-complete" && sameScanAlreadyChecked) {
+            reason = null;
+          }
+          const inLaneBrakePlan = plan2.strategy.family === "brake";
+          if (inLaneBrakePlan && reason && reason !== "plan-horizon-complete" && !hzNow.hasLateralEscape && tS - st.lastRejectedReplanTS < 0.45) {
+            const curMask = corridorPassableMask(worldState);
+            if ((curMask & ~st.lastRejectedCorridorMask) === 0 && (!hzNow.cutInThreat || st.lastRejectedCutIn) && (!hzNow.vruInPath || st.lastRejectedVru)) {
+              reason = null;
+              st.deviationStreak = 0;
+            }
+          }
           if (reason) {
+            st.lastReplanCheckTS = tS;
+            st.lastReplanCheckScanTick = scanTick;
             const curRoll = reason === "plan-horizon-complete" ? null : plan2.lastCommittedRollout ?? rolloutCandidateStrategy(worldState, plan2.strategy, {
               ctx: cloneCtx(plan2.ctx, worldState, plan2.planAgeS),
               horizonS: DEFAULT_HORIZON_S,
               predictor: options2.riskPredictor ?? "probabilistic",
               includeTrajectory: false
             });
-            decision2 = candidate2.decide(worldState, {
-              ...decideCtx,
-              previousStrategyIndex: plan2.strategyIndex
-            });
+            const recentlyRejected = tS - st.lastRejectedReplanTS < 0.25 && plan2.planAgeS > 0.35;
+            const decideCtx = {
+              ...context,
+              includePrediction: true,
+              candidate: void 0,
+              replanner: void 0,
+              previousStrategyIndex: plan2.strategyIndex,
+              ...recentlyRejected && context.refineTopK !== 0 ? { refineTopK: 1 } : {}
+            };
+            decision2 = candidate2.decide(worldState, decideCtx);
             const hazardClear = worldState.hazards.criticalHazardScore < 0.15 && worldState.hazards.emergingHazardScore < 0.25 && !worldState.hazards.cutInThreat;
             if (!decision2.intervene && (reason === "plan-horizon-complete" || hazardClear && plan2.planAgeS >= 0.65)) {
               st.plan = null;
@@ -35974,6 +36857,19 @@
               st.lastReplanTS = tS;
               replanned = true;
             } else {
+              if (reason === "prediction-deviation" && curRoll?._pred) {
+                plan2.predicted.clear();
+                for (const part of curRoll._pred.participants) {
+                  plan2.predicted.set(part.trackId, { x: part.branches[0].x, z: part.branches[0].z, dt: curRoll._pred.stepDt });
+                }
+                plan2.predictedAnchorTS = tS;
+              }
+              st.lastRejectedReplanTS = tS;
+              st.lastRejectedReason = reason;
+              st.lastRejectedCorridorMask = corridorPassableMask(worldState);
+              st.lastRejectedCutIn = Boolean(hzNow.cutInThreat);
+              st.lastRejectedVru = Boolean(hzNow.vruInPath);
+              st.deviationStreak = 0;
               decision2 = null;
             }
           }
@@ -36013,7 +36909,7 @@
       }
     };
   }
-  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
+  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, _pairPool, _nearRollStatics, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, OBS_NAME_TO_INDEX, _tailFlatScratch, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, _tailVecScratch, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
   var init_emergency_decision_candidates = __esm({
     "src/reinforcement/emergency-decision-candidates.js"() {
       init_config();
@@ -36094,6 +36990,8 @@
       _eb = { x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
       _pb = { x: 0, z: 0, heading: 0, width: 1.9, length: 4.5 };
       _pd = { x: 0, z: 0, radius: 0.35 };
+      _pairPool = [];
+      _nearRollStatics = [];
       COLLISION_REASONS = /* @__PURE__ */ new Set([
         "vru-sanctuary-violation",
         "static-impact",
@@ -36151,6 +37049,10 @@
         }
       };
       windowRegistry = /* @__PURE__ */ new WeakMap();
+      OBS_NAME_TO_INDEX = Object.freeze(
+        Object.fromEntries(EMERGENCY_OBS_FEATURE_NAMES.map((n, i) => [n, i]))
+      );
+      _tailFlatScratch = new Float32Array(EMERGENCY_TEMPORAL_WINDOW * EMERGENCY_OBS_DIM);
       BASELINE_TO_STRATEGY = Object.freeze({ 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 0, 10: REVERSE_STRATEGY_INDEX, 11: REVERSE_STRATEGY_INDEX });
       CandidateA_ExistingBaselineAdapter = Object.freeze({
         id: DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_A_EXISTING_BASELINE,
@@ -36297,6 +37199,7 @@
       });
       PRIOR_WEIGHT = 0.03;
       VALUE_WEIGHT = 0.05;
+      _tailVecScratch = new Float32Array(EMERGENCY_OBS_DIM);
       CandidateD_HybridRlDecisionModel = Object.freeze({
         id: DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_D_HYBRID_RL_DECISION_MODEL,
         name: ARCHITECTURE_NAMES[DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_D_HYBRID_RL_DECISION_MODEL],
@@ -36341,7 +37244,7 @@
               allowGroundTruthOracle: context.allowGroundTruthOracle,
               horizonS: context.horizonS,
               dt: context.dt,
-              refineTopK: context.refineTopK === 0 ? 0 : 3
+              refineTopK: context.refineTopK === 0 ? 0 : context.refineTopK ?? 3
             },
             { worldModel: { kind: WORLD_MODEL_IDS.LEARNED, residualModelTrained: model.trainSteps > 0, trainSteps: model.trainSteps } }
           );
@@ -37051,7 +37954,8 @@
     return idx;
   }
   function mirrorObsStack(stack) {
-    const out = Float32Array.from(stack);
+    const out = stack.length === 192 ? _mirrorStackBuf192 : new Float32Array(stack.length);
+    out.set(stack);
     const frameDim = 48;
     for (let base = 0; base + frameDim <= out.length; base += frameDim) {
       for (const k of MIRROR_NEGATE_OBS_INDICES) out[base + k] = -out[base + k];
@@ -37166,22 +38070,46 @@
     const egoCos = Math.cos(egoH);
     const egoVx = egoSin * (egoSrc.speed ?? 0);
     const egoVz = egoCos * (egoSrc.speed ?? 0);
-    const participants = (estimated.participants ?? []).map((p, idx) => {
+    const refSin = Math.sin(refH);
+    const refCos = Math.cos(refH);
+    const roadKnown = Boolean(estimated.road?.known);
+    const halfRoadBound = (estimated.road?.roadWidthM ?? 14) * 0.5 - 0.25;
+    const halfRoadKeep = (estimated.road?.roadWidthM ?? 16) * 0.5 + 6.5;
+    const maxFwdKeep = Math.max(72, (egoSrc.speed ?? 0) * 3.3 + 14);
+    const egoX = egoSrc.x ?? 0;
+    const egoZ = egoSrc.z ?? 0;
+    const egoLatOff = estimated.road?.lateralOffsetM ?? 0;
+    const srcParticipants = estimated.participants ?? [];
+    const participants = [];
+    for (let idx = 0; idx < srcParticipants.length; idx++) {
+      const p = srcParticipants[idx];
+      const rf = Number.isFinite(p.relForwardM) ? p.relForwardM : 0;
+      const pSpeed = p.speed ?? 0;
+      if (rf < -45 || rf > maxFwdKeep + pSpeed * 1.5) continue;
+      if (roadKnown && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+        const dx = p.x - egoX;
+        const dz = p.z - egoZ;
+        const pRoadLat = egoLatOff + (dx * refCos - dz * refSin);
+        const vToward = Math.abs((p.vx ?? 0) * refCos - (p.vz ?? 0) * refSin);
+        if (Math.abs(pRoadLat) > halfRoadKeep + vToward * 3.2) continue;
+      }
       const vru = p.kind === "pedestrian";
       const dvx = (p.vx ?? 0) - egoVx;
       const dvz = (p.vz ?? 0) - egoVz;
       const relVf = dvx * egoSin + dvz * egoCos;
       const relVl = dvx * egoCos - dvz * egoSin;
-      const isTanker = p.kind === "heavy-tanker" || (p.heavyScore ?? 0) >= 0.72 && (p.length ?? 4.5) >= 8 && (p.speed ?? 0) >= 3.5;
+      if (!vru && rf > 52 && (p.ttcS ?? 6) >= 5.2 && rf + relVf * 3.2 > 18) continue;
+      if (!vru && rf < -28 && relVf <= 0.2) continue;
+      const isTanker = p.kind === "heavy-tanker" || (p.heavyScore ?? 0) >= 0.72 && (p.length ?? 4.5) >= 8 && pSpeed >= 3.5;
       const isHeavy = Boolean(p.isHeavyVehicle) || isTanker || (p.length ?? 4.5) >= 7;
-      const isMovingHeavy = isHeavy && (p.speed ?? 0) >= 3.5;
-      return {
+      const isMovingHeavy = isHeavy && pSpeed >= 3.5;
+      participants.push({
         id: String(p.trackId ?? `trk-${idx}`),
         kind: vru ? "pedestrian" : isTanker ? "tanker" : isMovingHeavy ? "heavy" : "vehicle",
         vru,
         heavy: isHeavy,
         tanker: isTanker,
-        fwdM: Number.isFinite(p.relForwardM) ? p.relForwardM : 0,
+        fwdM: rf,
         latM: Number.isFinite(p.relRightM) ? p.relRightM : 0,
         relVf: Number.isFinite(relVf) ? relVf : 0,
         relVl: Number.isFinite(relVl) ? relVl : 0,
@@ -37193,23 +38121,20 @@
         occluded: (p.ageS ?? 0) > 0.12,
         stale: (p.ageS ?? 0) > 0.25,
         massKg: vru ? 75 : isTanker ? 24e3 : isHeavy ? 14500 : 1550
-      };
-    });
+      });
+    }
     const mapStatics = estimated.map?.statics ?? [];
-    const halfRoadBound = (estimated.road?.roadWidthM ?? 14) * 0.5 - 0.25;
-    const refSin = Math.sin(refH);
-    const refCos = Math.cos(refH);
     for (let sIdx = 0; sIdx < mapStatics.length; sIdx++) {
       const st = mapStatics[sIdx];
       if (!st || !Number.isFinite(st.x) || !Number.isFinite(st.z)) continue;
-      const dx = st.x - (egoSrc.x ?? 0);
-      const dz = st.z - (egoSrc.z ?? 0);
+      const dx = st.x - egoX;
+      const dz = st.z - egoZ;
       if (Math.abs(dx) > 68 || Math.abs(dz) > 68) continue;
-      const relFwd = dx * egoSin + dz * egoCos;
-      const relLat = dx * egoCos - dz * egoSin;
-      if (relFwd < -8 || relFwd > 65) continue;
-      const roadLat = (estimated.road?.lateralOffsetM ?? 0) + (dx * refCos - dz * refSin);
+      const roadLat = egoLatOff + (dx * refCos - dz * refSin);
       if (Math.abs(roadLat) > halfRoadBound) continue;
+      const relFwd = dx * egoSin + dz * egoCos;
+      if (relFwd < -8 || relFwd > 65) continue;
+      const relLat = dx * egoCos - dz * egoSin;
       participants.push({
         id: String(st.id ?? `st-${sIdx}`),
         kind: "static",
@@ -37284,33 +38209,97 @@
       evalTruth
     });
   }
-  function buildParticipantForecastOverlay(estimated, residualWorldModel = null) {
-    if (!estimated?.participants?.length) return [];
-    const horizonSteps = 12;
-    const stepDt = 0.18;
-    const pred = residualWorldModel ? predictWorldProbabilisticMultiMode(estimated, null, horizonSteps, stepDt, {
-      residualModel: residualWorldModel
-    }) : predictWorldDeterministicKinematic(estimated, null, horizonSteps, stepDt);
-    const tracks = pred?.nominal ?? pred?.tracks ?? [];
-    const out = [];
-    for (let i = 0; i < Math.min(tracks.length, 8); i++) {
-      const tr = tracks[i];
-      if (!tr?.x || !tr?.z) continue;
-      const pts = [];
-      for (let k = 0; k < tr.x.length; k += 2) {
-        if (Number.isFinite(tr.x[k]) && Number.isFinite(tr.z[k])) {
-          pts.push({ x: Number(tr.x[k].toFixed(2)), z: Number(tr.z[k].toFixed(2)) });
+  function hasActiveCameraInput(worldObj) {
+    const vs = worldObj?.visualState;
+    const vd = worldObj?.visualDecision;
+    if (vs && vs.available !== false && Array.isArray(vs.tracks) && vs.tracks.length > 0) return true;
+    if (vd && Array.isArray(vd.tracks) && vd.tracks.length > 0) return true;
+    if (vd && Array.isArray(vd.detections) && vd.detections.length > 0) return true;
+    if (vd && vd.brake === true && typeof vd.reason === "string" && (vd.ageMs ?? 9999) <= 450) return true;
+    return false;
+  }
+  function buildParticipantForecastOverlay(estimated, dec = null) {
+    const pred = dec?.rollout?.prediction;
+    if (pred?.participants?.length) {
+      const out2 = [];
+      const limit2 = Math.min(pred.participants.length, 8);
+      const H = pred.horizonSteps ?? 48;
+      const stepDt = pred.stepDt ?? 0.05;
+      for (let i = 0; i < limit2; i++) {
+        const part = pred.participants[i];
+        const br = part?.branches?.[0];
+        if (!br?.x || !br?.z) continue;
+        const pts = [];
+        for (let k = 0; k <= 6; k++) {
+          const idx = Math.min(H, Math.round(k * 0.36 / stepDt));
+          pts.push({
+            x: Number(br.x[idx].toFixed(2)),
+            z: Number(br.z[idx].toFixed(2))
+          });
         }
+        const endIdx = Math.min(H, Math.round(2.16 / stepDt));
+        const stdEnd = Math.min(9, (br.sigma ? br.sigma[endIdx] : 0.8) + 1.2);
+        out2.push({
+          trackId: part.trackId ?? `p-${i}`,
+          kind: part.kind ?? "vehicle",
+          points: pts,
+          endStdM: Number(stdEnd.toFixed(2))
+        });
       }
-      const lastIdx = tr.sigma ? tr.sigma.length - 1 : -1;
+      if (out2.length) return out2;
+    }
+    const parts = estimated?.participants;
+    if (!parts?.length) return [];
+    const out = [];
+    const limit = Math.min(parts.length, 8);
+    for (let i = 0; i < limit; i++) {
+      const p = parts[i];
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+      const vx = p.vx ?? 0, vz = p.vz ?? 0;
+      const ax = p.ax ?? 0, az = p.az ?? 0;
+      const pts = [];
+      for (let k = 0; k <= 6; k++) {
+        const t = k * 0.36;
+        const t2 = 0.5 * Math.min(t, 1) * Math.min(t, 1);
+        pts.push({
+          x: Number((p.x + vx * t + ax * t2).toFixed(2)),
+          z: Number((p.z + vz * t + az * t2).toFixed(2))
+        });
+      }
+      const stdEnd = Math.min(9, (p.positionStdM ?? 0.3) + (p.velocityStdMps ?? 0.5) * 2.16 + 1.5);
       out.push({
-        trackId: tr.id ?? estimated.participants[i]?.trackId ?? `p-${i}`,
-        kind: estimated.participants[i]?.kind ?? "vehicle",
+        trackId: p.trackId ?? `p-${i}`,
+        kind: p.kind ?? "vehicle",
         points: pts,
-        endStdM: lastIdx >= 0 && Number.isFinite(tr.sigma[lastIdx]) ? Number(tr.sigma[lastIdx].toFixed(2)) : 0.9
+        endStdM: Number(stdEnd.toFixed(2))
       });
     }
     return out;
+  }
+  function getTraceCandidates(dec) {
+    if (!dec?.evaluations?.length) return [];
+    if (dec._traceCandidates) return dec._traceCandidates;
+    const mapped = dec.evaluations.map((ev) => ({
+      strategyIndex: ev.strategyIndex,
+      strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
+      label: RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.label ?? ev.strategyId,
+      accepted: ev.accepted,
+      rejectionReason: ev.rejectionReason,
+      cumulativeRisk: Number((ev.cumulativeRisk ?? 0).toFixed(3)),
+      frontalRisk: Number((ev.frontalRisk ?? 0).toFixed(3)),
+      rearRisk: Number((ev.rearRisk ?? 0).toFixed(3)),
+      lateralRisk: Number((ev.lateralRisk ?? 0).toFixed(3)),
+      vruRisk: Number((ev.vruRisk ?? 0).toFixed(3)),
+      heavyVehicleChainRisk: Number((ev.heavyVehicleChainRisk ?? 0).toFixed(3)),
+      roadBoundaryRisk: Number((ev.roadBoundaryRisk ?? 0).toFixed(3)),
+      stabilityRisk: Number((ev.stabilityRisk ?? 0).toFixed(3)),
+      uncertaintyPenalty: Number((ev.uncertaintyPenalty ?? 0).toFixed(3)),
+      secondaryCollisionRisk: Number((ev.secondaryCollisionRisk ?? 0).toFixed(3)),
+      recoveryQuality: Number((ev.recoveryQuality ?? 0).toFixed(3)),
+      predictedTrajectory: ev.predictedTrajectory
+    }));
+    Object.defineProperty(dec, "_traceCandidates", { value: mapped, enumerable: false, configurable: true });
+    return mapped;
   }
   function mapSystemToModeConfig(systemId, options2 = {}) {
     switch (systemId) {
@@ -37472,6 +38461,15 @@
     let latestDecisionRecord = null;
     let latestEstimatedState = null;
     let lastNonFsmEvalTick = -999;
+    let lastPassiveCalmScanTick = -999;
+    let lastPassiveCalmState = false;
+    let lastPassiveHumanSteer = 0;
+    let lastPassiveCalmX = 0;
+    let lastPassiveCalmZ = 0;
+    let lastPassiveCalmHeading = 0;
+    let lastPassiveCalmSpeed = 0;
+    let lastLiveScanRef = null;
+    let lastLiveStepOut = null;
     const hybridProposer = {
       kind: modeCfg.candidate?.id ?? systemId,
       reset() {
@@ -37480,10 +38478,24 @@
       propose(ctx) {
         if (!latestEstimatedState) {
           return {
-            control: { steer: 0, aDem: 0 },
+            control: ctx?.human ? { steer: ctx.human.steer, aDem: ctx.human.aDem } : { steer: 0, aDem: 0 },
             strategyId: "MAINTAIN_STABLE_TRAJECTORY",
             replanned: false,
             predictedRisk: 0
+          };
+        }
+        if (!replanner.activePlan && ctx.fsmState === "MANUAL_DRIVING" && isWorldStateCalmForMonitoring(latestEstimatedState)) {
+          return {
+            control: ctx?.human ? { steer: ctx.human.steer, aDem: ctx.human.aDem } : { steer: 0, aDem: 0 },
+            policyControl: null,
+            strategyId: "MAINTAIN_STABLE_TRAJECTORY",
+            strategyIndex: 0,
+            source: modeCfg.candidate?.id ?? "calm-cruise-fast-path",
+            replanned: false,
+            replanReason: "calm-cruise",
+            predictedRisk: 0,
+            minimumRisk: false,
+            finalLatM: ctx.ws.ego.roadLatM
           };
         }
         const decision2 = replanner.step(latestEstimatedState, {
@@ -37492,13 +38504,18 @@
           observationWindow: obsWindow,
           residualModel: residualWorldModel,
           predictor: modeCfg.predictor && modeCfg.predictor !== "none" ? modeCfg.predictor : "probabilistic",
-          refineTopK: modeCfg.refineTopK ?? 2,
+          refineTopK: modeCfg.refineTopK ?? 3,
+          allowCalmSkip: false,
           allowGroundTruthOracle: options2.allowGroundTruthOracle === true
         });
         latestDecisionRecord = decision2;
         const ego = ctx.ws.ego;
         const cmd = decision2.command ?? { steer: 0, targetSpeed: ego.speedMps };
         const ctrl = commandToControl(cmd, ego, ctx.dt ?? STEP);
+        if (ctx.threats?.rearFast && (ctx.threats.leftEscapeOk || ctx.threats.rightEscapeOk) && ctrl.aDem < -1) {
+          const rearCap = rearImpactBrakeCapMps2(ctx.ws, ctx.threats);
+          if (ctrl.aDem < -rearCap) ctrl.aDem = -rearCap;
+        }
         let policyControl = null;
         if (decision2.rl?.strategyIndex !== void 0 && decision2.rl.strategyIndex > 0) {
           const strat = RECOVERY_STRATEGY_CATALOG[decision2.rl.strategyIndex];
@@ -37571,7 +38588,9 @@
         explicitHumanCmd
       );
       stepCounter += 1;
-      traceRecorder.recordActualPose(ego, tick);
+      if (options2.recordTrace === true) {
+        traceRecorder.recordActualPose(ego, tick);
+      }
       if (modeCfg.kind === "no-intervention") {
         const latencyMs2 = Number((performance.now() - t0).toFixed(3));
         return {
@@ -37589,15 +38608,38 @@
         };
       }
       const candidateScan = scanObj ?? worldObj?.sensorScan ?? worldObj?.pursuit?.scan ?? worldObj?.lastRangeScan ?? null;
-      let activeScan = null;
-      if (candidateScan) {
-        if (tick < lastForwardedScanTick || !lastForwardedScan || tick - lastForwardedScanTick >= PURSUIT_SCAN_TICKS) {
-          lastForwardedScan = candidateScan;
-          lastForwardedScanTick = tick;
-        }
-        activeScan = lastForwardedScan;
-      } else {
-        activeScan = { tick, rangeM: 48, rays: [] };
+      const activeScan = candidateScan ?? { tick, rangeM: 48, rays: [] };
+      if (options2.liveUiShadow === true && options2.passiveMonitoringMode !== true && lastLiveStepOut && activeScan && activeScan === lastLiveScanRef && Number.isFinite(activeScan.tick) && tick > activeScan.tick && tick - activeScan.tick < PURSUIT_SCAN_TICKS && (tick - activeScan.tick & 1) === 1 && (fsm.state === "AUTONOMOUS_INTERVENTION" || fsm.state === "ACTIVE_RECOVERY" || fsm.state === "STABILIZATION") && Math.abs(fsm.prevOut?.steer ?? 0) < 0.045 && (fsm.authority ?? 0) >= 0.999 && !hasActiveCameraInput(worldObj)) {
+        const latencyMs2 = Number((performance.now() - t0).toFixed(3));
+        return {
+          ...lastLiveStepOut,
+          replanned: false,
+          replanReason: null,
+          decisionLatencyMs: latencyMs2
+        };
+      }
+      if (options2.passiveMonitoringMode === true && options2.recordTrace !== true && fsm.state === "MANUAL_DRIVING" && (fsm.authority ?? 0) === 0 && lastPassiveCalmState && latestEstimatedState && candidateScan && Number.isFinite(activeScan.tick) && activeScan.tick === lastPassiveCalmScanTick && tick >= lastPassiveCalmScanTick && tick - lastPassiveCalmScanTick < PURSUIT_SCAN_TICKS && Math.hypot((ego.x ?? 0) - lastPassiveCalmX, (ego.z ?? 0) - lastPassiveCalmZ) <= Math.max(2, Math.abs(lastPassiveCalmSpeed) * PURSUIT_SCAN_TICKS * dt * 1.35) && Math.abs(angleDelta(ego.heading ?? 0, lastPassiveCalmHeading)) <= 0.045 && Math.abs((ego.speed ?? 0) - lastPassiveCalmSpeed) <= 1.4 && !hasActiveCameraInput(worldObj) && Math.abs((humanCmd.steer ?? 0) - lastPassiveHumanSteer) <= 0.05 && (humanCmd.brake ?? 0) <= 0.08) {
+        const latencyMs2 = Number((performance.now() - t0).toFixed(3));
+        return {
+          systemId,
+          provenance: latestEstimatedState.provenance,
+          legalSensorOnly: latestEstimatedState.legalSensorOnly,
+          fsmState: "MANUAL_DRIVING",
+          state: "MANUAL_DRIVING",
+          authority: 0,
+          takeover: false,
+          interventionActive: false,
+          strategyId: null,
+          decisionId: null,
+          appliedCommand: humanCmd,
+          command: humanCmd,
+          replanned: false,
+          replanReason: null,
+          attribution: null,
+          estimatedWorldState: latestEstimatedState,
+          decisionRecord: latestDecisionRecord,
+          decisionLatencyMs: latencyMs2
+        };
       }
       const roads = worldObj?.district?.drivingRoads ?? worldObj?.drivingRoads ?? worldObj?.roads ?? [];
       const statics = scanObj ? [] : worldObj?.statics ?? worldObj?.staticObstacles ?? [];
@@ -37642,6 +38684,7 @@
             residualModel: residualWorldModel,
             predictor: modeCfg.predictor && modeCfg.predictor !== "none" ? modeCfg.predictor : "probabilistic",
             refineTopK: modeCfg.refineTopK ?? 2,
+            allowCalmSkip: true,
             allowGroundTruthOracle: options2.allowGroundTruthOracle === true
           });
         } else if (!latestDecisionRecord || tick < lastNonFsmEvalTick || tick - lastNonFsmEvalTick >= PURSUIT_SCAN_TICKS) {
@@ -37660,7 +38703,7 @@
         const outCmd = intervene && dec2.command ? dec2.command : { ...humanCmd };
         const latencyMs2 = Number((performance.now() - t0).toFixed(3));
         const stName = intervene ? "AUTONOMOUS_INTERVENTION" : "MANUAL_DRIVING";
-        if (options2.recordTrace !== false && tick % 3 === 0) {
+        if (options2.recordTrace === true && tick % 6 === 0) {
           traceRecorder.push({
             tick,
             tS: Number((tick * STEP).toFixed(2)),
@@ -37677,23 +38720,10 @@
               predictedTrajectory: dec2.rollout.predictedTrajectory,
               risks: dec2.rollout
             } : null,
-            candidates: (dec2.evaluations ?? []).map((ev) => ({
-              strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
-              accepted: ev.accepted,
-              rejectionReason: ev.rejectionReason,
-              cumulativeRisk: ev.cumulativeRisk,
-              frontalRisk: ev.frontalRisk,
-              rearRisk: ev.rearRisk,
-              lateralRisk: ev.lateralRisk,
-              vruRisk: ev.vruRisk,
-              secondaryCollisionRisk: ev.secondaryCollisionRisk,
-              uncertaintyPenalty: ev.uncertaintyPenalty,
-              recoveryQuality: ev.recoveryQuality,
-              predictedTrajectory: ev.predictedTrajectory
-            })),
+            candidates: getTraceCandidates(dec2),
             detectedHazards: estimated.hazards,
             participants: estimated.participants,
-            participantForecasts: buildParticipantForecastOverlay(estimated, residualWorldModel),
+            participantForecasts: buildParticipantForecastOverlay(estimated, dec2),
             occlusionZones: estimated.occlusionZones,
             actualHistory: [...traceRecorder.actualPath],
             humanCommand: humanCmd,
@@ -37723,6 +38753,36 @@
           decisionLatencyMs: latencyMs2
         };
       }
+      if (options2.passiveMonitoringMode === true && options2.recordTrace !== true && fsm.state === "MANUAL_DRIVING" && (fsm.authority ?? 0) === 0 && candidateScan && !estimated.sensorHealth?.dropoutActive && (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 && Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 && isWorldStateCalmForMonitoring(estimated) && (estimated.hazards?.vruUrgency ?? 0) < 0.25 && (estimated.hazards?.heavyVehicleProximity ?? 0) < 0.42 && Math.abs(estimated.road?.headingErrorRad ?? 0) <= 0.08 && Math.abs(humanCmd.steer ?? 0) <= 0.08) {
+        lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
+        lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
+        lastPassiveHumanSteer = humanCmd.steer ?? 0;
+        lastPassiveCalmX = ego.x ?? 0;
+        lastPassiveCalmZ = ego.z ?? 0;
+        lastPassiveCalmHeading = ego.heading ?? 0;
+        lastPassiveCalmSpeed = ego.speed ?? 0;
+        const latencyMs2 = Number((performance.now() - t0).toFixed(3));
+        return {
+          systemId,
+          provenance: estimated.provenance,
+          legalSensorOnly: estimated.legalSensorOnly,
+          fsmState: "MANUAL_DRIVING",
+          state: "MANUAL_DRIVING",
+          authority: 0,
+          takeover: false,
+          interventionActive: false,
+          strategyId: null,
+          decisionId: null,
+          appliedCommand: humanCmd,
+          command: humanCmd,
+          replanned: false,
+          replanReason: null,
+          attribution: null,
+          estimatedWorldState: estimated,
+          decisionRecord: latestDecisionRecord,
+          decisionLatencyMs: latencyMs2
+        };
+      }
       const safetyWs = adaptEstimatedToSafetyWorldState(estimated, options2.evalTruth ?? null);
       const fsmStep = fsm.step({
         worldState: safetyWs,
@@ -37730,8 +38790,22 @@
         dt,
         tS: estimated.tS ?? tick * dt
       });
+      if (options2.passiveMonitoringMode === true && fsmStep.state === "MANUAL_DRIVING" && (fsmStep.authority ?? 0) === 0 && candidateScan && !estimated.sensorHealth?.dropoutActive && (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 && Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 && (fsmStep.humanPrediction?.risk ?? fsmStep.risk?.predictedHumanRisk ?? 0) < 0.08 && isWorldStateCalmForMonitoring(estimated)) {
+        lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
+        lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
+        lastPassiveHumanSteer = humanCmd.steer ?? 0;
+        lastPassiveCalmX = ego.x ?? 0;
+        lastPassiveCalmZ = ego.z ?? 0;
+        lastPassiveCalmHeading = ego.heading ?? 0;
+        lastPassiveCalmSpeed = ego.speed ?? 0;
+      } else {
+        lastPassiveCalmState = false;
+      }
       const appliedCmd = fsmStep.command;
-      if (!latestDecisionRecord || !fsmStep.controlled && options2.liveUiShadow === true && tick % 6 === 0) {
+      const takeover = Boolean(
+        fsmStep.controlled && !["MANUAL_DRIVING", "RISK_MONITORING"].includes(fsmStep.state) && (fsmStep.authority ?? 0) > 0.02
+      );
+      if (takeover && !latestDecisionRecord || options2.passiveMonitoringMode !== true && options2.liveUiShadow === true && (!latestDecisionRecord || !fsmStep.controlled && tick % 24 === 0 && !isWorldStateCalmForMonitoring(estimated))) {
         latestDecisionRecord = decideEmergencyStrategy(estimated, {
           candidate: modeCfg.candidate,
           temporalPolicy,
@@ -37742,12 +38816,9 @@
           allowGroundTruthOracle: options2.allowGroundTruthOracle === true
         });
       }
-      const takeover = Boolean(
-        fsmStep.controlled && !["MANUAL_DRIVING", "RISK_MONITORING"].includes(fsmStep.state) && (fsmStep.authority ?? 0) > 0.02
-      );
       const latencyMs = Number((performance.now() - t0).toFixed(3));
       const dec = latestDecisionRecord;
-      if (options2.recordTrace !== false && (tick % 2 === 0 || fsmStep.replanned || fsmStep.transitions?.length)) {
+      if (options2.recordTrace === true && (tick % 6 === 0 || fsmStep.replanned || fsmStep.transitions?.length)) {
         traceRecorder.push({
           tick,
           tS: Number((estimated.tS ?? tick * dt).toFixed(2)),
@@ -37775,25 +38846,7 @@
             secondaryCollisionRisk: dec.rollout.secondaryCollisionRisk,
             recoveryQuality: dec.rollout.recoveryQuality
           } : null,
-          candidates: (dec?.evaluations ?? []).map((ev) => ({
-            strategyIndex: ev.strategyIndex,
-            strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
-            label: RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.label ?? ev.strategyId,
-            accepted: ev.accepted,
-            rejectionReason: ev.rejectionReason,
-            cumulativeRisk: Number((ev.cumulativeRisk ?? 0).toFixed(3)),
-            frontalRisk: Number((ev.frontalRisk ?? 0).toFixed(3)),
-            rearRisk: Number((ev.rearRisk ?? 0).toFixed(3)),
-            lateralRisk: Number((ev.lateralRisk ?? 0).toFixed(3)),
-            vruRisk: Number((ev.vruRisk ?? 0).toFixed(3)),
-            heavyVehicleChainRisk: Number((ev.heavyVehicleChainRisk ?? 0).toFixed(3)),
-            roadBoundaryRisk: Number((ev.roadBoundaryRisk ?? 0).toFixed(3)),
-            stabilityRisk: Number((ev.stabilityRisk ?? 0).toFixed(3)),
-            uncertaintyPenalty: Number((ev.uncertaintyPenalty ?? 0).toFixed(3)),
-            secondaryCollisionRisk: Number((ev.secondaryCollisionRisk ?? 0).toFixed(3)),
-            recoveryQuality: Number((ev.recoveryQuality ?? 0).toFixed(3)),
-            predictedTrajectory: ev.predictedTrajectory
-          })),
+          candidates: getTraceCandidates(dec),
           detectedHazards: estimated.hazards,
           sensorHealth: estimated.sensorHealth,
           participants: estimated.participants.map((p) => ({
@@ -37807,7 +38860,7 @@
             ttcS: Number.isFinite(p.ttcS) ? Number(p.ttcS.toFixed(2)) : 99,
             isHeavyVehicle: Boolean(p.isHeavyVehicle)
           })),
-          participantForecasts: buildParticipantForecastOverlay(estimated, residualWorldModel),
+          participantForecasts: buildParticipantForecastOverlay(estimated, dec),
           occlusionZones: (estimated.occlusionZones ?? []).map((oz) => ({
             id: oz.id,
             worldX: oz.anchorX,
@@ -37829,7 +38882,7 @@
           decisionLatencyMs: latencyMs
         });
       }
-      return {
+      const finalOut = {
         systemId,
         provenance: estimated.provenance,
         legalSensorOnly: estimated.legalSensorOnly,
@@ -37849,6 +38902,11 @@
         decisionRecord: dec,
         decisionLatencyMs: latencyMs
       };
+      if (options2.liveUiShadow === true && options2.passiveMonitoringMode !== true) {
+        lastLiveScanRef = activeScan;
+        lastLiveStepOut = finalOut;
+      }
+      return finalOut;
     }
     return {
       systemId,
@@ -37870,6 +38928,15 @@
         latestDecisionRecord = null;
         latestEstimatedState = null;
         lastNonFsmEvalTick = -999;
+        lastPassiveCalmScanTick = -999;
+        lastPassiveCalmState = false;
+        lastPassiveHumanSteer = 0;
+        lastPassiveCalmX = 0;
+        lastPassiveCalmZ = 0;
+        lastPassiveCalmHeading = 0;
+        lastPassiveCalmSpeed = 0;
+        lastLiveScanRef = null;
+        lastLiveStepOut = null;
         stepCounter = 0;
       },
       getFsmSummary: () => fsm.getSummary(),
@@ -37890,7 +38957,7 @@
       }
     };
   }
-  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, EmergencyDecisionTraceRecorder;
+  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, _mirrorStackBuf192, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, EmergencyDecisionTraceRecorder;
   var init_emergency_integrated_controller = __esm({
     "src/reinforcement/emergency-integrated-controller.js"() {
       init_config();
@@ -37920,6 +38987,7 @@
         [9, 10],
         [11, 12]
       ]);
+      _mirrorStackBuf192 = new Float32Array(192);
       MIRROR_NEGATE_RES_INDICES = Object.freeze([1, 3, 5, 7, 14, 19]);
       defaultResidualWorldModel = null;
       defaultTemporalPolicy = null;
@@ -75136,9 +76204,22 @@
     out[offset3 + 2] = Math.min(a.z, next.z) - z;
     out[offset3 + 3] = Math.max(a.z, next.z) + z;
   }
-  function indexStaticSpan(grid3, left, right, bottom, top, i) {
+  function indexStaticSpan(grid3, left, right, bottom, top, i, populateMap = true) {
     const { cells, flatCells, touched } = grid3;
     const useFlat = left >= -CONTACT_GRID_HALF && right < CONTACT_GRID_HALF && bottom >= -CONTACT_GRID_HALF && top < CONTACT_GRID_HALF;
+    if (useFlat && !populateMap) {
+      for (let x = left; x <= right; x++) {
+        const rowBase = x + CONTACT_GRID_HALF << 8;
+        for (let z = bottom; z <= top; z++) {
+          const idx = rowBase | z + CONTACT_GRID_HALF;
+          let flat = flatCells[idx];
+          if (!flat) flatCells[idx] = flat = [];
+          if (!flat.length) touched.push(flat);
+          flat.push(i);
+        }
+      }
+      return;
+    }
     for (let x = left; x <= right; x++) {
       let row = cells.get(x);
       if (!row) cells.set(x, row = /* @__PURE__ */ new Map());
@@ -75215,10 +76296,20 @@
   }
   var CONTACT_GRID_HALF = 128;
   var CONTACT_GRID_DIM = 256;
-  function dispatchStaticContacts(world2) {
+  function dispatchStaticContacts(world2, tacticalV5 = false) {
     const { statics } = world2;
     const last = staticContactGrids.get(world2);
     if (world2.pursuit?.crazy && last?.index === world2.staticIndex && last.activeCount === statics.length) return last;
+    if (tacticalV5 && statics.length > 500 && !last?.active && last?.index === world2.staticIndex && last.staticsRef === statics && last.entries.length === statics.length) {
+      let tailOk = true;
+      for (let i = statics.length - 4; i < statics.length; i++) {
+        if (!sameStatic(last.entries[i], statics[i])) {
+          tailOk = false;
+          break;
+        }
+      }
+      if (tailOk) return last;
+    }
     if (world2.pursuit?.crazy?.parking && last && statics.length < last.activeCount) {
       const active2 = new Uint8Array(last.entries.length);
       const byId2 = /* @__PURE__ */ new Map();
@@ -75269,6 +76360,7 @@
     touched.length = 0;
     entryIndex.clear();
     byId.clear();
+    let needMapCells = false;
     for (let i = 0; i < statics.length; i++) {
       const a = statics[i];
       let entry2 = entries[i];
@@ -75297,21 +76389,29 @@
       if (plan.erased !== void 0) delete plan.erased;
       if (plan.impulse !== void 0) delete plan.impulse;
       const box7 = bounds2[i];
+      if (!needMapCells && (Math.floor(box7[0] / CONTACT_CELL_M) < -CONTACT_GRID_HALF || Math.floor(box7[1] / CONTACT_CELL_M) >= CONTACT_GRID_HALF || Math.floor(box7[2] / CONTACT_CELL_M) < -CONTACT_GRID_HALF || Math.floor(box7[3] / CONTACT_CELL_M) >= CONTACT_GRID_HALF)) {
+        needMapCells = true;
+      }
+      entryIndex.set(a.id, i);
+      byId.set(a.id, plans[i]);
+    }
+    for (let i = 0; i < statics.length; i++) {
+      const box7 = bounds2[i];
       indexStaticSpan(
         next,
         Math.floor(box7[0] / CONTACT_CELL_M),
         Math.floor(box7[1] / CONTACT_CELL_M),
         Math.floor(box7[2] / CONTACT_CELL_M),
         Math.floor(box7[3] / CONTACT_CELL_M),
-        i
+        i,
+        needMapCells
       );
-      entryIndex.set(a.id, i);
-      byId.set(a.id, plans[i]);
     }
     plans.length = bounds2.length = entries.length = statics.length;
     next.active = null;
     next.activeCount = statics.length;
     next.index = world2.staticIndex;
+    next.staticsRef = statics;
     if (!last) staticContactGrids.set(world2, next);
     return next;
   }
@@ -75920,8 +77020,37 @@
     }
     s.near = near2;
   }
-  function projectGtaVehicle(actor, command, out = null) {
-    const next = integrateVehicle(actor, command, STEP, out ? seedFullVehiclePose(out, actor) : null);
+  function seedCurbRolloutPose(out, source) {
+    out.id = source.id;
+    out.type = source.type;
+    out.kind = source.kind;
+    out.x = source.x;
+    out.z = source.z;
+    out.y = source.y;
+    out.heading = source.heading;
+    out.speed = source.speed;
+    out.steer = source.steer;
+    out.maxSpeed = source.maxSpeed;
+    out.spec = source.spec;
+    out.length = source.length;
+    out.width = source.width;
+    out.radius = source.radius;
+    out.vehicleModel = source.vehicleModel;
+    out.giantScale = source.giantScale;
+    out.arcadeSlip = source.arcadeSlip;
+    out.realisticDynamics = source.realisticDynamics;
+    out.wheelInteractionPhysics = source.wheelInteractionPhysics;
+    out.chaseSlipRad = source.chaseSlipRad;
+    out.gtaSlipMps = source.gtaSlipMps;
+    out.gtaYawRate = source.gtaYawRate;
+    out.curbSupportId = source.curbSupportId;
+    out.supportHeightM = source.supportHeightM;
+    clearVehicleMotion(out);
+    return out;
+  }
+  function projectGtaVehicle(actor, command, out = null, fastCurbSeed = false) {
+    const target3 = out ? fastCurbSeed ? seedCurbRolloutPose(out, actor) : seedFullVehiclePose(out, actor) : null;
+    const next = integrateVehicle(actor, command, STEP, target3);
     if (actor.gtaSlipMps !== void 0 || actor.gtaYawRate !== void 0) integrateGtaSlip(actor, next);
     else integrateCivilianGtaSlip(actor, next);
     return next;
@@ -75931,7 +77060,7 @@
   var curbBrakingPose = {};
   function projectCurbStep(actor, command) {
     const out = actor === curbRolloutA ? curbRolloutB : curbRolloutA;
-    return projectGtaVehicle(actor, command, hasCivilianGtaSlip(actor) ? null : out);
+    return projectGtaVehicle(actor, command, hasCivilianGtaSlip(actor) ? null : out, true);
   }
   function usesManualPursuitControl(world2) {
     const run = world2.pursuit;
@@ -75981,12 +77110,113 @@
     return out;
   }
   function seedFullVehiclePose(out, source) {
-    for (const key3 in out) if (!Object.hasOwn(source, key3)) delete out[key3];
-    for (const key3 in source) if (Object.hasOwn(source, key3)) out[key3] = source[key3];
+    for (const key3 in out) {
+      if (!Object.hasOwn(source, key3)) {
+        out = {};
+        break;
+      }
+    }
+    Object.assign(out, source);
     clearVehicleMotion(out);
     return out;
   }
-  function motionPlan(world2, actor, action, streetHooks, draft, fullVehPose, probePose, civilianPose) {
+  var pursuitRoadGridCache = /* @__PURE__ */ new WeakMap();
+  var PURSUIT_ROAD_CELL_M = 64;
+  var PURSUIT_ROAD_PAD_M = 76;
+  function localPursuitRoads(roads, body2) {
+    if (!Array.isArray(roads) || roads.length <= 16 || !body2) return roads;
+    let grid3 = pursuitRoadGridCache.get(roads);
+    if (!grid3 || grid3.len !== roads.length) {
+      const map2 = /* @__PURE__ */ new Map();
+      for (let i = 0; i < roads.length; i++) {
+        const r = roads[i];
+        if (!r) continue;
+        const pad = (r.width ?? 14) * 0.5 + PURSUIT_ROAD_PAD_M;
+        let minX, maxX, minZ, maxZ;
+        if (r.axis === "z") {
+          minX = r.fixed - pad;
+          maxX = r.fixed + pad;
+          minZ = r.min - pad;
+          maxZ = r.max + pad;
+        } else if (r.axis === "x") {
+          minX = r.min - pad;
+          maxX = r.max + pad;
+          minZ = r.fixed - pad;
+          maxZ = r.fixed + pad;
+        } else if (r.axis === "diag") {
+          const rx2 = r.x2 ?? r.x1 + r.ux * r.length;
+          const rz2 = r.z2 ?? r.z1 + r.uz * r.length;
+          minX = Math.min(r.x1, rx2) - pad;
+          maxX = Math.max(r.x1, rx2) + pad;
+          minZ = Math.min(r.z1, rz2) - pad;
+          maxZ = Math.max(r.z1, rz2) + pad;
+        } else {
+          continue;
+        }
+        const x0 = Math.floor(minX / PURSUIT_ROAD_CELL_M);
+        const x1 = Math.floor(maxX / PURSUIT_ROAD_CELL_M);
+        const z0 = Math.floor(minZ / PURSUIT_ROAD_CELL_M);
+        const z1 = Math.floor(maxZ / PURSUIT_ROAD_CELL_M);
+        for (let cx2 = x0; cx2 <= x1; cx2++) {
+          for (let cz2 = z0; cz2 <= z1; cz2++) {
+            const key3 = cx2 << 16 ^ cz2 & 65535;
+            let bucket = map2.get(key3);
+            if (!bucket) {
+              bucket = [];
+              map2.set(key3, bucket);
+            }
+            bucket.push(r);
+          }
+        }
+      }
+      grid3 = { len: roads.length, map: map2 };
+      pursuitRoadGridCache.set(roads, grid3);
+    }
+    const cx = Math.floor(body2.x / PURSUIT_ROAD_CELL_M);
+    const cz = Math.floor(body2.z / PURSUIT_ROAD_CELL_M);
+    const subset = grid3.map.get(cx << 16 ^ cz & 65535);
+    return subset && subset.length ? subset : roads;
+  }
+  function fastInsideAxisRoad(pose6, road4, pad = 0.25) {
+    if (!road4 || road4.axis !== "z" && road4.axis !== "x") return false;
+    const hw = (road4.width ?? 0) * 0.5 - pad;
+    if (hw <= 0) return false;
+    const h = pose6.heading ?? 0;
+    const s = Math.abs(Math.sin(h)), c = Math.abs(Math.cos(h));
+    const bw = (pose6.width ?? VEHICLE.width) * 0.5;
+    const bl = (pose6.length ?? VEHICLE.length) * 0.5;
+    const ex = c * bw + s * bl;
+    const ez = s * bw + c * bl;
+    if (road4.axis === "z") {
+      return pose6.x - ex >= road4.fixed - hw && pose6.x + ex <= road4.fixed + hw && pose6.z - ez >= road4.min + pad && pose6.z + ez <= road4.max - pad;
+    }
+    return pose6.z - ez >= road4.fixed - hw && pose6.z + ez <= road4.fixed + hw && pose6.x - ex >= road4.min + pad && pose6.x + ex <= road4.max - pad;
+  }
+  function canSkipCurbApproachSweep(actor, next, command, site) {
+    if (actor.curbSupportId || !site?.sites) return false;
+    const road4 = fleetRoadHints.get(actor) ?? actor.road;
+    if (!road4 || road4.axis !== "z" && road4.axis !== "x") return false;
+    if (!fastInsideAxisRoad(next, road4, 0.22)) return false;
+    const maxPace = site.maxPace;
+    const pace = Math.hypot(next.speed ?? 0, next.gtaSlipMps ?? 0);
+    if (pace <= maxPace) return true;
+    if (Math.abs(command.steer ?? 0) > 0.035 || Math.abs(actor.steer ?? 0) > 0.035) return false;
+    const braking = Math.max(4, actor.spec?.braking ?? VEHICLE.braking);
+    const dStop = Math.max(0, (pace * pace - maxPace * maxPace) / (2 * braking)) + 2.5;
+    const sinH = Math.sin(next.heading ?? 0), cosH = Math.cos(next.heading ?? 0);
+    const sign2 = next.speed < 0 ? -1 : 1;
+    const endX = next.x + sinH * sign2 * dStop;
+    const endZ = next.z + cosH * sign2 * dStop;
+    const latPad = 0.35 + dStop * 0.06;
+    const hw = (road4.width ?? 0) * 0.5 - (actor.width ?? VEHICLE.width) * 0.5 - latPad;
+    const hl = (actor.length ?? VEHICLE.length) * 0.5 + 0.5;
+    if (hw <= 0) return false;
+    if (road4.axis === "z") {
+      return Math.abs(endX - road4.fixed) <= hw && endZ >= road4.min + hl && endZ <= road4.max - hl;
+    }
+    return Math.abs(endZ - road4.fixed) <= hw && endX >= road4.min + hl && endX <= road4.max - hl;
+  }
+  function motionPlan(world2, actor, action, streetHooks, draft, fullVehPose, probePose, civilianPose, tacticalV5 = false) {
     let next, command, sweptTravel, curb, compact = 0, guard = "clear";
     const radius = shapeRadius(actor);
     if (actor.type === "pedestrian")
@@ -76047,19 +77277,28 @@
         if (gta && isTacticalPursuit(world2.pursuit) && command.reason !== "pedestrian-yield" && command.targetSpeed > 0) {
           const ai = actor.gtaAI;
           let overtake = null;
-          if (ai && ai.overtakeUntilTick > world2.tick && ai.cachedOvertake) {
+          if (ai && ai.overtakeUntilTick > world2.tick && (ai.cachedOvertake || tacticalV5 && ai.cachedOvertake === null)) {
             overtake = ai.cachedOvertake;
           } else {
             overtake = tacticalTrafficOvertake(world2, actor, command.steer, command.targetSpeed);
             if (ai) {
               ai.cachedOvertake = overtake;
-              ai.overtakeUntilTick = world2.tick + (overtake ? 3 : 2);
+              const farPatrol = tacticalV5 && (actor.x - world2.player.x) ** 2 + (actor.z - world2.player.z) ** 2 > 68 * 68;
+              const stagger = tacticalV5 ? (ai.order ?? 0) & 3 : 0;
+              ai.overtakeUntilTick = world2.tick + (overtake ? tacticalV5 ? 6 : 3 : farPatrol ? 18 : tacticalV5 ? 9 : 2) + stagger;
             }
           }
           if (overtake) command = dispatchPedestrianYield(world2, actor, overtake, false);
         }
-        if (gta && world2.pursuit.gta.config.patrolTrafficPreview && command.reason !== "tactical-overtake")
-          command = dispatchPatrolTrafficYield(world2, actor, command);
+        if (gta && world2.pursuit.gta.config.patrolTrafficPreview && command.reason !== "tactical-overtake") {
+          const ai = actor.gtaAI;
+          if (tacticalV5 && !isFairCityPolice(world2.pursuit) && ai && ai.trafficClearTick === world2.tick - 1 && Math.abs(actor.speed ?? 0) < 28) {
+          } else {
+            const yielded = dispatchPatrolTrafficYield(world2, actor, command);
+            if (tacticalV5 && ai) ai.trafficClearTick = yielded === command ? world2.tick : -99;
+            command = yielded;
+          }
+        }
         if (gta && world2.pursuit.gta.config.patrolChainYield && world2.pursuit.response.sightedBy.has(actor) || crazyAssaultCar && distance(actor, world2.player) < 28) {
           const lead = world2.player, relative = gtaLocal2(actor, lead);
           const longitudinal2 = patrolChainYield(world2, actor, command, lead, relative, gtaRearPushSpeed);
@@ -76145,16 +77384,21 @@
       }
       const site = world2.pursuit.gta?.curb;
       const curbActor = actor === world2.player || canPatrolUseCurbPrivilege(world2, actor) || crazyAssaultCar || world2.pursuit.crazy?.cars.get(actor)?.curbPullout;
+      const localActorRoads = tacticalV5 ? localPursuitRoads(world2.roads, actor) : world2.roads;
       if (curbActor && site && nearCurb(site, actor)) {
         curb = site;
-        const limited = curbCommand(site, world2.roads, actor, command, next, projectCurbStep);
-        if (limited !== command) next = projectGtaVehicle(actor, command = limited);
+        if (!(tacticalV5 && actor !== world2.player && canSkipCurbApproachSweep(actor, next, command, site))) {
+          const limited = curbCommand(site, localActorRoads, actor, command, next, projectCurbStep);
+          if (limited !== command) next = projectGtaVehicle(actor, command = limited);
+        }
       }
       next.reason = command.reason ?? "driving";
       next.blockedBy = command.blockedBy ?? null;
       const roads = streetHooks || actor === world2.player ? world2.roads : world2.drivingRoads;
       sweptTravel = travel(actor, next, radius);
-      const boundarySafe = sweptTravel <= 0 ? true : !curb ? actor !== world2.player && (roads === world2.roads || roads === world2.drivingRoads) ? fleetRoadStep(world2, actor, next, radius, roads) : sweepSafe(actor, next, noBodies, roads).safe : actor === world2.player || sweepSafeWithCurbs(actor, next, noBodies, world2.roads, curb).safe;
+      const hintRoad = tacticalV5 && actor !== world2.player && !actor.curbSupportId ? fleetRoadHints.get(actor) ?? actor.road : null;
+      const fastInteriorSafe = Boolean(hintRoad && fastInsideAxisRoad(actor, hintRoad, 0.12) && fastInsideAxisRoad(next, hintRoad, 0.12));
+      const boundarySafe = sweptTravel <= 0 || fastInteriorSafe ? true : !curb ? actor !== world2.player && (roads === world2.roads || roads === world2.drivingRoads) ? fleetRoadStep(world2, actor, next, radius, roads) : sweepSafe(actor, next, noBodies, roads === world2.roads ? localActorRoads : roads).safe : actor === world2.player || sweepSafeWithCurbs(actor, next, noBodies, localActorRoads, curb).safe;
       if (sweptTravel > 0 && !boundarySafe) {
         guard = "road-boundary";
         sweptTravel = 0;
@@ -76464,16 +77708,18 @@
   var _sirenActorScratch = [];
   var _sirenStepProbe = { id: "", type: "pedestrian", x: 0, z: 0, heading: 0, radius: 0.34 };
   function buildPursuitPedPlan(world2, s, a, idx, px2, pz2, tacticalV5, requested, streetHooks, lodPool) {
-    if (tacticalV5 && !isCrowdAheadPedestrian(a) && !s.crazy) {
+    const explicitMotion = Boolean(a.motionMode && a.motionMode !== "ambient");
+    if (tacticalV5 && !isCrowdAheadPedestrian(a) && !explicitMotion) {
       const dx = a.x - px2, dz = a.z - pz2;
       const distSq = dx * dx + dz * dz;
-      const fleet = Boolean(s.crazy?.parking);
-      if (fleet || distSq > 65 * 65) {
-        const strideMask = distSq > 120 * 120 ? 7 : 3;
+      const fleet = Boolean(!s.crazy && s.crazy?.parking);
+      const minLodDistSq = s.crazy ? 75 * 75 : 54 * 54;
+      if (fleet || distSq > minLodDistSq) {
+        const strideMask = distSq > 140 * 140 ? 15 : distSq > 90 * 90 ? 7 : 3;
         if ((world2.tick + idx & strideMask) !== 0) {
           const cached = distantActorCmdCache.get(a);
           if (cached && world2.tick - cached.tick <= strideMask) {
-            if (a.speed === 0 && (a.pause ?? 0) > STEP) {
+            if (a.speed === 0) {
               const next = lodPool.pedPoses[idx];
               next.id = a.id;
               next.type = a.type;
@@ -76483,7 +77729,7 @@
               next.heading = a.heading;
               next.speed = 0;
               next.radius = a.radius;
-              next.pause = Math.max(0, a.pause - STEP);
+              next.pause = Math.max(0, (a.pause ?? 0) - STEP);
               const rad = shapeRadius(a);
               const po = lodPool.planObjs[idx];
               po.a = a;
@@ -76500,8 +77746,8 @@
               po.curb = void 0;
               return po;
             }
-            const goal = a.target ?? a.walkGoal;
-            if (a.speed > 0 && (a.pause ?? 0) === 0 && goal && (goal.x - a.x) ** 2 + (goal.z - a.z) ** 2 > 4.84) {
+            const goal = (s.crazy ? s.crazy.people?.get(a)?.waypoint : null) ?? a.target ?? a.walkGoal ?? a.walkRoute?.[0];
+            if (a.speed > 0 && (a.pause ?? 0) === 0 && (!goal || (goal.x - a.x) ** 2 + (goal.z - a.z) ** 2 > 0.25)) {
               const next = lodPool.pedPoses[idx];
               next.id = a.id;
               next.type = a.type;
@@ -76643,22 +77889,80 @@
     }
     return plan;
   }
+  function isFarFromPatrols(x, z, patrolXs, patrolZs, patrolCount, minSq) {
+    for (let i = 0; i < patrolCount; i++) {
+      const dx = x - patrolXs[i], dz = z - patrolZs[i];
+      if (dx * dx + dz * dz <= minSq) return false;
+    }
+    return true;
+  }
   function buildPursuitVehPlan(world2, s, player, a, idx, px2, pz2, tacticalV5, requested, streetHooks, lodPool) {
     const inPatrols = Boolean(s.patrols?.has?.(a));
+    const heavySiege = (s.patrols?.size ?? 0) >= 15;
+    if (tacticalV5 && inPatrols && a !== player && a.aiState !== "WRECKED" && !a.gtaRoadblock && !a.curbSupportId && Math.abs(a.gtaSlipMps ?? 0) < 0.05 && (heavySiege || !s.response?.sightedBy?.has(a))) {
+      const dxP = a.x - px2, dzP = a.z - pz2;
+      const distSqP = dxP * dxP + dzP * dzP;
+      const minCacheDistSq = heavySiege ? 16 * 16 : 52 * 52;
+      const patrolMask = distSqP > (heavySiege ? 42 * 42 : 90 * 90) ? 7 : 3;
+      if (distSqP > minCacheDistSq && (world2.tick + idx & patrolMask) !== 0) {
+        const cached = distantActorCmdCache.get(a);
+        if (cached && world2.tick - cached.tick <= patrolMask && cached.cmd) {
+          const cmd = cached.cmd;
+          const rad = shapeRadius(a);
+          const fullOut = lodPool.fullVehPoses[idx] ??= {};
+          let next = projectGtaVehicle(a, cmd, fullOut);
+          lodPool.fullVehPoses[idx] = next;
+          next.reason = cmd.reason ?? "driving";
+          next.blockedBy = cmd.blockedBy ?? null;
+          let swept = travel(a, next, rad), guard = "clear";
+          if (swept > 0 && !fleetRoadStep(world2, a, next, rad, world2.roads)) {
+            guard = "road-boundary";
+            swept = 0;
+            next = { ...a, speed: 0, steer: next.steer, reason: guard, blockedBy: null, gtaSlipMps: 0, gtaYawRate: 0 };
+          }
+          return fillMotionPlan(lodPool.planObjs[idx], a, next, cmd, guard, swept, rad, 1, void 0);
+        }
+      }
+    }
     if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) && !(s.crazy && s.crazy.cars.get(a)?.curbPullout)) {
       const dx = a.x - px2, dz = a.z - pz2;
       const distSq = dx * dx + dz * dz;
-      const relentless = isRelentlessRamPursuit(s) || s.crazy?.mode === METRO_CRAZY_ASSAULT;
+      const crazyAssault = s.crazy?.mode === METRO_CRAZY_ASSAULT && s.crazy.cars.has(a);
       const fleet = Boolean(s.crazy?.parking);
-      const lodDistSq = relentless ? 95 * 95 : fleet ? 54 * 54 : 72 * 72;
-      if (!relentless && fleet || distSq > lodDistSq) {
-        const strideMask = relentless ? distSq > 135 * 135 ? 7 : 3 : fleet ? distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1 : distSq > 120 * 120 ? 7 : 3;
+      const lodDistSq = crazyAssault ? 115 * 115 : fleet ? 42 * 42 : 42 * 42;
+      if (!crazyAssault && fleet || distSq > lodDistSq) {
+        const farAmbient = !crazyAssault && distSq > 95 * 95 && isFarFromPatrols(a.x, a.z, lodPool.patrolXs, lodPool.patrolZs, lodPool.patrolCount, 65 * 65);
+        const strideMask = farAmbient ? distSq > 200 * 200 ? 31 : distSq > 155 * 155 ? 15 : 7 : crazyAssault ? distSq > 145 * 145 ? 15 : distSq > 115 * 115 ? 7 : 3 : fleet ? distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1 : distSq > 120 * 120 ? 7 : 3;
         if ((world2.tick + idx & strideMask) !== 0) {
           const cached = distantActorCmdCache.get(a);
           if (cached && world2.tick - cached.tick <= strideMask && cached.cmd) {
             const cmd = cached.cmd;
             const rad = shapeRadius(a);
             const probeOut = lodPool.vehPoses[idx];
+            if (Math.abs(a.speed ?? 0) < 1e-4 && Math.abs(cmd.targetSpeed ?? 0) < 1e-4) {
+              probeOut.id = a.id;
+              probeOut.kind = a.kind;
+              probeOut.y = a.y;
+              probeOut.supportHeightM = a.supportHeightM;
+              probeOut.districtSources = void 0;
+              vehicleProbeInto(a, 0, probeOut);
+              probeOut.reason = cmd.reason ?? "holding";
+              probeOut.blockedBy = cmd.blockedBy ?? null;
+              const po2 = lodPool.planObjs[idx];
+              po2.a = a;
+              po2.next = probeOut;
+              po2.command = cmd;
+              po2.guard = "clear";
+              po2.travel = 0;
+              po2.radius = rad;
+              po2.stop = 1;
+              po2.hit = null;
+              po2.impulse = void 0;
+              po2.erased = false;
+              po2.compact = 3;
+              po2.curb = void 0;
+              return po2;
+            }
             probeOut.id = a.id;
             probeOut.kind = a.kind;
             probeOut.y = a.y;
@@ -76669,15 +77973,19 @@
             next.reason = cmd.reason ?? "driving";
             next.blockedBy = cmd.blockedBy ?? null;
             let swept = travel(a, next, rad), guard = "clear";
-            if (swept > 0 && !fleetRoadStep(world2, a, next, rad, world2.roads)) {
-              guard = "road-boundary";
-              swept = 0;
-              next.x = a.x;
-              next.z = a.z;
-              next.heading = a.heading;
-              next.speed = 0;
-              next.reason = guard;
-              next.blockedBy = null;
+            if (swept > 0) {
+              const hintRoad = farAmbient ? fleetRoadHints.get(a) ?? a.road : null;
+              const fastMidRoadOk = Boolean(hintRoad && fastInsideAxisRoad(a, hintRoad, 0.12) && fastInsideAxisRoad(next, hintRoad, 0.12));
+              if (!fastMidRoadOk && !fleetRoadStep(world2, a, next, rad, world2.roads)) {
+                guard = "road-boundary";
+                swept = 0;
+                next.x = a.x;
+                next.z = a.z;
+                next.heading = a.heading;
+                next.speed = 0;
+                next.reason = guard;
+                next.blockedBy = null;
+              }
             }
             const po = lodPool.planObjs[idx];
             po.a = a;
@@ -76705,7 +78013,8 @@
       lodPool.planObjs[idx],
       lodPool.fullVehPoses[idx] ??= {},
       lodPool.probePoses[idx] ??= {},
-      world2.config?.cityVersion >= 5 ? lodPool.civilianPoses[idx] ??= {} : null
+      world2.config?.cityVersion >= 5 ? lodPool.civilianPoses[idx] ??= {} : null,
+      tacticalV5
     );
     if (tacticalV5 && a !== player) {
       const existing = distantActorCmdCache.get(a);
@@ -76843,10 +78152,10 @@
     }
     if (s.survival) updateSurvivalBeforeMotion(world2);
     if (!s.gta) updateEvents(world2);
-    if (!s.crazy || !world2.actorIndex?.matchesItems(world2.actors))
+    if (!world2.actorIndex?.matchesItems(world2.actors))
       world2.actorIndex = acquireWorldActorIndex(world2, world2.actors);
     if (s.crazy) stepCrazyPressure(world2);
-    const tacticalV5 = isTacticalPursuit(s) && (world2.config?.cityVersion ?? 0) >= 5 && (world2.actors?.length ?? 0) >= 220;
+    const tacticalV5 = isTacticalPursuit(s) && (world2.config?.cityVersion ?? 0) >= 5 && ((world2.actors?.length ?? 0) >= 220 || Boolean(s.survive && (world2.actors?.length ?? 0) >= 48));
     const px2 = player.x, pz2 = player.z;
     for (let i = 0; i < world2.actors.length; i++) {
       const a = world2.actors[i];
@@ -76862,6 +78171,24 @@
     }
     const actorsLen = world2.actors.length;
     const lodPool = getPursuitLodPool(world2, actorsLen);
+    if (tacticalV5) {
+      const pxs = lodPool.patrolXs ??= new Float64Array(32);
+      const pzs = lodPool.patrolZs ??= new Float64Array(32);
+      let pCount = 0;
+      if (s.patrols?.size) {
+        for (const pat of s.patrols) {
+          if (pat.aiState === "WRECKED") continue;
+          if (pCount < pxs.length) {
+            pxs[pCount] = pat.x;
+            pzs[pCount] = pat.z;
+            pCount++;
+          }
+        }
+      }
+      lodPool.patrolCount = pCount;
+    } else {
+      lodPool.patrolCount = 0;
+    }
     const plans = lodPool.plans;
     for (let idx = 0; idx < actorsLen; idx++) {
       const a = world2.actors[idx];
@@ -76871,24 +78198,47 @@
     if (ego.curb) {
       const curbWorld = lodPool.curbWorld;
       const curbStatics = lodPool.curbStatics;
-      let count2 = 0, nearReactiveProp = false;
-      for (let i = 0; i < world2.statics.length; i++) {
-        const body2 = world2.statics[i];
-        if (!body2.propImpact) {
-          curbStatics[count2++] = body2;
-        } else if (!nearReactiveProp) {
-          const { forward: forward3, right } = gtaLocal2(player, body2);
-          nearReactiveProp = forward3 > -player.length / 2 && forward3 < 8 + Math.abs(player.speed) * 0.3 && Math.abs(right) < player.width / 2 + Math.hypot(body2.width, body2.length) / 2 + 0.3;
+      let reactiveProps = lodPool.reactiveProps;
+      if (!reactiveProps || lodPool.curbStaticIndex !== world2.staticIndex || lodPool.curbStaticsRawLen !== world2.statics.length) {
+        reactiveProps = lodPool.reactiveProps = [];
+        let count2 = 0;
+        for (let i = 0; i < world2.statics.length; i++) {
+          const body2 = world2.statics[i];
+          if (!body2.propImpact) curbStatics[count2++] = body2;
+          else reactiveProps.push(body2);
+        }
+        curbStatics.length = count2;
+        lodPool.curbStaticIndex = world2.staticIndex;
+        lodPool.curbStaticsRawLen = world2.statics.length;
+      }
+      let nearReactiveProp = false;
+      const maxPropFwd = 8 + Math.abs(player.speed) * 0.3;
+      const pHalfL = player.length / 2;
+      const pHalfW = player.width / 2;
+      for (let i = 0; i < reactiveProps.length; i++) {
+        const body2 = reactiveProps[i];
+        if (Math.abs(body2.x - player.x) > maxPropFwd + 6 || Math.abs(body2.z - player.z) > maxPropFwd + 6) continue;
+        const { forward: forward3, right } = gtaLocal2(player, body2);
+        if (forward3 > -pHalfL && forward3 < maxPropFwd && Math.abs(right) < pHalfW + Math.hypot(body2.width, body2.length) / 2 + 0.3) {
+          nearReactiveProp = true;
+          break;
         }
       }
-      curbStatics.length = count2;
-      curbWorld.roads = world2.roads;
+      curbWorld.roads = tacticalV5 ? localPursuitRoads(world2.roads, player) : world2.roads;
       curbWorld.statics = nearReactiveProp ? noBodies : curbStatics;
-      const clearanceCurb = nearReactiveProp ? { ...ego.curb, maxPace: Math.max(
-        ego.curb.maxPace,
-        Math.hypot(player.speed, player.gtaSlipMps ?? 0),
-        Math.hypot(ego.next.speed, ego.next.gtaSlipMps ?? 0)
-      ) + 1e-3 } : ego.curb;
+      let clearanceCurb = ego.curb;
+      if (nearReactiveProp) {
+        if (!lodPool.reactiveCurb || lodPool.reactiveCurbBase !== ego.curb) {
+          lodPool.reactiveCurb = { ...ego.curb };
+          lodPool.reactiveCurbBase = ego.curb;
+        }
+        lodPool.reactiveCurb.maxPace = Math.max(
+          ego.curb.maxPace,
+          Math.hypot(player.speed, player.gtaSlipMps ?? 0),
+          Math.hypot(ego.next.speed, ego.next.gtaSlipMps ?? 0)
+        ) + 1e-3;
+        clearanceCurb = lodPool.reactiveCurb;
+      }
       const rejected = curbClearance(curbWorld, clearanceCurb, ego, plans, projectCurbStep);
       if (rejected) {
         const { reason, blockedBy = null } = rejected;
@@ -76919,7 +78269,7 @@
         }
       }
     }
-    const staticGrid = s.street && s.response?.dispatch && dispatchStaticContacts(world2);
+    const staticGrid = s.street && s.response?.dispatch && dispatchStaticContacts(world2, tacticalV5);
     const solids = staticGrid?.plans ?? fillStaticPlans(world2.statics, lodPool.solids);
     const freshImpacts = s.gta?.config.damageFeedback === DISPATCH_DAMAGE_FEEDBACK ? lodPool.impacts : null;
     if (freshImpacts) freshImpacts.length = 0;
@@ -78458,9 +79808,12 @@
       state.rng
     );
     const cls = classOfVehicle(car2);
-    originals.set(car2, { spec: car2.spec, maxSpeed: car2.maxSpeed });
-    car2.spec = classSpec(cls, false);
-    car2.maxSpeed = world2.config.speedLimit / 3.6 * (kind === "tuktuk" ? 0.7 : 1) * VEHICLE_CLASS_DYNAMICS[cls].speedFactor;
+    const unscaledSpec = classSpec(cls, false);
+    const unscaledMaxSpeed = world2.config.speedLimit / 3.6 * (kind === "tuktuk" ? 0.7 : 1) * VEHICLE_CLASS_DYNAMICS[cls].speedFactor;
+    originals.set(car2, { spec: unscaledSpec, maxSpeed: unscaledMaxSpeed });
+    car2.spec = unscaledSpec;
+    car2.maxSpeed = unscaledMaxSpeed;
+    world2._registerAmbientVehicleBaseline?.(car2);
     car2.speed = speed;
     car2.reckless = false;
     car2.path = straightLanePath(frame2, s, lat, pathLenM);
@@ -81578,6 +82931,7 @@
   init_emergency_scenario_library();
 
   // src/reinforcement/emergency-live-session.js
+  init_geometry();
   init_emergency_scenario_library();
   init_emergency_contracts();
   init_emergency_integrated_controller();
@@ -81590,6 +82944,15 @@
     "temporal-model-free-rl": "Baseline 5 \xB7 Temporal RL (Model-Free)"
   });
   var worldSessions = /* @__PURE__ */ new WeakMap();
+  function hasActiveLiveCameraAlert(world2) {
+    const vs = world2?.visualState;
+    const vd = world2?.visualDecision;
+    if (vs && vs.available !== false && Array.isArray(vs.tracks) && vs.tracks.length > 0) return true;
+    if (vd && Array.isArray(vd.tracks) && vd.tracks.length > 0) return true;
+    if (vd && Array.isArray(vd.detections) && vd.detections.length > 0) return true;
+    if (vd && vd.brake === true && typeof vd.reason === "string" && (vd.ageMs ?? 9999) <= 450) return true;
+    return false;
+  }
   function getLiveEmergencySession(world2) {
     return world2 ? worldSessions.get(world2) ?? null : null;
   }
@@ -81730,9 +83093,10 @@
           startedTick: world2.tick ?? 0,
           controller: createIntegratedEmergencyController({
             systemId: "selected-multistep-decision-model",
-            liveUiShadow: true,
-            recordTrace: true,
-            traceCapacity: 360
+            liveUiShadow: false,
+            recordTrace: false,
+            passiveMonitoringMode: true,
+            traceCapacity: 64
           }),
           lastStepOut: null,
           playerManualOverrideTicks: 0,
@@ -81742,9 +83106,23 @@
         worldSessions.set(world2, passive);
       }
       if ((player.speed ?? 0) >= 3.5 || passive.lastStepOut?.takeover) {
+        const tick = world2.tick ?? 0;
+        const lastScanTick = passive.lastSensorTick ?? -999;
+        const prevOut = passive.lastStepOut;
+        if (!prevOut?.takeover && prevOut?.fsmState === "MANUAL_DRIVING" && (prevOut.authority ?? 0) === 0 && tick > lastScanTick && tick - lastScanTick < 6 && !prevOut.estimatedWorldState?.sensorHealth?.dropoutActive && (prevOut.estimatedWorldState?.sensorHealth?.scanAgeS ?? 99) < 0.12) {
+          const hz = prevOut.estimatedWorldState?.hazards;
+          if (hz && (hz.frontTtcS ?? 6) >= 3.6 && (hz.rearTtcS ?? 6) >= 2.8 && !hz.cutInThreat && !hz.vruInPath && (hz.criticalHazardScore ?? 0) < 0.15 && (hz.emergingHazardScore ?? 0) < 0.16 && !hz.centerBlocked && Math.min(prevOut.estimatedWorldState?.road?.leftMarginM ?? 0, prevOut.estimatedWorldState?.road?.rightMarginM ?? 0) >= 1.35 && Math.hypot((player.x ?? 0) - (passive.lastCalmX ?? player.x ?? 0), (player.z ?? 0) - (passive.lastCalmZ ?? player.z ?? 0)) <= Math.max(2, Math.abs(passive.lastCalmSpeed ?? player.speed ?? 0) * 6 * (1 / 60) * 1.35) && Math.abs(angleDelta(player.heading ?? 0, passive.lastCalmHeading ?? player.heading ?? 0)) < 0.035 && Math.abs((player.speed ?? 0) - (passive.lastCalmSpeed ?? player.speed ?? 0)) <= 1.4 && !hasActiveLiveCameraAlert(world2) && Math.abs((manualCommand.steer ?? 0) - (passive.lastCalmSteer ?? 0)) <= 0.05 && (manualCommand.brake ?? 0) <= 0.08) {
+            return manualCommand;
+          }
+        }
         sampleLiveWorldRangeSensor(world2, passive);
         const stepOut = passive.controller.step(world2, manualCommand);
         passive.lastStepOut = stepOut;
+        passive.lastCalmSteer = manualCommand.steer ?? 0;
+        passive.lastCalmX = player.x ?? 0;
+        passive.lastCalmZ = player.z ?? 0;
+        passive.lastCalmHeading = player.heading ?? 0;
+        passive.lastCalmSpeed = player.speed ?? 0;
         if (stepOut.takeover && stepOut.appliedCommand) {
           const outCmd = stepOut.appliedCommand;
           return {
@@ -81761,6 +83139,126 @@
       }
     }
     return manualCommand;
+  }
+  var _prewarmDoneBasic = false;
+  var _prewarmDoneModels = false;
+  function prewarmEmergencyController(options2 = {}) {
+    const { temporalPolicy: defPpo, residualWorldModel: defWm } = getDefaultEmergencyModels();
+    const hasModels = Boolean((options2?.temporalPolicy ?? defPpo) && (options2?.residualWorldModel ?? defWm));
+    if (!options2?.force && (hasModels && _prewarmDoneModels || !hasModels && _prewarmDoneBasic)) {
+      return { ok: true, cached: true, elapsedMs: 0 };
+    }
+    const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const rays0 = Array.from({ length: 72 }, (_, i) => ({
+      rangeM: i === 0 ? 18 : i === 36 ? 14 : 48,
+      kind: i === 0 || i === 36 ? "civilian" : "none"
+    }));
+    const rays6 = Array.from({ length: 72 }, (_, i) => ({
+      rangeM: i === 0 ? 16.6 : i === 36 ? 13.6 : 48,
+      kind: i === 0 || i === 36 ? "civilian" : "none"
+    }));
+    const longBeams = [-1.55, -1.03, -0.52, 0, 0.52, 1.03, 1.55].map((off) => ({
+      offsetRightM: off,
+      rangeM: Math.abs(off) <= 0.6 ? 18 : 104,
+      forwardM: Math.abs(off) <= 0.6 ? 18 : 104,
+      kind: Math.abs(off) <= 0.6 ? "civilian" : "none"
+    }));
+    const road4 = { id: "prewarm-avenue", axis: "z", fixed: 0, min: -120, max: 240, width: 14, laneOffsetM: 3.5 };
+    const player = {
+      id: "player",
+      type: "vehicle",
+      x: 0,
+      z: 0,
+      heading: 0,
+      speed: 18,
+      steer: 0,
+      width: 1.85,
+      length: 4.2,
+      maxSpeed: 26,
+      spec: {
+        wheelbase: 2.65,
+        maxSteer: 0.56,
+        steerRate: 0.9,
+        acceleration: 4.2,
+        braking: 7.5,
+        reverseSpeed: 4,
+        tireGripMps2: 8.2,
+        massKg: 1850,
+        realisticDynamics: true,
+        cityIntegrity: "city-integrity-v1"
+      }
+    };
+    const synthWorld = {
+      tick: 0,
+      mode: "manual",
+      player,
+      drivingRoads: [road4],
+      district: { drivingRoads: [road4] },
+      statics: [],
+      input: { steer: 0, targetSpeed: 18 },
+      sensorScan: {
+        tick: 0,
+        rangeM: 48,
+        rays: rays0,
+        tracks: [
+          {
+            trackId: 1,
+            kind: "civilian",
+            rightM: 0,
+            forwardM: 18,
+            ageS: 0,
+            motionKnown: true,
+            observedXM: 0,
+            observedZM: 18,
+            estimatedXMps: 0,
+            estimatedZMps: 4
+          }
+        ],
+        longRangeForward: { maxRangeM: 104, beams: longBeams }
+      }
+    };
+    const ctrl = createIntegratedEmergencyController({
+      systemId: "selected-multistep-decision-model",
+      liveUiShadow: true,
+      recordTrace: true,
+      traceCapacity: 16,
+      ...options2?.temporalPolicy ? { temporalPolicy: options2.temporalPolicy } : {},
+      ...options2?.residualWorldModel ? { residualWorldModel: options2.residualWorldModel } : {}
+    });
+    for (let wTick = 0; wTick < 18; wTick++) {
+      synthWorld.tick = wTick;
+      player.z = wTick * 0.3;
+      if (wTick % 6 === 0) {
+        const fwd = Math.max(12.2, 18 - wTick * 0.24);
+        const scanRays2 = wTick === 0 ? rays0 : rays6;
+        scanRays2[0].rangeM = fwd;
+        synthWorld.sensorScan = {
+          tick: wTick,
+          rangeM: 48,
+          rays: scanRays2,
+          tracks: [
+            {
+              trackId: 1,
+              kind: "civilian",
+              rightM: 0,
+              forwardM: fwd,
+              ageS: 0,
+              motionKnown: wTick >= 6,
+              observedXM: 0,
+              observedZM: player.z + fwd,
+              estimatedXMps: 0,
+              estimatedZMps: 4
+            }
+          ],
+          longRangeForward: { maxRangeM: 104, beams: longBeams }
+        };
+      }
+      ctrl.step(synthWorld, { steer: 0, targetSpeed: 18 });
+    }
+    _prewarmDoneBasic = true;
+    if (hasModels) _prewarmDoneModels = true;
+    const elapsedMs = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0).toFixed(2));
+    return { ok: true, cached: false, elapsedMs };
   }
   function setLiveEmergencyTraceScrubIndex(world2, frameIndex = -1) {
     const session = worldSessions.get(world2);
@@ -81982,6 +83480,7 @@
   init_city_flyover();
   init_pursuit_survival();
   init_pursuit_controls();
+  init_pursuit_gta();
 
   // src/core/pursuit-policy.js
   init_config();
@@ -84022,9 +85521,13 @@
   var manualControlMap = /* @__PURE__ */ new WeakMap();
   var driveNitroMap = /* @__PURE__ */ new WeakMap();
   var pinnedActors = /* @__PURE__ */ new WeakMap();
+  var vehicleSpeedControlMap = /* @__PURE__ */ new WeakMap();
+  var actorBaseMaxSpeedMap = /* @__PURE__ */ new WeakMap();
+  var actorBaseSpecMap = /* @__PURE__ */ new WeakMap();
   var actorTerrainMap = /* @__PURE__ */ new WeakMap();
   var distantStaticClearCache = /* @__PURE__ */ new WeakMap();
   var distantWorldVehicleCmdCache = /* @__PURE__ */ new WeakMap();
+  var distantPedClearUntilMap = /* @__PURE__ */ new WeakMap();
   var vehicleSingleRoadCache = /* @__PURE__ */ new WeakMap();
   var worldRoadGridCache = /* @__PURE__ */ new WeakMap();
   var worldMovedPosePool = /* @__PURE__ */ new WeakMap();
@@ -84490,6 +85993,53 @@
     }
     return false;
   }
+  function computeUnscaledFreePlayerMaxSpeed(world2, model) {
+    const dims = playerVehicleDimensions({ vehicleModel: model });
+    const microbus = model === KING_LONG_MICROBUS_ID;
+    const cityLimit = world2.config.speedLimit / 3.6;
+    return microbus ? Math.min(cityLimit, dims.maxSpeedMps) : cityLimit;
+  }
+  function computeScaledFreePlayerMaxSpeed(world2, model, scale) {
+    const dims = playerVehicleDimensions({ vehicleModel: model });
+    const microbus = model === KING_LONG_MICROBUS_ID;
+    const cityLimit = world2.config.speedLimit / 3.6;
+    const baseFreeMaxSpeed = microbus ? Math.min(cityLimit, dims.maxSpeedMps) : cityLimit;
+    if (scale > 1 && world2.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE) {
+      return Math.max(cityLimit, microbus ? 16.5 : 19.5) * scale;
+    }
+    if (scale > 1 && world2.environment === "metro") {
+      return (microbus ? dims.maxSpeedMps : cityLimit) * scale;
+    }
+    return baseFreeMaxSpeed * scale;
+  }
+  function computeScaledPlayerSpec(baseSpec, scale, scope) {
+    const accelMult = Math.max(0.5, 1 + 0.85 * (scale - 1));
+    const next = { ...baseSpec };
+    next.acceleration = (baseSpec.acceleration ?? VEHICLE.acceleration) * accelMult;
+    if (Number.isFinite(baseSpec.liveManualAcceleration)) {
+      next.liveManualAcceleration = baseSpec.liveManualAcceleration * accelMult;
+    }
+    if (scale > 1) {
+      next.braking = (baseSpec.braking ?? VEHICLE.braking) * (1 + 0.38 * (scale - 1));
+      if (Number.isFinite(baseSpec.tireGripMps2) || baseSpec.realisticDynamics) {
+        next.tireGripMps2 = (baseSpec.tireGripMps2 ?? 8) * (1 + 0.42 * (scale - 1));
+      }
+    }
+    next.speedControlScale = scale;
+    next.speedControlScope = scope;
+    return next;
+  }
+  function buildScaledDrivingRoads(baseRoads, mult) {
+    if (!Array.isArray(baseRoads) || mult === 1) return baseRoads;
+    return Object.freeze(
+      baseRoads.map(
+        (r) => Object.freeze({
+          ...r,
+          ...Number.isFinite(r.speedLimitMps) ? { speedLimitMps: r.speedLimitMps * mult } : {}
+        })
+      )
+    );
+  }
   var World = class _World {
     constructor(options2 = {}, environment2 = "city") {
       const cityVersion = environment2 === "metro" ? options2.cityVersion ?? 2 : null;
@@ -84699,7 +86249,177 @@
         if (this.terrain) actorTerrainMap.set(actor, this.terrain);
       }
       this.sensorProcessor = new RangeSignalProcessor();
+      if (options2.vehicleSpeedScale !== void 0 || options2.vehicleSpeedScope !== void 0) {
+        const initState = this.setVehicleSpeedControl({
+          scale: options2.vehicleSpeedScale ?? 1,
+          scope: options2.vehicleSpeedScope ?? "all"
+        });
+        this.config.vehicleSpeedScale = initState.scale;
+        this.config.vehicleSpeedScope = initState.scope;
+      }
       this.updateSensors();
+    }
+    getVehicleSpeedControl() {
+      const state = vehicleSpeedControlMap.get(this);
+      const scale = state ? state.scale : 1;
+      const scope = state ? state.scope : "all";
+      const maxSpeed = this.player?.maxSpeed ?? 0;
+      return {
+        scale,
+        scope,
+        playerMaxSpeedMps: Number(maxSpeed.toFixed(2)),
+        playerMaxSpeedKmh: Math.round(maxSpeed * 3.6),
+        simTimeScale: 1,
+        stepDt: STEP
+      };
+    }
+    setVehicleSpeedControl(options2) {
+      const prev = vehicleSpeedControlMap.get(this);
+      const resetDefaults = options2 === void 0 || options2 && typeof options2 === "object" && options2.scale === void 0 && options2.scope === void 0;
+      const rawScale = resetDefaults ? 1 : options2?.scale !== void 0 ? Number(options2.scale) : prev?.scale ?? 1;
+      const scale = Math.round(clamp2(Number.isFinite(rawScale) ? rawScale : 1, 0.75, 3) * 100) / 100;
+      const rawScope = resetDefaults ? "all" : options2?.scope !== void 0 ? options2.scope : prev?.scope ?? "all";
+      const scope = rawScope === "player" ? "player" : "all";
+      let state = prev;
+      if (!state) {
+        state = {
+          scale,
+          scope,
+          baseDistrictDrivingRoads: this.district?.drivingRoads ?? null,
+          baseDrivingRoads: this.drivingRoads,
+          roadsScale: 1,
+          roadsTrafficScale: 1,
+          trafficDrivingRoads: this.district?.drivingRoads ?? this.drivingRoads,
+          playerDrivingRoads: this.district?.drivingRoads ?? this.drivingRoads,
+          baseChaseMaxSpeed: null,
+          baseChaseSpec: null,
+          surviveSpecialCaps: null,
+          lastEmgRun: null
+        };
+        vehicleSpeedControlMap.set(this, state);
+      } else {
+        state.scale = scale;
+        state.scope = scope;
+      }
+      this._applyVehicleSpeedControl(state);
+      return this.getVehicleSpeedControl();
+    }
+    _applyVehicleSpeedControl(state = vehicleSpeedControlMap.get(this)) {
+      if (!state || !this.player) return;
+      const { scale: s, scope } = state;
+      const sTraffic = scope === "all" ? s : 1;
+      const model = this.player.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+      setActorSpeedControlInfo(this.player, { scale: s, scope });
+      if (this.district && state.baseDistrictDrivingRoads) {
+        if (state.roadsTrafficScale !== sTraffic || state.roadsScale !== s) {
+          state.trafficDrivingRoads = buildScaledDrivingRoads(state.baseDistrictDrivingRoads, sTraffic);
+          state.playerDrivingRoads = s === sTraffic ? state.trafficDrivingRoads : buildScaledDrivingRoads(state.baseDistrictDrivingRoads, s);
+          state.roadsTrafficScale = sTraffic;
+          state.roadsScale = s;
+          for (let i = 0; i < this.actors.length; i++) {
+            distantWorldVehicleCmdCache.delete(this.actors[i]);
+          }
+        }
+        this.district.drivingRoads = state.trafficDrivingRoads;
+        if (!this.pursuit) {
+          this.drivingRoads = state.trafficDrivingRoads;
+        }
+      }
+      const trafficAccelMult = Math.max(0.75, 1 + (sTraffic - 1) * 0.85);
+      for (let i = 0; i < this.actors.length; i++) {
+        const actor = this.actors[i];
+        if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+        if (this.pursuit?.patrols?.has(actor)) continue;
+        let baseSpecEntry = actorBaseSpecMap.get(actor);
+        let base = actorBaseMaxSpeedMap.get(actor);
+        if (baseSpecEntry === void 0) {
+          base = actor.maxSpeed;
+          actorBaseMaxSpeedMap.set(actor, base);
+          baseSpecEntry = {
+            hadSpec: actor.spec != null,
+            spec: actor.spec ? { ...actor.spec } : null,
+            appliedSpec: actor.spec,
+            appliedScale: 1
+          };
+          actorBaseSpecMap.set(actor, baseSpecEntry);
+        } else {
+          if (actor.spec !== baseSpecEntry.appliedSpec) {
+            baseSpecEntry.hadSpec = actor.spec != null;
+            baseSpecEntry.spec = actor.spec ? { ...actor.spec } : null;
+          }
+          const prevScale = baseSpecEntry.appliedScale || 1;
+          if (base === void 0 || Math.abs(actor.maxSpeed - base * prevScale) > 1e-6) {
+            base = actor.maxSpeed / prevScale;
+            actorBaseMaxSpeedMap.set(actor, base);
+          }
+        }
+        if (this.pursuit?.survive && state.surviveSpecialCaps?.has(actor)) continue;
+        actor.maxSpeed = base * sTraffic;
+        if (Math.abs(sTraffic - 1) <= 1e-6) {
+          actor.spec = baseSpecEntry.hadSpec ? { ...baseSpecEntry.spec } : null;
+        } else {
+          const baseAccel = baseSpecEntry.spec?.acceleration ?? VEHICLE.acceleration;
+          actor.spec = {
+            ...baseSpecEntry.spec ?? {},
+            acceleration: Number((baseAccel * trafficAccelMult).toFixed(4))
+          };
+        }
+        baseSpecEntry.appliedSpec = actor.spec;
+        baseSpecEntry.appliedScale = sTraffic;
+      }
+      const scaledFreeMaxSpeed = computeScaledFreePlayerMaxSpeed(this, model, s);
+      const baseFreeSpec = cityPlayerSpec(this.config, model);
+      const scaledFreeSpec = computeScaledPlayerSpec(baseFreeSpec, s, scope);
+      if (this.pursuit?.phase === "running" && this.pursuit.gta) {
+        this.pursuit.gta.normalMaxSpeed = scaledFreeMaxSpeed;
+        state.baseChaseMaxSpeed ??= this.player.maxSpeed;
+        state.baseChaseSpec ??= { ...this.player.spec };
+        this.player.maxSpeed = state.baseChaseMaxSpeed * s;
+        this.player.spec = computeScaledPlayerSpec(state.baseChaseSpec, s, scope);
+        syncGtaPursuitSpeedControl(this.pursuit, this.player, { scale: s, scope });
+      } else {
+        const activeEmgRun = getActiveEmergencyScenarioRun(this);
+        state.lastEmgRun = activeEmgRun;
+        if (activeEmgRun) {
+          const gripFactor = activeEmgRun.plan?.conditions?.gripFactor ?? 1;
+          this.player.spec = gripFactor < 0.999 && Number.isFinite(scaledFreeSpec.tireGripMps2) ? { ...scaledFreeSpec, tireGripMps2: scaledFreeSpec.tireGripMps2 * gripFactor } : scaledFreeSpec;
+          this.player.maxSpeed = Math.max(
+            scaledFreeMaxSpeed,
+            (activeEmgRun.plan?.ego?.speedMps ?? 0) + 3.5
+          );
+          if (activeEmgRun.saved) {
+            activeEmgRun.saved.maxSpeed = scaledFreeMaxSpeed;
+            activeEmgRun.saved.spec = scaledFreeSpec;
+          }
+        } else {
+          this.player.maxSpeed = scaledFreeMaxSpeed;
+          this.player.spec = scaledFreeSpec;
+        }
+        if (this.pursuit?.phase === "running" && !this.pursuit.gta && this.pursuit.patrols) {
+          const patrolMult = patrolSpeedScaleFactor(sTraffic);
+          for (const patrol2 of this.pursuit.patrols) {
+            let pBase = actorBaseMaxSpeedMap.get(patrol2);
+            if (pBase === void 0) {
+              pBase = patrol2.maxSpeed;
+              actorBaseMaxSpeedMap.set(patrol2, pBase);
+            }
+            patrol2.maxSpeed = pBase * patrolMult;
+          }
+        }
+      }
+      if (this.mode === "manual") {
+        const explicitManual = manualControlMap.get(this);
+        if (explicitManual && explicitManual.throttle > 0 && explicitManual.brake === 0) {
+          const preview = pursuitCommand(this.player, explicitManual, STEP);
+          this.input = {
+            ...this.input,
+            targetSpeed: preview.targetSpeed,
+            steer: preview.steer
+          };
+        } else if (this.input && this.input.targetSpeed > this.player.maxSpeed) {
+          this.input = { ...this.input, targetSpeed: this.player.maxSpeed };
+        }
+      }
     }
     setPinnedActorId(actorId2) {
       return setPinnedActorId(this, actorId2);
@@ -84710,7 +86430,15 @@
       const playerDims = id2 === "player" ? playerVehicleDimensions({ vehicleModel: initialModel }) : PLAYER_VEHICLE;
       const playerMicrobus = initialModel === KING_LONG_MICROBUS_ID;
       const baseMaxSpeed = this.config.speedLimit / 3.6 * (tuk ? 0.7 : 1);
-      return {
+      const speedCtrlState = id2 !== "player" ? vehicleSpeedControlMap.get(this) : null;
+      const trafficMult = speedCtrlState && speedCtrlState.scope === "all" ? speedCtrlState.scale : 1;
+      const trafficAccelMult = Math.max(0.75, 1 + (trafficMult - 1) * 0.85);
+      const baseAmbSpec = tuk ? { wheelbase: 1.9 } : null;
+      const scaledAmbSpec = Math.abs(trafficMult - 1) <= 1e-6 ? baseAmbSpec : {
+        ...baseAmbSpec ?? {},
+        acceleration: Number(((baseAmbSpec?.acceleration ?? VEHICLE.acceleration) * trafficAccelMult).toFixed(4))
+      };
+      const car2 = {
         id: id2,
         type: "vehicle",
         kind,
@@ -84719,8 +86447,8 @@
         steer: 0,
         length: id2 === "player" ? playerDims.lengthM : tuk ? 2.9 : VEHICLE.length,
         width: id2 === "player" ? playerDims.widthM : tuk ? 1.5 : VEHICLE.width,
-        spec: id2 === "player" ? cityPlayerSpec(this.config, initialModel) : tuk ? { wheelbase: 1.9 } : null,
-        maxSpeed: id2 === "player" && playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed,
+        spec: id2 === "player" ? cityPlayerSpec(this.config, initialModel) : scaledAmbSpec,
+        maxSpeed: id2 === "player" ? playerMicrobus ? Math.min(baseMaxSpeed, playerDims.maxSpeedMps) : baseMaxSpeed : baseMaxSpeed * trafficMult,
         path: [],
         cursor: 0,
         distance: 0,
@@ -84739,6 +86467,19 @@
           ...this.config.vehicleDynamics === "city-realism-v1" || playerMicrobus ? { chaseSlipRad: 0 } : {}
         } : {}
       };
+      if (speedCtrlState) {
+        actorBaseMaxSpeedMap.set(car2, baseMaxSpeed);
+      }
+      if (id2 !== "player") {
+        actorBaseMaxSpeedMap.set(car2, baseMaxSpeed);
+        actorBaseSpecMap.set(car2, {
+          hadSpec: baseAmbSpec != null,
+          spec: baseAmbSpec ? { ...baseAmbSpec } : null,
+          appliedSpec: car2.spec,
+          appliedScale: trafficMult
+        });
+      }
+      return car2;
     }
     get crowdAheadCount() {
       return getCrowdAheadCount(this);
@@ -85056,25 +86797,85 @@
       this.districtSpeedState = createDistrictSpeedState();
       if (this.visualPredictor.streamId !== null) this.visualPredictor.reset(this.visualPredictor.streamId);
       this.visualDecision = this.visualState = null;
+      if (vehicleSpeedControlMap.has(this)) {
+        this._applyVehicleSpeedControl();
+      }
       this.sensorProcessor = new RangeSignalProcessor();
       this.actorIndex = new SpatialIndex(this.actors);
       this.updateSensors();
       if (record) this.events.push({ tick: this.tick, command: { type: "player-vehicle", model } });
       return { ok: true, changed: true };
     }
+    _registerAmbientVehicleBaseline(actor) {
+      if (!actor || actor === this.player || actor.type !== "vehicle") return;
+      const unscaledMax = actor.maxSpeed;
+      const hadSpec = actor.spec != null;
+      const unscaledSpec = actor.spec ? { ...actor.spec } : null;
+      actorBaseMaxSpeedMap.set(actor, unscaledMax);
+      const speedState = vehicleSpeedControlMap.get(this);
+      const sTraffic = speedState && speedState.scope === "all" ? speedState.scale : 1;
+      const trafficAccelMult = Math.max(0.75, 1 + (sTraffic - 1) * 0.85);
+      actor.maxSpeed = unscaledMax * sTraffic;
+      if (Math.abs(sTraffic - 1) <= 1e-6) {
+        actor.spec = hadSpec ? { ...unscaledSpec } : null;
+      } else {
+        const baseAccel = unscaledSpec?.acceleration ?? VEHICLE.acceleration;
+        actor.spec = {
+          ...unscaledSpec ?? {},
+          acceleration: Number((baseAccel * trafficAccelMult).toFixed(4))
+        };
+      }
+      actorBaseSpecMap.set(actor, {
+        hadSpec,
+        spec: unscaledSpec,
+        appliedSpec: actor.spec,
+        appliedScale: sTraffic
+      });
+    }
+    _unscaleAmbientVehiclesForModeSwap() {
+      for (let i = 0; i < this.actors.length; i++) {
+        const actor = this.actors[i];
+        if (!actor || actor === this.player || actor.type !== "vehicle" || this.pursuit?.patrols?.has(actor)) continue;
+        const base = actorBaseMaxSpeedMap.get(actor);
+        const entry2 = actorBaseSpecMap.get(actor);
+        if (entry2 !== void 0) {
+          if (actor.spec === entry2.appliedSpec) {
+            actor.spec = entry2.hadSpec ? { ...entry2.spec } : null;
+          }
+          const prevScale = entry2.appliedScale || 1;
+          if (base !== void 0 && Math.abs(actor.maxSpeed - base * prevScale) <= 1e-6) {
+            actor.maxSpeed = base;
+          }
+          actorBaseSpecMap.delete(actor);
+        }
+        if (base !== void 0) actorBaseMaxSpeedMap.delete(actor);
+      }
+    }
     command(command, record = true) {
+      if (command.type === "vehicle-speed-control") {
+        const res = this.setVehicleSpeedControl({ scale: command.scale, scope: command.scope });
+        if (record) {
+          const payload = { type: "vehicle-speed-control", scale: res.scale, scope: res.scope };
+          this.events.push({ tick: this.tick, command: payload });
+        }
+        return res;
+      }
       if (command.type === "player-vehicle") return this.selectPlayerVehicle(command.model, record);
       if (typeof command.type === "string" && command.type.startsWith("street-chaos-")) {
         if (this.environment !== "metro") throw new Error("Cairo Traffic is only available in City");
         let result = true;
         if (command.type === "street-chaos-start") {
+          if (vehicleSpeedControlMap.has(this)) this._unscaleAmbientVehiclesForModeSwap();
           beginStreetChaos(this, command);
+          if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
           if (this.mode === "auto") {
             manualControlMap.delete(this);
             driveNitroMap.delete(this);
           }
         } else if (command.type === "street-chaos-stop") {
+          if (vehicleSpeedControlMap.has(this)) this._unscaleAmbientVehiclesForModeSwap();
           endStreetChaos(this);
+          if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
           if (this.mode === "manual") {
             manualControlMap.delete(this);
             driveNitroMap.delete(this);
@@ -85082,6 +86883,7 @@
           }
         } else if (command.type === "street-chaos-event") {
           result = Boolean(triggerStreetChaosEvent(this, command.kind));
+          if (vehicleSpeedControlMap.has(this)) this._applyVehicleSpeedControl();
         } else if (command.type === "street-chaos-driver") {
           const mode = command.mode ?? command.driverMode ?? command.driver;
           setStreetChaosDriver(this, mode);
@@ -85107,8 +86909,59 @@
           validatePracticeCommand(command, training || command.variant === "arcade", training);
           const resumeMode = this.mode;
           const resumeTrip = resumeMode === "auto" && Boolean(this.destination) && this.player.path.length > 1;
-          beginStreetPursuit(this, command.level, command.variant, command.config);
+          const speedState = vehicleSpeedControlMap.get(this);
+          if (speedState) {
+            const curModel = this.player.vehicleModel === KING_LONG_MICROBUS_ID ? KING_LONG_MICROBUS_ID : JETOUR_T2_ID;
+            this.player.maxSpeed = computeUnscaledFreePlayerMaxSpeed(this, curModel);
+            this.player.spec = cityPlayerSpec(this.config, curModel);
+            setActorSpeedControlInfo(this.player, null);
+            if (this.district && speedState.baseDistrictDrivingRoads) {
+              this.district.drivingRoads = speedState.baseDistrictDrivingRoads;
+              this.drivingRoads = speedState.baseDistrictDrivingRoads;
+            }
+            for (let i = 0; i < this.actors.length; i++) {
+              const actor = this.actors[i];
+              if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+              const base = actorBaseMaxSpeedMap.get(actor);
+              if (base !== void 0) actor.maxSpeed = base;
+            }
+            speedState.baseChaseMaxSpeed = null;
+            speedState.baseChaseSpec = null;
+            speedState.surviveSpecialCaps = null;
+          }
+          try {
+            beginStreetPursuit(this, command.level, command.variant, command.config);
+          } catch (err) {
+            if (speedState) this._applyVehicleSpeedControl(speedState);
+            throw err;
+          }
           const { pursuit } = this;
+          if (speedState) {
+            if (pursuit.gta) {
+              speedState.baseChaseMaxSpeed = this.player.maxSpeed;
+              speedState.baseChaseSpec = { ...this.player.spec };
+              setGtaSpeedControlMeta(pursuit.gta, {
+                scale: speedState.scale,
+                scope: speedState.scope,
+                trafficScale: speedState.scope === "all" ? speedState.scale : 1,
+                baseFairPatrolMaxSpeedMps: pursuit.gta.fairPatrolMaxSpeedMps
+              });
+            }
+            if (pursuit.survive) {
+              const special = /* @__PURE__ */ new Set();
+              for (let i = 0; i < this.actors.length; i++) {
+                const actor = this.actors[i];
+                if (!actor || actor === this.player || actor.type !== "vehicle") continue;
+                if (pursuit.patrols?.has(actor)) continue;
+                const base = actorBaseMaxSpeedMap.get(actor);
+                if (base !== void 0 && Math.abs(actor.maxSpeed - base) > 1e-4) {
+                  special.add(actor);
+                }
+              }
+              speedState.surviveSpecialCaps = special;
+            }
+            this._applyVehicleSpeedControl(speedState);
+          }
           if (pack) this.configurePackDriver(command);
           else if (command.learn) pursuit.learner = this.arcadeLearner ??= createArcadeLearner(this.config.seed);
           pursuit.resumeMode = resumeMode;
@@ -85372,6 +87225,13 @@
       if (record)
         this.events.push({ tick: this.tick, command: structuredClone(command) });
       if (command.type === "drive") {
+        const speedState = vehicleSpeedControlMap.get(this);
+        if (speedState) {
+          const emgRun = getActiveEmergencyScenarioRun(this);
+          if (emgRun !== speedState.lastEmgRun) {
+            this._applyVehicleSpeedControl(speedState);
+          }
+        }
         manualControlMap.delete(this);
         const rawTargetSpeed = Number(command.targetSpeed) || 0;
         const microbus = this.player.vehicleModel === KING_LONG_MICROBUS_ID;
@@ -85477,11 +87337,28 @@
     districtDrivingCommand(actor, requested, ownMotion, nowS, usePlannedPath = true) {
       const liveManualPlayer = this.config?.manualDriveProfile === LIVE_MANUAL_DRIVE_PROFILE && actor === this.player && this.mode === "manual";
       if (liveManualPlayer) initializeDistrictActor(this, actor);
-      const behavior = liveManualPlayer ? {
-        ...requested,
-        reason: requested.reason ?? manualDriveReason(actor, requested),
-        blockedBy: requested.blockedBy ?? null
-      } : capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+      const speedState = !liveManualPlayer && actor === this.player ? vehicleSpeedControlMap.get(this) : null;
+      const swapPlayerRoads = Boolean(
+        speedState && this.district && speedState.playerDrivingRoads && speedState.playerDrivingRoads !== this.district.drivingRoads
+      );
+      let behavior;
+      if (liveManualPlayer) {
+        behavior = {
+          ...requested,
+          reason: requested.reason ?? manualDriveReason(actor, requested),
+          blockedBy: requested.blockedBy ?? null
+        };
+      } else if (swapPlayerRoads) {
+        const prevRoads = this.district.drivingRoads;
+        this.district.drivingRoads = speedState.playerDrivingRoads;
+        try {
+          behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+        } finally {
+          this.district.drivingRoads = prevRoads;
+        }
+      } else {
+        behavior = capCityEncounter(this, actor, districtTrafficCommand(this, actor, requested));
+      }
       const previousState = this.districtSpeedState;
       const predictive = actor === this.player && this.mode === "auto";
       const composed = predictive ? composeDistrictSpeed(behavior, {
@@ -85551,6 +87428,13 @@
     resumeStreetDrive() {
       this.mode = this.pursuit.resumeMode;
       this.input = { targetSpeed: 0, steer: 0 };
+      const speedState = vehicleSpeedControlMap.get(this);
+      if (speedState) {
+        speedState.baseChaseMaxSpeed = null;
+        speedState.baseChaseSpec = null;
+        speedState.surviveSpecialCaps = null;
+        this._applyVehicleSpeedControl(speedState);
+      }
       const goal = this.destination;
       const path = goal && this.pursuit.resumeTrip ? this.planDistrictTrip(this.player, goal) : [];
       this.player.path = path;
@@ -85852,6 +87736,13 @@
       }
     }
     step() {
+      const speedState = vehicleSpeedControlMap.get(this);
+      if (speedState && !(this.pursuit?.phase === "running" && this.pursuit.gta)) {
+        const emgRun = getActiveEmergencyScenarioRun(this);
+        if (emgRun !== speedState.lastEmgRun) {
+          this._applyVehicleSpeedControl(speedState);
+        }
+      }
       if (this.pursuit?.gta && this.pursuit.phase !== "running") this.pursuit.stepEvents.length = 0;
       if (stepPackReview(this)) return;
       if (this.environment === "pursuit" && this.pursuit.phase !== "running") return;
@@ -85998,8 +87889,18 @@
       _stepCtx.reserved = reserved;
       _stepCtx.movedPosePool = movedPosePool;
       _stepCtx.movedPoseIdx = movedPoseIdx;
+      const activeEmgRun = metroV5 && !chaosOn ? Boolean(getActiveEmergencyScenarioRun(this)) : false;
       for (let actorIdx = 0; actorIdx < this.actors.length; actorIdx++) {
         const actor = this.actors[actorIdx];
+        if (activeEmgRun && actor !== this.player && !actor.emergencyRole && (this.tick + actorIdx & 7) !== 0 && (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 > 140 * 140) {
+          if (actor.previous) {
+            actor.previous.x = actor.x;
+            actor.previous.z = actor.z;
+            actor.previous.heading = actor.heading;
+            actor.previous.speed = actor.speed;
+          }
+          continue;
+        }
         if (actor.type === "pedestrian") {
           this._stepPedestrianActor(actor, actorIdx, _stepCtx);
         } else if (metroV5 && actor !== this.player && !chaosOn && !actor.spec?.contactResponse && !(this.config?.interactionProfile === WHEEL_SCRUB_MODE && this._activeJoltActors?.has(actor))) {
@@ -86030,9 +87931,9 @@
         saveStepPreviousPose(actor);
       }
       const actorDistSq = ambientMetroV5 ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 : 0;
-      const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
+      const strideMask = actorDistSq > 115 * 115 ? 15 : actorDistSq > 62 * 62 ? 7 : 3;
       const nonStrideTick = ambientMetroV5 && (this.tick + actorIdx & strideMask) !== 0;
-      const cachedCarEntry = nonStrideTick && actorDistSq > 95 * 95 ? distantWorldVehicleCmdCache.get(actor) : null;
+      const cachedCarEntry = nonStrideTick && actorDistSq > 48 * 48 && !actor.emergencyRole ? distantWorldVehicleCmdCache.get(actor) : null;
       let next;
       if (cachedCarEntry && this.tick - cachedCarEntry.tick <= strideMask && actor.reason !== "road-boundary" && actor.districtSources?.appliedSource !== "physical-guard" && actor.path.length > 2) {
         const appliedCommand = cachedCarEntry.cmd;
@@ -86228,10 +88129,10 @@
       }
       const isExplicitMotionActor = cityIntegrity && Boolean(actor.motionMode && actor.motionMode !== "ambient");
       const actorDistSq = ambientMetroV5 && actor !== this.player && !isExplicitMotionActor ? (actor.x - playerStartX) ** 2 + (actor.z - playerStartZ) ** 2 : 0;
-      const strideMask = actorDistSq > 135 * 135 ? 15 : actorDistSq > 80 * 80 ? 7 : 3;
+      const strideMask = actorDistSq > 115 * 115 ? 31 : actorDistSq > 60 * 60 ? 15 : 3;
       const nonStrideTick = ambientMetroV5 && !isExplicitMotionActor && (this.tick + actorIdx & strideMask) !== 0;
       let next;
-      const farPedFast = nonStrideTick && actorDistSq > 80 * 80 && !isCrowdAheadPedestrian(actor) && actor.motionMode !== "stop";
+      const farPedFast = nonStrideTick && actorDistSq > 36 * 36 && !actor.emergencyRole && !isCrowdAheadPedestrian(actor) && actor.motionMode !== "stop";
       const canRampFromRest = cityIntegrity && (actor.pause ?? 0) === 0 && Boolean(actor.target) && (actor.motionMode === "jog" || actor.motionMode === "walk" || actor.reason === "walking" || actor.reason === "crossing" || actor.reason === "district-parallel");
       if (farPedFast && actor.speed === 0 && !canRampFromRest) {
         if ((actor.pause ?? 0) > 0) {
@@ -86268,17 +88169,31 @@
           const stepM = nextSpeed * STEP;
           const candX = actor.x + Math.sin(nextH) * stepM;
           const candZ = actor.z + Math.cos(nextH) * stepM;
+          const veryFarPed = !chaosOn && !actor.emergencyRole && actorDistSq > 50 * 50;
+          if (veryFarPed && (distantPedClearUntilMap.get(actor) ?? -99) >= this.tick) {
+            actor.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
+            actor.accelerationMps2 = (nextSpeed - actor.speed) / STEP;
+            actor.speed = nextSpeed;
+            actor.heading = nextH;
+            actor.x = candX;
+            actor.z = candZ;
+            actor.motionTimeS = (this.tick + 1) * STEP;
+            actor.distance += stepM;
+            actor.wait = cityIntegrity && stepM < 1e-3 ? actor.wait + STEP : 0;
+            return;
+          }
           const cacheKey = actor.body ?? actor;
           const stCache = cachedContactStatics(this, actor, cacheKey, (actor.radius ?? 0.38) + 1.38, 0.12);
           const nearRes = reserved.nearInto(actor, chaosOn ? 6.5 : 4, _reservedNearScratch);
           const rSelf = actor.radius ?? 0.38;
+          const extraFarPad = veryFarPed ? 0.12 : 0;
           let hasCloseBody = false;
           if (stCache.statics.length > 0) {
             const pedMinX = actor.x < candX ? actor.x : candX;
             const pedMaxX = actor.x > candX ? actor.x : candX;
             const pedMinZ = actor.z < candZ ? actor.z : candZ;
             const pedMaxZ = actor.z > candZ ? actor.z : candZ;
-            const pedPadBase = Math.abs(rSelf) + 0.12 + 1e-5;
+            const pedPadBase = Math.abs(rSelf) + 0.12 + extraFarPad + 1e-5;
             const candProbe = _pedEndProbe, startProbe = _pedStartProbe;
             candProbe.x = candX;
             candProbe.z = candZ;
@@ -86292,7 +88207,7 @@
               if (st.x < pedMinX - stSpan || st.x > pedMaxX + stSpan || st.z < pedMinZ - stSpan || st.z > pedMaxZ + stSpan) {
                 continue;
               }
-              if (overlaps(candProbe, st, 0.12) || overlaps(startProbe, st, 0.12)) {
+              if (overlaps(candProbe, st, 0.12 + extraFarPad) || overlaps(startProbe, st, 0.12 + extraFarPad)) {
                 hasCloseBody = true;
                 break;
               }
@@ -86305,13 +88220,13 @@
               const dx = other.x - candX;
               const dz = other.z - candZ;
               if (other.type === "pedestrian") {
-                const lim = rSelf + (other.radius ?? 0.38) + 0.13;
+                const lim = rSelf + (other.radius ?? 0.38) + 0.13 + extraFarPad;
                 if (Math.abs(dx) <= lim && Math.abs(dz) <= lim && dx * dx + dz * dz <= lim * lim) {
                   hasCloseBody = true;
                   break;
                 }
               } else {
-                const vReach = chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65;
+                const vReach = (chaosOn && other.length > 5.5 ? other.length * 0.5 + 1.55 : 3.65) + extraFarPad;
                 if (Math.abs(dx) <= vReach && Math.abs(dz) <= vReach) {
                   hasCloseBody = true;
                   break;
@@ -86320,6 +88235,10 @@
             }
           }
           if (!hasCloseBody) {
+            if (veryFarPed) {
+              const completelyOpen = stCache.statics.length === 0 && nearRes.length === 0;
+              distantPedClearUntilMap.set(actor, this.tick + (completelyOpen ? 11 : 3));
+            }
             const actualMoved = stCache.statics.length > 0 ? Math.hypot(actor.x - candX, actor.z - candZ) : stepM;
             actor.turnRateRadS = angleDelta(nextH, actor.heading) / STEP;
             actor.accelerationMps2 = (nextSpeed - actor.speed) / STEP;
@@ -86656,7 +88575,22 @@
               }
             }
           } else if (metroV5 && !this.pursuit && actor === this.player && this.mode === "auto" && !controlledTest && this.config?.vehicleDynamics === "city-realism-v1" && this.config.unifiedDriver !== false && !(this.districtCase && this.districtCase.id !== "ambient") && actor.path.length > 1) {
-            const unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+            const pSpeedState = vehicleSpeedControlMap.get(this);
+            const swapUnifiedRoads = Boolean(
+              pSpeedState && this.district && pSpeedState.playerDrivingRoads && pSpeedState.playerDrivingRoads !== this.district.drivingRoads
+            );
+            let unified;
+            if (swapUnifiedRoads) {
+              const prevRoads = this.district.drivingRoads;
+              this.district.drivingRoads = pSpeedState.playerDrivingRoads;
+              try {
+                unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+              } finally {
+                this.district.drivingRoads = prevRoads;
+              }
+            } else {
+              unified = stepUnifiedDriver(this, actor, command, CITY_CRUISE_STRATEGY);
+            }
             if (this.district) freezePath(actor.path);
             command = {
               ...command,
@@ -87380,6 +89314,7 @@
           "street-chaos-stop",
           "street-chaos-event",
           "street-chaos-driver",
+          "vehicle-speed-control",
           "manual"
         ].includes(event2.command?.type) || event2.command.type === "vehicle-test" && (data.environment !== "vehicle" || !["run", "reset"].includes(event2.command.operation) || event2.command.heavy !== void 0 && typeof event2.command.heavy !== "boolean") || event2.command.type === "player-vehicle" && (data.environment !== "metro" || !isPlayerVehicleModel(event2.command.model)) || event2.command.type === "pursuit-driver-physics" && (data.environment !== "metro" || typeof event2.command.active !== "boolean"))
           throw new Error("Invalid replay event");
@@ -102335,7 +104270,7 @@ ${CEL_PARS_CHUNK}`
   var GRAND_PREWARM_RADIUS = 136;
   var GRAND_RELEASE_RADIUS = 108;
   var GRAND_CACHE_RADIUS = 1200;
-  var MAX_CACHED_CELLS = 48;
+  var MAX_CACHED_CELLS = 128;
   var MAX_CACHED_CELLS_HIGH_VRAM = 128;
   var METRO_BUDGET = { maxDrawCalls: 96, maxTriangles: 17e4 };
   var METRO_V5_BUDGET = { maxDrawCalls: 75, maxTriangles: 26e4 };
@@ -106765,7 +108700,8 @@ ${CEL_PARS_CHUNK}`
     hash4 = Math.imul(hash4 ^ hash4 >>> 16, 2146121005);
     return (hash4 ^ hash4 >>> 15) >>> 0;
   }
-  function createCityPropsView(scene, world2) {
+  function createCityPropsView(scene, world2, options2 = {}) {
+    const lowPower = Boolean(options2?.lowPower);
     const root = new Group();
     root.name = "city-solid-reactive-props";
     scene.add(root);
@@ -106817,6 +108753,30 @@ ${CEL_PARS_CHUNK}`
     const ficusUpperCrown = createNileFicusUpperCrownGeometry();
     const signalPoleGeo = createCairoSignalPoleGeometry();
     const signalLensGeo = createCairoSignalLensesGeometry();
+    const ensureBatch = (geometry, mat, castShadow = true, cap = 512) => {
+      const key3 = `${geometry.uuid}:${mat.uuid}`;
+      let batch = batches.get(key3);
+      if (!batch) {
+        batch = new InstancedMesh(geometry, mat, cap);
+        batch.name = `city-prop-batch-${batches.size}`;
+        batch.count = 0;
+        batch.userData.prewarmInstanceCount = 1;
+        batch.frustumCulled = false;
+        batch.castShadow = castShadow;
+        batch.receiveShadow = castShadow;
+        batch.instanceMatrix.setUsage(DynamicDrawUsage);
+        batches.set(key3, batch);
+        root.add(batch);
+      }
+      return batch;
+    };
+    for (const boxMat of [stone, dark, espressoEnamel, cedar, ochreTrim, cedarDark, canvasIvory, ...canopyMats, ...crateMats]) {
+      ensureBatch(box7, boxMat, true, 512);
+    }
+    for (const treeGeo of [palmLowerTrunk, palmUpperCrown, ficusLowerTrunk, ficusUpperCrown, signalPoleGeo]) {
+      ensureBatch(treeGeo, treeVertexMat, true, 512);
+    }
+    ensureBatch(signalLensGeo, signalLensMat, false, 256);
     [box7, palmLowerTrunk, palmUpperCrown, ficusLowerTrunk, ficusUpperCrown, signalPoleGeo, signalLensGeo].forEach((g) => geometries.add(g));
     const add = (parent, geometry, mat, x, y, z, width, height, length, castShadow = true) => {
       const mesh = new Mesh(geometry, mat);
@@ -106841,12 +108801,13 @@ ${CEL_PARS_CHUNK}`
       const group = new Group();
       const s = entry2.scale;
       const spread = 0.96 + 0.08 * (entry2.yaw / (Math.PI * 2) % 1);
+      const castPalmShadow = !lowPower;
       group.position.set(entry2.x, entry2.y, entry2.z);
-      const collar = add(group, box7, stone, 0, 0.05 * s, 0, 1.24 * s, 0.1 * s, 1.24 * s, true);
-      const bed = add(group, box7, dark, 0, 0.068 * s, 0, 0.92 * s, 0.06 * s, 0.92 * s, true);
-      const trunk = add(group, palmLowerTrunk, treeVertexMat, 0, 0, 0, s, s, s, true);
+      const collar = add(group, box7, stone, 0, 0.05 * s, 0, 1.24 * s, 0.1 * s, 1.24 * s, castPalmShadow);
+      const bed = add(group, box7, dark, 0, 0.068 * s, 0, 0.92 * s, 0.06 * s, 0.92 * s, castPalmShadow);
+      const trunk = add(group, palmLowerTrunk, treeVertexMat, 0, 0, 0, s, s, s, castPalmShadow);
       trunk.rotation.y = entry2.yaw;
-      const crown = add(group, palmUpperCrown, treeVertexMat, 0, 2.35 * s, 0, s * spread, s, s * spread, true);
+      const crown = add(group, palmUpperCrown, treeVertexMat, 0, 2.35 * s, 0, s * spread, s, s * spread, castPalmShadow);
       crown.rotation.y = entry2.yaw;
       group.updateMatrix();
       group.updateMatrixWorld(true);
@@ -106953,8 +108914,10 @@ ${CEL_PARS_CHUNK}`
       if (staticsChanged || roadsChanged || anchorsMoved(anchors)) {
         rememberAnchors(anchors);
         const wanted = /* @__PURE__ */ new Set();
+        const siteEnterM = lowPower ? 82 : 180;
+        const siteReleaseM = lowPower ? 98 : 205;
         for (const site of sites2) {
-          const reach = residents.has(site.id) ? 205 : 180;
+          const reach = residents.has(site.id) ? siteReleaseM : siteEnterM;
           if (!anchors.some((a) => a && (a.x - site.x) ** 2 + (a.z - site.z) ** 2 <= reach * reach)) continue;
           wanted.add(site.id);
           let visual = residents.get(site.id) ?? built.get(site.id);
@@ -106984,8 +108947,10 @@ ${CEL_PARS_CHUNK}`
           if (!residents.has(id2)) built.delete(id2);
         }
         const wantedDecor = /* @__PURE__ */ new Set();
+        const decorEnterM = lowPower ? 88 : 210;
+        const decorReleaseM = lowPower ? 104 : 235;
         for (const entry2 of decorEntries) {
-          const reach = decorResidents.has(entry2.id) ? 235 : 210;
+          const reach = decorResidents.has(entry2.id) ? decorReleaseM : decorEnterM;
           if (!anchors.some((a) => a && (a.x - entry2.x) ** 2 + (a.z - entry2.z) ** 2 <= reach * reach)) continue;
           wantedDecor.add(entry2.id);
           let dVis = decorResidents.get(entry2.id) ?? decorBuilt.get(entry2.id);
@@ -107020,20 +108985,14 @@ ${CEL_PARS_CHUNK}`
       if (!dirty) return;
       for (const batch of batches.values()) batch.count = 0;
       const packVisualMeshes = (meshes) => {
+        const minCap = Math.min(512, Math.max(64, (residents.size + decorResidents.size) * 4));
         for (const part of meshes) {
-          const key3 = `${part.geometry.uuid}:${part.material.uuid}`;
-          let batch = batches.get(key3);
-          if (!batch) {
-            const cap = Math.max(64, (sites2.length + decorEntries.length) * 4);
-            batch = new InstancedMesh(part.geometry, part.material, cap);
-            batch.name = `city-prop-batch-${batches.size}`;
-            batch.count = 0;
-            batch.frustumCulled = false;
-            batch.castShadow = part.castShadow;
-            batch.receiveShadow = part.receiveShadow;
-            batch.instanceMatrix.setUsage(DynamicDrawUsage);
-            batches.set(key3, batch);
-            root.add(batch);
+          let batch = ensureBatch(part.geometry, part.material, part.castShadow, minCap);
+          if (batch.instanceMatrix.count < minCap) {
+            root.remove(batch);
+            batch.dispose();
+            batches.delete(`${part.geometry.uuid}:${part.material.uuid}`);
+            batch = ensureBatch(part.geometry, part.material, part.castShadow, minCap);
           }
           if (batch.count < batch.instanceMatrix.count) {
             batch.setMatrixAt(batch.count++, part.matrixWorld);
@@ -108607,6 +110566,14 @@ ${CEL_PARS_CHUNK}`
       mesh.frustumCulled = false;
       mesh.raycast = noRaycast2;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+      pose5.position.set(0, -50, 0);
+      pose5.rotation.set(0, 0, 0);
+      pose5.scale.set(1e-3, 1e-3, 1e-3);
+      pose5.updateMatrix();
+      mesh.setMatrixAt(0, pose5.matrix);
+      mesh.setColorAt(0, tint.setHex(16777215));
+      mesh.instanceColor.setUsage(DynamicDrawUsage);
+      mesh.userData.prewarmInstanceCount = 1;
       layer4.add(mesh);
       batches.push(mesh);
       return mesh;
@@ -108850,6 +110817,7 @@ ${CEL_PARS_CHUNK}`
     }
     return {
       layer: layer4,
+      batches,
       appearance,
       update,
       diagnostics,
@@ -108985,13 +110953,14 @@ ${CEL_PARS_CHUNK}`
     return [forward3, back];
   }
   function twoToneShell(source, unitType = "cruiser") {
-    const { position: position3, normal: normal3, color } = source.attributes;
+    const { position: position3, normal: normal3, color, uv } = source.attributes;
     if (!position3 || !normal3 || !color || source.index || !source.boundingBox) return null;
     const { min, max } = source.boundingBox;
     const height = max.y - min.y, length = max.z - min.z;
     const centerZ = (max.z + min.z) / 2;
     if (!positive(height) || !positive(length)) return null;
     const read = (attribute, i) => [attribute.getX(i), attribute.getY(i), attribute.getZ(i)];
+    const readUv = uv ? (i) => [uv.getX(i), uv.getY(i)] : null;
     let top = -1;
     let bestY = -Infinity;
     for (let idx = 0; idx < position3.count; idx++) {
@@ -109010,20 +110979,27 @@ ${CEL_PARS_CHUNK}`
     const isSwat = unitType === "swat";
     const ink = new Color(isSwat ? 2505302 : 2835043).toArray();
     const chalk = new Color(DRIVE_PALETTE.policeCrispWhite).toArray();
-    const positions = [], normals = [], colors3 = [];
-    const emit = (points, n, rgb2) => {
-      for (let i = 1; i < points.length - 1; i++)
-        for (const point5 of [points[0], points[i], points[i + 1]]) {
+    const positions = [], normals = [], colors3 = [], uvs = [];
+    const emit = (points, n, rgb2, triUvs = null) => {
+      for (let i = 1; i < points.length - 1; i++) {
+        const idxs = [0, i, i + 1];
+        for (const k of idxs) {
+          const point5 = points[k];
           positions.push(...point5);
           normals.push(...n);
           colors3.push(...rgb2);
+          if (readUv) {
+            const u = triUvs?.[k] ?? CAIRO_ATLAS_WHITE_UV;
+            uvs.push(u[0], u[1]);
+          }
         }
+      }
     };
     for (let i = 0; i < position3.count; i += 3) {
       const points = [read(position3, i), read(position3, i + 1), read(position3, i + 2)];
       const n = read(normal3, i), rgb2 = read(color, i);
       if (!colorsMatch(rgb2, base)) {
-        emit(points, n, rgb2);
+        emit(points, n, rgb2, readUv ? [readUv(i), readUv(i + 1), readUv(i + 2)] : null);
         continue;
       }
       const y = (points.reduce((sum, p) => sum + p[1], 0) / 3 - min.y) / height;
@@ -109051,7 +111027,9 @@ ${CEL_PARS_CHUNK}`
         emit(points, n, ink);
       }
     }
-    return new BufferGeometry().setAttribute("position", new Float32BufferAttribute(positions, 3)).setAttribute("normal", new Float32BufferAttribute(normals, 3)).setAttribute("color", new Float32BufferAttribute(colors3, 3));
+    const geom = new BufferGeometry().setAttribute("position", new Float32BufferAttribute(positions, 3)).setAttribute("normal", new Float32BufferAttribute(normals, 3)).setAttribute("color", new Float32BufferAttribute(colors3, 3));
+    if (readUv) geom.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+    return geom;
   }
   function diffuserProfile() {
     const outline2 = new Shape();
@@ -109077,7 +111055,8 @@ ${CEL_PARS_CHUNK}`
     profile.scale(1 / x, 1 / y, 1 / z);
     return profile;
   }
-  function fitPatrolKit(kit, source, actorRoot, actor, style) {
+  var _patrolRoofMetricsCache = /* @__PURE__ */ new WeakMap();
+  function measurePatrolSourceMetrics(source, actorRoot) {
     actorRoot.updateWorldMatrix(true, true);
     const toLocal = actorRoot.matrixWorld.clone().invert();
     const bounds2 = new Box3();
@@ -109091,21 +111070,14 @@ ${CEL_PARS_CHUNK}`
       pick2.push(part);
       if (part.material?.name === "paint") painted.push(part);
     });
-    if (bounds2.isEmpty()) return false;
+    if (bounds2.isEmpty()) return null;
     const size2 = bounds2.getSize(new Vector3());
     const center = bounds2.getCenter(new Vector3());
-    const width = Math.min(size2.x, actor.width);
-    const length = Math.min(size2.z, actor.length);
-    if (!positive(width) || !positive(length) || !positive(size2.y)) return false;
-    const rush = style === "rush", cinematic = style === "cinematic";
-    const barWidth = width * (cinematic ? 0.58 : 0.68);
-    const barDepth = length * (cinematic ? 0.056 : rush ? 0.095 : 0.072);
-    const barHeight = size2.y * (cinematic ? 0.026 : 0.055);
-    const lensHeight = size2.y * (cinematic ? 0.052 : rush ? 0.112 : 0.084);
-    const barZ = center.z - length * 0.055;
+    if (!positive(size2.x) || !positive(size2.y) || !positive(size2.z)) return null;
+    const probeZ = center.z - size2.z * 0.055;
     let roofTopY = bounds2.max.y;
     const roofRay = new Raycaster(
-      new Vector3(center.x, bounds2.max.y + 0.6, barZ).applyMatrix4(actorRoot.matrixWorld),
+      new Vector3(center.x, bounds2.max.y + 0.6, probeZ).applyMatrix4(actorRoot.matrixWorld),
       new Vector3(0, -1, 0).transformDirection(actorRoot.matrixWorld).normalize(),
       0.01,
       1.4
@@ -109115,6 +111087,36 @@ ${CEL_PARS_CHUNK}`
       const localHitY = roofHit.point.clone().applyMatrix4(toLocal).y;
       if (localHitY > bounds2.min.y + size2.y * 0.72) roofTopY = localHitY;
     }
+    return { bounds: bounds2, size: size2, center, roofTopY, toLocal, pick: pick2, painted };
+  }
+  function fitPatrolKit(kit, source, actorRoot, actor, style) {
+    const cacheGeom = kit.liveryShell ? kit.originalShell ?? kit.liveryShell.geometry : null;
+    let metrics = cacheGeom ? _patrolRoofMetricsCache.get(cacheGeom) : null;
+    if (!metrics) {
+      const measured2 = measurePatrolSourceMetrics(source, actorRoot);
+      if (!measured2) return false;
+      if (cacheGeom) {
+        metrics = {
+          size: measured2.size,
+          center: measured2.center,
+          minY: measured2.bounds.min.y,
+          roofTopY: measured2.roofTopY
+        };
+        _patrolRoofMetricsCache.set(cacheGeom, metrics);
+      } else {
+        metrics = measured2;
+      }
+    }
+    const { size: size2, center, roofTopY } = metrics;
+    const width = Math.min(size2.x, actor.width);
+    const length = Math.min(size2.z, actor.length);
+    if (!positive(width) || !positive(length) || !positive(size2.y)) return false;
+    const rush = style === "rush", cinematic = style === "cinematic";
+    const barWidth = width * (cinematic ? 0.58 : 0.68);
+    const barDepth = length * (cinematic ? 0.056 : rush ? 0.095 : 0.072);
+    const barHeight = size2.y * (cinematic ? 0.026 : 0.055);
+    const lensHeight = size2.y * (cinematic ? 0.052 : rush ? 0.112 : 0.084);
+    const barZ = center.z - length * 0.055;
     kit.housing.scale.set(barWidth, barHeight, barDepth);
     kit.housing.position.set(center.x, roofTopY + barHeight * 0.5, barZ);
     if (kit.centerMount) {
@@ -109138,6 +111140,7 @@ ${CEL_PARS_CHUNK}`
       kit.stripe.visible = false;
       return true;
     }
+    const { bounds: bounds2, toLocal, pick: pick2, painted } = metrics;
     const ray = new Raycaster();
     const origin = new Vector3();
     const direction3 = new Vector3();
@@ -109322,7 +111325,7 @@ ${CEL_PARS_CHUNK}`
       root.visible = false;
       const housing = new Mesh(box7, paints.casing);
       housing.name = "pursuit-lightbar-housing";
-      housing.castShadow = true;
+      housing.castShadow = false;
       const lenses = staticLenses.map((material2) => new Mesh(box7, material2));
       for (const [i, lens] of lenses.entries())
         lens.name = i ? "pursuit-lightbar-red" : "pursuit-lightbar-blue";
@@ -109581,10 +111584,11 @@ ${CEL_PARS_CHUNK}`
         if (source) {
           const hitSpec = getPatrolVisualDamage(actor);
           const healthLoss = positive(actor.maxHealth) && finite7(actor.health) ? MathUtils.clamp((actor.maxHealth - actor.health) / actor.maxHealth, 0, 1) : 0;
-          const frontDmg = Math.max(hitSpec?.front ?? 0, wrecked ? 0.72 : healthLoss * 0.65);
-          const rearDmg = hitSpec?.rear ?? 0;
-          const leftDmg = hitSpec?.left ?? 0;
-          const rightDmg = hitSpec?.right ?? 0;
+          const q = (v3) => v3 <= 5e-3 ? 0 : Math.round(v3 * 40) / 40;
+          const frontDmg = q(Math.max(hitSpec?.front ?? 0, wrecked ? 0.72 : healthLoss * 0.65));
+          const rearDmg = q(hitSpec?.rear ?? 0);
+          const leftDmg = q(hitSpec?.left ?? 0);
+          const rightDmg = q(hitSpec?.right ?? 0);
           const damage2 = kit.damage;
           if (damage2.front !== frontDmg || damage2.rear !== rearDmg || damage2.left !== leftDmg || damage2.right !== rightDmg || damage2.wrecked !== wrecked) {
             damage2.front = frontDmg;
@@ -109684,23 +111688,37 @@ ${CEL_PARS_CHUNK}`
       contactCircle.dispose();
       for (const paint of Object.values(paints)) paint.dispose();
       survivalEffects?.dispose();
+      prewarmHaloMat?.dispose();
+      prewarmHaloMat = null;
       for (const pair of rushLenses ?? []) for (const lens of pair) lens.dispose();
       for (const lens of new Set(cinematicLenses?.flat())) lens.dispose();
     }
     let prewarmedDefaultShells = false;
+    let prewarmHaloMat = null;
+    const prewarmLiveryMaterials = /* @__PURE__ */ new Set();
     function prewarmMaterials(targetGroup, metroModels = null) {
       if (disposed || !targetGroup) return () => {
       };
+      survivalEffects ??= createSurvivalEffects(layer4);
+      const prevSurvVis = survivalEffects.layer.visible;
+      const savedSurvCounts = [];
+      survivalEffects.layer.visible = true;
+      for (const b of survivalEffects.batches ?? EMPTY2) {
+        savedSurvCounts.push([b, b.count]);
+        if (b.count === 0) b.count = 1;
+      }
       if (metroModels?.acquire && !prewarmedDefaultShells) {
         prewarmedDefaultShells = true;
         for (const [kind, width, length, height] of [
           ["sedan", 1.9, 4.5, 1.47],
+          ["taxi", 1.9, 4.5, 1.47],
           ["suv", 2, 4.7, 1.84],
-          ["van", 2.05, 5.1, 2.05]
+          ["van", 2.05, 5.1, 2.05],
+          ["pickup", 2, 5, 1.82],
+          ["truck", 2.35, 6.2, 2.55]
         ]) prewarmActorShell({ kind, phase: 0, width, length, height }, metroModels);
       }
-      const tempDisposables = [];
-      const haloMat = new SpriteMaterial({
+      prewarmHaloMat ??= new SpriteMaterial({
         map: sharedGlowTexture(),
         color: 3907327,
         transparent: true,
@@ -109709,15 +111727,16 @@ ${CEL_PARS_CHUNK}`
         depthWrite: false,
         toneMapped: false
       });
-      tempDisposables.push(haloMat);
-      const haloSprite = new Sprite(haloMat);
+      const haloSprite = new Sprite(prewarmHaloMat);
       targetGroup.add(haloSprite);
+      const diffGeom = diffuser ??= diffuserProfile();
       for (const mat of [
         paints.casing,
         paints.centerMount,
         paints.coolLens,
         paints.warmLens,
         paints.trim,
+        paints.shoulder,
         paints.closure,
         paints.gtaPatrol,
         paints.gtaInterceptor,
@@ -109733,13 +111752,29 @@ ${CEL_PARS_CHUNK}`
         const m2 = new Mesh(box7, mat);
         m2.castShadow = true;
         m2.receiveShadow = true;
-        targetGroup.add(m1, m2);
+        const m3 = new Mesh(diffGeom, mat);
+        m3.castShadow = true;
+        m3.receiveShadow = true;
+        targetGroup.add(m1, m2, m3);
+      }
+      const firstLiveryGeom = patrolShells.values().next().value ?? null;
+      if (firstLiveryGeom && prewarmLiveryMaterials.size > 0) {
+        for (const lMat of prewarmLiveryMaterials) {
+          const lm1 = new Mesh(firstLiveryGeom, lMat);
+          lm1.castShadow = false;
+          lm1.receiveShadow = false;
+          const lm2 = new Mesh(firstLiveryGeom, lMat);
+          lm2.castShadow = true;
+          lm2.receiveShadow = true;
+          targetGroup.add(lm1, lm2);
+        }
       }
       const refl = new Mesh(warningStripes, paints.reflector);
       const ring = new Mesh(contactCircle, paints.contact);
       targetGroup.add(refl, ring);
       return () => {
-        for (const d of tempDisposables) d.dispose();
+        for (const [b, cnt] of savedSurvCounts) b.count = cnt;
+        if (survivalEffects) survivalEffects.layer.visible = prevSurvVis;
       };
     }
     function prewarmActorShell(actor, metroModels) {
@@ -109747,7 +111782,25 @@ ${CEL_PARS_CHUNK}`
       try {
         const sample = metroModels.acquire(actor);
         const shell = sample?.visual?.getObjectByName?.("traffic-shell");
-        if (shell?.isMesh && shell.geometry) liveryFor(shell.geometry);
+        if (shell?.isMesh && shell.geometry) {
+          if (shell.material) prewarmLiveryMaterials.add(shell.material);
+          liveryFor(shell.geometry, "cruiser");
+          liveryFor(shell.geometry, "swat");
+          if (!_patrolRoofMetricsCache.has(shell.geometry) && sample.visual) {
+            const holder = new Group();
+            holder.add(sample.visual);
+            const measured2 = measurePatrolSourceMetrics(sample.visual, holder);
+            if (measured2) {
+              _patrolRoofMetricsCache.set(shell.geometry, {
+                size: measured2.size,
+                center: measured2.center,
+                minY: measured2.bounds.min.y,
+                roofTopY: measured2.roofTopY
+              });
+            }
+            holder.remove(sample.visual);
+          }
+        }
         if (sample?.entry) metroModels.release(sample.entry);
       } catch {
       }
@@ -110312,7 +112365,7 @@ ${CEL_PARS_CHUNK}`
       mesh.count = 0;
       mesh.visible = false;
       mesh.userData.prewarmInstanceCount = 1;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.raycast = noRaycast3;
@@ -123147,9 +125200,10 @@ ${CEL_PARS_CHUNK}`
     return merged2;
   }
   var MetroSilhouettes = class {
-    constructor(scene, { markPatrols = false } = {}) {
+    constructor(scene, { markPatrols = false, lowPower = false } = {}) {
       this.scene = scene;
       this.markPatrols = markPatrols;
+      this.lowPower = Boolean(lowPower);
       this.groups = /* @__PURE__ */ new Map();
       this.material = applyCelMaterial(
         new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.08 }),
@@ -123259,7 +125313,7 @@ ${CEL_PARS_CHUNK}`
           mesh = group.mesh = new InstancedMesh(group.geometry, this.material, cap);
           mesh.name = `metro-silhouettes-${kind}`;
           mesh.visible = old?.visible ?? true;
-          mesh.castShadow = true;
+          mesh.castShadow = !this.lowPower;
           mesh.receiveShadow = true;
           mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
           mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -123850,11 +125904,11 @@ ${CEL_PARS_CHUNK}`
       const scene = this.scene = new Scene();
       this.metro = world2.environment === "metro";
       this.cityStreetFinish = usesCityV4StreetFinish(world2);
-      this.facadeRelief = this.cityStreetFinish ? facadeRelief() : null;
+      this.facadeRelief = this.cityStreetFinish && !this.lowPower ? facadeRelief() : null;
       this.reliefMaterials = /* @__PURE__ */ new WeakSet();
       if (this.metro) {
         this.loadAsset = loadAsset;
-        this.metroSilhouettes = new MetroSilhouettes(scene);
+        this.metroSilhouettes = new MetroSilhouettes(scene, { lowPower: this.lowPower });
         this.metroModels = new MetroTrafficModels();
         this.metroParked = [];
         this.metroStalls = [];
@@ -124041,7 +126095,7 @@ ${CEL_PARS_CHUNK}`
           this.streetSurfaces.diagnostics.totalTriangles = this._terrainRoadDiagnostics.totalTriangles;
         }
       }
-      this.cityProps = world2.config?.cityPropProfile === CITY_PROP_PROFILE ? createCityPropsView(scene, world2) : null;
+      this.cityProps = world2.config?.cityPropProfile === CITY_PROP_PROFILE ? createCityPropsView(scene, world2, { lowPower: this.lowPower }) : null;
       if (this.cityProps) {
         for (const name of ["street-trees-trunks-instanced", "street-trees-canopies-instanced"]) {
           const mesh = scene.getObjectByName(name);
@@ -125050,35 +127104,49 @@ ${CEL_PARS_CHUNK}`
       this.metroPedestrianPoolSeeded ??= /* @__PURE__ */ new Set();
       this.metroPedestrianPoolCount ??= 0;
       let seeded = 0;
-      for (const [url, source] of this.metroAssets) {
-        if (seeded >= limit) break;
-        if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
-        let list = this.metroPedestrianPool.get(url);
-        if (!list) {
-          list = [];
-          this.metroPedestrianPool.set(url, list);
-        }
-        if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
-          this.metroPedestrianPoolSeeded.add(url);
-          continue;
-        }
-        const name = source.name ?? "casual_man";
-        const dummyActor = { id: `pool-${name}`, type: "pedestrian", kind: name, speed: 1.2, phase: 0 };
-        dummyActor.body = createPedestrianBody(dummyActor);
-        try {
-          const visual = fit2(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
-          const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
-          list.push({ visual, rig });
-          this.metroPedestrianPoolCount++;
-          seeded++;
+      const samplePhases = [0.08, 0.52, 0.88];
+      while (seeded < limit && this.metroPedestrianPoolCount < 96) {
+        let progressed = false;
+        for (const [url, source] of this.metroAssets) {
+          if (seeded >= limit || this.metroPedestrianPoolCount >= 96) break;
+          if (!source?.gltf || !url.includes("/people/") || this.metroPedestrianPoolSeeded.has(url)) continue;
+          let list = this.metroPedestrianPool.get(url);
+          if (!list) {
+            list = [];
+            this.metroPedestrianPool.set(url, list);
+          }
           if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
             this.metroPedestrianPoolSeeded.add(url);
+            continue;
           }
-        } catch {
-          this.metroSkinnedCompiled ??= /* @__PURE__ */ new Set();
-          this.metroSkinnedCompiled.add(url);
-          this.metroPedestrianPoolSeeded.add(url);
+          const name = source.name ?? "casual_man";
+          const slotIdx = list.length;
+          const dummyActor = {
+            id: `pool-${name}-${slotIdx}`,
+            type: "pedestrian",
+            kind: name,
+            speed: 1.2,
+            phase: samplePhases[slotIdx % samplePhases.length]
+          };
+          dummyActor.body = createPedestrianBody(dummyActor);
+          try {
+            const visual = fit2(source.gltf.scene, Infinity, Infinity, dummyActor.body.heightM);
+            const rig = createPedestrianRig(visual, source.gltf.animations, dummyActor);
+            rig.update(dummyActor, 0);
+            list.push({ visual, rig });
+            this.metroPedestrianPoolCount++;
+            seeded++;
+            progressed = true;
+            if (list.length >= 3 || this.metroPedestrianPoolCount >= 96) {
+              this.metroPedestrianPoolSeeded.add(url);
+            }
+          } catch {
+            this.metroSkinnedCompiled ??= /* @__PURE__ */ new Set();
+            this.metroSkinnedCompiled.add(url);
+            this.metroPedestrianPoolSeeded.add(url);
+          }
         }
+        if (!progressed) break;
       }
     }
     // Settles (loaded or failed) once the HDR environment and the first pedestrian rigs exist, so one
@@ -125102,19 +127170,41 @@ ${CEL_PARS_CHUNK}`
         const puddle = this.world.terrain?.waterPuddles?.[0] ?? this.streetSurfaces?.reflectionPlanes?.[0];
         const origins = [this.world.player, { x: 0, z: 0 }, puddle];
         loads.push(this.egyptStreets.prebuildNearbyCells?.({ origins, radiusM: 3e3, budgetMs: 3e3, chunks: 6, signal: abort.signal }));
+      } else if (typeof window !== "undefined") {
+        const origins = [
+          this.world.player,
+          { x: -110, z: -109 },
+          { x: 40, z: -109 },
+          { x: 0, z: 0 },
+          { x: 300, z: -180 },
+          { x: 300, z: -60 },
+          { x: -260, z: 180 },
+          { x: 220, z: 220 }
+        ];
+        loads.push(this.egyptStreets.prebuildNearbyCells?.({ origins, radiusM: 760, budgetMs: this.lowPower ? 2200 : 4200, chunks: 6, signal: abort.signal }));
       }
+      let startupSeeded = false;
+      const seedOnce = () => {
+        if (startupSeeded || this.disposed) return;
+        startupSeeded = true;
+        this.ensureSkinnedPrototypes();
+        this.seedPedestrianPool(Math.max(3, urls.size * 3));
+      };
+      const abortTimer = setTimeout(() => abort.abort(), 14e3);
+      abortTimer.unref?.();
       const settled = Promise.all(loads.map((load) => Promise.resolve(load).catch(() => {
       }))).then(() => {
-        if (this.disposed) return;
-        this.ensureSkinnedPrototypes();
-        this.seedPedestrianPool(Math.max(1, urls.size));
+        clearTimeout(abortTimer);
+        seedOnce();
       });
       const timeout = new Promise((resolve) => {
-        const timer = setTimeout(resolve, 2e4);
+        const timer = setTimeout(resolve, 25e3);
         timer.unref?.();
       });
       this.whenAssetsReady = Promise.race([settled, timeout]).then(() => {
+        clearTimeout(abortTimer);
         abort.abort();
+        seedOnce();
         this.assetsReady = true;
       });
     }
@@ -125159,7 +127249,37 @@ ${CEL_PARS_CHUNK}`
       }
       return admitted;
     }
-    prepareMetro(cameras, compactCrowd) {
+    admitLowPowerPoliceRigs(anchors, cap = 7) {
+      const keys2 = this._policeRigKeys ??= new Float64Array(cap);
+      const winners = this._policeRigActors ??= new Array(cap).fill(null);
+      const admitted = this._policeRigAdmit ??= /* @__PURE__ */ new Set();
+      admitted.clear();
+      let count2 = 0;
+      for (const actor of this.world.actors) {
+        if (actor.pursuitRole !== "police" || actor.hiddenByTimeline) continue;
+        const distance22 = distanceToAnchors2(actor.x, actor.z, anchors);
+        if (distance22 > 56 * 56) continue;
+        const key3 = this.roots.has(actor.id) ? distance22 * 0.72 : distance22;
+        let slot = count2 < cap ? count2++ : key3 < keys2[cap - 1] ? cap - 1 : -1;
+        if (slot < 0) continue;
+        keys2[slot] = key3;
+        winners[slot] = actor;
+        while (slot > 0 && keys2[slot] < keys2[slot - 1]) {
+          const swapKey = keys2[slot - 1], swapActor = winners[slot - 1];
+          keys2[slot - 1] = keys2[slot];
+          winners[slot - 1] = winners[slot];
+          keys2[slot] = swapKey;
+          winners[slot] = swapActor;
+          slot--;
+        }
+      }
+      for (let i = 0; i < count2; i++) {
+        admitted.add(winners[i]);
+        winners[i] = null;
+      }
+      return admitted;
+    }
+    prepareMetro(cameras, compactCrowd, skipResidency = false) {
       const { world: world2, metroAnchors: anchors, metroLead: lead, metroAlpha: alpha } = this;
       const player = world2.player;
       const playerRoot = this.roots.get(player.id)?.root;
@@ -125185,8 +127305,10 @@ ${CEL_PARS_CHUNK}`
         }
         const camY = primaryCam.position?.y ?? 0;
         const groundY = playerAnchor.y ?? 0.12;
-        if (this.sun && camY > 20) {
-          const elevT = MathUtils.clamp((camY - 20) / 38, 0, 1);
+        const camAboveGround = camY - groundY;
+        const overheadActive = this._overheadShadowExtent > 0 ? camAboveGround > 19 : camAboveGround > 23.5;
+        if (this.sun && overheadActive) {
+          const elevT = MathUtils.clamp((camAboveGround - 20) / 38, 0, 1);
           const halfExt = Math.round(MathUtils.lerp(66, 185, elevT));
           const dynFar = Math.round(MathUtils.lerp(340, 470, elevT));
           const pullback = Math.round(MathUtils.lerp(165, 220, elevT));
@@ -125235,51 +127357,94 @@ ${CEL_PARS_CHUNK}`
           }
         }
       }
-      const advance = MathUtils.clamp((player.speed ?? 0) * 0.85, -13, 13);
+      const advance = MathUtils.clamp((player.speed ?? 0) * 0.85, -28, 28);
       lead.set(playerAnchor.x + Math.sin(playerHeading) * advance, 0, playerAnchor.z + Math.cos(playerHeading) * advance);
-      this.egyptStreets.updateResidency?.(anchors, lead);
-      const egChildren = this.egyptStreets.root.children;
-      if (egChildren.length) {
-        this.egyptStreets.root.updateMatrix();
-        for (let cIdx = 0; cIdx < egChildren.length; cIdx++) {
-          const blockGroup = egChildren[cIdx];
-          if (!blockGroup || blockGroup.userData?._reliefChecked) continue;
-          blockGroup.userData ??= {};
-          blockGroup.userData._reliefChecked = true;
-          if (this.facadeRelief) {
-            blockGroup.traverse((part) => {
-              const material2 = part.material;
-              if (material2?.name !== "egypt-authored-facade-atlas" || this.reliefMaterials.has(material2)) return;
-              material2.bumpMap = material2.roughnessMap = this.facadeRelief;
-              material2.bumpScale = 0.012;
-              if (this.metroMaterialDetail) this.metroMaterialDetail.apply(material2, true);
-              else material2.needsUpdate = true;
-              this.reliefMaterials.add(material2);
-            });
+      const deferResidency = Boolean(skipResidency && this._residencyPrimedOnce);
+      if (!deferResidency) {
+        this._residencyPrimedOnce = true;
+        this.egyptStreets.updateResidency?.(anchors, lead);
+        const egChildren = this.egyptStreets.root.children;
+        if (egChildren.length) {
+          this.egyptStreets.root.updateMatrix();
+          for (let cIdx = 0; cIdx < egChildren.length; cIdx++) {
+            const blockGroup = egChildren[cIdx];
+            if (!blockGroup || blockGroup.userData?._reliefChecked) continue;
+            blockGroup.userData ??= {};
+            blockGroup.userData._reliefChecked = true;
+            if (this.facadeRelief) {
+              blockGroup.traverse((part) => {
+                const material2 = part.material;
+                if (material2?.name !== "egypt-authored-facade-atlas" || this.reliefMaterials.has(material2)) return;
+                material2.bumpMap = material2.roughnessMap = this.facadeRelief;
+                material2.bumpScale = 0.012;
+                if (this.metroMaterialDetail) this.metroMaterialDetail.apply(material2, true);
+                else material2.needsUpdate = true;
+                this.reliefMaterials.add(material2);
+              });
+            }
+            blockGroup.updateMatrixWorld(true);
+            blockGroup.matrixAutoUpdate = false;
+            blockGroup.matrixWorldAutoUpdate = false;
           }
-          blockGroup.updateMatrixWorld(true);
-          blockGroup.matrixAutoUpdate = false;
-          blockGroup.matrixWorldAutoUpdate = false;
         }
       }
       const frame2 = ++this.metroFrame, pending = this.metroPending;
       const pursuit = world2.pursuit?.phase === "running";
+      if (deferResidency && this._silhouettesPrimedOnce) {
+        for (const [id2, record] of this.roots) {
+          if (id2 === player.id) continue;
+          const actor = record.actor;
+          if (!actor || actor.hiddenByTimeline || !record.root.visible) continue;
+          const person = actor.type === "pedestrian";
+          const previous = actor.previous && Math.hypot(actor.x - actor.previous.x, actor.z - actor.previous.z) < 12 ? actor.previous : actor;
+          const x = MathUtils.lerp(previous.x, actor.x, alpha);
+          const z = MathUtils.lerp(previous.z, actor.z, alpha);
+          const heading2 = (previous.heading ?? 0) + angleDelta(actor.heading ?? 0, previous.heading ?? 0) * alpha;
+          const ground = !person && this.cachedTrafficGround(actor, x, z, heading2);
+          const y = person ? this.metroGroundHeight(x, z) : ground.height + (pursuit ? MathUtils.lerp(previous.y ?? 0, actor.y ?? 0, alpha) : 0);
+          record.frame = frame2;
+          record.root.position.set(x, y, z);
+          if (ground) {
+            record.root.rotation.order = "YXZ";
+            record.root.rotation.set(ground.pitch, heading2, ground.roll);
+          } else {
+            record.root.rotation.y = heading2;
+          }
+          if (!person) animateWheelsIfChanged(record, actor);
+        }
+        this.pursuitView?.update(world2, alpha);
+        this.scene.matrixWorldAutoUpdate = false;
+        if (this.scene.matrixAutoUpdate) this.scene.updateMatrix();
+        const children = this.scene.children;
+        const streetsRoot = this.egyptStreets?.root;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          if (!child || child === streetsRoot || child.userData?._staticWorldFrozen || child.isInstancedMesh && !child.matrixAutoUpdate || !child.visible && !child.matrixWorldNeedsUpdate) {
+            continue;
+          }
+          child.updateMatrixWorld();
+        }
+        return;
+      }
+      this._silhouettesPrimedOnce = true;
       this.metroSilhouettes.begin();
-      this.contactShadows?.begin();
-      if (this.contactShadows && player) {
-        const pElev = player.ground ? MathUtils.lerp((player.previous?.ground ?? player.ground).heightM, player.ground.heightM, alpha) : (this.sampleRoadElevationAt ?? world2.terrainElevationAt)?.(playerAnchor.x, playerAnchor.z) ?? 0;
-        const pPitch = playerRoot ? playerRoot.rotation.x : 0;
-        const pRoll = playerRoot ? playerRoot.rotation.z : 0;
-        this.contactShadows.add(
-          playerAnchor.x,
-          0.12 + pElev + 0.02,
-          playerAnchor.z,
-          player.width ?? 1.94,
-          player.length ?? 4.78,
-          playerHeading,
-          pPitch,
-          pRoll
-        );
+      if (!deferResidency) {
+        this.contactShadows?.begin();
+        if (this.contactShadows && player) {
+          const pElev = player.ground ? MathUtils.lerp((player.previous?.ground ?? player.ground).heightM, player.ground.heightM, alpha) : (this.sampleRoadElevationAt ?? world2.terrainElevationAt)?.(playerAnchor.x, playerAnchor.z) ?? 0;
+          const pPitch = playerRoot ? playerRoot.rotation.x : 0;
+          const pRoll = playerRoot ? playerRoot.rotation.z : 0;
+          this.contactShadows.add(
+            playerAnchor.x,
+            0.12 + pElev + 0.02,
+            playerAnchor.z,
+            player.width ?? 1.94,
+            player.length ?? 4.78,
+            playerHeading,
+            pPitch,
+            pRoll
+          );
+        }
       }
       this.metroTrafficKinds.clear();
       this.metroPresented = 1;
@@ -125300,6 +127465,7 @@ ${CEL_PARS_CHUNK}`
         this.metroPrimedActorsLen = world2.actors.length;
       }
       const rigAdmit = fastCrowd ? this.admitFastCrowdRigs(anchors, player, compactCrowd) : null;
+      const policeRigAdmit = this.lowPower && pursuit ? this.admitLowPowerPoliceRigs(anchors, 6) : null;
       for (const actor of world2.actors) {
         if (actor === player) continue;
         if (actor.hiddenByTimeline) {
@@ -125334,14 +127500,18 @@ ${CEL_PARS_CHUNK}`
         const chaosWreck = !person && isStreetChaosWreck(world2, actor);
         const isPoliceUnit = !person && actor.pursuitRole === "police";
         const ordinaryFastCar = fastCrowd && !person && !chaosWreck && !actor.pursuitRole && !actor.chaosAccident && !actor.chaosManeuver && !String(actor.id ?? "").startsWith("chaos-") && this.metroFocus?.actor !== actor && !getPatrolVisualDamage(actor);
-        const vehicleNearM = isPoliceUnit ? 95 : ordinaryFastCar ? world2.pursuit ? PURSUIT_VEHICLE_NEAR_M : FAST_VEHICLE_NEAR_M : METRO_NEAR_M;
-        const vehicleReleaseM = isPoliceUnit ? 104 : ordinaryFastCar ? world2.pursuit ? PURSUIT_VEHICLE_RELEASE_M : FAST_VEHICLE_RELEASE_M : METRO_RELEASE_M;
+        const policeNearM = this.lowPower ? 28 : 95;
+        const policeReleaseM = this.lowPower ? 34 : 104;
+        const ambientPursuitNearM = this.lowPower ? 22 : PURSUIT_VEHICLE_NEAR_M;
+        const ambientPursuitReleaseM = this.lowPower ? 28 : PURSUIT_VEHICLE_RELEASE_M;
+        const vehicleNearM = isPoliceUnit ? policeNearM : ordinaryFastCar ? world2.pursuit ? ambientPursuitNearM : FAST_VEHICLE_NEAR_M : this.lowPower ? 38 : METRO_NEAR_M;
+        const vehicleReleaseM = isPoliceUnit ? policeReleaseM : ordinaryFastCar ? world2.pursuit ? ambientPursuitReleaseM : FAST_VEHICLE_RELEASE_M : this.lowPower ? 45 : METRO_RELEASE_M;
         const nearM = (person ? personNearBaseM : vehicleNearM) * crowdScale;
         const releaseM = (person ? personReleaseBaseM : vehicleReleaseM) * crowdScale;
         const baseReach = (record ? releaseM : nearM) + (person ? 0.3 : actor.length * 0.5);
         const reach = chaosWreck ? Math.max(110, baseReach) : baseReach;
         const impactedPerson = person && fastCrowd && Boolean(actor.impact);
-        const rigAllowed = !rigAdmit || !person || rigAdmit.has(actor);
+        const rigAllowed = (!rigAdmit || !person || rigAdmit.has(actor)) && (!policeRigAdmit || !isPoliceUnit || policeRigAdmit.has(actor));
         if (pinned || impactedPerson || distance22 <= reach * reach && rigAllowed) {
           record ??= this.addMetroActor(actor);
           record.frame = frame2;
@@ -125355,16 +127525,18 @@ ${CEL_PARS_CHUNK}`
             record.root.rotation.y = heading2;
           }
           if (!person) {
-            this.contactShadows?.add(
-              x,
-              (ground ? ground.height : y) + 0.02,
-              z,
-              actor.width ?? 1.88,
-              actor.length ?? 4.45,
-              heading2,
-              ground?.pitch ?? 0,
-              ground?.roll ?? 0
-            );
+            if (!deferResidency) {
+              this.contactShadows?.add(
+                x,
+                (ground ? ground.height : y) + 0.02,
+                z,
+                actor.width ?? 1.88,
+                actor.length ?? 4.45,
+                heading2,
+                ground?.pitch ?? 0,
+                ground?.roll ?? 0
+              );
+            }
             animateWheelsIfChanged(record, actor);
             const yawDelta = angleDelta(actor.heading ?? 0, previous.heading ?? 0);
             const latG = MathUtils.clamp((actor.speed ?? 0) * yawDelta * 60, -9, 9);
@@ -125410,7 +127582,7 @@ ${CEL_PARS_CHUNK}`
             const source = this.metroAsset(actorAsset(actor), actor.kind);
             if (source.gltf && !source.failed)
               pending.push({ record, source, priority: pinned ? -1 : distance22 });
-          } else if ((pinned || distance22 <= PEDESTRIAN_ANIM_LOD_SQ) && (record.poseTick !== world2.tick || record.poseAlpha !== alpha)) {
+          } else if (!deferResidency && (pinned || distance22 <= PEDESTRIAN_ANIM_LOD_SQ) && (record.poseTick !== world2.tick || record.poseAlpha !== alpha)) {
             const lod = this.pedestrianLodOptions ??= { distanceToCameraM: 0 };
             lod.distanceToCameraM = pinned || actor.impact ? 0 : Math.sqrt(distance22);
             record.pedestrianRig.update(actor, alpha, lod);
@@ -125421,7 +127593,7 @@ ${CEL_PARS_CHUNK}`
             applyPedestrianImpact(record.root, actor, world2.tick, alpha);
         } else {
           this.metroSilhouettes.put(actor, x, y, z, heading2, ground?.pitch, ground?.roll);
-          if (!person && distance22 <= 95 * 95) {
+          if (!person && !deferResidency && distance22 <= 95 * 95) {
             this.contactShadows?.add(
               x,
               (ground ? ground.height : y) + 0.02,
@@ -125454,15 +127626,17 @@ ${CEL_PARS_CHUNK}`
       const hadUnpooledWork = unpooledClones > 0;
       pending.length = 0;
       if (this.grandCity) this.ensureSkinnedPrototypes();
-      if (this.grandCity && !hadUnpooledWork) this.seedPedestrianPool(3);
+      if (this.grandCity && !hadUnpooledWork && !deferResidency) this.seedPedestrianPool(3);
       for (const [id2, record] of this.roots)
         if (id2 !== player.id && record.frame !== frame2) this.removeMetroActor(id2, record);
-      this.prepareMetroProps(anchors);
-      this.cityProps?.update(anchors);
+      if (!deferResidency) {
+        this.prepareMetroProps(anchors);
+        this.cityProps?.update(anchors);
+      }
       this.metroSilhouettes.end(this.grandCity ? cameras[0] : null);
-      this.contactShadows?.end();
+      if (!deferResidency) this.contactShadows?.end();
       this.pursuitView?.update(world2, alpha);
-      this.stepCrashEffects(alpha, cameras?.[0] ?? null);
+      if (!deferResidency) this.stepCrashEffects(alpha, cameras?.[0] ?? null);
       this.scene.matrixWorldAutoUpdate = false;
       if (this.scene.matrixAutoUpdate) this.scene.updateMatrix();
       if (!this._staticSceneFrozenOnce) {
@@ -125529,7 +127703,7 @@ ${CEL_PARS_CHUNK}`
       if (this.sun) {
         this.sun.color.setHex(cand.sunColor);
         this.sun.intensity = isLowKey ? Math.max(0.28, cand.sunIntensity ?? 0.42) : Math.max(3, cand.sunIntensity ?? 3.15);
-        const targetShadowSize = this.lowPower ? 2048 : 4096;
+        const targetShadowSize = this.lowPower ? 1024 : 4096;
         if (this.sun.shadow.mapSize.x !== targetShadowSize || this.sun.shadow.mapSize.y !== targetShadowSize) {
           this.sun.shadow.map?.dispose?.();
           this.sun.shadow.map = null;
@@ -125819,21 +127993,45 @@ ${CEL_PARS_CHUNK}`
         }
       }
       updateNoirPracticalLights(slots);
-      this.rainAtmosphere?.update?.({
-        camera: camera2,
-        timeS,
-        rainRate,
-        wetness,
-        nightWeight,
-        cameraMode: cameraMode2 === "cockpit" ? "driver" : cameraMode2,
-        player,
-        lamps,
-        practicalAnchors: anchors,
-        lampColorHex: lampHex,
-        elevationAt: elevAt2
-      });
-      this.skylineLandmarks?.update?.(timeS, nightWeight, false);
-      this.streetStorytelling?.update?.(camera2?.position ?? null, timeS, nightWeight, false);
+      if (rainRate < 0.01 && wetness < 0.02) {
+        if (!this._noirDryIdle) {
+          this._noirDryIdle = true;
+          this.rainAtmosphere?.update?.({
+            camera: camera2,
+            timeS,
+            rainRate: 0,
+            wetness: 0,
+            nightWeight,
+            cameraMode: cameraMode2 === "cockpit" ? "driver" : cameraMode2,
+            player,
+            lamps,
+            practicalAnchors: anchors,
+            lampColorHex: lampHex,
+            elevationAt: elevAt2
+          });
+        }
+      } else {
+        this._noirDryIdle = false;
+        this.rainAtmosphere?.update?.({
+          camera: camera2,
+          timeS,
+          rainRate,
+          wetness,
+          nightWeight,
+          cameraMode: cameraMode2 === "cockpit" ? "driver" : cameraMode2,
+          player,
+          lamps,
+          practicalAnchors: anchors,
+          lampColorHex: lampHex,
+          elevationAt: elevAt2
+        });
+      }
+      const daySteady = nightWeight <= 0.12 && this._lastNoirNightWeight === nightWeight;
+      this._lastNoirNightWeight = nightWeight;
+      if (!daySteady || ((this._noirDayFrame = (this._noirDayFrame ?? 0) + 1) & 3) === 0) {
+        this.skylineLandmarks?.update?.(timeS, nightWeight, false);
+        this.streetStorytelling?.update?.(camera2?.position ?? null, timeS, nightWeight, false);
+      }
     }
     atmosphereDiagnostics() {
       const roadMat = this.surfaces.road[0]?.material ?? null;
@@ -126556,9 +128754,9 @@ ${CEL_PARS_CHUNK}`
     aimSun(player) {
       this.updateSunShadowAnchor(player.position.x, player.position.z);
     }
-    prepareFrame({ cameras = [], compactCrowd = false } = {}) {
+    prepareFrame({ cameras = [], compactCrowd = false, skipResidency = false } = {}) {
       if (this.metro) {
-        this.prepareMetro(cameras, compactCrowd);
+        this.prepareMetro(cameras, compactCrowd, skipResidency);
         if (this.contactShadows?.mesh && this.contactShadows.mesh.count > 0 && CEL_GLOBAL_UNIFORMS.uCelSensorClean.value < 0.5) {
           this.contactShadows.mesh.visible = true;
         }
@@ -128328,6 +130526,9 @@ vec2 edgeSmoothingOffset(vec2 uv, vec3 center) {
 }
 
 vec3 sampleSceneRadial(vec2 uv) {
+if (uEdgeSmoothing < 0.5 && uStreak <= 1e-5 && uFringe <= 1e-5) {
+  return texture2D(tDiffuse, uv).rgb;
+}
   vec2 radialVec = uCenter - uv;
   float radialDist = length(radialVec);
   float edgeWeight = smoothstep(0.30, 0.96, radialDist);
@@ -128337,6 +130538,9 @@ vec3 sampleSceneRadial(vec2 uv) {
   float fringeAmt = uFringe * fringeScale * edgeWeight;
   bool noLensShift = streakAmt <= 1e-5 && fringeAmt <= 1e-5;
 
+if (uEdgeSmoothing < 0.5 && noLensShift) {
+  return texture2D(tDiffuse, uv).rgb;
+}
   if (uEdgeSmoothing > 0.5) {
     vec3 center = texture2D(tDiffuse, uv).rgb;
     vec2 offset = edgeSmoothingOffset(uv, center);
@@ -128667,7 +130871,10 @@ void main() {
   }
 
   vec3 rawSample = sampleSceneRadial(sampleUv);
-  rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample) + dropAdd;
+  if (uGlowGain > 0.0005) {
+    rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample);
+  }
+  rawSample += dropAdd;
 
   if (uCelMode > 0.5) {
     float sparkProbeR = uLinearInput > 0.5 ? rawSample.r : smoothstep(0.92, 1.0, rawSample.r) * 1.8;
@@ -128676,7 +130883,7 @@ void main() {
     vec3 col = uFilmGrade >= 0.5
       ? evaluateVibrantCelGrade(rawSample)
       : evaluateNeutralLinearToSrgb(rawSample);
-    float outline = evaluateGraphicNovelOutline(vUv);
+    float outline = uOutlineStrength > 0.001 ? evaluateGraphicNovelOutline(vUv) : 0.0;
     if (outline > 0.001) {
       col = mix(col, uInkColor, outline * (1.0 - incandescentSpark * 0.78));
     }
@@ -128860,6 +131067,7 @@ void main() {
     let outlineStrength = defaultOutlineStrength;
     let speedLinesStrength = 0;
     let disposed = false;
+    let hasValidTargetFrame = false;
     let sceneCalls = 0;
     let sceneTriangles = 0;
     let postCalls = enabled ? 1 : 0;
@@ -128931,6 +131139,7 @@ void main() {
       if (nextW === width && nextH === height) return;
       width = nextW;
       height = nextH;
+      hasValidTargetFrame = false;
       target3.setSize(width, height);
       uniforms.tDiffuse.value = target3.texture;
       if (target3.depthTexture) {
@@ -129036,9 +131245,15 @@ void main() {
       const prevInfoAutoReset = hasInfo ? renderer2.info.autoReset : void 0;
       try {
         applySampleBudget(edgeSmoothing);
-        renderer2.toneMapping = NoToneMapping;
-        renderer2.setRenderTarget(target3);
-        measureSceneRender(scene, camera2);
+        if (!state.reuseSceneTarget || !hasValidTargetFrame) {
+          renderer2.toneMapping = NoToneMapping;
+          renderer2.setRenderTarget(target3);
+          measureSceneRender(scene, camera2);
+          hasValidTargetFrame = true;
+        } else {
+          sceneCalls = 0;
+          sceneTriangles = 0;
+        }
         renderer2.toneMapping = prevToneMapping;
         renderer2.setRenderTarget(null);
         renderer2.autoClear = false;
@@ -132733,7 +134948,7 @@ self.onmessage = (event) => {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4
     });
-    material2.customProgramCacheKey = () => `emergency-traj-${name}-v1`;
+    material2.customProgramCacheKey = () => "emergency-traj-shared-v1";
     material2.onBeforeCompile = (shader) => {
       shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
       shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uCelSensorClean;").replace("void main() {", "void main() {\n  if (uCelSensorClean > 0.5) discard;");
@@ -135570,7 +137785,7 @@ self.onmessage = (event) => {
     crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS,
     now: now4 = Date.now
   }) {
-    const setText3 = (element, value) => {
+    const setText4 = (element, value) => {
       if (element && element.textContent !== value) element.textContent = value;
     };
     let chaseBar = findElementById("chaseBar", doc, chaseBarHost, root, doc?.body);
@@ -135603,22 +137818,22 @@ self.onmessage = (event) => {
       if (justBlockedUntilMs > now4()) {
         clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
         setDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked", "true");
-        setText3(spawnCrowdAheadBtn, "No Open Road Ahead");
+        setText4(spawnCrowdAheadBtn, "No Open Road Ahead");
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked");
       if (justSpawnedUntilMs > now4()) {
         setDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned", "true");
-        setText3(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
+        setText4(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
       if (latestCrowdAheadCount > 0) {
         setDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count", String(latestCrowdAheadCount));
-        setText3(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
+        setText4(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
       } else {
         clearDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count");
-        setText3(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
+        setText4(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
       }
     }
     function flashCrowdBlocked() {
@@ -135706,7 +137921,7 @@ self.onmessage = (event) => {
         setDataAttr(chaseNitroMeter, "nitroState", "data-nitro-state", hud.nitroState);
       }
       if (chaseNitroLabel) {
-        setText3(chaseNitroLabel, hud.label);
+        setText4(chaseNitroLabel, hud.label);
       }
       if (chaseNitroFill) {
         const widthCss = `${hud.chargePercent}%`;
@@ -135749,14 +137964,14 @@ self.onmessage = (event) => {
             setDataAttr(chaseBar, "cooling", "data-cooling", cooling ? "true" : "false");
           }
           if (chaseStars) {
-            setText3(chaseStars, starsString);
+            setText4(chaseStars, starsString);
             setDataAttr(chaseStars, "level", "data-level", String(wanted));
             setDataAttr(chaseStars, "cooling", "data-cooling", cooling ? "true" : "false");
             chaseStars.setAttribute?.("aria-label", `Wanted level ${wanted} of 5`);
           }
         }
         if (chaseStatusText && (hasPhase || typeof status.statusText === "string")) {
-          setText3(chaseStatusText, buildChaseBarStatusText(status));
+          setText4(chaseStatusText, buildChaseBarStatusText(status));
         }
       }
       return hud;
@@ -135770,7 +137985,7 @@ self.onmessage = (event) => {
         setDataAttr(chaseBar, "level", "data-level", "0");
       }
       if (chaseStars) {
-        setText3(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
+        setText4(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
         setDataAttr(chaseStars, "cooling", "data-cooling", "false");
         setDataAttr(chaseStars, "level", "data-level", "0");
         chaseStars.setAttribute?.("aria-label", "Wanted level 0 of 5");
@@ -148179,46 +150394,6 @@ self.onmessage = (event) => {
   // src/reinforcement/physics-barrier-agent.js
   init_config();
   init_pursuit_scanner();
-  function sanitizeBarrierAction(action) {
-    const gear = action?.gear === -1 ? -1 : 1;
-    const wellFormed = action && typeof action === "object" && Number.isFinite(action.steer) && Number.isFinite(action.throttle) && Number.isFinite(action.brake);
-    if (!wellFormed) return { steer: 0, throttle: 0, brake: 1, gear };
-    const clean = {
-      steer: clamp2(action.steer, -1, 1),
-      throttle: clamp2(action.throttle, 0, 1),
-      brake: clamp2(action.brake, 0, 1),
-      gear
-    };
-    if (Number.isFinite(action.nitro) && action.nitro > 0) clean.nitro = clamp2(action.nitro, 0, 1);
-    return clean;
-  }
-  function certifyActionWithPhysicsBarrier(world2, candidateAction, options2 = null) {
-    const action = sanitizeBarrierAction(candidateAction);
-    const checked = guardDispatchAction(world2, action, options2);
-    if (!checked.reason) {
-      return {
-        action: checked.action,
-        intervened: false,
-        reason: null,
-        usedKinematicSearch: false
-      };
-    }
-    const searched = searchKinematicSafeAction(world2, action, options2);
-    if (searched && !searched.reason) {
-      return {
-        action: searched.action,
-        intervened: true,
-        reason: checked.reason,
-        usedKinematicSearch: true
-      };
-    }
-    return {
-      action: checked.action,
-      intervened: true,
-      reason: checked.reason,
-      usedKinematicSearch: false
-    };
-  }
 
   // src/reinforcement/tactical-nitro-agent.js
   init_config();
@@ -149806,22 +151981,107 @@ self.onmessage = (event) => {
       !body2 || closures && closures.has(body2) || body2 === roadblockBarrier || body2.gtaRoadblock || body2.kind === "roadblock" || typeof body2.id === "string" && (body2.id.startsWith("street-pursuit-") || body2.id.includes("roadblock"))
     );
   }
+  var declaredStaticGridCache = /* @__PURE__ */ new WeakMap();
+  var crazyStaticSetCache = /* @__PURE__ */ new WeakMap();
+  var DECLARED_GRID_CELL_M = 32;
+  var SUPPORT_ON_ASPHALT = Object.freeze({ supported: true, onAsphalt: true });
+  var SUPPORT_CURB2 = Object.freeze({ supported: true, onAsphalt: false });
+  var SUPPORT_NONE2 = Object.freeze({ supported: false, onAsphalt: false });
+  var _narrowSupportProbe = { type: "vehicle", x: 0, z: 0, heading: 0, width: 1.33, length: 4.2 };
+  var _sampledPosesViews = Array.from(
+    { length: _sampledPosesScratch.length + 1 },
+    (_, len) => _sampledPosesScratch.slice(0, len)
+  );
+  function getDeclaredStaticGrid(declared) {
+    let cached = declaredStaticGridCache.get(declared);
+    if (cached && cached.len === declared.length) return cached;
+    const cells = /* @__PURE__ */ new Map();
+    let maxHalfSpan = 4;
+    for (let i = 0; i < declared.length; i++) {
+      const s = declared[i];
+      if (!s) continue;
+      const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
+      if (halfSpan > maxHalfSpan) maxHalfSpan = halfSpan;
+      const x0 = Math.floor((s.x - halfSpan) / DECLARED_GRID_CELL_M);
+      const x1 = Math.floor((s.x + halfSpan) / DECLARED_GRID_CELL_M);
+      const z0 = Math.floor((s.z - halfSpan) / DECLARED_GRID_CELL_M);
+      const z1 = Math.floor((s.z + halfSpan) / DECLARED_GRID_CELL_M);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key3 = cx << 16 ^ cz & 65535;
+          let bucket = cells.get(key3);
+          if (!bucket) {
+            bucket = [];
+            cells.set(key3, bucket);
+          }
+          bucket.push(s);
+        }
+      }
+    }
+    cached = { len: declared.length, cells, maxHalfSpan, seen: /* @__PURE__ */ new WeakSet() };
+    declaredStaticGridCache.set(declared, cached);
+    return cached;
+  }
+  function getCrazyPresentSet(obsWorld) {
+    if (!obsWorld.pursuit?.crazy || !Array.isArray(obsWorld.statics)) return null;
+    const key3 = obsWorld.staticIndex ?? obsWorld.statics;
+    let cached = crazyStaticSetCache.get(key3);
+    if (!cached || cached.len !== obsWorld.statics.length) {
+      cached = { len: obsWorld.statics.length, set: new Set(obsWorld.statics) };
+      crazyStaticSetCache.set(key3, cached);
+    }
+    return cached.set;
+  }
   function collectDeclaredNearStatics(obsWorld, player, radiusM = 58) {
     const closures = obsWorld.pursuit?.closures;
     const roadblockBarrier = obsWorld.pursuit?.gta?.roadblock?.barrier;
-    const crazyPresent = obsWorld.pursuit?.crazy && Array.isArray(obsWorld.statics) ? new Set(obsWorld.statics) : null;
+    const crazyPresent = getCrazyPresentSet(obsWorld);
     const declared = obsWorld.pursuit?.staticOverlay?.permanent ?? obsWorld.district?.statics ?? null;
-    const source = declared ?? (obsWorld.staticIndex?.near ? obsWorld.staticIndex.near(player, radiusM + 10) : obsWorld.statics ?? []);
+    const px2 = player.x;
+    const pz2 = player.z;
     const out = [];
+    if (declared && declared.length > 96) {
+      const grid3 = getDeclaredStaticGrid(declared);
+      const pad = radiusM + 2;
+      const x0 = Math.floor((px2 - pad) / DECLARED_GRID_CELL_M);
+      const x1 = Math.floor((px2 + pad) / DECLARED_GRID_CELL_M);
+      const z0 = Math.floor((pz2 - pad) / DECLARED_GRID_CELL_M);
+      const z1 = Math.floor((pz2 + pad) / DECLARED_GRID_CELL_M);
+      const seen = /* @__PURE__ */ new Set();
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const bucket = grid3.cells.get(cx << 16 ^ cz & 65535);
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const s = bucket[bi];
+            if (seen.has(s)) continue;
+            seen.add(s);
+            if (isRuntimeClosureStatic(s, closures, roadblockBarrier)) continue;
+            if (crazyPresent && s.kind === "parked-vehicle" && !crazyPresent.has(s)) continue;
+            const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
+            const dx = s.x - px2;
+            const dz = s.z - pz2;
+            const reach = radiusM + halfSpan;
+            if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+            if (dx * dx + dz * dz <= radiusM * radiusM) out.push(s);
+          }
+        }
+      }
+      return out;
+    }
+    const source = declared ?? (obsWorld.staticIndex?.near ? obsWorld.staticIndex.near(player, radiusM + 10) : obsWorld.statics ?? []);
+    const rSq = radiusM * radiusM;
     for (let i = 0; i < source.length; i++) {
       const s = source[i];
       if (isRuntimeClosureStatic(s, closures, roadblockBarrier)) continue;
       if (crazyPresent && s.kind === "parked-vehicle" && !crazyPresent.has(s)) continue;
       const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
-      if (Math.abs(s.x - player.x) > radiusM + halfSpan || Math.abs(s.z - player.z) > radiusM + halfSpan) {
+      const dx = s.x - px2;
+      const dz = s.z - pz2;
+      if (Math.abs(dx) > radiusM + halfSpan || Math.abs(dz) > radiusM + halfSpan) {
         continue;
       }
-      if (distance(player, s) <= radiusM) out.push(s);
+      if (dx * dx + dz * dz <= rSq) out.push(s);
     }
     return out;
   }
@@ -149832,18 +152092,20 @@ self.onmessage = (event) => {
   function boxGapToPoint(pose6, px2, pz2, halfW, halfL) {
     const dx = px2 - pose6.x;
     const dz = pz2 - pose6.z;
-    const c = Math.cos(pose6.heading);
-    const s = Math.sin(pose6.heading);
+    const c = pose6._hCached === pose6.heading ? pose6._cos : Math.cos(pose6.heading);
+    const s = pose6._hCached === pose6.heading ? pose6._sin : Math.sin(pose6.heading);
     const right = Math.abs(dx * c - dz * s) - halfW;
     const forward3 = Math.abs(dx * s + dz * c) - halfL;
-    if (right <= 0 && forward3 <= 0) return Math.max(right, forward3);
-    return Math.hypot(Math.max(0, right), Math.max(0, forward3));
+    if (right <= 0 && forward3 <= 0) return right > forward3 ? right : forward3;
+    const rPos = right > 0 ? right : 0;
+    const fPos = forward3 > 0 ? forward3 : 0;
+    return Math.sqrt(rPos * rPos + fPos * fPos);
   }
   function orientedVehicleGap(egoPose, egoHalfW, egoHalfL, boxX, boxZ, boxSin, boxCos, boxHalfW, boxHalfL) {
     const dx = boxX - egoPose.x;
     const dz = boxZ - egoPose.z;
-    const sA = Math.sin(egoPose.heading);
-    const cA = Math.cos(egoPose.heading);
+    const sA = egoPose._hCached === egoPose.heading ? egoPose._sin : Math.sin(egoPose.heading);
+    const cA = egoPose._hCached === egoPose.heading ? egoPose._cos : Math.cos(egoPose.heading);
     const cosRel = Math.abs(sA * boxSin + cA * boxCos);
     const sinRel = Math.abs(sA * boxCos - cA * boxSin);
     const dRightA = Math.abs(dx * cA - dz * sA) - (egoHalfW + boxHalfW * cosRel + boxHalfL * sinRel);
@@ -149851,11 +152113,13 @@ self.onmessage = (event) => {
     const dRightB = Math.abs(dx * boxCos - dz * boxSin) - (boxHalfW + egoHalfW * cosRel + egoHalfL * sinRel);
     const dFwdB = Math.abs(dx * boxSin + dz * boxCos) - (boxHalfL + egoHalfW * sinRel + egoHalfL * cosRel);
     if (dRightA <= 0 && dFwdA <= 0 && dRightB <= 0 && dFwdB <= 0) {
-      return Math.max(dRightA, dFwdA, dRightB, dFwdB);
+      const mA = dRightA > dFwdA ? dRightA : dFwdA;
+      const mB = dRightB > dFwdB ? dRightB : dFwdB;
+      return mA > mB ? mA : mB;
     }
-    const gapA = dRightA > 0 && dFwdA > 0 ? Math.hypot(dRightA, dFwdA) : Math.max(dRightA, dFwdA);
-    const gapB = dRightB > 0 && dFwdB > 0 ? Math.hypot(dRightB, dFwdB) : Math.max(dRightB, dFwdB);
-    return Math.max(gapA, gapB);
+    const gapA = dRightA > 0 && dFwdA > 0 ? Math.sqrt(dRightA * dRightA + dFwdA * dFwdA) : dRightA > dFwdA ? dRightA : dFwdA;
+    const gapB = dRightB > 0 && dFwdB > 0 ? Math.sqrt(dRightB * dRightB + dFwdB * dFwdB) : dRightB > dFwdB ? dRightB : dFwdB;
+    return gapA > gapB ? gapA : gapB;
   }
   function intrudesStatic(start, pose6, obstacle, margin) {
     if (!overlaps(pose6, obstacle, margin)) return false;
@@ -149893,23 +152157,37 @@ self.onmessage = (event) => {
     target3.nitroSuppressedByPedestrian = altBuf.nitroSuppressedByPedestrian = false;
     return target3;
   }
+  var _boostedSpecCache2 = /* @__PURE__ */ new WeakMap();
+  function getBoostedSpec(origSpec) {
+    const base = origSpec ?? VEHICLE;
+    let cached = _boostedSpecCache2.get(base);
+    if (!cached) {
+      cached = {
+        ...base,
+        acceleration: (base.acceleration ?? VEHICLE.acceleration) * NITRO_SPEC.accelMultiplier
+      };
+      _boostedSpecCache2.set(base, cached);
+    }
+    return cached;
+  }
   function stepKinematicRolloutPose(pose6, altBuf, action) {
     if (usesCityPursuitRollout(pose6.spec)) {
-      return stepCityPursuitPose(pose6, action, ROLLOUT_TICKS_PER_STEP, pose6, 0);
+      const out = stepCityPursuitPose(pose6, action, ROLLOUT_TICKS_PER_STEP, pose6, 0);
+      out._hCached = out.heading;
+      out._cos = Math.cos(out.heading);
+      out._sin = Math.sin(out.heading);
+      return out;
     }
     let cur = pose6;
     let dst = altBuf;
-    const clean = stripNitro2(action);
+    const clean = (action.nitro ?? 0) === 0 ? action : stripNitro2(action);
     const boosted = (action.nitro ?? 0) >= 0.5 && clean.gear === 1 && clean.brake === 0 && clean.throttle > 0;
     for (let i = 0; i < ROLLOUT_TICKS_PER_STEP; i++) {
       const origSpec = cur.spec;
       const origMax = cur.maxSpeed ?? 28;
       if (boosted) {
         cur.maxSpeed = Math.min(NITRO_SPEC.maxBoostSpeedMps, origMax * NITRO_SPEC.speedMultiplier);
-        cur.spec = {
-          ...origSpec ?? VEHICLE,
-          acceleration: (origSpec?.acceleration ?? VEHICLE.acceleration) * NITRO_SPEC.accelMultiplier
-        };
+        cur.spec = getBoostedSpec(origSpec);
       }
       const next = integrateVehicle(cur, pursuitCommand(cur, clean, STEP), STEP, dst);
       cur.spec = origSpec;
@@ -149935,6 +152213,9 @@ self.onmessage = (event) => {
       dst = cur;
       cur = next;
     }
+    cur._hCached = cur.heading;
+    cur._cos = Math.cos(cur.heading);
+    cur._sin = Math.sin(cur.heading);
     return cur;
   }
   function filterNearbyRoads2(roads, player, radiusM = 64) {
@@ -149954,16 +152235,21 @@ self.onmessage = (event) => {
     return out.length ? out : roads;
   }
   function checkPoseSupport(pose6, roads, curb, allowCurbLip = false) {
-    if (!roads?.length) return { supported: true, onAsphalt: true };
-    if (bodyOnRoad(pose6, roads)) return { supported: true, onAsphalt: true };
+    if (!roads?.length) return SUPPORT_ON_ASPHALT;
+    if (bodyOnRoad(pose6, roads)) return SUPPORT_ON_ASPHALT;
     if (curb?.mode === METRO_CITY_CURBS && isPoseSupportedWithCurbs(curb, roads, pose6)) {
-      if (allowCurbLip && pointOnRoad(pose6, roads, -1.05)) return { supported: true, onAsphalt: false };
-      if (pointOnRoad(pose6, roads, -0.35)) return { supported: true, onAsphalt: false };
+      if (allowCurbLip && pointOnRoad(pose6, roads, -1.05)) return SUPPORT_CURB2;
+      if (pointOnRoad(pose6, roads, -0.35)) return SUPPORT_CURB2;
     }
-    if (allowCurbLip && pointOnRoad(pose6, roads, -0.95) && bodyOnRoad({ ...pose6, width: pose6.width * 0.72 }, roads)) {
-      return { supported: true, onAsphalt: false };
+    if (allowCurbLip && pointOnRoad(pose6, roads, -0.95)) {
+      _narrowSupportProbe.x = pose6.x;
+      _narrowSupportProbe.z = pose6.z;
+      _narrowSupportProbe.heading = pose6.heading;
+      _narrowSupportProbe.width = pose6.width * 0.72;
+      _narrowSupportProbe.length = pose6.length;
+      if (bodyOnRoad(_narrowSupportProbe, roads)) return SUPPORT_CURB2;
     }
-    return { supported: false, onAsphalt: false };
+    return SUPPORT_NONE2;
   }
   function offRoadDistanceM(p, roads) {
     if (!roads?.length) return 0;
@@ -150227,8 +152513,13 @@ self.onmessage = (event) => {
     const { player, visualState } = obsWorld;
     const allRoads = obsWorld.roads ?? obsWorld.district?.roads ?? [];
     const allDrivingRoads = obsWorld.drivingRoads ?? obsWorld.district?.drivingRoads ?? allRoads;
-    const roads = filterNearbyRoads2(allRoads, player, 76);
-    const drivingRoads = filterNearbyRoads2(allDrivingRoads, player, 76);
+    const horizonS = ROLLOUT_STEPS * ROLLOUT_DT;
+    const egoAbsSpd = Math.abs(player.speed ?? 0);
+    const maxReachableM = Math.max(egoAbsSpd, Math.min(player.maxSpeed ?? 30, egoAbsSpd + 22)) * horizonS;
+    const roadEnvM = clamp2(maxReachableM + 26, 66, 132);
+    const staticEnvM = clamp2(maxReachableM + 16, 48, 114);
+    const roads = filterNearbyRoads2(allRoads, player, roadEnvM);
+    const drivingRoads = filterNearbyRoads2(allDrivingRoads, player, roadEnvM);
     const rawCurb = obsWorld.pursuit?.gta?.curb ?? null;
     const effectiveCurb = getAsphaltEffectiveCurb(rawCurb) ?? rawCurb;
     const halfW = (player.width ?? VEHICLE.width) * 0.5;
@@ -150237,7 +152528,7 @@ self.onmessage = (event) => {
     const sinEgo = Math.sin(player.heading ?? 0);
     const cosEgo = Math.cos(player.heading ?? 0);
     const egoOnAsphalt = Boolean(drivingRoads?.length && bodyOnRoad(player, drivingRoads));
-    const nearStatics = collectDeclaredNearStatics(obsWorld, player, 58);
+    const nearStatics = collectDeclaredNearStatics(obsWorld, player, staticEnvM);
     const roadCtx = findCurrentRoadContext(player, drivingRoads);
     const asphaltGeomAheadM = measureContinuousAsphaltAheadM(
       player,
@@ -151189,7 +153480,7 @@ self.onmessage = (event) => {
     const latOffsets = [];
     const halfSteps = Math.max(1, Math.floor(maxSliceLat / latStepM));
     for (let k = -halfSteps; k <= halfSteps; k++) {
-      latOffsets.push(Number((k * latStepM).toFixed(3)));
+      latOffsets.push(Math.round(k * latStepM * 1e3) / 1e3);
     }
     const centerOriginX = wm.roadCtx.centerOriginX;
     const centerOriginZ = wm.roadCtx.centerOriginZ;
@@ -151198,6 +153489,23 @@ self.onmessage = (event) => {
     _sliceProbe.width = wm.halfW * 2;
     _sliceProbe.length = wm.halfL * 2;
     _sliceProbe.heading = roadHeading;
+    _sliceProbe._sin = roadSin;
+    _sliceProbe._cos = roadCos;
+    const sliceStatics = [];
+    const sliceHalfPad = wm.halfW + wm.halfL + 0.4;
+    for (let si = 0; si < wm.nearStatics.length; si++) {
+      const st = wm.nearStatics[si];
+      const halfSpan = ((st.width ?? 4) + (st.length ?? 4)) * 0.5;
+      const dxS = st.x - centerOriginX, dzS = st.z - centerOriginZ;
+      const sFwd = dxS * roadSin + dzS * roadCos - egoFwdOnRoad;
+      if (sFwd < -(halfSpan + 4.5) || sFwd > 38.5 + halfSpan) continue;
+      const sLat = Math.abs(dxS * roadRightX + dzS * roadRightZ);
+      if (sLat > maxSliceLat + halfSpan + 3.5) continue;
+      sliceStatics.push({ st, reach: halfSpan + sliceHalfPad });
+    }
+    const sliceVehBoxes = vehicleBoxes.filter((box7) => !(box7.forwardM < -2 && Math.abs(box7.rightM) < 2.4));
+    const sliceRayObs = wm.rayObstacles.filter((ro) => ro.forwardM >= 1.5 && !(ro.kind === "pedestrian" && wm.egoOnAsphalt && !ro.onAsphalt));
+    const slicePedTracks = wm.fusedTracks.filter((tr) => tr.kind === "pedestrian" && tr.forwardM >= -0.5);
     const evalOffsetAtTime = (d, lat, tEval, civExtraBufferM = 0.38) => {
       _sliceProbe.x = centerOriginX + roadSin * (egoFwdOnRoad + d) + roadRightX * lat;
       _sliceProbe.z = centerOriginZ + roadCos * (egoFwdOnRoad + d) + roadRightZ * lat;
@@ -151205,18 +153513,18 @@ self.onmessage = (event) => {
         return -1;
       }
       let minGap = 4;
-      for (let si = 0; si < wm.nearStatics.length; si++) {
-        const st = wm.nearStatics[si];
-        const reach = ((st.width ?? 4) + (st.length ?? 4)) * 0.5 + wm.halfW + wm.halfL + 0.4;
-        if (Math.abs(_sliceProbe.x - st.x) > reach || Math.abs(_sliceProbe.z - st.z) > reach) continue;
+      for (let si = 0; si < sliceStatics.length; si++) {
+        const item = sliceStatics[si];
+        const st = item.st;
+        if (Math.abs(_sliceProbe.x - st.x) > item.reach || Math.abs(_sliceProbe.z - st.z) > item.reach) continue;
         if (overlaps(_sliceProbe, st, 0.1)) return -0.5;
       }
-      for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-        const box7 = vehicleBoxes[bi];
-        if (box7.forwardM < -2 && Math.abs(box7.rightM) < 2.4) continue;
+      for (let bi = 0; bi < sliceVehBoxes.length; bi++) {
+        const box7 = sliceVehBoxes[bi];
         const bx = box7.x + box7.vx * tEval;
         const bz = box7.z + box7.vz * tEval;
-        if (Math.abs(bx - _sliceProbe.x) > 6.8 || Math.abs(bz - _sliceProbe.z) > 6.8) continue;
+        const dxB = bx - _sliceProbe.x, dzB = bz - _sliceProbe.z;
+        if (dxB * dxB + dzB * dzB > 46.24) continue;
         const gap = orientedVehicleGap(
           _sliceProbe,
           wm.halfW,
@@ -151235,13 +153543,12 @@ self.onmessage = (event) => {
         if (effGap < minGap) minGap = effGap;
       }
       const tRay = Math.min(tEval, 1.5);
-      for (let ri = 0; ri < wm.rayObstacles.length; ri++) {
-        const ro = wm.rayObstacles[ri];
-        if (ro.forwardM < 1.5) continue;
-        if (ro.kind === "pedestrian" && wm.egoOnAsphalt && !ro.onAsphalt) continue;
+      for (let ri = 0; ri < sliceRayObs.length; ri++) {
+        const ro = sliceRayObs[ri];
         const rx = ro.x + ro.vx * tRay;
         const rz = ro.z + ro.vz * tRay;
-        if (Math.abs(rx - _sliceProbe.x) > 5.8 || Math.abs(rz - _sliceProbe.z) > 5.8) continue;
+        const dxR = rx - _sliceProbe.x, dzR = rz - _sliceProbe.z;
+        if (dxR * dxR + dzR * dzR > 33.64) continue;
         const gap = boxGapToPoint(_sliceProbe, rx, rz, wm.halfW, wm.halfL);
         const civPad = ro.kind === "civilian" ? civExtraBufferM : 0;
         const req = ro.kind === "pedestrian" ? 1.15 : 0.1 + civPad;
@@ -151249,11 +153556,12 @@ self.onmessage = (event) => {
         const effGap = gap - civPad;
         if (effGap < minGap) minGap = effGap;
       }
-      for (let ti = 0; ti < wm.fusedTracks.length; ti++) {
-        const tr = wm.fusedTracks[ti];
-        if (tr.kind !== "pedestrian" || tr.forwardM < -0.5) continue;
+      for (let ti = 0; ti < slicePedTracks.length; ti++) {
+        const tr = slicePedTracks[ti];
         const px2 = tr.x + tr.vx * tRay;
         const pz2 = tr.z + tr.vz * tRay;
+        const dxP = px2 - _sliceProbe.x, dzP = pz2 - _sliceProbe.z;
+        if (dxP * dxP + dzP * dzP > 36) continue;
         if (wm.egoOnAsphalt && !tr.onAsphalt && !isPointOnDrivingAsphalt(px2, pz2, wm.drivingRoads, -0.05)) continue;
         const gap = boxGapToPoint(_sliceProbe, px2, pz2, wm.halfW, wm.halfL);
         if (gap < 1.15) return gap - 1.15;
@@ -151397,11 +153705,7 @@ self.onmessage = (event) => {
         const maxShiftForStep = Math.max(2.8, stepD * 0.56);
         const midD = 0.5 * (dPrev + d);
         const tMid = Math.min(midD / egoPaceMps, 1.8);
-        const midClearFlags = new Uint8Array(2 * nLat - 1);
-        for (let m = 0; m < 2 * nLat - 1; m++) {
-          const midLat = (-halfSteps + 0.5 * m) * latStepM;
-          midClearFlags[m] = evalOffsetAtTime(midD, midLat, tMid, 0.38) >= 0 ? 1 : 0;
-        }
+        const midClearState = new Uint8Array(2 * nLat - 1);
         for (let k = 0; k < nLat; k++) {
           if (!rawSlices[si].clearFlags[k]) continue;
           const gap = rawSlices[si].clearances[k];
@@ -151412,7 +153716,14 @@ self.onmessage = (event) => {
             if (prevScore === -Infinity) continue;
             const curShift = latOffsets[k] - latOffsets[kPrev];
             if (Math.abs(curShift) > maxShiftForStep + 1e-6) continue;
-            if (!midClearFlags[kPrev + k]) continue;
+            const mIdx = kPrev + k;
+            let mState = midClearState[mIdx];
+            if (mState === 0) {
+              const midLat = (-halfSteps + 0.5 * mIdx) * latStepM;
+              mState = evalOffsetAtTime(midD, midLat, tMid, 0.38) >= 0 ? 1 : 2;
+              midClearState[mIdx] = mState;
+            }
+            if (mState !== 1) continue;
             const latPrev2 = si === 1 ? egoLat0 : latOffsets[dpParents[si - 1][kPrev]];
             const prevShift = latOffsets[kPrev] - latPrev2;
             const secondDiffJerk = Math.abs(curShift - prevShift);
@@ -152079,25 +154390,24 @@ self.onmessage = (event) => {
       allowCurbLip: tacticalMode === "GAP_THREAD" || tacticalMode === "CHICANE_WEAVE" || tacticalMode === "ENCIRCLEMENT_BREAKOUT" || tacticalMode === "LOS_EVASIVE_TURN" || tacticalMode === "PEDESTRIAN_SAFE_BYPASS"
     };
   }
+  var HORIZON_PROBE_DISTS = Object.freeze([3, 8, 15, 24.5, 36]);
+  var _horizonProbe = { type: "vehicle", x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
   function estimateHorizonOpenRayM(endPose, worldModel, situation = null) {
     const { scan, roads, effectiveCurb, nearStatics, rayObstacles, fusedTracks, drivingRoads, halfW, halfL, egoOnAsphalt } = worldModel;
     const isV2 = situation?.recognitionMode === "v2-full";
     const vehicleBoxes = isV2 ? situation.vehicleBoxes : null;
     const sinH = Math.sin(endPose.heading);
     const cosH = Math.cos(endPose.heading);
-    const probe = {
-      type: "vehicle",
-      x: endPose.x,
-      z: endPose.z,
-      heading: endPose.heading,
-      width: halfW * 2,
-      length: halfL * 2
-    };
+    const probe = _horizonProbe;
+    probe.x = endPose.x;
+    probe.z = endPose.z;
+    probe.heading = endPose.heading;
+    probe.width = halfW * 2;
+    probe.length = halfL * 2;
     let aheadClearM = 0;
     const alignedWithStreet = Math.abs(angleDelta(endPose.heading, worldModel.roadCtx.roadHeading)) <= 0.52;
-    const probeDists = [2.5, 5.5, 9, 13.5, 18.5, 24, 30, 36];
-    for (let pi = 0; pi < probeDists.length; pi++) {
-      const d = probeDists[pi];
+    for (let pi = 0; pi < HORIZON_PROBE_DISTS.length; pi++) {
+      const d = HORIZON_PROBE_DISTS[pi];
       probe.x = endPose.x + sinH * d;
       probe.z = endPose.z + cosH * d;
       const probeSupported = !alignedWithStreet ? checkPoseSupport(probe, roads, effectiveCurb, true).supported : checkPoseSupport(probe, roads, effectiveCurb, true).supported || effectiveCurb?.mode === METRO_CITY_CURBS && isPoseSupportedWithCurbs(effectiveCurb, roads, probe);
@@ -152235,6 +154545,13 @@ self.onmessage = (event) => {
     const roadHeading = model.roadCtx.roadHeading;
     const startRoadError = Math.abs(angleDelta(roadHeading, player.heading ?? 0));
     const failedActions = state.failedUnpinActions ??= /* @__PURE__ */ new Map();
+    const closeUnpinStatics = nearStatics.filter((ob) => {
+      const r = Math.max(ob.width ?? 4, ob.length ?? 4) + halfL + 7.5;
+      return Math.abs(ob.x - player.x) <= r && Math.abs(ob.z - player.z) <= r;
+    });
+    const unpinCivBoxes = (situation?.vehicleBoxes ?? []).filter(
+      (b) => b.kind === "civilian" && Math.abs(b.x - player.x) <= 22 && Math.abs(b.z - player.z) <= 22
+    );
     const returnsBySource = [fusedTracks, rayObstacles];
     const preview = (action) => {
       let pose6 = initRolloutPoseScratch(player, _rollPoseA, _rollPoseB);
@@ -152248,7 +154565,8 @@ self.onmessage = (event) => {
       let policeGap = 3.5;
       let vehicleGap = 3.5;
       let solidStep = 0;
-      let usable = null;
+      let hasUsable = false;
+      let uX = 0, uZ = 0, uH = 0, uS = 0;
       for (let step = 1; step <= 11 && !solidStep; step++) {
         const next = stepKinematicRolloutPose(pose6, spare, action);
         if (next !== pose6) spare = pose6;
@@ -152261,20 +154579,23 @@ self.onmessage = (event) => {
             return null;
           }
         }
-        for (const ob of nearStatics) {
+        for (let si = 0; si < closeUnpinStatics.length; si++) {
+          const ob = closeUnpinStatics[si];
           const radius = Math.max(ob.width ?? 4, ob.length ?? 4) + halfL + 1;
           if (Math.abs(ob.x - pose6.x) <= radius && Math.abs(ob.z - pose6.z) <= radius && intrudesStatic(player, pose6, ob, 0.12)) return null;
         }
-        for (const box7 of situation?.vehicleBoxes ?? []) {
-          if (box7.kind !== "civilian") continue;
+        for (let bi = 0; bi < unpinCivBoxes.length; bi++) {
+          const box7 = unpinCivBoxes[bi];
           const px2 = box7.x + box7.vx * t, pz2 = box7.z + box7.vz * t;
           if (Math.abs(px2 - pose6.x) > 7.5 || Math.abs(pz2 - pose6.z) > 7.5) continue;
           const gap = orientedVehicleGap(pose6, halfW, halfL, px2, pz2, box7.sin, box7.cos, box7.halfW, box7.halfL);
           if (gap < 0.26 && !(gap >= 0.05 && gap >= box7.startGap - 4e-3)) return null;
-          vehicleGap = Math.min(vehicleGap, gap);
+          if (gap < vehicleGap) vehicleGap = gap;
         }
-        for (const returns of returnsBySource) {
-          for (const ob of returns) {
+        for (let srcIdx = 0; srcIdx < returnsBySource.length; srcIdx++) {
+          const returns = returnsBySource[srcIdx];
+          for (let oi = 0; oi < returns.length; oi++) {
+            const ob = returns[oi];
             const px2 = ob.x + ob.vx * t, pz2 = ob.z + ob.vz * t;
             if (Math.abs(px2 - pose6.x) > 7.5 || Math.abs(pz2 - pose6.z) > 7.5) continue;
             const gap = boxGapToPoint(pose6, px2, pz2, halfW, halfL);
@@ -152285,13 +154606,20 @@ self.onmessage = (event) => {
               const min = ob.kind === "pedestrian" ? ob.onAsphalt ? 1.1 : 0.48 : ob.kind === "civilian" ? 0.38 : 0.18;
               const separatingFromStatic = ob.kind === "static" && gap >= ob.startGap + 3e-3 * step;
               if (gap < min && !separatingFromStatic && !(gap >= 0.1 && gap >= ob.startGap - 4e-3)) return null;
-              if (ob.kind === "civilian") vehicleGap = Math.min(vehicleGap, gap);
+              if (ob.kind === "civilian" && gap < vehicleGap) vehicleGap = gap;
             }
           }
         }
-        if (!solidStep) usable = { x: pose6.x, z: pose6.z, heading: pose6.heading, speed: pose6.speed };
+        if (!solidStep) {
+          hasUsable = true;
+          uX = pose6.x;
+          uZ = pose6.z;
+          uH = pose6.heading;
+          uS = pose6.speed;
+        }
       }
-      if (!usable) return null;
+      if (!hasUsable) return null;
+      const usable = { x: uX, z: uZ, heading: uH, speed: uS };
       const progress = ((usable.x - player.x) * sinH + (usable.z - player.z) * cosH) * action.gear;
       if (progress < 0.35) return null;
       const rayRoom = steeredRayRoomM(model.scan, player, halfL, action);
@@ -152386,9 +154714,58 @@ self.onmessage = (event) => {
     _sampledPosesScratch[0].speed = player.speed ?? 0;
     let sampledPoseCount = 1;
     const crazySurviveRollout = Boolean(obsWorld.pursuit?.crazy && obsWorld.pursuit?.survive);
-    const civBoxes = tactical.rolloutCivBoxes ??= vehicleBoxes?.filter((ob) => ob.kind === "civilian") ?? [];
-    const civTracks = tactical.rolloutCivTracks ??= fusedTracks.filter((ob) => ob.kind === "civilian");
-    const civRays = tactical.rolloutCivRays ??= rayObstacles.filter((ob) => ob.kind === "civilian");
+    const horizonEnvS = ROLLOUT_STEPS * ROLLOUT_DT;
+    const envRadiusM = tactical._rolloutEnvRadiusM ??= Math.max(Math.abs(player.speed ?? 0), Math.min(player.maxSpeed ?? 30, Math.abs(player.speed ?? 0) + 22)) * horizonEnvS + 10;
+    const rolloutStatics = tactical.rolloutStatics ??= (() => {
+      const arr = [];
+      for (let si = 0; si < nearStatics.length; si++) {
+        const st = nearStatics[si];
+        const halfSpan = ((st.width ?? 4) + (st.length ?? 4)) * 0.5;
+        const dx2 = st.x - player.x;
+        const dz2 = st.z - player.z;
+        const maxR = envRadiusM + halfSpan;
+        if (dx2 * dx2 + dz2 * dz2 <= maxR * maxR) {
+          arr.push({ st, reach: halfSpan + egoSpan });
+        }
+      }
+      return arr;
+    })();
+    const civBoxes = tactical.rolloutCivBoxes ??= vehicleBoxes ? vehicleBoxes.filter((ob) => {
+      if (ob.kind !== "civilian") return false;
+      const dx2 = ob.x - player.x, dz2 = ob.z - player.z;
+      const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * horizonEnvS + 9;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    }) : [];
+    const policeBoxes = tactical.rolloutPoliceBoxes ??= vehicleBoxes ? vehicleBoxes.filter((ob) => {
+      if (ob.kind === "civilian") return false;
+      const dx2 = ob.x - player.x, dz2 = ob.z - player.z;
+      const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * 1.25 + 9;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    }) : null;
+    const civTracks = tactical.rolloutCivTracks ??= fusedTracks.filter((ob) => {
+      if (ob.kind !== "civilian") return false;
+      const dx2 = ob.x - player.x, dz2 = ob.z - player.z;
+      const maxR = envRadiusM + (ob.speedMps ?? 0) * horizonEnvS + 8;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    });
+    const nonVehTracks = tactical.rolloutNonVehTracks ??= fusedTracks.filter((tr) => {
+      if (vehicleBoxes && (tr.kind === "police" || tr.kind === "civilian")) return false;
+      const dx2 = tr.x - player.x, dz2 = tr.z - player.z;
+      const maxR = envRadiusM + (tr.speedMps ?? 0) * horizonEnvS + 8;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    });
+    const civRays = tactical.rolloutCivRays ??= rayObstacles.filter((ob) => {
+      if (ob.kind !== "civilian") return false;
+      const dx2 = ob.x - player.x, dz2 = ob.z - player.z;
+      const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * horizonEnvS + 8;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    });
+    const nonCivRays = tactical.rolloutNonCivRays ??= rayObstacles.filter((ro) => {
+      if (isV2 && ro.kind === "civilian") return false;
+      const dx2 = ro.x - player.x, dz2 = ro.z - player.z;
+      const maxR = envRadiusM + Math.hypot(ro.vx ?? 0, ro.vz ?? 0) * 1.25 + 8;
+      return dx2 * dx2 + dz2 * dz2 <= maxR * maxR;
+    });
     const egoSpd0 = player.speed ?? 0;
     const egoVx0 = sinEgo0 * egoSpd0;
     const egoVz0 = cosEgo0 * egoSpd0;
@@ -152403,9 +154780,8 @@ self.onmessage = (event) => {
       if (step === 0) {
         firstAction = validatePursuitAction(stepAction);
         if (isV2 && !crazySurviveRollout && firstAction.gear === 1 && Math.abs(firstAction.steer) > 0.06) {
-          for (let ti = 0; ti < fusedTracks.length; ti++) {
-            const tr = fusedTracks[ti];
-            if (tr.kind !== "civilian") continue;
+          for (let ti = 0; ti < civTracks.length; ti++) {
+            const tr = civTracks[ti];
             if (Math.abs(tr.forwardM) <= halfL + 1.6 && Math.abs(tr.rightM) > 0.25 && Math.abs(tr.rightM) <= halfW + 1.95 && firstAction.steer * tr.rightM > 0.06) {
               return null;
             }
@@ -152427,26 +154803,28 @@ self.onmessage = (event) => {
       const civStartPullAwayDelta = Math.min(0.016, 4e-3 * (step + 1));
       if (isV2) {
         const forward3 = stepAction.gear === 1;
-        if (civBoxes.length) {
-          for (const box7 of civBoxes) {
-            if (forward3 && rearSameLane(box7.forwardM, box7.rightM, box7.vx, box7.vz)) continue;
-            if (step === 0 && highSpeedFlankMicrobus && isFlankCivNow(box7.forwardM, box7.rightM) && box7.startGap < 0.46 && firstAction.steer * -Math.sign(box7.rightM) < 0.08) {
-              return null;
-            }
-            const bx = box7.x + box7.vx * t;
-            const bz = box7.z + box7.vz * t;
-            if (Math.abs(bx - pose6.x) > 8.5 || Math.abs(bz - pose6.z) > 8.5) continue;
-            const gap = orientedVehicleGap(pose6, halfW, halfL, bx, bz, box7.sin, box7.cos, box7.halfW, box7.halfL);
-            if (gap < minObstacleClearanceM) minObstacleClearanceM = gap;
-            const escapingCloseCiv = box7.startGap < 0.38 && (box7.startGap >= 0.18 && gap >= box7.startGap - 8e-3 || gap >= box7.startGap + civStartPullAwayDelta && gap >= 0.04);
-            if (!escapingCloseCiv && gap < civRequiredGap(0.38, box7.startGap, civUncertaintyPad(box7.vx, box7.vz, t))) return null;
+        for (let bi = 0; bi < civBoxes.length; bi++) {
+          const box7 = civBoxes[bi];
+          if (forward3 && rearSameLane(box7.forwardM, box7.rightM, box7.vx, box7.vz)) continue;
+          if (step === 0 && highSpeedFlankMicrobus && isFlankCivNow(box7.forwardM, box7.rightM) && box7.startGap < 0.46 && firstAction.steer * -Math.sign(box7.rightM) < 0.08) {
+            return null;
           }
+          const bx = box7.x + box7.vx * t;
+          const bz = box7.z + box7.vz * t;
+          const dxB = bx - pose6.x, dzB = bz - pose6.z;
+          if (dxB * dxB + dzB * dzB > 72.25) continue;
+          const gap = orientedVehicleGap(pose6, halfW, halfL, bx, bz, box7.sin, box7.cos, box7.halfW, box7.halfL);
+          if (gap < minObstacleClearanceM) minObstacleClearanceM = gap;
+          const escapingCloseCiv = box7.startGap < 0.38 && (box7.startGap >= 0.18 && gap >= box7.startGap - 8e-3 || gap >= box7.startGap + civStartPullAwayDelta && gap >= 0.04);
+          if (!escapingCloseCiv && gap < civRequiredGap(0.38, box7.startGap, civUncertaintyPad(box7.vx, box7.vz, t))) return null;
         }
-        for (const tr of civTracks) {
+        for (let ti = 0; ti < civTracks.length; ti++) {
+          const tr = civTracks[ti];
           if (forward3 && rearSameLane(tr.forwardM, tr.rightM, tr.vx, tr.vz)) continue;
           const px2 = tr.x + tr.vx * t;
           const pz2 = tr.z + tr.vz * t;
-          if (Math.abs(px2 - pose6.x) > 8 || Math.abs(pz2 - pose6.z) > 8) continue;
+          const dxT = px2 - pose6.x, dzT = pz2 - pose6.z;
+          if (dxT * dxT + dzT * dzT > 64) continue;
           const flankNow = step < 8 && isFlankCivNow(tr.forwardM, tr.rightM);
           let gap = boxGapToPoint(pose6, px2, pz2, halfW, halfL);
           if (flankNow) {
@@ -152459,11 +154837,13 @@ self.onmessage = (event) => {
           const escapingCloseCiv = tr.startGap < reqTrackGap && (!mustWidenFlank && tr.startGap >= 0.2 && gap >= tr.startGap - 8e-3 || gap >= tr.startGap + civStartPullAwayDelta && gap >= 0.06);
           if (!escapingCloseCiv && gap < civRequiredGap(reqTrackGap, tr.startGap, civUncertaintyPad(tr.vx, tr.vz, t))) return null;
         }
-        for (const ro of civRays) {
+        for (let ri = 0; ri < civRays.length; ri++) {
+          const ro = civRays[ri];
           if (forward3 && rearSameLane(ro.forwardM, ro.rightM, ro.vx, ro.vz)) continue;
           const px2 = ro.x + ro.vx * t;
           const pz2 = ro.z + ro.vz * t;
-          if (Math.abs(px2 - pose6.x) > 8 || Math.abs(pz2 - pose6.z) > 8) continue;
+          const dxR = px2 - pose6.x, dzR = pz2 - pose6.z;
+          if (dxR * dxR + dzR * dzR > 64) continue;
           let gap = boxGapToPoint(pose6, px2, pz2, halfW, halfL);
           if (step < 8 && isFlankCivNow(ro.forwardM, ro.rightM)) {
             const rawGap = boxGapToPoint(pose6, ro.x, ro.z, halfW, halfL);
@@ -152474,7 +154854,7 @@ self.onmessage = (event) => {
           if (!escapingCloseCiv && gap < civRequiredGap(0.35, ro.startGap, civUncertaintyPad(ro.vx, ro.vz, t))) return null;
         }
       }
-      const checkEvery = step <= (isV2 ? 16 : 8) || step === maxSteps - 1 || (step & 1) === 1;
+      const checkEvery = step <= (isV2 ? Math.abs(pose6.speed ?? 0) > 22 ? 10 : 5 : 6) || step === maxSteps - 1 || (step & 1) === 1;
       if (checkEvery) {
         const sup = checkPoseSupport(pose6, roads, effectiveCurb, allowCurbLip);
         if (sup.supported) {
@@ -152495,23 +154875,33 @@ self.onmessage = (event) => {
           unsupportedCount++;
           if (unsupportedCount > 1) return null;
         }
-        const poseOnDrivingAsphalt = sup.onAsphalt && (!drivingRoads?.length || bodyOnRoad(pose6, drivingRoads)) || isMicrobus && Boolean(drivingRoads?.length && pointOnRoad(pose6, drivingRoads, 0.35));
+        let poseOnDrivingAsphaltComputed = false;
+        let poseOnDrivingAsphaltVal = false;
+        const getPoseOnDrivingAsphalt = () => {
+          if (!poseOnDrivingAsphaltComputed) {
+            poseOnDrivingAsphaltComputed = true;
+            poseOnDrivingAsphaltVal = sup.onAsphalt && (!drivingRoads?.length || bodyOnRoad(pose6, drivingRoads)) || isMicrobus && Boolean(drivingRoads?.length && pointOnRoad(pose6, drivingRoads, 0.35));
+          }
+          return poseOnDrivingAsphaltVal;
+        };
         const hardVehWindow = isV2 ? Math.abs(player.speed ?? 0) < 5 ? t <= 1.35 : t <= 0.85 : t <= 0.45;
-        for (let si = 0; si < nearStatics.length; si++) {
-          const st = nearStatics[si];
-          const reach = ((st.width ?? 4) + (st.length ?? 4)) * 0.5 + egoSpan;
-          if (Math.abs(pose6.x - st.x) > reach || Math.abs(pose6.z - st.z) > reach) continue;
+        for (let si = 0; si < rolloutStatics.length; si++) {
+          const item = rolloutStatics[si];
+          const st = item.st;
+          const dxS = pose6.x - st.x, dzS = pose6.z - st.z;
+          if (Math.abs(dxS) > item.reach || Math.abs(dzS) > item.reach) continue;
+          if (dxS * dxS + dzS * dzS > item.reach * item.reach) continue;
           if (intrudesStatic(player, pose6, st, 0.16)) return null;
         }
-        if (vehicleBoxes) {
+        if (policeBoxes) {
           const tBox = Math.min(t, 1.25);
-          for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-            const box7 = vehicleBoxes[bi];
-            if (box7.kind === "civilian") continue;
+          for (let bi = 0; bi < policeBoxes.length; bi++) {
+            const box7 = policeBoxes[bi];
             if (stepAction.gear === 1 && box7.forwardM < -(halfL + 0.35)) continue;
             const bx = box7.x + box7.vx * tBox;
             const bz = box7.z + box7.vz * tBox;
-            if (Math.abs(bx - pose6.x) > 8.5 || Math.abs(bz - pose6.z) > 8.5) continue;
+            const dxP = bx - pose6.x, dzP = bz - pose6.z;
+            if (dxP * dxP + dzP * dzP > 72.25) continue;
             const gap = orientedVehicleGap(
               pose6,
               halfW,
@@ -152538,17 +154928,17 @@ self.onmessage = (event) => {
             }
           }
         }
-        for (let ti = 0; ti < fusedTracks.length; ti++) {
-          const tr = fusedTracks[ti];
-          if (vehicleBoxes && (tr.kind === "police" || tr.kind === "civilian")) continue;
+        for (let ti = 0; ti < nonVehTracks.length; ti++) {
+          const tr = nonVehTracks[ti];
           const px2 = tr.x + tr.vx * t;
           const pz2 = tr.z + tr.vz * t;
-          if (Math.abs(px2 - pose6.x) > 7.5 || Math.abs(pz2 - pose6.z) > 7.5) continue;
+          const dxN = px2 - pose6.x, dzN = pz2 - pose6.z;
+          if (dxN * dxN + dzN * dzN > 56.25) continue;
           const gap = boxGapToPoint(pose6, px2, pz2, halfW, halfL);
           if (tr.kind === "pedestrian") {
             const steppingOntoRoad = isV2 && tr.speedMps > 0.25 && tr.rightM * (tr.vx * cosEgo0 - tr.vz * sinEgo0) < -0.15 && isPointOnDrivingAsphalt(px2, pz2, drivingRoads, 0.25);
             const pedNowOnAsphalt = tr.onAsphalt || steppingOntoRoad || isPointOnDrivingAsphalt(px2, pz2, drivingRoads, -0.05);
-            if (poseOnDrivingAsphalt && !pedNowOnAsphalt) {
+            if (!pedNowOnAsphalt && getPoseOnDrivingAsphalt()) {
               if (gap < (sup.onAsphalt ? 0.38 : 0.52)) return null;
             } else {
               if (gap < minOnAsphaltPedClearM) minOnAsphaltPedClearM = gap;
@@ -152575,18 +154965,18 @@ self.onmessage = (event) => {
           }
         }
         const tRay = isV2 ? Math.min(t, 1.25) : t;
-        for (let ri = 0; ri < rayObstacles.length; ri++) {
-          const ro = rayObstacles[ri];
-          if (isV2 && ro.kind === "civilian") continue;
+        for (let ri = 0; ri < nonCivRays.length; ri++) {
+          const ro = nonCivRays[ri];
           if (isV2 && stepAction.gear === 1 && ro.forwardM < -(halfL + 0.35) && ro.kind !== "static") {
             continue;
           }
           const px2 = ro.x + ro.vx * tRay;
           const pz2 = ro.z + ro.vz * tRay;
-          if (Math.abs(px2 - pose6.x) > 7.5 || Math.abs(pz2 - pose6.z) > 7.5) continue;
+          const dxRo = px2 - pose6.x, dzRo = pz2 - pose6.z;
+          if (dxRo * dxRo + dzRo * dzRo > 56.25) continue;
           const gap = boxGapToPoint(pose6, px2, pz2, halfW, halfL);
           if (ro.kind === "pedestrian") {
-            if (poseOnDrivingAsphalt && !ro.onAsphalt) {
+            if (!ro.onAsphalt && getPoseOnDrivingAsphalt()) {
               if (gap < (sup.onAsphalt ? 0.36 : 0.5)) return null;
             } else {
               if (gap < minOnAsphaltPedClearM) minOnAsphaltPedClearM = gap;
@@ -152651,18 +155041,15 @@ self.onmessage = (event) => {
         const reqStopM = relSpd * relSpd / (2 * brakingDecel) + halfL + 2.4;
         return fwdFromEnd < reqStopM;
       };
-      if (vehicleBoxes) {
-        for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-          const box7 = vehicleBoxes[bi];
-          if (box7.kind !== "civilian") continue;
-          if (checkCivTerminalStop(box7.x + box7.vx * tEnd, box7.z + box7.vz * tEnd, box7.vx, box7.vz, box7.halfL, 32)) {
-            return null;
-          }
+      const baseStopLookM = Math.max(32, (pose6.speed ?? 0) ** 2 / (2 * brakingDecel) + halfL + 6);
+      for (let bi = 0; bi < civBoxes.length; bi++) {
+        const box7 = civBoxes[bi];
+        if (checkCivTerminalStop(box7.x + box7.vx * tEnd, box7.z + box7.vz * tEnd, box7.vx, box7.vz, box7.halfL, baseStopLookM)) {
+          return null;
         }
       }
-      for (let ti = 0; ti < fusedTracks.length; ti++) {
-        const tr = fusedTracks[ti];
-        if (tr.kind !== "civilian") continue;
+      for (let ti = 0; ti < civTracks.length; ti++) {
+        const tr = civTracks[ti];
         let tvx = tr.vx ?? 0;
         let tvz = tr.vz ?? 0;
         if (!isMicrobus && Math.hypot(tvx, tvz) < 2 && tr.forwardM > 6 && Number.isFinite(tr.rawForwardMps)) {
@@ -152674,21 +155061,21 @@ self.onmessage = (event) => {
             tvz = c0 * Math.max(-18, rawAlong);
           }
         }
-        if (checkCivTerminalStop(tr.x + tvx * tEnd, tr.z + tvz * tEnd, tvx, tvz, 0, 32)) {
+        if (checkCivTerminalStop(tr.x + tvx * tEnd, tr.z + tvz * tEnd, tvx, tvz, 0, baseStopLookM)) {
           return null;
         }
       }
-      for (let ri = 0; ri < rayObstacles.length; ri++) {
-        const ro = rayObstacles[ri];
-        if (ro.kind !== "civilian") continue;
-        if (checkCivTerminalStop(ro.x + ro.vx * tEnd, ro.z + ro.vz * tEnd, ro.vx, ro.vz, 0, 32)) {
+      for (let ri = 0; ri < civRays.length; ri++) {
+        const ro = civRays[ri];
+        if (checkCivTerminalStop(ro.x + ro.vx * tEnd, ro.z + ro.vz * tEnd, ro.vx, ro.vz, 0, baseStopLookM)) {
           return null;
         }
       }
       if (Array.isArray(worldModel.longRangeCivilianBeams) && (pose6.speed ?? 0) > 14) {
+        const lrLookM = Math.max(44, baseStopLookM + 4);
         for (let bi = 0; bi < worldModel.longRangeCivilianBeams.length; bi++) {
           const cb = worldModel.longRangeCivilianBeams[bi];
-          if (checkCivTerminalStop(cb.x, cb.z, 0, 0, 0, 44)) {
+          if (checkCivTerminalStop(cb.x, cb.z, 0, 0, 0, lrLookM)) {
             return null;
           }
         }
@@ -152872,7 +155259,7 @@ self.onmessage = (event) => {
         score2 -= isV2 ? 36 : 10;
       }
     }
-    const sampledEgoPoses = _sampledPosesScratch.slice(0, sampledPoseCount);
+    const sampledEgoPoses = _sampledPosesViews[sampledPoseCount] ?? _sampledPosesScratch.slice(0, sampledPoseCount);
     const decisionPotentials = evaluateTacticalDecisionPotentials({
       egoPoses: sampledEgoPoses,
       dtStep: ROLLOUT_DT * 3,
@@ -152943,14 +155330,31 @@ self.onmessage = (event) => {
     const roadRightZ = -Math.sin(roadHeading);
     const roadHalfW = worldModel.roadCtx.roadWidthM * 0.5;
     const maxLegalHalfLat = roadHalfW - worldModel.halfW + (tactical.allowCurbLip ? 0.58 : 0.05);
-    const gripLat = Math.min(6.6, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.88);
+    const highSpeedMode = (player.maxSpeed ?? 28) > 33 || Math.abs(player.speed ?? 0) > 30;
+    const gripLat = highSpeedMode ? Math.min(9.8, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.84) : Math.min(6.6, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.88);
     const wheelbase = Math.max(1.6, player.spec?.wheelbase ?? VEHICLE.wheelbase);
     const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
     const realisticDrive = Boolean(usesCityPursuitRollout(player.spec) || player.spec?.realisticDynamics);
     const isMicrobusRollout = player.vehicleModel === "king-long-microbus";
-    const effDecel = isMicrobusRollout ? 5.5 : 8;
+    const rawBrakingMps2 = Math.max(5.5, player.spec?.braking ?? VEHICLE.braking);
+    const gripDecelBound = Number.isFinite(player.spec?.tireGripMps2) ? Math.min(rawBrakingMps2, player.spec.tireGripMps2 * 0.9) : rawBrakingMps2;
+    const effDecel = highSpeedMode ? isMicrobusRollout ? gripDecelBound * 0.78 : gripDecelBound * 0.88 : isMicrobusRollout ? 5.5 : 8;
     const lidarStopHorizonM = isMicrobusRollout ? worldModel.longRangeForwardM >= 92 ? 36.5 : 30.5 : worldModel.longRangeForwardM >= 92 ? 30.5 : 26;
-    const baseLidarCruiseMps = isV2 && realisticDrive ? Math.sqrt(2 * effDecel * lidarStopHorizonM) : 38.5;
+    let baseLidarCruiseMps = isV2 && realisticDrive ? Math.sqrt(2 * effDecel * lidarStopHorizonM) : Math.max(38.5, player.maxSpeed ?? 38.5);
+    if (highSpeedMode && isV2) {
+      const straightOpenAvenue = Math.abs(worldModel.roadCtx.roadHeadingDelta) <= 0.24 && !worldModel.hasDirectPedHazard && !situation?.multiGateBlockage && !situation?.chicanePlan?.active;
+      const verifiedSightM = worldModel.frontClearM < PURSUIT_SCAN_RANGE_M - 0.5 || !straightOpenAvenue ? Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM) : Math.min(worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM);
+      const hsReactS = 0.34;
+      const hsVisM = Math.max(12, verifiedSightM - 10);
+      let hsSightCapMps = Math.min(
+        player.maxSpeed ?? 48,
+        effDecel * (Math.sqrt(hsReactS * hsReactS + 2 * hsVisM / effDecel) - hsReactS)
+      );
+      if (Number.isFinite(options2?.routeCurveSpeedMps) && options2.routeCurveSpeedMps > 0) {
+        hsSightCapMps = Math.min(hsSightCapMps, Math.max(15.5, options2.routeCurveSpeedMps));
+      }
+      baseLidarCruiseMps = Math.max(14.5, hsSightCapMps);
+    }
     const nitroUrgency = tactical.nitroUrgency ?? analyzePursuitNitroUrgency(obsWorld, worldModel, situation, state);
     const faultSuppressRearNitro = Boolean(
       tactical.faultSuppressRearNitro || obsWorld?.pursuit?.frozenDriver?._faultSuppressRearNitro || nitroUrgency.suppressedByFault
@@ -152966,11 +155370,12 @@ self.onmessage = (event) => {
     );
     let lidarSafeCruiseMps = baseLidarCruiseMps;
     if (isV2 && realisticDrive && forbidRearRamSlowdown) {
-      const openAheadM = Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) - 6;
+      const openAheadM = (highSpeedMode && worldModel.frontClearM >= PURSUIT_SCAN_RANGE_M - 0.5 ? Math.min(worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM) : Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM)) - 6;
       if (openAheadM > 0) {
         const reactionS = 0.32;
         const stopLimitedMps = effDecel * (Math.sqrt(reactionS * reactionS + 2 * openAheadM / effDecel) - reactionS);
-        lidarSafeCruiseMps = Math.max(baseLidarCruiseMps, Math.min(stopLimitedMps, player.maxSpeed ?? 27, 27));
+        const maxRearEscapeCap = highSpeedMode ? player.maxSpeed ?? 48 : Math.min(player.maxSpeed ?? 27, 27);
+        lidarSafeCruiseMps = Math.max(baseLidarCruiseMps, Math.min(stopLimitedMps, maxRearEscapeCap));
       }
     }
     const capBrake = (brake2) => forbidRearRamSlowdown ? 0 : brake2;
@@ -152986,38 +155391,12 @@ self.onmessage = (event) => {
       })
     );
     const remainingStopM = Math.abs(player.speed ?? 0) * 0.3 + (player.speed ?? 0) ** 2 / (2 * Math.max(4, player.spec?.braking ?? VEHICLE.braking));
-    if (isV2 && !headOn && !state.sealedTrap && !state.jTurnCommit && !situation?.multiGateBlockage && tactical.tacticalMode === "OPEN_SPRINT" && ppoAction?.gear === 1 && ppoAction.brake <= 0.08 && Math.abs(ppoAction.steer) <= 0.13 && Math.abs(worldModel.roadCtx.roadHeadingDelta) < 0.17 && Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) >= Math.max(33, remainingStopM + 10) && !worldModel.onAsphaltPedCaution && !selectApproachingLaneLead(player, worldModel)) {
-      const action = makeAction2(ppoAction.steer, Math.max(0.72, ppoAction.throttle), 0, 1);
-      const spec = {
-        id: "ppo-clear-corridor",
-        family: "ppo",
-        isPurePpo: true,
-        progressHeading: roadHeading,
-        control: () => action
-      };
-      const result = evaluateRolloutCandidate(obsWorld, worldModel, tactical, ppoAction, state, spec, situation, 18);
-      if (result && result.minObstacleClearanceM >= 0.62 && (result.impactCount === 0 || nitroUrgency.rearTailgateActive)) {
-        const checked = guardDispatchAction(obsWorld, result.firstAction);
-        if (!checked.reason) {
-          return {
-            selectedAction: checked.action,
-            usedPpoFusion: true,
-            modelPreserved: true,
-            bestTrajectory: result,
-            bestForwardTrajectory: result,
-            purePpoTrajectory: result,
-            candidateCount: 1,
-            feasibleCount: 1
-          };
-        }
-      }
-    }
     tactical.approachLead = isV2 ? selectApproachingLaneLead(player, worldModel) : null;
     const nitroViabilityCache = /* @__PURE__ */ new Map();
     const noBoostCorridor = { viable: false, maxSafeBoostSpeedMps: lidarSafeCruiseMps, effectiveClearM: 0 };
     const getSteeredNitroCorridor = (steerNorm) => {
       if (directPedNitroHold || !nitroThreatEligible && !tactical.canRequestNitro) return noBoostCorridor;
-      const qSteer = Math.round(clamp2(steerNorm ?? 0, -1, 1) * 25) / 25;
+      const qSteer = Math.round(clamp2(steerNorm ?? 0, -1, 1) * 10) / 10;
       let cached = nitroViabilityCache.get(qSteer);
       if (!cached) {
         cached = isSteeredNitroCorridorViable(
@@ -153036,6 +155415,34 @@ self.onmessage = (event) => {
       }
       return cached;
     };
+    if (isV2 && !headOn && !state.sealedTrap && !state.jTurnCommit && !situation?.multiGateBlockage && tactical.tacticalMode === "OPEN_SPRINT" && ppoAction?.gear === 1 && ppoAction.brake <= 0.08 && Math.abs(ppoAction.steer) <= 0.24 && Math.abs(worldModel.roadCtx.roadHeadingDelta) < 0.2 && Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) >= Math.max(33, remainingStopM + 10) && !worldModel.onAsphaltPedCaution && !tactical.approachLead) {
+      const fastCorr = nitroThreatEligible || tactical.canRequestNitro ? getSteeredNitroCorridor(ppoAction.steer) : noBoostCorridor;
+      const wantFastNitro = Boolean((nitroThreatEligible || tactical.canRequestNitro) && fastCorr.viable && (player.speed ?? 0) <= fastCorr.maxSafeBoostSpeedMps);
+      const action = makeAction2(ppoAction.steer, wantFastNitro ? Math.max(0.96, ppoAction.throttle) : Math.max(0.72, ppoAction.throttle), 0, 1, wantFastNitro ? 1 : 0);
+      const spec = {
+        id: "ppo-clear-corridor",
+        family: "ppo",
+        isPurePpo: true,
+        progressHeading: roadHeading,
+        control: () => action
+      };
+      const result = evaluateRolloutCandidate(obsWorld, worldModel, tactical, ppoAction, state, spec, situation, 16);
+      if (result && result.minObstacleClearanceM >= 0.62 && (result.impactCount === 0 || nitroUrgency.rearTailgateActive)) {
+        const checked = guardDispatchAction(obsWorld, result.firstAction);
+        if (!checked.reason && (!wantFastNitro || (checked.action.nitro ?? 0) >= 0.5)) {
+          return {
+            selectedAction: checked.action,
+            usedPpoFusion: true,
+            modelPreserved: true,
+            bestTrajectory: result,
+            bestForwardTrajectory: result,
+            purePpoTrajectory: result,
+            candidateCount: 1,
+            feasibleCount: 1
+          };
+        }
+      }
+    }
     let minLongRangeCivM = Infinity;
     if (Array.isArray(worldModel.longRangeCivilianBeams)) {
       for (let li = 0; li < worldModel.longRangeCivilianBeams.length; li++) {
@@ -153050,7 +155457,7 @@ self.onmessage = (event) => {
       const absSt = Math.abs(steerNorm ?? 0);
       const straightLongRange = absSt <= 0.14 && Math.abs(worldModel.roadCtx.roadHeadingDelta) <= 0.25 && worldModel.longRangeForwardM >= 88 && (!Array.isArray(worldModel.longRangeCivilianBeams) || worldModel.longRangeCivilianBeams.length === 0);
       const cleanRearEscape = nitroUrgency.rearTailgateActive && absSt <= 0.22 && stepCorr.effectiveClearM >= 20;
-      const hardPlantCap = cleanRearEscape ? isMicrobusRollout ? 22.5 : 24.5 : straightLongRange ? isMicrobusRollout ? 21.4 : 23.2 : isMicrobusRollout ? 19.2 : 21.6;
+      const hardPlantCap = highSpeedMode ? Math.max(isMicrobusRollout ? 22.5 : 24.5, Math.min(player.maxSpeed ?? 48, lidarSafeCruiseMps + 2.5)) : cleanRearEscape ? isMicrobusRollout ? 22.5 : 24.5 : straightLongRange ? isMicrobusRollout ? 21.4 : 23.2 : isMicrobusRollout ? 19.2 : 21.6;
       return Math.min(stepCorr.maxSafeBoostSpeedMps, hardPlantCap);
     };
     const isSteeredCorridorClearOfCivilians = (steerNorm, refPose = player) => {
@@ -153171,7 +155578,8 @@ self.onmessage = (event) => {
       }
     }
     const safePpoOffsetHalfLat = Math.max(0.8, roadHalfW - worldModel.halfW - 0.28);
-    for (const dSteer of [-0.3, -0.15, 0.15, 0.3]) {
+    const ppoSteerDeltas = isV2 ? [-0.26, 0.26] : [-0.3, -0.15, 0.15, 0.3];
+    for (const dSteer of ppoSteerDeltas) {
       const pertSteer = clamp2(cleanPpo.steer + dSteer, -1, 1);
       const pertThrottle = Math.abs(dSteer) > 0.2 ? Math.max(cleanPpo.throttle, 0.78) : Math.max(cleanPpo.throttle, 0.88);
       const pertTargetLat = clamp2(
@@ -153255,8 +155663,8 @@ self.onmessage = (event) => {
           1
         );
         const spd = pose6.speed ?? 0;
-        const stepCorr = getSteeredNitroCorridor(st);
-        const boostCeil = getSafeBoostSpeedCapMps(st, stepCorr);
+        const stepCorr = useNitroBoost ? getSteeredNitroCorridor(st) : noBoostCorridor;
+        const boostCeil = useNitroBoost ? getSafeBoostSpeedCapMps(st, stepCorr) : lidarSafeCruiseMps;
         const ceil = useNitroBoost && stepCorr.viable ? boostCeil : lidarSafeCruiseMps;
         if (isV2 && spd > ceil + 1) {
           return makeAction2(st, 0, capBrake(clamp2((spd - ceil) / 5.5, 0.18, 0.56)), 1, 0);
@@ -153382,14 +155790,16 @@ self.onmessage = (event) => {
         }
       };
     };
-    for (const dLat of S_CURVE_OFFSETS_M) {
-      specs.push(makeSCurveSpec(dLat, 36));
+    const openSCurveCapMps = Math.max(36, player.maxSpeed ?? 36);
+    const sCurveOffsets = isV2 ? worldModel.bestGapOffsetM && ![-3.4, -2, -0.9, 0.9, 2, 3.4].some((v3) => Math.abs(v3 - worldModel.bestGapOffsetM) < 0.35) ? [-3.4, -2, -0.9, 0.9, 2, 3.4, worldModel.bestGapOffsetM] : [-3.4, -2, -0.9, 0.9, 2, 3.4] : S_CURVE_OFFSETS_M;
+    for (const dLat of sCurveOffsets) {
+      specs.push(makeSCurveSpec(dLat, openSCurveCapMps));
       if (nitroThreatEligible) {
-        specs.push(makeSCurveSpec(dLat, 36, ":nitro", null, 2.2, true));
+        specs.push(makeSCurveSpec(dLat, openSCurveCapMps, ":nitro", null, 2.2, true));
       }
     }
     if (worldModel.directLaneClearM <= 18 && Math.abs(player.speed) < 14) {
-      for (const offset3 of [-3.4, -2.7, 2.7, 3.4]) {
+      for (const offset3 of [-3.2, 3.2]) {
         specs.push(makeSCurveSpec(offset3, 13.5, ":early-shift", null, 3.6));
         if (nitroThreatEligible) {
           specs.push(makeSCurveSpec(offset3, 28, ":early-shift-nitro", null, 3.6, true));
@@ -153398,13 +155808,13 @@ self.onmessage = (event) => {
     }
     if (state.corridor?.road === worldModel.roadCtx.road && state.corridor.untilTick > obsWorld.tick) {
       const target3 = state.corridor.lateralM;
-      specs.push(makeSCurveSpec(target3 - worldModel.roadCtx.egoRightFromCenterM, 36, ":held", target3));
+      specs.push(makeSCurveSpec(target3 - worldModel.roadCtx.egoRightFromCenterM, openSCurveCapMps, ":held", target3));
       if (nitroThreatEligible) {
-        specs.push(makeSCurveSpec(target3 - worldModel.roadCtx.egoRightFromCenterM, 36, ":held-nitro", target3, 2.15, true));
+        specs.push(makeSCurveSpec(target3 - worldModel.roadCtx.egoRightFromCenterM, openSCurveCapMps, ":held-nitro", target3, 2.15, true));
       }
     }
     if (!(forbidRearRamSlowdown && (player.speed ?? 0) > 12)) {
-      for (const dLat of [-4.2, -3.4, -2.7, -1.6, 0, 1.6, 2.7, 3.4, 4.2]) {
+      for (const dLat of [-3.4, -1.8, 0, 1.8, 3.4]) {
         specs.push(makeSCurveSpec(dLat, 13, ":controlled"));
       }
     }
@@ -153443,8 +155853,9 @@ self.onmessage = (event) => {
         });
       }
     }
-    if (isV2 && (player.speed ?? 0) >= 11 && (worldModel.hasDirectPedHazard || tactical.nitroSuppressedByCivilian || worldModel.directLaneClearM < 36 || worldModel.frontClearM < 30)) {
-      for (const dLat of [-4.4, -3.4, -2.4, -1.4, 1.4, 2.4, 3.4, 4.4]) {
+    const hsEvadeClearTriggerM = highSpeedMode ? Math.max(36, remainingStopM + 14) : 36;
+    if (isV2 && (player.speed ?? 0) >= 11 && (worldModel.hasDirectPedHazard || tactical.nitroSuppressedByCivilian || worldModel.directLaneClearM < hsEvadeClearTriggerM || worldModel.frontClearM < 30)) {
+      for (const dLat of [-3.8, -2.2, 2.2, 3.8]) {
         const targetLat = clamp2(
           worldModel.roadCtx.egoRightFromCenterM + dLat,
           -maxLegalHalfLat,
@@ -153467,7 +155878,8 @@ self.onmessage = (event) => {
               1
             );
             if (spd > 14 || Math.abs(latErr) > 0.85) {
-              return makeAction2(steer, 0, spd > 19.5 ? 0.9 : 0.68, 1, 0);
+              const cornerBrakeCap = realisticDrive && Math.abs(steer) > 0.22 ? 0.64 : 0.9;
+              return makeAction2(steer, 0, spd > 19.5 ? cornerBrakeCap : Math.min(0.68, cornerBrakeCap), 1, 0);
             }
             return makeAction2(steer, 0.78, 0, 1, 0);
           }
@@ -154385,10 +156797,12 @@ self.onmessage = (event) => {
       }
     }
     const rawEvaluated = [];
-    const complicated = Boolean(situation?.forwardCorridorSealed || worldModel.inInitialSiegePocket || state.jTurnCommit);
-    const previewSteps = complicated ? ROLLOUT_STEPS : 18;
+    const complicated = Boolean(
+      situation?.forwardCorridorSealed || tactical.tacticalMode === "ENCIRCLEMENT_BREAKOUT" || state.jTurnCommit || worldModel.inInitialSiegePocket && Math.abs(player.speed ?? 0) < 5.5
+    );
+    const previewSteps = complicated ? 20 : 14;
     let candidates2 = specs;
-    if (isV2 && specs.length > 16) {
+    if (isV2 && specs.length > 10) {
       const buckets = /* @__PURE__ */ new Map();
       const nearBlocker = Math.min(worldModel.frontClearM, worldModel.directLaneClearM) < 25;
       const recommendedSteer = options2.nominalSteer ?? cleanPpo.steer;
@@ -154418,10 +156832,11 @@ self.onmessage = (event) => {
         if (!previous || priority > previous.priority) buckets.set(key3, ranked2);
       }
       const ranked = [...buckets.values()].sort((a, b) => b.priority - a.priority);
-      candidates2 = ranked.slice(0, complicated ? 31 : nearBlocker || headOn ? 22 : 13).map((row) => row.spec);
+      candidates2 = ranked.slice(0, complicated ? 12 : headOn ? 9 : nearBlocker ? 8 : 6).map((row) => row.spec);
     }
-    for (const spec of candidates2) {
-      const steps = spec.family === "reverse-j-turn" || spec.family === "u-turn-escape" ? ROLLOUT_STEPS : previewSteps;
+    for (let cIdx = 0; cIdx < candidates2.length; cIdx++) {
+      const spec = candidates2[cIdx];
+      const steps = spec.family === "reverse-j-turn" || spec.family === "u-turn-escape" ? ROLLOUT_STEPS : cIdx < 6 ? previewSteps : Math.min(previewSteps, 14);
       const res = evaluateRolloutCandidate(obsWorld, worldModel, tactical, cleanPpo, state, spec, situation, steps);
       if (res) rawEvaluated.push(res);
     }
@@ -154556,13 +156971,45 @@ self.onmessage = (event) => {
       }
       return true;
     };
-    const verifyWithShield = (cand) => {
+    const shieldBucketVerdicts = /* @__PURE__ */ new Map();
+    let shieldMissCount = 0;
+    let firstMissSteer = null;
+    let forwardDriveVetoed = false;
+    const actionShieldBucketKey = (act2, allowLip) => `${act2.gear}:${(act2.nitro ?? 0) >= 0.5 ? 1 : 0}:${Math.round((act2.steer ?? 0) * 16)}:${Math.round((act2.throttle ?? 0) * 6)}:${Math.round((act2.brake ?? 0) * 6)}:${allowLip ? 1 : 0}`;
+    const verifyWithShield = (cand, maxMisses = 2) => {
       if (!cand) return null;
       if (cand._shieldChecked !== void 0) return cand._shieldOk ? cand : null;
-      const opts = cand.allowCurbLip ? { allowCurbLip: true } : null;
-      let v3 = guardDispatchAction(obsWorld, cand.firstAction, opts);
-      const canUnpinRammerReason = v3.reason === "police";
-      if (canUnpinRammerReason && isV2 && state.stalledScans >= 2 && atRecoverySpeed(1.8) && cand.firstAction.throttle > 0 && !isActionWedged(state, cand.firstAction, obsWorld.tick) && isStepBoxClearOfPedAndCiv(cand.firstAction, 0.45)) {
+      if (forwardDriveVetoed && cand.firstAction.gear === 1 && (cand.firstAction.brake ?? 0) === 0) {
+        cand._shieldChecked = true;
+        cand._shieldOk = false;
+        return null;
+      }
+      const allowLip = Boolean(cand.allowCurbLip);
+      const bKey = actionShieldBucketKey(cand.firstAction, allowLip);
+      if (shieldBucketVerdicts.get(bKey) === false) {
+        cand._shieldChecked = true;
+        cand._shieldOk = false;
+        return null;
+      }
+      if (shieldMissCount >= maxMisses && (!cand.isPurePpo || shieldMissCount >= maxMisses + 1)) return null;
+      if (shieldMissCount >= 1 && firstMissSteer !== null && cand.firstAction.gear === 1 && (cand.firstAction.brake ?? 0) < 0.15 && Math.abs((cand.firstAction.steer ?? 0) - firstMissSteer) < 0.22) {
+        return null;
+      }
+      const eligiblePoliceUnpin = isV2 && state.stalledScans >= 2 && atRecoverySpeed(1.8) && cand.firstAction.throttle > 0 && !isActionWedged(state, cand.firstAction, obsWorld.tick);
+      const opts = allowLip ? { allowCurbLip: true } : null;
+      const cleanAct = stripNitro2(cand.firstAction);
+      const cleanBKey = actionShieldBucketKey(cleanAct, allowLip);
+      if (shieldBucketVerdicts.get(cleanBKey) === false) {
+        shieldBucketVerdicts.set(bKey, false);
+        cand._shieldChecked = true;
+        cand._shieldOk = false;
+        return null;
+      }
+      let v3 = guardDispatchAction(obsWorld, cleanAct, opts);
+      if (!v3.reason && (cand.firstAction.nitro ?? 0) >= 0.5) {
+        v3 = guardDispatchAction(obsWorld, cand.firstAction, opts);
+      }
+      if (v3.reason === "police" && eligiblePoliceUnpin && isStepBoxClearOfPedAndCiv(cand.firstAction, 0.45)) {
         const vu = guardDispatchAction(obsWorld, cand.firstAction, {
           allowCurbLip: true,
           allowPoliceUnpin: true
@@ -154575,16 +157022,30 @@ self.onmessage = (event) => {
       }
       cand._shieldChecked = true;
       cand._shieldOk = !v3.reason && (!(cand.firstAction.nitro >= 0.5) || v3.action.nitro >= 0.5);
-      if (cand._shieldOk) cand.firstAction = v3.action;
+      if (cand._shieldOk) {
+        cand.firstAction = v3.action;
+      } else {
+        shieldBucketVerdicts.set(bKey, false);
+        if (v3.reason) {
+          shieldMissCount++;
+          shieldBucketVerdicts.set(cleanBKey, false);
+          if (cand.firstAction.gear === 1 && (cand.firstAction.brake ?? 0) === 0) {
+            if (firstMissSteer === null) firstMissSteer = cand.firstAction.steer ?? 0;
+            else if (shieldMissCount >= 2 && (player.speed ?? 0) >= 1.8) forwardDriveVetoed = true;
+          }
+        }
+      }
       return cand._shieldOk ? cand : null;
     };
-    let purePpoResult = null;
-    for (const c of rawEvaluated) {
+    let rawPurePpoCandidate = null;
+    for (let i = 0; i < rawEvaluated.length; i++) {
+      const c = rawEvaluated[i];
       if (c.isPurePpo && !isActionWedged(state, c.firstAction, obsWorld.tick)) {
-        purePpoResult = verifyWithShield(c);
-        if (purePpoResult) break;
+        rawPurePpoCandidate = c;
+        break;
       }
     }
+    const primaryMaxMisses = (player.speed ?? 0) >= 3.5 && !complicated ? 1 : 2;
     let bestOverallResult = null;
     let bestForwardResult = null;
     for (let i = 0; i < rawEvaluated.length; i++) {
@@ -154592,20 +157053,25 @@ self.onmessage = (event) => {
       if (isV2 && isActionWedged(state, c.firstAction, obsWorld.tick)) continue;
       if (bestOverallResult && bestForwardResult) break;
       if (!bestOverallResult) {
-        if (verifyWithShield(c)) {
+        if (verifyWithShield(c, primaryMaxMisses)) {
           bestOverallResult = c;
           if (c.family !== "reverse-j-turn") bestForwardResult = c;
         }
       } else if (!bestForwardResult && c.family !== "reverse-j-turn") {
-        if (verifyWithShield(c)) bestForwardResult = c;
+        if (verifyWithShield(c, primaryMaxMisses)) bestForwardResult = c;
       }
+    }
+    if (!bestOverallResult && shieldMissCount >= primaryMaxMisses && (player.speed ?? 0) >= 3.5 && !complicated && rawEvaluated.length >= 2) {
+      forwardDriveVetoed = true;
     }
     if (isV2 && bestOverallResult && !bestOverallResult.modelPreserved && bestOverallResult.firstAction.gear === 1 && bestOverallResult.firstAction.brake === 0 && !state.sealedTrap) {
       const scoreFloor = bestOverallResult.score - Math.max(2, 0.08 * Math.abs(bestOverallResult.score));
+      let mpShieldChecks = 0;
       for (const candidate2 of rawEvaluated) {
         if (candidate2.score < scoreFloor) break;
         if (!candidate2.modelPreserved || candidate2.firstAction.gear !== 1 || candidate2.firstAction.brake !== 0 || candidate2.impactCount !== 0 || candidate2.sandwichRisk >= 0.15 || candidate2.minObstacleClearanceM < Math.max(0.55, bestOverallResult.minObstacleClearanceM - 0.4) || isActionWedged(state, candidate2.firstAction, obsWorld.tick)) continue;
-        if (verifyWithShield(candidate2)) {
+        if (++mpShieldChecks > 1) break;
+        if (verifyWithShield(candidate2, primaryMaxMisses + 1)) {
           bestOverallResult = bestForwardResult = candidate2;
           break;
         }
@@ -154866,47 +157332,86 @@ self.onmessage = (event) => {
         }
       }
     }
-    if (isV2 && !bestOverallResult) {
+    const highSpeedAllLongFailed = rawEvaluated.length === 0 && (player.speed ?? 0) >= 5.5;
+    const shortMaxMisses = highSpeedAllLongFailed ? 1 : (player.speed ?? 0) >= 8.5 ? 2 : 3;
+    const shortMaxCands = highSpeedAllLongFailed ? 4 : 6;
+    if (isV2 && !bestOverallResult && !forwardDriveVetoed && shieldMissCount < shortMaxMisses) {
       const shortEvaluated = [];
-      for (let i = 0; i < specs.length; i++) {
-        if (specs[i].family === "reverse-j-turn" && tactical.tacticalMode !== "ENCIRCLEMENT_BREAKOUT") continue;
+      const seenShortBuckets = /* @__PURE__ */ new Set();
+      const shortSource = candidates2.length >= 8 ? candidates2 : specs;
+      for (let i = 0; i < shortSource.length && shortEvaluated.length < shortMaxCands; i++) {
+        const sp = shortSource[i];
+        if (sp.family === "reverse-j-turn" && tactical.tacticalMode !== "ENCIRCLEMENT_BREAKOUT") continue;
+        const firstPreview = sp.control(player, 0, ROLLOUT_DT);
+        const bKey = actionShieldBucketKey(firstPreview, Boolean(sp.allowCurbLip || tactical.allowCurbLip));
+        if (shieldBucketVerdicts.get(bKey) === false || seenShortBuckets.has(bKey)) continue;
+        seenShortBuckets.add(bKey);
         const res = evaluateRolloutCandidate(
           obsWorld,
           worldModel,
           tactical,
           cleanPpo,
           state,
-          specs[i],
+          sp,
           situation,
           10
         );
         if (res) shortEvaluated.push(res);
       }
       shortEvaluated.sort((a, b) => b.score - a.score);
-      for (let i = 0; i < shortEvaluated.length; i++) {
+      for (let i = 0; i < shortEvaluated.length && !forwardDriveVetoed && shieldMissCount < shortMaxMisses; i++) {
         const sc = shortEvaluated[i];
         if (isActionWedged(state, sc.firstAction, obsWorld.tick)) continue;
         if (sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2) continue;
-        if (verifyWithShield(sc) && !(sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2)) {
+        if (verifyWithShield(sc, shortMaxMisses) && !(sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2)) {
           bestOverallResult = sc;
           if (sc.family !== "reverse-j-turn") bestForwardResult = sc;
           break;
         }
+        if (highSpeedAllLongFailed && shieldMissCount >= 1) {
+          forwardDriveVetoed = true;
+          break;
+        }
+      }
+      if (highSpeedAllLongFailed && !bestOverallResult) {
+        forwardDriveVetoed = true;
       }
     }
-    if (isV2 && !bestOverallResult && Math.abs(player.speed ?? 0) >= 1.8) {
-      const barrierCert = certifyActionWithPhysicsBarrier(obsWorld, stripNitro2(cleanPpo), {
-        allowCurbLip: true
-      });
-      if (barrierCert && (!barrierCert.reason || barrierCert.usedKinematicSearch) && barrierCert.action && barrierCert.action.gear === 1 && (barrierCert.action.throttle ?? 0) >= 0.35 && (barrierCert.action.brake ?? 0) === 0 && // A dodge near a fast civilian must stay clear for the full second a late swerve takes to complete.
-      isStepBoxClearOfPedAndCiv(barrierCert.action, 1, false, 0.3)) {
+    if (isV2 && !bestOverallResult && !forwardDriveVetoed && shieldMissCount < 2 && (player.speed ?? 0) >= 1.8) {
+      const baseDodgeSteer = clamp2(cleanPpo.steer ?? 0, -1, 1);
+      const baseDodgeThr = clamp2(cleanPpo.throttle ?? 0.75, 0.38, 1);
+      const dodgeOffsets = [0, -0.22, 0.22, -0.48, 0.48, -0.78, 0.78];
+      let dodgeAction = null;
+      let dodgeIntervened = false;
+      for (let di = 0; di < dodgeOffsets.length && shieldMissCount < 2; di++) {
+        const st = clamp2(baseDodgeSteer + dodgeOffsets[di], -1, 1);
+        if (shieldMissCount === 1 && firstMissSteer !== null && Math.abs(st - firstMissSteer) < 0.22) continue;
+        const cand = makeAction2(st, baseDodgeThr, 0, 1, 0);
+        const bKey = actionShieldBucketKey(cand, true);
+        if (shieldBucketVerdicts.get(bKey) === false) continue;
+        if (!isStepBoxClearOfPedAndCiv(cand, 1, false, 0.3)) {
+          shieldBucketVerdicts.set(bKey, false);
+          continue;
+        }
+        const chk = guardDispatchAction(obsWorld, cand, { allowCurbLip: true });
+        if (!chk.reason && chk.action.gear === 1 && (chk.action.throttle ?? 0) >= 0.35 && (chk.action.brake ?? 0) === 0) {
+          dodgeAction = chk.action;
+          dodgeIntervened = di > 0;
+          break;
+        }
+        shieldBucketVerdicts.set(bKey, false);
+        shieldMissCount++;
+        if (firstMissSteer === null) firstMissSteer = st;
+        else if (shieldMissCount >= 2) forwardDriveVetoed = true;
+      }
+      if (dodgeAction) {
         bestOverallResult = {
           id: "kinematic-barrier-dodge",
           family: "s-curve",
           isPurePpo: false,
-          modelPreserved: !barrierCert.intervened && preservesPpoSteering(barrierCert.action, ppoAction),
+          modelPreserved: !dodgeIntervened && preservesPpoSteering(dodgeAction, ppoAction),
           allowCurbLip: true,
-          firstAction: barrierCert.action,
+          firstAction: dodgeAction,
           endPose: { x: player.x, z: player.z, heading: player.heading, speed: player.speed },
           forwardOrEscapeDisplacementM: 2,
           displacementFromPocketOriginM: 0,
@@ -155023,20 +157528,43 @@ self.onmessage = (event) => {
         }
       }
       const tryStandardPass1 = () => {
+        let skippedWedged = false;
+        let passMisses = 0;
+        const maxPassMisses = atRecoverySpeed(1.8) ? 4 : 2;
+        const throttles = atRecoverySpeed(1.8) ? [0.9, 0.45] : [0.75, 0.25];
         for (const ignoreWedge of [false, true]) {
+          if (ignoreWedge && !skippedWedged) break;
           for (const g of gearOrder) {
             const steers = g === -1 ? revSteers : fwdSteers;
-            for (const thr of [0.9, 0.55, 0.25]) {
+            for (const thr of throttles) {
               for (const st of steers) {
+                if (passMisses >= maxPassMisses) return;
                 const rawCand = makeAction2(st, thr, 0, g, 0);
-                if (!ignoreWedge && isActionWedged(state, rawCand, obsWorld.tick)) continue;
-                if (!actionKeepsOrRecoversRoad(rawCand)) continue;
-                if ((g === -1 || closePedFront) && !isStepBoxClearOfPedAndCiv(rawCand, g === 1 ? 0.75 : 0.45)) continue;
+                const wedged = isActionWedged(state, rawCand, obsWorld.tick);
+                if (!ignoreWedge && wedged) {
+                  skippedWedged = true;
+                  continue;
+                }
+                if (ignoreWedge && !wedged) continue;
+                const bKey = actionShieldBucketKey(rawCand, true);
+                if (shieldBucketVerdicts.get(bKey) === false) continue;
+                if (!actionKeepsOrRecoversRoad(rawCand)) {
+                  shieldBucketVerdicts.set(bKey, false);
+                  continue;
+                }
+                if (!isStepBoxClearOfPedAndCiv(rawCand, g === 1 && closePedFront ? 0.75 : 0.45)) {
+                  shieldBucketVerdicts.set(bKey, false);
+                  continue;
+                }
                 const chk = guardDispatchAction(obsWorld, rawCand, guardOpts);
                 if (!chk.reason && !(forbidRearPushBrake && chk.action.gear === 1 && chk.action.throttle === 0 && chk.action.brake >= 0.99)) {
                   unpinAct = chk.action;
                   unpinGear = g;
                   return;
+                }
+                if (chk.reason) {
+                  shieldBucketVerdicts.set(bKey, false);
+                  passMisses++;
                 }
               }
             }
@@ -155060,15 +157588,30 @@ self.onmessage = (event) => {
         const preferStraightRev = worldModel.rearClearM >= 8 && ((state.revFailScans ?? 0) >= 1 || Math.min(worldModel.leftFlankClearM ?? 99, worldModel.rightFlankClearM ?? 99) < worldModel.halfW + 0.95);
         const fullRevUnpinSteers = preferStraightRev ? [0, revPrimary * 0.35, -revPrimary * 0.35, revPrimary * 0.65, -revPrimary * 0.65, revPrimary, -revPrimary] : [revPrimary, -revPrimary, revPrimary * 0.65, -revPrimary * 0.65, revPrimary * 0.35, -revPrimary * 0.35, 0];
         const unpinGears = preferRev ? [-1, 1] : revGearBlocked || pedCrossingOpenRoad ? [1] : [1, -1];
+        let skippedPoliceWedged = false;
+        let policeUnpinMisses = 0;
+        const unpinBucketRejects = /* @__PURE__ */ new Set();
         for (const ignoreWedge of [false, true]) {
-          if (unpinAct) break;
+          if (unpinAct || policeUnpinMisses >= 5) break;
+          if (ignoreWedge && !skippedPoliceWedged) break;
           for (const ug of unpinGears) {
             const gSteers = ug === -1 ? fullRevUnpinSteers : fullFwdUnpinSteers;
-            for (const thr of [0.95, 0.55, 0.25]) {
+            for (const thr of [0.95, 0.45]) {
               for (const st of gSteers) {
+                if (policeUnpinMisses >= 5) break;
                 const rawCand = makeAction2(st, thr, 0, ug, 0);
-                if (!ignoreWedge && isActionWedged(state, rawCand, obsWorld.tick)) continue;
-                if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45, true)) continue;
+                const wedged = isActionWedged(state, rawCand, obsWorld.tick);
+                if (!ignoreWedge && wedged) {
+                  skippedPoliceWedged = true;
+                  continue;
+                }
+                if (ignoreWedge && !wedged) continue;
+                const ubKey = actionShieldBucketKey(rawCand, true);
+                if (unpinBucketRejects.has(ubKey)) continue;
+                if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45, true)) {
+                  unpinBucketRejects.add(ubKey);
+                  continue;
+                }
                 const chk = guardDispatchAction(obsWorld, rawCand, unpinPoliceOpts);
                 if (!chk.reason) {
                   unpinAct = chk.action;
@@ -155076,10 +157619,12 @@ self.onmessage = (event) => {
                   usedPoliceUnpin = true;
                   break;
                 }
+                unpinBucketRejects.add(ubKey);
+                policeUnpinMisses++;
               }
-              if (unpinAct) break;
+              if (unpinAct || policeUnpinMisses >= 5) break;
             }
-            if (unpinAct) break;
+            if (unpinAct || policeUnpinMisses >= 5) break;
           }
         }
       }
@@ -155090,8 +157635,10 @@ self.onmessage = (event) => {
       if (!unpinAct && effStalledScans >= 6 && atRecoverySpeed(0.45) && !revGearBlocked) {
         const microRevOpts = { allowCurbLip: true, allowPoliceUnpin: true };
         const microRevSteers = [revPrimary, -revPrimary, revPrimary * 0.65, -revPrimary * 0.65, 0];
+        let microMisses = 0;
         for (const thr of [0.85, 0.55]) {
           for (const st of microRevSteers) {
+            if (microMisses >= 3) break;
             const rawCand = makeAction2(st, thr, 0, -1, 0);
             if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45)) continue;
             const chk = guardDispatchAction(obsWorld, rawCand, microRevOpts);
@@ -155102,8 +157649,9 @@ self.onmessage = (event) => {
               shortMicroRevUnpin = true;
               break;
             }
+            microMisses++;
           }
-          if (unpinAct) break;
+          if (unpinAct || microMisses >= 3) break;
         }
       }
       if (unpinAct) {
@@ -155246,6 +157794,10 @@ self.onmessage = (event) => {
       state.jTurnCommit = null;
       state.jTurnCooldownUntilTick = obsWorld.tick + Math.round(1.4 / STEP);
     }
+    let purePpoResult = bestOverallResult?.isPurePpo ? bestOverallResult : null;
+    if (!purePpoResult && bestOverallResult && rawPurePpoCandidate && rawPurePpoCandidate.family === "ppo" && (rawPurePpoCandidate.modelPreserved || (rawPurePpoCandidate.impactCount ?? 0) === 0 && (rawPurePpoCandidate.sandwichRisk ?? 0) < 0.15) && bestOverallResult.family !== "reverse-j-turn" && bestOverallResult.family !== "s-chicane" && bestOverallResult.family !== "labyrinth-chain" && bestOverallResult.family !== "ray-gap" && rawPurePpoCandidate.firstAction.gear === bestOverallResult.firstAction.gear && rawPurePpoCandidate.firstAction.brake === 0 && Math.abs(rawPurePpoCandidate.firstAction.steer - bestOverallResult.firstAction.steer) < 0.12 && (bestOverallResult.score <= 0 ? rawPurePpoCandidate.score >= bestOverallResult.score - 1.2 : rawPurePpoCandidate.score >= bestOverallResult.score * 0.92)) {
+      purePpoResult = verifyWithShield(rawPurePpoCandidate, shieldMissCount + 1);
+    }
     let selectedAction = bestOverallResult?.firstAction ?? null;
     let usedPpoFusion = Boolean(bestOverallResult?.isPurePpo);
     if (bestOverallResult && !bestOverallResult.isPurePpo && purePpoResult && purePpoResult.family === "ppo" && (purePpoResult.modelPreserved || (purePpoResult.impactCount ?? 0) === 0 && (purePpoResult.sandwichRisk ?? 0) < 0.15) && bestOverallResult.family !== "reverse-j-turn" && bestOverallResult.family !== "s-chicane" && bestOverallResult.family !== "labyrinth-chain" && bestOverallResult.family !== "ray-gap" && purePpoResult.firstAction.gear === bestOverallResult.firstAction.gear && purePpoResult.firstAction.brake === 0 && Math.abs(purePpoResult.firstAction.steer - bestOverallResult.firstAction.steer) < 0.12 && (bestOverallResult.score <= 0 ? purePpoResult.score >= bestOverallResult.score - 1.2 : purePpoResult.score >= bestOverallResult.score * 0.92)) {
@@ -155295,6 +157847,11 @@ self.onmessage = (event) => {
     const recognitionMode = options2?.recognitionMode === "v1-legacy" ? "v1-legacy" : "v2-full";
     const isV2 = recognitionMode === "v2-full";
     const { player, tick } = obsWorld;
+    const ppoCacheKey = `${ppoAction?.steer}:${ppoAction?.throttle}:${ppoAction?.brake}:${ppoAction?.gear}:${ppoAction?.nitro ?? 0}`;
+    const optCacheKey = `${recognitionMode}:${options2?.escapeHeading ?? ""}:${options2?.nominalSteer ?? ""}:${options2?.routeAction?.steer ?? ""}:${options2?.routeCurveSpeedMps ?? ""}`;
+    if (state._cachedHybridResult && state._cachedHybridTick === tick && state._cachedHybridScan === scan && state._cachedHybridPx === player.x && state._cachedHybridPz === player.z && state._cachedHybridPh === player.heading && state._cachedHybridPs === player.speed && state._cachedHybridVisual === obsWorld.visualState && state._cachedHybridPpoKey === ppoCacheKey && state._cachedHybridOptKey === optCacheKey) {
+      return state._cachedHybridResult;
+    }
     const episodeTick = tick - (obsWorld.pursuit?.startedTick ?? 0);
     const poseStalled = isV2 && isPursuitPoseStalled(obsWorld, scan);
     if (tick > state.lastTick) {
@@ -155438,13 +157995,18 @@ self.onmessage = (event) => {
       rawSituation
     );
     const searchTrajectoryId = searchResult.bestTrajectory?.id;
+    const searchHasCertifiedUnpin = Boolean(
+      searchResult.selectedAction && typeof searchTrajectoryId === "string" && searchTrajectoryId.startsWith("emergency-unpin")
+    );
     const searchOpen = Boolean(
-      searchResult.selectedAction && searchResult.bestTrajectory && !(typeof searchTrajectoryId === "string" && searchTrajectoryId.startsWith("emergency-unpin"))
+      searchResult.selectedAction && searchResult.bestTrajectory && !searchHasCertifiedUnpin
     );
     const stalledScans = state.stalledScans ?? 0;
     const wedged = isV2 && (jammed || stalledScans >= 5);
     let unpin = null;
-    if (wedged && !(searchOpen && !jammed && stalledScans < 6)) {
+    let ranDisplacementUnpin = false;
+    if (wedged && !(searchOpen && !jammed && stalledScans < 6) && !(searchHasCertifiedUnpin && !jammed && stalledScans < 8)) {
+      ranDisplacementUnpin = true;
       unpin = findDisplacementUnpin(obsWorld, worldModel, state, rawSituation, options2.nominalSteer ?? 0, jammed);
     } else {
       state.displacementUnpin = null;
@@ -155569,7 +158131,7 @@ self.onmessage = (event) => {
       appliedAction2 = stripNitro2(appliedAction2);
     }
     state.lastAction = appliedAction2;
-    return {
+    const hybridOut = {
       plannerId: isV2 ? HYBRID_ESCAPE_PLANNER_V2 : HYBRID_ESCAPE_PLANNER_ID,
       recognitionMode,
       recognizedHazard: situation.recognizedHazard,
@@ -155591,8 +158153,20 @@ self.onmessage = (event) => {
       maneuver,
       searchBestTrajectory: bestSummary,
       cameraForecast: worldModel.cameraForecast,
-      worldModel
+      worldModel,
+      _ranDisplacementUnpin: ranDisplacementUnpin
     };
+    state._cachedHybridTick = tick;
+    state._cachedHybridScan = scan;
+    state._cachedHybridPx = player.x;
+    state._cachedHybridPz = player.z;
+    state._cachedHybridPh = player.heading;
+    state._cachedHybridPs = player.speed;
+    state._cachedHybridVisual = obsWorld.visualState;
+    state._cachedHybridPpoKey = ppoCacheKey;
+    state._cachedHybridOptKey = optCacheKey;
+    state._cachedHybridResult = hybridOut;
+    return hybridOut;
   }
 
   // src/reinforcement/pako-smart-escape.js
@@ -155728,13 +158302,18 @@ self.onmessage = (event) => {
   function rolloutInterval(player, seconds2) {
     return usesCityPursuitRollout(player.spec) ? Math.round(seconds2 / STEP) * STEP : seconds2;
   }
+  var _sightRoadProbe = { type: "vehicle", x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
+  var _routeStaticScratch = [];
+  var declaredGoalPosesCache = /* @__PURE__ */ new WeakMap();
   function computeSightSpeedCap(player, frontSightM) {
     const braking = Math.max(4, player.spec?.braking ?? VEHICLE.braking);
     const maxSpeed = player.maxSpeed ?? 28;
-    const tReact = braking < 5.5 ? 0.44 : braking < 7 ? 0.34 : 0.31;
-    const marginM = braking < 5.5 ? 5.5 : braking < 7 ? 5 : 4;
+    const highSpeedMode = maxSpeed > 33 || Math.abs(player.speed ?? 0) > 30;
+    const tReact = highSpeedMode ? Math.max(0.33, braking < 7 ? 0.36 : 0.33) : braking < 5.5 ? 0.44 : braking < 7 ? 0.34 : 0.31;
+    const marginM = highSpeedMode ? Math.max(5.5, (player.length ?? 4.2) + 3.5) : braking < 5.5 ? 5.5 : braking < 7 ? 5 : 4;
     const visM = Math.max(8, Math.min(frontSightM, PURSUIT_LONG_RANGE_M) - marginM);
-    const effBrake = braking < 5.5 ? braking * 0.85 : braking < 7 ? braking * 0.92 : braking;
+    const gripBound = highSpeedMode && Number.isFinite(player.spec?.tireGripMps2) ? Math.min(braking, player.spec.tireGripMps2 * 0.9) : braking;
+    const effBrake = braking < 5.5 ? gripBound * 0.85 : braking < 7 ? gripBound * 0.92 : highSpeedMode ? gripBound * 0.94 : gripBound;
     const cap = Math.sqrt(2 * effBrake * visM + (effBrake * tReact) ** 2) - effBrake * tReact;
     return Math.min(maxSpeed, Math.max(10, cap));
   }
@@ -155742,17 +158321,29 @@ self.onmessage = (event) => {
     if (!drivingRoads || !drivingRoads.length) return true;
     return pointOnRoad({ x: px2, z: pz2 }, drivingRoads, -0.05);
   }
+  function probeBodyOnRoadAt(player, x, z, heading2, roads) {
+    _sightRoadProbe.x = x;
+    _sightRoadProbe.z = z;
+    _sightRoadProbe.heading = heading2;
+    _sightRoadProbe.width = player.width ?? VEHICLE.width;
+    _sightRoadProbe.length = player.length ?? VEHICLE.length;
+    return bodyOnRoad(_sightRoadProbe, roads);
+  }
   function directionalSightM(scan, player, steer = 0, drivingRoads = null) {
     if (!scan?.rays?.length) return 48;
     const halfW = (player.width ?? VEHICLE.width) / 2;
     const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
     const wheelbase = Math.max(1.5, player.spec?.wheelbase ?? VEHICLE.wheelbase);
     const speed = Math.max(0, player.speed ?? 0);
-    const sinEgo = Math.sin(player.heading ?? 0);
-    const cosEgo = Math.cos(player.heading ?? 0);
+    const heading2 = player.heading ?? 0;
+    const sinEgo = Math.sin(heading2);
+    const cosEgo = Math.cos(heading2);
     const egoOnAsphalt = Boolean(drivingRoads?.length && pointOnRoad(player, drivingRoads, 0));
-    const straightAhead20OnRoad = egoOnAsphalt && bodyOnRoad(
-      { ...player, x: player.x + sinEgo * 18, z: player.z + cosEgo * 18 },
+    const straightAhead20OnRoad = egoOnAsphalt && probeBodyOnRoadAt(
+      player,
+      player.x + sinEgo * 18,
+      player.z + cosEgo * 18,
+      heading2,
       drivingRoads
     );
     const nRays = scan.rays.length;
@@ -155775,9 +158366,30 @@ self.onmessage = (event) => {
         if (bFwd < sightM) sightM = bFwd;
       }
       if (egoOnAsphalt && sightM > 48) {
+        let probeSin = sinEgo;
+        let probeCos = cosEgo;
+        let probeHeading = heading2;
+        if ((player.maxSpeed ?? 28) > 33 && drivingRoads?.length) {
+          for (let ri = 0; ri < drivingRoads.length; ri++) {
+            const r = drivingRoads[ri];
+            if (!r || r.parkingBay || r.supportApron) continue;
+            const proj = roadProject(r, player);
+            const f = roadFrame(r);
+            if (proj.absLateral <= (r.width ?? 8) * 0.5 && proj.along >= f.minAlong - 2 && proj.along <= f.maxAlong + 2) {
+              const revH = Math.atan2(-f.ux, -f.uz);
+              const rH = Math.abs(angleDelta(f.heading, heading2)) <= Math.abs(angleDelta(revH, heading2)) ? f.heading : revH;
+              if (Math.abs(angleDelta(rH, heading2)) <= 0.16) {
+                probeHeading = rH;
+                probeSin = Math.sin(rH);
+                probeCos = Math.cos(rH);
+                break;
+              }
+            }
+          }
+        }
         let roadAheadCapM = 48;
         for (let d = 52; d <= sightM; d += 8) {
-          if (!bodyOnRoad({ ...player, x: player.x + sinEgo * d, z: player.z + cosEgo * d }, drivingRoads)) break;
+          if (!probeBodyOnRoadAt(player, player.x + probeSin * d, player.z + probeCos * d, probeHeading, drivingRoads)) break;
           roadAheadCapM = d;
         }
         sightM = Math.min(sightM, roadAheadCapM);
@@ -155849,6 +158461,50 @@ self.onmessage = (event) => {
     }
     return scan.tracks.filter((t) => t.kind === "police" && t.ageS === 0 && t.forwardM > 8 && t.forwardM < 38 && Math.abs(t.rightM) <= player.width / 2 + 2.4 && t.motionKnown && t.forwardMps < -Math.max(1.6, player.speed * 0.24)).sort((a, b) => a.forwardM - b.forwardM)[0] ?? null;
   }
+  function getDeclaredEscapeGoalPoses(district, player) {
+    const drivingRoads = district.drivingRoads ?? [];
+    const statics = district.statics ?? [];
+    const pWidth = player.width ?? VEHICLE.width;
+    const pLength = player.length ?? VEHICLE.length;
+    const cacheKey = `${pWidth}:${pLength}:${drivingRoads.length}:${district.roads?.length ?? 0}:${statics.length}`;
+    let byShape = declaredGoalPosesCache.get(district);
+    if (byShape) {
+      const hit = byShape.get(cacheKey);
+      if (hit) return hit;
+    } else {
+      byShape = /* @__PURE__ */ new Map();
+      declaredGoalPosesCache.set(district, byShape);
+    }
+    const probe = { type: "vehicle", x: 0, z: 0, heading: 0, width: pWidth, length: pLength };
+    const validPoses = [];
+    const reachPad = (pWidth + pLength) * 0.5 + 0.6;
+    for (const road4 of drivingRoads) {
+      if (road4.parkingBay || road4.supportApron) continue;
+      const frame2 = roadFrame(road4);
+      for (const fraction of [0.2, 0.5, 0.8]) for (const sign2 of road4.flow ? [road4.flow] : [1, -1]) {
+        const pose6 = roadPoseAt(road4, frame2.minAlong + frame2.length * fraction, sign2);
+        probe.x = pose6.x;
+        probe.z = pose6.z;
+        probe.heading = pose6.heading;
+        if (!bodyOnRoad(probe, district.roads)) continue;
+        let blocked = false;
+        for (let si = 0; si < statics.length; si++) {
+          const s = statics[si];
+          const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5 + reachPad;
+          if (Math.abs(s.x - pose6.x) > halfSpan || Math.abs(s.z - pose6.z) > halfSpan) continue;
+          if (overlaps(probe, s, 0.4)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        validPoses.push({ x: pose6.x, z: pose6.z, heading: pose6.heading, roadId: road4.id, roadWidth: road4.width });
+      }
+    }
+    if (byShape.size >= 8) byShape.clear();
+    byShape.set(cacheKey, validPoses);
+    return validPoses;
+  }
   function selectSensorEscapeGoal(world2, scan, previous = null, pocket = null) {
     const { player, district } = world2;
     if (!district) return null;
@@ -155871,43 +158527,44 @@ self.onmessage = (event) => {
     }
     const candidates2 = [];
     const drivingRoads = district.drivingRoads ?? [];
-    const statics = district.statics ?? [];
     const mixWidths = world2.config?.densityProfile && isSustainedCityPack(world2.pursuit);
     const onLocalRoad = mixWidths && drivingRoads.some((road4) => {
       const point5 = roadProject(road4, player);
       return road4.width <= 7.5 && point5.absLateral < road4.width / 2 && point5.along > road4.min + 3 && point5.along < road4.max - 3;
     });
-    for (const road4 of drivingRoads) {
-      if (road4.parkingBay || road4.supportApron) continue;
-      const frame2 = roadFrame(road4);
-      for (const fraction of [0.2, 0.5, 0.8]) for (const sign2 of road4.flow ? [road4.flow] : [1, -1]) {
-        const pose6 = roadPoseAt(road4, frame2.minAlong + frame2.length * fraction, sign2);
-        const d = distance(player, pose6);
-        const local3 = mixWidths && !onLocalRoad && road4.width >= player.width + 1.5 && road4.width <= 7.5;
-        if (d < (local3 ? 40 : 80) || d > 480 || previous && distance(previous, pose6) < 35) continue;
-        const body2 = { ...player, ...pose6 };
-        if (!bodyOnRoad(body2, district.roads) || statics.some((s) => overlaps(body2, s, 0.4))) continue;
-        const dx = pose6.x - player.x, dz = pose6.z - player.z;
-        const advance = dx * hx + dz * hz;
-        const headingDelta = Math.abs(angleDelta(pose6.heading, player.heading));
-        const headingCost = headingDelta * 8;
-        const egoForward = dx * Math.sin(player.heading) + dz * Math.cos(player.heading);
-        const corridorTurnScore = blocker && egoForward > 20 ? headingDelta < 0.48 ? -180 : headingDelta > 0.78 && headingDelta < 2.36 ? 82 : 0 : 0;
-        candidates2.push({
-          ...pose6,
-          roadId: road4.id,
-          score: (local3 ? advance * 1.15 - Math.abs(d - 95) * 1.25 + 170 : advance * 1.6 - Math.abs(d - 190) * 1.9 + (onLocalRoad && road4.width >= 10 ? 28 : 0)) - headingCost + corridorTurnScore
-        });
-      }
+    const sinP = Math.sin(player.heading);
+    const cosP = Math.cos(player.heading);
+    const validPoses = getDeclaredEscapeGoalPoses(district, player);
+    for (let pi = 0; pi < validPoses.length; pi++) {
+      const pose6 = validPoses[pi];
+      const d = distance(player, pose6);
+      const local3 = mixWidths && !onLocalRoad && pose6.roadWidth >= player.width + 1.5 && pose6.roadWidth <= 7.5;
+      if (d < (local3 ? 40 : 80) || d > 480 || previous && distance(previous, pose6) < 35) continue;
+      const dx = pose6.x - player.x, dz = pose6.z - player.z;
+      const advance = dx * hx + dz * hz;
+      const headingDelta = Math.abs(angleDelta(pose6.heading, player.heading));
+      const headingCost = headingDelta * 8;
+      const egoForward = dx * sinP + dz * cosP;
+      const corridorTurnScore = blocker && egoForward > 20 ? headingDelta < 0.48 ? -180 : headingDelta > 0.78 && headingDelta < 2.36 ? 82 : 0 : 0;
+      candidates2.push({
+        x: pose6.x,
+        z: pose6.z,
+        heading: pose6.heading,
+        roadId: pose6.roadId,
+        score: (local3 ? advance * 1.15 - Math.abs(d - 95) * 1.25 + 170 : advance * 1.6 - Math.abs(d - 190) * 1.9 + (onLocalRoad && pose6.roadWidth >= 10 ? 28 : 0)) - headingCost + corridorTurnScore
+      });
     }
     candidates2.sort((a, b) => b.score - a.score);
     const observed = world2.pursuit?.gta?.config?.cityPackPressure === CITY_PACK_PRESSURE || isSustainedCityPack(world2.pursuit) ? collectObstacleModel(player, scan, drivingRoads) : null;
     let best = null, bestScore = -Infinity, routesCompared = 0;
-    for (const candidate2 of candidates2.slice(0, 24)) {
-      if (candidate2.score <= bestScore || routesCompared >= (mixWidths ? 10 : 6)) break;
+    const maxRoutes = world2.pursuit?.survive ? 3 : mixWidths ? 8 : 5;
+    for (let ci = 0; ci < Math.min(24, candidates2.length); ci++) {
+      const candidate2 = candidates2[ci];
+      if (candidate2.score <= bestScore || routesCompared >= maxRoutes) break;
       const path = planDistrictRoute(district, player, candidate2);
       if (path.length < 2 || distance(path.at(-1), candidate2) > 8) continue;
-      const lengthM = path.reduce((s, p, i) => s + (i ? distance(path[i - 1], p) : 0), 0);
+      let lengthM = 0;
+      for (let i = 1; i < path.length; i++) lengthM += distance(path[i - 1], path[i]);
       if (lengthM > distance(player, candidate2) * 3 + 50) continue;
       const cost = (mixWidths ? Math.max(0, lengthM - distance(player, candidate2)) * 1.3 : 0) + (observed ? observedRouteCost(player, path, observed) : 0) + (pocket ? failedPrefixCost(path, pocket) : 0);
       routesCompared++;
@@ -155993,13 +158650,67 @@ self.onmessage = (event) => {
     if (scale >= 0.999) return baseAction;
     return { ...baseAction, steer: baseAction.steer * scale };
   }
+  function fastFrontSightM(player, scan, drivingRoads = null) {
+    const sin = Math.sin(player.heading ?? 0), cos = Math.cos(player.heading ?? 0);
+    const halfW = (player.width ?? VEHICLE.width) / 2;
+    const egoOnAsphalt = Boolean(drivingRoads?.length && pointOnRoad(player, drivingRoads, 0));
+    const straightRoadAhead = egoOnAsphalt && probeBodyOnRoadAt(
+      player,
+      player.x + sin * 18,
+      player.z + cos * 18,
+      player.heading ?? 0,
+      drivingRoads
+    );
+    let frontSightM = 48;
+    if (scan.longRangeForward?.beams?.length && straightRoadAhead) {
+      let lrSight = scan.longRangeForward.maxRangeM ?? PURSUIT_LONG_RANGE_M;
+      for (const beam of scan.longRangeForward.beams) {
+        if (!beam || beam.kind === "none") continue;
+        const bRight = beam.offsetRightM ?? 0;
+        const bFwd = beam.forwardM ?? beam.rangeM;
+        if (beam.kind === "pedestrian" && Math.abs(bRight) > halfW + 0.35) {
+          const bx = player.x + bRight * cos + bFwd * sin;
+          const bz = player.z - bRight * sin + bFwd * cos;
+          if (!isPointOnDrivingAsphalt2(bx, bz, drivingRoads)) continue;
+        }
+        if (bFwd < lrSight) lrSight = bFwd;
+      }
+      let roadMaxD = 48;
+      for (let d = 52; d <= lrSight; d += 8) {
+        if (!probeBodyOnRoadAt(player, player.x + sin * d, player.z + cos * d, player.heading ?? 0, drivingRoads)) break;
+        roadMaxD = d;
+      }
+      frontSightM = Math.min(lrSight, roadMaxD);
+    }
+    const nRays = scan.rays.length;
+    for (let i = 0; i < nRays; i++) {
+      const ray = scan.rays[i];
+      if (ray.kind === "none" || ray.rangeM >= frontSightM) continue;
+      const angle = i * RAY_STEP3;
+      const cosA = Math.cos(angle);
+      if (cosA <= 0) continue;
+      const rightM = ray.rangeM * Math.sin(angle);
+      if (Math.abs(rightM) > halfW + 1) continue;
+      const forwardM = ray.rangeM * cosA;
+      if (ray.kind === "pedestrian" && egoOnAsphalt && Math.abs(rightM) > halfW + 0.42) {
+        const x = player.x + rightM * cos + forwardM * sin;
+        const z = player.z - rightM * sin + forwardM * cos;
+        if (!isPointOnDrivingAsphalt2(x, z, drivingRoads)) continue;
+      }
+      frontSightM = ray.rangeM;
+    }
+    return frontSightM;
+  }
   function collectObstacleModel(player, scan, drivingRoads = null) {
     const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
     const halfW = (player.width ?? VEHICLE.width) / 2;
     const halfL = (player.length ?? VEHICLE.length) / 2;
     const egoOnAsphalt = Boolean(drivingRoads?.length && pointOnRoad(player, drivingRoads, 0));
-    const straightRoadAhead = egoOnAsphalt && bodyOnRoad(
-      { ...player, x: player.x + sin * 18, z: player.z + cos * 18 },
+    const straightRoadAhead = egoOnAsphalt && probeBodyOnRoadAt(
+      player,
+      player.x + sin * 18,
+      player.z + cos * 18,
+      player.heading ?? 0,
       drivingRoads
     );
     const tracks = [];
@@ -156293,23 +159004,31 @@ self.onmessage = (event) => {
     }
     if (nearestM > 5.5 || player.speed < -0.15) return null;
     const speed = Math.max(0, player.speed);
-    const lookahead = clamp2(5.5 + speed * 0.52, 5.5, 18);
+    const maxSpeed = player.maxSpeed ?? 28;
+    const highSpeedMode = maxSpeed > 33 || speed > 30;
+    const lookahead = clamp2(5.5 + speed * 0.52, 5.5, highSpeedMode ? Math.max(18, speed * 0.62) : 18);
     let target3 = nearest2, along2 = 0;
     const braking = Math.max(4, player.spec?.braking ?? VEHICLE.braking);
-    const maxSpeed = player.maxSpeed ?? 28;
     let curveTargetSpeed = maxSpeed;
     let targetSpeed = computeSightSpeedCap(player, frontSightM);
-    const gripLat = Math.min(5.2, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.68);
-    for (let i = nearest2 + 1; i < path.length && along2 < 70; i++) {
+    const gripLat = highSpeedMode ? Math.min(8.2, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.65) : Math.min(5.2, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.68);
+    const maxRouteScanM = highSpeedMode ? clamp2(Math.max(speed, maxSpeed) ** 2 / (2 * braking) + 24, 70, 130) : 70;
+    const routeStatics = world2.config?.densityProfile && world2.staticIndex ? typeof world2.staticIndex.nearInto === "function" ? world2.staticIndex.nearInto(player, 112, _routeStaticScratch) : world2.staticIndex.near(player, 112) : world2.statics ?? [];
+    const egoHalfSpan = ((player.width ?? VEHICLE.width) + (player.length ?? VEHICLE.length)) * 0.5 + 0.5;
+    _sightRoadProbe.width = player.width ?? VEHICLE.width;
+    _sightRoadProbe.length = player.length ?? VEHICLE.length;
+    for (let i = nearest2 + 1; i < path.length && along2 < maxRouteScanM; i++) {
       along2 += distance(path[i - 1], path[i]);
       if (along2 < 70) {
-        const pose6 = {
-          ...player,
-          x: path[i].x,
-          z: path[i].z,
-          heading: Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)
-        };
-        if ((world2.config?.densityProfile && world2.staticIndex ? world2.staticIndex.near(pose6, 47) : world2.statics ?? []).some((body2) => overlaps(pose6, body2, 0.3))) return null;
+        _sightRoadProbe.x = path[i].x;
+        _sightRoadProbe.z = path[i].z;
+        _sightRoadProbe.heading = Math.atan2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+        for (let si = 0; si < routeStatics.length; si++) {
+          const body2 = routeStatics[si];
+          const reach = ((body2.width ?? 4) + (body2.length ?? 4)) * 0.5 + egoHalfSpan;
+          if (Math.abs(body2.x - _sightRoadProbe.x) > reach || Math.abs(body2.z - _sightRoadProbe.z) > reach) continue;
+          if (overlaps(_sightRoadProbe, body2, 0.3)) return null;
+        }
       }
       if (along2 < lookahead) target3 = i;
       const before = path[Math.max(nearest2, i - 4)], after = path[Math.min(path.length - 1, i + 4)];
@@ -156319,7 +159038,8 @@ self.onmessage = (event) => {
       const second = Math.atan2(after.x - path[i].x, after.z - path[i].z);
       const curvature = Math.abs(angleDelta(second, first)) / ((left + right) / 2);
       const curveSpeed = Math.sqrt(gripLat / Math.max(1e-3, curvature));
-      const approachCurve = Math.sqrt(curveSpeed ** 2 + 2 * braking * Math.max(0, along2 - 9));
+      const approachBrake = highSpeedMode ? braking * 0.9 : braking;
+      const approachCurve = Math.sqrt(curveSpeed ** 2 + 2 * approachBrake * Math.max(0, along2 - (highSpeedMode ? 11 : 9)));
       curveTargetSpeed = Math.min(curveTargetSpeed, approachCurve);
       targetSpeed = Math.min(targetSpeed, approachCurve);
     }
@@ -156334,7 +159054,8 @@ self.onmessage = (event) => {
     if (speed <= targetSpeed + 0.35) {
       throttle = speed < targetSpeed - 0.6 ? 1 : clamp2((targetSpeed - speed + 0.35) / 2.2, 0.35, 1);
     } else if (speed > targetSpeed + 3.4) {
-      brake2 = clamp2((speed - targetSpeed - 3) / 6, 0.12, 0.75);
+      const maxBrake = highSpeedMode && Math.abs(steer) < 0.25 ? 0.92 : 0.75;
+      brake2 = clamp2((speed - targetSpeed - 3) / 6, 0.12, maxBrake);
     }
     return {
       action: { steer, gear: 1, throttle, brake: brake2 },
@@ -156651,7 +159372,8 @@ self.onmessage = (event) => {
       if (speed > safeTurnSpeed + 0.6) primaryThrottle = 0.22;
       if (speed > safeTurnSpeed + 1.6) primaryThrottle = 0;
       const throttles = crazy ? [primaryThrottle, speed < 2.2 ? 0.35 : 0] : speed < 2.2 ? [primaryThrottle, 0.55, 0.35] : primaryThrottle > 0.55 ? [primaryThrottle, 0.48, 0] : primaryThrottle > 0 ? [primaryThrottle, 0] : [0];
-      for (const throttle of throttles) {
+      for (let ti = 0; ti < throttles.length; ti++) {
+        const throttle = throttles[ti];
         const cand = { steer, gear: 1, throttle, brake: 0 };
         const evaluated = evaluateForwardCandidate(world2, scan, model, cand, ctx);
         if (evaluated) {
@@ -156660,11 +159382,16 @@ self.onmessage = (event) => {
           if (!best || evaluated.score > best.score) best = evaluated;
           break;
         }
+        if (ti === 0 && throttles.length > 1 && throttle > 0 && (player.speed ?? 0) >= 0.4) {
+          if (guardDispatchAction(world2, { steer, gear: 1, throttle: 0, brake: 0 }, { verdictOnly: true }).reason) {
+            break;
+          }
+        }
       }
     }
     return best;
   }
-  function chooseBestBrakingSteer(world2, model, preferredSteer, lastSteer, brakeAmount) {
+  function chooseBestBrakingSteer(world2, model, preferredSteer, lastSteer, brakeAmount, compactMode = false) {
     const { player } = world2;
     const { halfW, halfL } = model;
     let flankCivSign = 0;
@@ -156674,7 +159401,7 @@ self.onmessage = (event) => {
         break;
       }
     }
-    const candidates2 = [
+    const rawCandidates = compactMode ? [preferredSteer, lastSteer, 0, -0.32, 0.32, -0.78, 0.78] : [
       preferredSteer,
       lastSteer,
       0,
@@ -156691,20 +159418,28 @@ self.onmessage = (event) => {
       -1,
       1
     ];
+    const candidates2 = [];
+    for (let i = 0; i < rawCandidates.length; i++) {
+      const c = clamp2(rawCandidates[i], -1, 1);
+      if (!candidates2.some((prev) => Math.abs(prev - c) < 0.04)) candidates2.push(c);
+    }
     const startSup = poseSupported(world2, player).supported;
     const asphaltWeave = world2.pursuit?.gta?.config?.chaseWeavingProfile === "asphalt-weave-v1";
     const hasTyreSweep = asphaltWeave && player.spec?.cityIntegrity === "city-integrity-v1";
     const flankBackCut = asphaltWeave ? -(halfL + 0.85) : -1;
     const realisticGrip = Boolean(asphaltWeave && player.spec?.realisticDynamics);
-    const dt = rolloutInterval(player, 0.12);
+    const dt = rolloutInterval(player, compactMode ? 0.16 : 0.12);
+    const maxBrakeSteps = compactMode ? 10 : 22;
+    const maxReachM = Math.max(12, Math.abs(player.speed ?? 0) * maxBrakeSteps * dt + 10);
+    const activeTracks = model.tracks.filter((tr) => tr.forwardM >= flankBackCut && tr.forwardM <= maxReachM);
+    const activeForwardRays = compactMode ? model.forwardRayPoints.filter((pt) => pt.rangeM <= maxReachM) : model.forwardRayPoints;
     let best = null;
     let fallbackBest = null;
-    for (const rawSteer of candidates2) {
-      const steer = clamp2(rawSteer, -1, 1);
+    for (const steer of candidates2) {
       const initBrake = realisticGrip && Math.abs(steer) >= 0.14 ? Math.min(brakeAmount, 0.55) : brakeAmount;
       let pose6 = initRolloutPose(player);
       let minPed = Infinity, minCiv = Infinity, minOther = Infinity, unsupportedSteps = 0, supportedSteps = 0;
-      for (let step = 0; step < 22; step++) {
+      for (let step = 0; step < maxBrakeSteps; step++) {
         const t = (step + 1) * dt;
         const stepBrake = step < 5 ? initBrake : brakeAmount;
         const baseAct = { steer, gear: 1, throttle: 0, brake: stepBrake };
@@ -156718,8 +159453,11 @@ self.onmessage = (event) => {
           supportedSteps++;
         }
         const tyrePad = hasTyreSweep ? 0.16 * Math.min(1, Math.abs(pose6.steer ?? 0) / 0.45) : 0;
-        for (const tr of model.tracks) {
-          if (tr.forwardM < flankBackCut) continue;
+        for (let ti = 0; ti < activeTracks.length; ti++) {
+          const tr = activeTracks[ti];
+          const px2 = tr.x + tr.motion.x * t;
+          const pz2 = tr.z + tr.motion.z * t;
+          if (Math.abs(px2 - pose6.x) > 8.5 && Math.abs(pz2 - pose6.z) > 8.5 && Math.abs(tr.x - pose6.x) > 8.5 && Math.abs(tr.z - pose6.z) > 8.5) continue;
           let gap = trackGapAtTime(pose6, tr, t, halfW, halfL) - tyrePad;
           if (asphaltWeave && tr.kind === "civilian" && t <= 0.36 && Math.abs(tr.forwardM) <= halfL + 1.8) {
             gap = Math.min(gap, boxGapToPoint2(pose6, tr.x, tr.z, halfW, halfL) - tyrePad);
@@ -156728,7 +159466,9 @@ self.onmessage = (event) => {
           else if (asphaltWeave && tr.kind === "civilian") minCiv = Math.min(minCiv, gap);
           else minOther = Math.min(minOther, gap);
         }
-        for (const pt of model.forwardRayPoints) {
+        for (let ri = 0; ri < activeForwardRays.length; ri++) {
+          const pt = activeForwardRays[ri];
+          if (Math.abs(pt.x - pose6.x) > 8.5 || Math.abs(pt.z - pose6.z) > 8.5) continue;
           const gap = boxGapToPoint2(pose6, pt.x, pt.z, halfW, halfL) - tyrePad;
           if (pt.kind === "pedestrian") minPed = Math.min(minPed, gap);
           else if (asphaltWeave && pt.kind === "civilian") minCiv = Math.min(minCiv, gap);
@@ -157143,6 +159883,7 @@ self.onmessage = (event) => {
     const smooth4 = { ...action, steer };
     const guardOpts = allowCurbLip ? { allowCurbLip: true } : null;
     if (smooth4.brake > 0) {
+      if (smooth4.brake === 1) return smooth4;
       return guardDispatchAction(world2, smooth4, guardOpts).reason ? action : smooth4;
     }
     if (!predictEscapeConflict(world2.player, scan, smooth4)) {
@@ -157325,30 +160066,66 @@ self.onmessage = (event) => {
       memory2.bestDistanceM = remaining;
       memory2.progressTick = world2.tick;
     }
-    const corridorBlocker = escapeCorridorBlocker(world2, scan);
-    const newlyBlockedCorridor = Boolean(corridorBlocker) && !memory2.corridorBlocked;
+    const isSurviveMode = Boolean(world2.pursuit?.survive);
+    const corridorBlocker = !isSurviveMode || !memory2.goal ? escapeCorridorBlocker(world2, scan) : null;
+    const newlyBlockedCorridor = !isSurviveMode && Boolean(corridorBlocker) && !memory2.corridorBlocked && world2.tick - (memory2.lastGoalPlanTick ?? -99) >= 18;
     memory2.corridorBlocked = Boolean(corridorBlocker);
-    if (!memory2.goal || remaining < 18 || newlyBlockedCorridor || leftFailedPrefix || world2.tick - memory2.progressTick > Math.round(14 / STEP)) {
+    if (!memory2.goal || remaining < 18 || newlyBlockedCorridor || leftFailedPrefix || !isSurviveMode && world2.tick - memory2.progressTick > Math.round(14 / STEP)) {
       if (leftFailedPrefix) pocket.left = false;
       const goal = selectSensorEscapeGoal(world2, scan, memory2.goal, pocket);
+      memory2.lastGoalPlanTick = world2.tick;
       if (goal) {
-        memory2.goal = goal;
-        memory2.bestDistanceM = distance(player, goal);
+        const sameGoalSpot = memory2.goal && memory2.goal.roadId === goal.roadId && distance(memory2.goal, goal) < 14;
+        if (!sameGoalSpot) memory2.goal = goal;
+        memory2.bestDistanceM = distance(player, memory2.goal);
         memory2.progressTick = world2.tick;
       }
     }
     if (memory2.goal && world2.pursuit?.gta) world2.pursuit.gta.escapeGoal = memory2.goal;
     const drivingRoads = world2.drivingRoads ?? world2.district?.drivingRoads ?? world2.roads ?? world2.district?.roads ?? null;
-    const model = collectObstacleModel(player, scan, drivingRoads);
-    const guide = dispatchRouteGuide(world2, CLEARANCE_ROUTE_CONTEXT);
-    const routePreview = guide?.path?.length ? guide.path.slice(0, 56).map(({ x, z }) => ({ x, z })) : null;
-    const route = smartRouteAction(world2, model.frontSightM, guide);
+    const useHybridPlanner = Boolean(world2.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE || options2?.forceHybrid);
+    let _lazyModel = useHybridPlanner ? null : collectObstacleModel(player, scan, drivingRoads);
+    const getModel = () => _lazyModel ??= collectObstacleModel(player, scan, drivingRoads);
+    const routeFrontSightM = _lazyModel ? _lazyModel.frontSightM : fastFrontSightM(player, scan, drivingRoads);
+    const explicitGoal = world2.pursuit?.gta?.publicRouteGoal ?? world2.pursuit?.gta?.escapeGoal ?? null;
+    const explicitGoalKey = explicitGoal ? `${explicitGoal.id ?? ""}:${explicitGoal.x}:${explicitGoal.z}:${explicitGoal.leg ?? 0}` : null;
+    let curRoadId = null;
+    if (drivingRoads?.length) {
+      for (let ri = 0; ri < drivingRoads.length; ri++) {
+        const r = drivingRoads[ri];
+        if (!r || r.parkingBay || r.supportApron) continue;
+        const pr = roadProject(r, player);
+        if (pr.absLateral <= (r.width ?? 8) * 0.5 + 1.5 && pr.along >= r.min - 2 && pr.along <= r.max + 2) {
+          curRoadId = r.id;
+          break;
+        }
+      }
+    }
+    let rc = memory2._routeCache;
+    if (!rc || rc.goalKey !== explicitGoalKey || curRoadId && rc.roadId && curRoadId !== rc.roadId || (player.x - rc.x) ** 2 + (player.z - rc.z) ** 2 > 14 * 14) {
+      const freshGuide = dispatchRouteGuide(world2, CLEARANCE_ROUTE_CONTEXT);
+      const freshPreview = freshGuide?.path?.length ? freshGuide.path.slice(0, 56).map(({ x, z }) => ({ x, z })) : null;
+      rc = memory2._routeCache = {
+        guide: freshGuide,
+        routePreview: freshPreview,
+        goalKey: explicitGoalKey,
+        roadId: curRoadId,
+        x: player.x,
+        z: player.z,
+        tick: world2.tick
+      };
+    }
+    const guide = rc.guide;
+    const routePreview = rc.routePreview;
+    const route = smartRouteAction(world2, routeFrontSightM, guide);
     const asphaltWeave = world2.pursuit?.gta?.config?.chaseWeavingProfile === "asphalt-weave-v1";
     const recognitionMode = options2?.recognitionMode ?? "v2-full";
-    const hybrid = world2.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE || options2?.forceHybrid ? planHybridEscape(world2, requestedAction, {
+    const hybrid = useHybridPlanner ? planHybridEscape(world2, requestedAction, {
       recognitionMode,
       routeAction: route?.action ?? null,
       routeTargetHeading: route?.targetHeading ?? null,
+      routeCurveSpeedMps: route?.curveTargetSpeedMps ?? null,
+      routeTargetSpeedMps: route?.targetSpeedMps ?? null,
       escapeHeading: world2.pursuit?.crazy && !world2.pursuit?.survive && memory2.goal ? Math.atan2(memory2.goal.x - player.x, memory2.goal.z - player.z) : null,
       nominalSteer: route ? route.action.steer : requestedAction?.steer ?? 0
     }) : null;
@@ -157404,7 +160181,7 @@ self.onmessage = (event) => {
         lastSteer: memory2.lastAction?.steer ?? requestedAction.steer,
         nearStatics: hybrid.worldModel.nearStatics.map((body2) => ({ body: body2 }))
       };
-      const pass = tryInterceptorSidestep(world2, model, headOnContext, hybridHeadOn, pendingPass);
+      const pass = tryInterceptorSidestep(world2, getModel(), headOnContext, hybridHeadOn, pendingPass);
       if (pass && (pendingPass || Math.abs(pass.action.steer) >= 0.18)) {
         memory2.interceptorPass = { ...pass, untilTick: pendingPass?.untilTick ?? world2.tick + Math.ceil(clamp2(hybridHeadOn.ttc + 0.24, 0.4, 1.1) / STEP) };
         memory2.brakeUntil = memory2.brakeHoldUntil = -1;
@@ -157449,7 +160226,7 @@ self.onmessage = (event) => {
         if (!rawChecked.reason) hybridChecked = rawChecked;
       }
       if (!hybridChecked.reason) {
-        const revCue = hybridChecked.action.gear === -1 ? buildReverseRecoveryCue(world2, model, hybridChecked.action, [], []) : void 0;
+        const revCue = hybridChecked.action.gear === -1 ? buildReverseRecoveryCue(world2, getModel(), hybridChecked.action, [], []) : void 0;
         memory2.brakeUntil = -1;
         memory2.brakeHoldUntil = -1;
         memory2.brakeConflict = null;
@@ -157473,7 +160250,42 @@ self.onmessage = (event) => {
         };
       }
     }
-    const planned = world2.pursuit?.crazy ? {
+    if (options2?.deferFinalBrakeShield && hybrid && !hybrid.feasible && asphaltWeave && (player.speed ?? 0) >= 1.5 && memory2.lowSpeedTicks < 18 && !poseStalled && !memory2.containedRetreat && !corridorMemory?.retreat && !memory2.reverseRecovery && !memory2.displacementUnpin) {
+      const roadH = hybrid.worldModel?.roadCtx?.roadHeading;
+      const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
+      const wheelbase = player.spec?.wheelbase ?? VEHICLE.wheelbase;
+      const nomBrakeSteer = Number.isFinite(roadH) ? clamp2(Math.atan2(2 * wheelbase * Math.sin(angleDelta(roadH, player.heading ?? 0)), 6) / maxSteer, -1, 1) : clamp2(route ? route.action.steer : requestedAction?.steer ?? 0, -1, 1);
+      const brakeOne = { steer: nomBrakeSteer, throttle: 0, brake: 1, gear: 1 };
+      const fastKind = hybrid.worldModel?.hasDirectPedHazard ? "pedestrian" : hybrid.recognizedHazard === "civilian" ? "civilian" : "police";
+      const fastConflict = {
+        seconds: Number(clamp2((hybrid.worldModel?.frontClearM ?? 8) / Math.max(2, player.speed ?? 2), 0.2, 4).toFixed(2)),
+        kind: fastKind,
+        trackId: null,
+        motionKnown: false
+      };
+      memory2.brakeUntil = world2.tick + Math.round(0.24 / STEP);
+      memory2.brakeHoldUntil = Math.max(memory2.brakeHoldUntil, world2.tick + Math.round(0.24 / STEP));
+      memory2.brakeConflict = fastConflict;
+      memory2.lastAction = brakeOne;
+      memory2.tick = world2.tick;
+      return {
+        ...hybridMetadata,
+        modelPreserved: false,
+        controller: SMART_ESCAPE_CONTROL,
+        action: brakeOne,
+        appliedAction: brakeOne,
+        reason: "PREDICTIVE_TRAFFIC_BRAKE",
+        maneuver: "anticipatory-yield",
+        nitroReason: "braking-or-coasting",
+        nitroSuppressedByPedestrian: Boolean(fastKind === "pedestrian" || hybrid.worldModel?.onAsphaltPedCaution),
+        escapeDestination: memory2.goal,
+        predictedConflict: fastConflict,
+        routeTracking: route,
+        routePreview
+      };
+    }
+    const model = getModel();
+    const planned = world2.pursuit?.crazy || hybrid ? {
       action: requestedAction,
       reason: null,
       maneuver: "ppo-proposal",
@@ -157489,28 +160301,39 @@ self.onmessage = (event) => {
     const activeEvadeSide = world2.tick < memory2.evadeUntil ? memory2.evadeSide : 0;
     const closures = world2.pursuit?.closures;
     const roadblockBarrier = world2.pursuit?.gta?.roadblock?.barrier;
-    const nearbyStatics = world2.staticIndex?.near ? world2.staticIndex.near(player, 54).filter((s) => !isRuntimePursuitStatic(s, closures, roadblockBarrier)) : (world2.statics ?? []).filter((s) => !isRuntimePursuitStatic(s, closures, roadblockBarrier) && distance(player, s) <= 54);
-    const nearStatics = nearbyStatics.filter(
-      (s) => SOLID_PROP_KINDS.includes(s.kind)
-    ).map((s) => ({
-      body: s,
-      pole: true,
-      startDistanceM: distance(player, s),
-      overlappingAtStart: overlaps(player, s, 0.18)
-    }));
+    let _cachedNearStatics = null;
+    let _cachedStartSupported = void 0;
+    const getNearStatics = () => {
+      if (_cachedNearStatics !== null) return _cachedNearStatics;
+      const nearbyStatics = world2.staticIndex?.near ? world2.staticIndex.near(player, 54).filter((s) => !isRuntimePursuitStatic(s, closures, roadblockBarrier)) : (world2.statics ?? []).filter((s) => !isRuntimePursuitStatic(s, closures, roadblockBarrier) && distance(player, s) <= 54);
+      _cachedNearStatics = nearbyStatics.filter(
+        (s) => SOLID_PROP_KINDS.includes(s.kind)
+      ).map((s) => ({
+        body: s,
+        pole: true,
+        startDistanceM: distance(player, s),
+        overlappingAtStart: overlaps(player, s, 0.18)
+      }));
+      return _cachedNearStatics;
+    };
     const ctx = {
       desiredHeading,
       lastSteer,
       nominalSteer: route ? route.action.steer : planned.action.steer,
       evadeSide: activeEvadeSide,
-      startSupported: poseSupported(world2, player).supported,
-      nearStatics,
+      get startSupported() {
+        if (_cachedStartSupported === void 0) _cachedStartSupported = poseSupported(world2, player).supported;
+        return _cachedStartSupported;
+      },
+      get nearStatics() {
+        return getNearStatics();
+      },
       drivingRoads,
       asphaltWeave
     };
-    const headOn = hybrid?.worldModel?.headOnInterceptor ?? selectHeadOnInterceptor(player, model.tracks, model.halfW, model.halfL, model.forwardRayPoints);
-    const committedPass = memory2.interceptorPass?.untilTick > world2.tick ? memory2.interceptorPass : null;
-    const dodge2 = !faultSuppressRearNitro && (committedPass && tryInterceptorSidestep(world2, model, ctx, headOn, committedPass) || headOn && player.speed >= 4 && (hybrid || Math.abs(headOn.rightM) <= model.halfW + 2.4) && tryInterceptorSidestep(world2, model, ctx, headOn));
+    const headOn = hybrid ? null : selectHeadOnInterceptor(player, model.tracks, model.halfW, model.halfL, model.forwardRayPoints);
+    const committedPass = !hybrid && memory2.interceptorPass?.untilTick > world2.tick ? memory2.interceptorPass : null;
+    const dodge2 = !hybrid && !faultSuppressRearNitro && (committedPass && tryInterceptorSidestep(world2, model, ctx, headOn, committedPass) || headOn && player.speed >= 4 && Math.abs(headOn.rightM) <= model.halfW + 2.4 && tryInterceptorSidestep(world2, model, ctx, headOn));
     if (dodge2) {
       memory2.interceptorPass = { ...dodge2, untilTick: committedPass?.untilTick ?? world2.tick + Math.ceil(clamp2(headOn.ttc + 0.28, 0.4, 1.25) / STEP) };
       memory2.brakeUntil = memory2.brakeHoldUntil = -1;
@@ -157537,7 +160360,7 @@ self.onmessage = (event) => {
     if (Math.abs(player.speed ?? 0) < 1) memory2.slowSinceTick ??= world2.tick;
     else memory2.slowSinceTick = null;
     const wedgedForUnpin = (memory2.lowDisplacementTicks ?? 0) >= 30 || memory2.slowSinceTick !== null && world2.tick - memory2.slowSinceTick >= 30;
-    const unpin = (!hybrid || !hybrid.feasible) && (memory2.displacementUnpin || wedgedForUnpin) ? findDisplacementUnpin(world2, hybrid?.worldModel ?? null, memory2, hybrid?.situation ?? null, ctx.nominalSteer, poseStalled) : null;
+    const unpin = (!hybrid || !hybrid.feasible) && (memory2.displacementUnpin || wedgedForUnpin && !hybrid?._ranDisplacementUnpin) ? findDisplacementUnpin(world2, hybrid?.worldModel ?? null, memory2, hybrid?.situation ?? null, ctx.nominalSteer, poseStalled) : null;
     if (unpin) {
       memory2.lastAction = unpin.action;
       memory2.tick = world2.tick;
@@ -157708,14 +160531,17 @@ self.onmessage = (event) => {
     );
     const reqNitroSightM = pincerClosePolice && speed <= 22.5 ? Math.max(15, speed * speed / (2 * braking) + 5.5) : 28;
     const maxFallbackBoostSpd = player.vehicleModel === "king-long-microbus" ? 19.2 : 22.8;
-    const nomNitroDecision = nominal.gear === 1 && nominal.brake === 0 && !faultSuppressRearNitro && speed <= maxFallbackBoostSpd ? decideTacticalNitro(
+    const hybridAlreadyVetoedForward = Boolean(
+      hybrid && !hybrid.feasible && speed >= 2.2 && memory2.lowSpeedTicks < 18 && !poseStalled
+    );
+    const nomNitroDecision = !hybridAlreadyVetoedForward && nominal.gear === 1 && nominal.brake === 0 && !faultSuppressRearNitro && speed <= maxFallbackBoostSpd ? decideTacticalNitro(
       world2,
       hybrid?.worldModel ?? null,
       hybrid?.situation ?? null,
       { ...nominal, throttle: Math.max(nominal.throttle ?? 0, 0.96), brake: 0, gear: 1 }
     ) : null;
     const dirNomPedSuppressed = Boolean(nomNitroDecision?.corridor?.suppressedByPedestrian);
-    let allowNitro = !faultSuppressRearNitro && !dirNomPedSuppressed && (nomNitroDecision?.nitro === 1 || Boolean(planned.action.nitro) && !pedSuppressed && braking >= 5.6 && nominalDirSightM >= reqNitroSightM);
+    let allowNitro = !hybridAlreadyVetoedForward && !faultSuppressRearNitro && !dirNomPedSuppressed && (nomNitroDecision?.nitro === 1 || Boolean(planned.action.nitro) && !pedSuppressed && braking >= 5.6 && nominalDirSightM >= reqNitroSightM);
     if (usingRoute) {
       allowNitro = allowNitro && route.action.brake === 0 && (nomNitroDecision?.nitro === 1 || (pincerClosePolice || route.curveTargetSpeedMps >= (player.maxSpeed ?? 28) - 2) && Math.abs(route.action.steer) < (pincerClosePolice ? 0.38 : 0.18));
       if (allowNitro) nominal = { ...nominal, throttle: Math.max(nominal.throttle ?? 0, 0.96) };
@@ -157727,9 +160553,12 @@ self.onmessage = (event) => {
     if (!allowNitro && nominal.gear === 1 && nominal.brake === 0 && speed > nominalSightCap + 0.8) {
       nominal = { ...nominal, throttle: speed > nominalSightCap + 1.8 ? 0 : Math.min(nominal.throttle, 0.25) };
     }
-    const nominalConflict = nominal.gear === 1 ? predictEscapeConflict(player, scan, nominal, drivingRoads) : null;
-    const nominalGuard = guardDispatchAction(world2, nominal);
-    const nominalClear = nominal.gear === 1 ? nominalForwardClearances(player, model, nominal, drivingRoads) : { minOnRoadPed: Infinity, minSidewalkPed: Infinity, minForwardVeh: Infinity, minForwardStatic: Infinity };
+    const nominalConflict = hybridAlreadyVetoedForward ? null : nominal.gear === 1 ? predictEscapeConflict(player, scan, nominal, drivingRoads) : null;
+    const nominalGuard = hybridAlreadyVetoedForward ? {
+      reason: model.nearestForwardPed ? "pedestrian" : model.nearestForwardBlocker?.kind ?? "police",
+      action: { ...nominal, throttle: 0, brake: 1 }
+    } : guardDispatchAction(world2, nominal);
+    const nominalClear = !hybridAlreadyVetoedForward && nominal.gear === 1 ? nominalForwardClearances(player, model, nominal, drivingRoads) : { minOnRoadPed: Infinity, minSidewalkPed: Infinity, minForwardVeh: Infinity, minForwardStatic: Infinity };
     const pedTooClose = nominalClear.minOnRoadPed < (asphaltWeave ? 3 : 2.25) || nominalClear.minSidewalkPed < 0.45;
     const vehAheadClose = asphaltWeave && nominalClear.minForwardVeh < 1.65;
     const wasBraking = Boolean(memory2.lastAction && memory2.lastAction.brake > 0.15);
@@ -157749,7 +160578,7 @@ self.onmessage = (event) => {
       }
       action = smoothSteerAction(world2, scan, action, memory2, false);
     } else {
-      const powered = searchPoweredEvasiveCorridor(world2, scan, model, ctx.nominalSteer, ctx);
+      const powered = hybrid && !hybrid.feasible ? null : searchPoweredEvasiveCorridor(world2, scan, model, ctx.nominalSteer, ctx);
       const stuckWithPoorForward = world2.tick >= memory2.reverseCooldownUntil && (memory2.lowSpeedTicks >= 30 || poseStalled) && (!powered || powered.travelM < 0.75);
       const reverseBreakout = stuckWithPoorForward ? searchReversePivot(world2, model, Math.max(memory2.lowSpeedTicks, memory2.lowDisplacementTicks), poseStalled) : null;
       const holdBrakeBriefly = Boolean(
@@ -157876,7 +160705,7 @@ self.onmessage = (event) => {
             if (activeConflict) {
               const needed = speed / Math.max(0.25, activeConflict.seconds - 0.45);
               const brake2 = clamp2(needed / braking, 0.25, 1);
-              const chosenBrake = chooseBestBrakingSteer(world2, model, ctx.nominalSteer, lastSteer, brake2);
+              const chosenBrake = chooseBestBrakingSteer(world2, model, ctx.nominalSteer, lastSteer, brake2, Boolean(hybrid && !hybrid.feasible));
               const rawAppliedBrake = asphaltWeave && Math.abs(chosenBrake.steer) >= 0.14 && chosenBrake.minCiv >= 0.48 && (model.pedCaution || chosenBrake.minCiv < 1.15 || chosenBrake.minPed < 1.6) ? chosenBrake.brake ?? Math.min(brake2, 0.55) : brake2;
               const appliedBrake = asphaltWeave && Math.abs(chosenBrake.steer) >= 0.14 && speed > 10.5 ? Math.min(rawAppliedBrake, 0.94) : rawAppliedBrake;
               let brakeAct = { steer: chosenBrake.steer, gear: 1, throttle: 0, brake: appliedBrake };
@@ -157915,7 +160744,7 @@ self.onmessage = (event) => {
               maneuver = "smooth-coast";
             } else {
               const brake2 = speed > 0.5 ? 0.65 : 1;
-              const safeSteer = chooseBestBrakingSteer(world2, model, ctx.nominalSteer, lastSteer, brake2).steer;
+              const safeSteer = chooseBestBrakingSteer(world2, model, ctx.nominalSteer, lastSteer, brake2, Boolean(hybrid && !hybrid.feasible)).steer;
               const closestKind = model.forwardRayPoints.reduce(
                 (best, pt) => pt.forwardM > 0 && pt.rangeM < best.rangeM ? pt : best,
                 { kind: "static", rangeM: model.frontSightM }
@@ -157930,12 +160759,13 @@ self.onmessage = (event) => {
         }
       }
     }
-    const finalFallbackNitroAudit = decideTacticalNitro(
+    const canAuditFallbackNitro = action.gear === 1 && (action.brake ?? 0) === 0 && (action.throttle ?? 0) > 0;
+    const finalFallbackNitroAudit = canAuditFallbackNitro ? decideTacticalNitro(
       world2,
       hybrid?.worldModel ?? null,
       hybrid?.situation ?? null,
       action
-    );
+    ) : { nitro: 0, reason: "braking-or-coasting", corridor: { viable: false, suppressedByPedestrian: Boolean(reportedConflict?.kind === "pedestrian"), suppressedByFrontalPolice: false } };
     const directionalFallbackPedSuppressed = Boolean(
       finalFallbackNitroAudit.corridor.suppressedByPedestrian
     );
@@ -157948,10 +160778,14 @@ self.onmessage = (event) => {
       if (!boosted.reason && boosted.action.nitro >= 0.5) action = boosted.action;
       else nitroReason = boosted.reason ?? "shield-withheld-nitro";
     }
-    const checked = guardDispatchAction(world2, action, guardOpts);
-    if (action.nitro >= 0.5 && !(checked.action.nitro >= 0.5)) nitroReason = checked.reason ?? "shield-withheld-nitro";
-    if (checked.reason && !reportedConflict) {
-      reportedConflict = synthesizeGuardConflict(model, checked.reason, speed);
+    let checked = options2?.deferFinalBrakeShield && action.brake === 1 && !((action.nitro ?? 0) >= 0.5) ? { action: stripNitro3(action), reason: null } : guardDispatchAction(world2, action, guardOpts);
+    const vetoReason = checked.reason;
+    if (vetoReason && (action.brake ?? 0) < 1) {
+      checked = { action: { steer: action.steer, throttle: 0, brake: 1, gear: action.gear }, reason: vetoReason };
+    }
+    if (action.nitro >= 0.5 && !(checked.action.nitro >= 0.5)) nitroReason = vetoReason ?? "shield-withheld-nitro";
+    if (vetoReason && !reportedConflict) {
+      reportedConflict = synthesizeGuardConflict(model, vetoReason, speed);
     }
     const reverseCue = checked.action.gear === -1 && (maneuver === "unstuck-reverse-pivot" || reason === "PREDICTIVE_REVERSE_ESCAPE") ? buildReverseRecoveryCue(
       world2,
@@ -158391,7 +161225,16 @@ self.onmessage = (event) => {
     const scan = pursuit.gta?.scan;
     const threats = Array.isArray(scan?.tracks) ? scan.tracks.filter((track2) => typeof track2?.kind === "string" && track2.kind !== "static").slice(0, 16).map((track2) => ({ ...track2, forecast: forecastPursuitSurface(track2) })) : [];
     const sampleTick = Number.isSafeInteger(scan?.tick) ? scan.tick : null;
-    const returns = Array.isArray(scan?.rays) ? scan.rays.flatMap((ray, i) => ray && ray.kind !== "none" && Number.isFinite(ray.rangeM) ? [[i, ray.kind, ray.rangeM]] : []) : [];
+    const returns = [];
+    if (Array.isArray(scan?.rays)) {
+      const rays = scan.rays;
+      for (let i = 0; i < rays.length; i++) {
+        const ray = rays[i];
+        if (ray && ray.kind !== "none" && Number.isFinite(ray.rangeM)) {
+          returns.push([i, ray.kind, ray.rangeM]);
+        }
+      }
+    }
     const route = pursuit.route;
     return {
       tick: world2.tick,
@@ -159139,6 +161982,7 @@ self.onmessage = (event) => {
 
   // src/reinforcement/pursuit-controller.js
   init_pursuit_controls();
+  init_ai_survive();
   init_pursuit_scanner();
   init_pursuit_gta();
   var ASPHALT_WEAVE_PROFILE4 = "asphalt-weave-v1";
@@ -159209,38 +162053,244 @@ self.onmessage = (event) => {
       }
     });
   }
+  var boundaryWorldCache = /* @__PURE__ */ new WeakMap();
+  var nullVisualProxyCache = /* @__PURE__ */ new WeakMap();
+  var controllerRoadGridCache = /* @__PURE__ */ new WeakMap();
+  var CONTROLLER_ROAD_CELL_M = 64;
+  var CONTROLLER_ROAD_PAD_M = 136;
+  var DEFAULT_SMART_ESCAPE_OPTS = Object.freeze({ recognitionMode: "v2-full", deferFinalBrakeShield: true });
+  var defaultSmartEscapeRunner = (w, act2) => planSmartEscapeAction(w, act2, DEFAULT_SMART_ESCAPE_OPTS);
+  var _pursuitEscapeJitWarm = false;
+  function prewarmPursuitControllerJit(refWorld, policy, observation2) {
+    if (_pursuitEscapeJitWarm || !refWorld || !policy) return false;
+    const WorldCtor = refWorld?.constructor;
+    if (typeof WorldCtor !== "function" || WorldCtor.name !== "World" || (refWorld.config?.cityVersion ?? 0) < 5) {
+      return false;
+    }
+    _pursuitEscapeJitWarm = true;
+    try {
+      const warmWorld = new WorldCtor(
+        { ...refWorld.config, seed: "__pursuit_jit_warm__", traffic: 16, pedestrians: 12 },
+        "metro"
+      );
+      stageAiSurviveEncirclement(warmWorld, { seed: "__pursuit_jit_warm__", scenario: "pincer-crossfire" });
+      warmWorld.pursuit.cityChase = true;
+      const warmDriver = warmWorld.pursuit.frozenDriver = {
+        status: "active",
+        policy,
+        observation: observation2 ?? policy.observation,
+        lastTick: -1,
+        decisions: 0,
+        recoverStale: true,
+        evasion: true,
+        evasiveControl: SMART_ESCAPE_CONTROL
+      };
+      for (let t = 0; t < 114; t++) {
+        applyFrozenDispatchAction(warmWorld, warmDriver);
+        if (t % PURSUIT_SCAN_TICKS === 0) {
+          guardDispatchAction(warmWorld, { steer: 0, throttle: 0, brake: 1, gear: 1 });
+          guardDispatchAction(warmWorld, { steer: 0.35, throttle: 1, brake: 0, gear: 1 }, { allowCurbLip: true });
+        }
+        warmWorld.step();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function ensureMonomorphicPursuitJitWarm(refWorld, driver) {
+    if (_pursuitEscapeJitWarm) return;
+    const WorldCtor = refWorld?.constructor;
+    if (typeof WorldCtor !== "function" || WorldCtor.name !== "World" || (refWorld.config?.cityVersion ?? 0) < 5) {
+      return;
+    }
+    const gtaCfg = refWorld.pursuit?.gta?.config;
+    if (!gtaCfg || !driver?.policy) return;
+    _pursuitEscapeJitWarm = true;
+    try {
+      const warmWorld = new WorldCtor(
+        { ...refWorld.config, seed: "__pursuit_jit_warm__", traffic: 4, pedestrians: 4 },
+        "metro"
+      );
+      warmWorld.command({ type: "street-pursuit-start", variant: "gta", level: 5, config: { ...gtaCfg, maxActivePatrols: 4 } }, false);
+      warmWorld.command({ type: "pursuit-driver-physics", active: true }, false);
+      warmWorld.pursuit.cityChase = true;
+      const warmDriver = warmWorld.pursuit.frozenDriver = {
+        status: "active",
+        policy: driver.policy,
+        observation: driver.observation,
+        lastTick: -1,
+        decisions: 0,
+        recoverStale: true,
+        evasion: true,
+        evasiveControl: SMART_ESCAPE_CONTROL
+      };
+      warmWorld.player.speed = 11.5;
+      if (refWorld.pursuit?.survive) {
+        warmWorld.pursuit.survive = { ...refWorld.pursuit.survive };
+      }
+      for (let t = 0; t <= 6; t++) {
+        applyFrozenDispatchAction(warmWorld, warmDriver);
+        if (t % PURSUIT_SCAN_TICKS === 0) {
+          guardDispatchAction(warmWorld, { steer: 0, throttle: 0, brake: 1, gear: 1 });
+          guardDispatchAction(warmWorld, { steer: 0.35, throttle: 1, brake: 0, gear: 1 }, { allowCurbLip: true });
+        }
+        warmWorld.step();
+      }
+    } catch {
+    }
+  }
+  function getLocalControllerRoads(roads, player) {
+    if (!Array.isArray(roads) || roads.length <= 18 || !player) return roads;
+    let grid3 = controllerRoadGridCache.get(roads);
+    if (!grid3 || grid3.len !== roads.length) {
+      const map2 = /* @__PURE__ */ new Map();
+      for (let i = 0; i < roads.length; i++) {
+        const r = roads[i];
+        if (!r) continue;
+        const pad = (r.width ?? 14) * 0.5 + CONTROLLER_ROAD_PAD_M;
+        let minX, maxX, minZ, maxZ;
+        if (r.axis === "z") {
+          minX = r.fixed - pad;
+          maxX = r.fixed + pad;
+          minZ = r.min - pad;
+          maxZ = r.max + pad;
+        } else if (r.axis === "x") {
+          minX = r.min - pad;
+          maxX = r.max + pad;
+          minZ = r.fixed - pad;
+          maxZ = r.fixed + pad;
+        } else if (r.axis === "diag") {
+          const rx2 = r.x2 ?? r.x1 + r.ux * r.length;
+          const rz2 = r.z2 ?? r.z1 + r.uz * r.length;
+          minX = Math.min(r.x1, rx2) - pad;
+          maxX = Math.max(r.x1, rx2) + pad;
+          minZ = Math.min(r.z1, rz2) - pad;
+          maxZ = Math.max(r.z1, rz2) + pad;
+        } else {
+          continue;
+        }
+        const x0 = Math.floor(minX / CONTROLLER_ROAD_CELL_M);
+        const x1 = Math.floor(maxX / CONTROLLER_ROAD_CELL_M);
+        const z0 = Math.floor(minZ / CONTROLLER_ROAD_CELL_M);
+        const z1 = Math.floor(maxZ / CONTROLLER_ROAD_CELL_M);
+        for (let cx2 = x0; cx2 <= x1; cx2++) {
+          for (let cz2 = z0; cz2 <= z1; cz2++) {
+            const key3 = cx2 << 16 ^ cz2 & 65535;
+            let bucket = map2.get(key3);
+            if (!bucket) {
+              bucket = [];
+              map2.set(key3, bucket);
+            }
+            bucket.push(r);
+          }
+        }
+      }
+      grid3 = { len: roads.length, map: map2 };
+      controllerRoadGridCache.set(roads, grid3);
+    }
+    const cx = Math.floor(player.x / CONTROLLER_ROAD_CELL_M);
+    const cz = Math.floor(player.z / CONTROLLER_ROAD_CELL_M);
+    const subset = grid3.map.get(cx << 16 ^ cz & 65535);
+    return subset && subset.length ? subset : roads;
+  }
   function stabilizeBoundaryWorld(baseWorld) {
     const cachedPursuit = baseWorld.pursuit;
     if (!cachedPursuit) return baseWorld;
-    return new Proxy(baseWorld, {
+    const hit = boundaryWorldCache.get(baseWorld);
+    if (hit && hit.pursuit === cachedPursuit) return hit.proxy;
+    const proxy = new Proxy(baseWorld, {
       get(target3, prop, receiver) {
         if (prop === "pursuit") return cachedPursuit;
         return Reflect.get(target3, prop, receiver);
       }
     });
+    boundaryWorldCache.set(baseWorld, { pursuit: cachedPursuit, proxy });
+    return proxy;
   }
-  function currentVisualWorld(world2, cameraStream) {
-    const visual = world2.visualState;
-    if (!visual || cameraStream && visual.source === "visual-prediction" && visual.streamId === cameraStream && Number.isSafeInteger(visual.frameId) && Number.isFinite(visual.ageMs) && visual.ageMs >= 0 && visual.ageMs <= 650 && visual.available && visual.status === "ready") return world2;
-    return Object.create(world2, { visualState: { value: null } });
+  function isFreshReadyVisual(visual, cameraStream) {
+    return Boolean(
+      cameraStream && visual?.source === "visual-prediction" && visual.streamId === cameraStream && Number.isSafeInteger(visual.frameId) && Number.isFinite(visual.ageMs) && visual.ageMs >= 0 && visual.ageMs <= 650 && visual.available && visual.status === "ready"
+    );
+  }
+  function getNullVisualFallbackProxy(world2) {
+    let proxy = nullVisualProxyCache.get(world2);
+    if (!proxy) {
+      proxy = new Proxy(world2, {
+        get(target3, prop) {
+          if (prop === "visualState") return null;
+          return Reflect.get(target3, prop, target3);
+        }
+      });
+      nullVisualProxyCache.set(world2, proxy);
+    }
+    return proxy;
   }
   function applyFrozenDispatchAction(world2, driver, cameraStream = null, options2 = {}) {
     if (driver?.status !== "active" && driver?.status !== "waiting-for-scan") return false;
     let action = null;
     const start = performance.now();
+    const hasBoundaryProxy = Boolean(options2?.boundaryProxy);
     const rawBaseWorld = options2?.boundaryProxy ?? world2;
-    const baseWorld = options2?.boundaryProxy ? stabilizeBoundaryWorld(rawBaseWorld) : rawBaseWorld;
+    const baseWorld = hasBoundaryProxy ? stabilizeBoundaryWorld(rawBaseWorld) : rawBaseWorld;
+    let mutedVisualOnWorld = false;
+    let hadOwnVisual = false;
+    let savedVisual = null;
+    let scopedRoadsOnWorld = false;
+    let savedRoads = null;
+    let savedDrivingRoads = null;
+    const restoreMutedVisual = () => {
+      if (scopedRoadsOnWorld) {
+        baseWorld.roads = savedRoads;
+        baseWorld.drivingRoads = savedDrivingRoads;
+        scopedRoadsOnWorld = false;
+      }
+      if (!mutedVisualOnWorld) return;
+      if (hadOwnVisual) baseWorld.visualState = savedVisual;
+      else delete baseWorld.visualState;
+      mutedVisualOnWorld = false;
+    };
     try {
+      if (!hasBoundaryProxy && (driver.evasiveControl === SMART_ESCAPE_CONTROL || isAsphaltWeave2(baseWorld))) {
+        ensureMonomorphicPursuitJitWarm(baseWorld, driver);
+      }
       const scan = requireDispatchScan(baseWorld);
       if (driver.lastTick === scan.tick && driver.lastScan === scan) return false;
+      if (!hasBoundaryProxy && Array.isArray(baseWorld.roads) && baseWorld.roads.length > 18 && baseWorld.player) {
+        const rDesc = Object.getOwnPropertyDescriptor(baseWorld, "roads");
+        const drDesc = Object.getOwnPropertyDescriptor(baseWorld, "drivingRoads");
+        if (rDesc?.writable && (!drDesc || drDesc.writable)) {
+          savedRoads = baseWorld.roads;
+          savedDrivingRoads = baseWorld.drivingRoads;
+          baseWorld.roads = getLocalControllerRoads(savedRoads, baseWorld.player);
+          if (Array.isArray(savedDrivingRoads)) {
+            baseWorld.drivingRoads = getLocalControllerRoads(savedDrivingRoads, baseWorld.player);
+          }
+          scopedRoadsOnWorld = true;
+        }
+      }
       const ignorePedCol = Boolean(driver._faultIgnorePedestrianCollisionOnly);
-      const plannerWorld = baseWorld.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE ? currentVisualWorld(baseWorld, ignorePedCol ? null : cameraStream) : baseWorld;
+      let plannerWorld = baseWorld;
+      if (baseWorld.pursuit?.gta?.config?.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE) {
+        const visual = baseWorld.visualState;
+        if (visual && !isFreshReadyVisual(visual, ignorePedCol ? null : cameraStream)) {
+          const desc = !hasBoundaryProxy ? Object.getOwnPropertyDescriptor(baseWorld, "visualState") : null;
+          if (!hasBoundaryProxy && (desc && desc.writable || !desc && Object.isExtensible(baseWorld))) {
+            savedVisual = visual;
+            hadOwnVisual = Boolean(desc);
+            baseWorld.visualState = null;
+            mutedVisualOnWorld = true;
+          } else {
+            plannerWorld = getNullVisualFallbackProxy(baseWorld);
+          }
+        }
+      }
       const obsWorld = ignorePedCol ? buildIgnorePedestrianScanWorld(plannerWorld, scan) : plannerWorld;
       const obs = getDispatchObservation(obsWorld, driver.policy.observation);
       action = driver.policy.action(obs);
       const asphaltWeave = isAsphaltWeave2(obsWorld);
       const recognitionMode = options2?.recognitionMode ?? driver?.plannerOptions?.recognitionMode ?? "v2-full";
-      const smartEscapeRunner = (w, act2) => planSmartEscapeAction(w, act2, { recognitionMode });
+      const smartEscapeRunner = recognitionMode === "v2-full" ? defaultSmartEscapeRunner : (w, act2) => planSmartEscapeAction(w, act2, { recognitionMode, deferFinalBrakeShield: true });
       const alternate = driver.evasiveControl === SMART_ESCAPE_CONTROL ? smartEscapeRunner : driver.evasiveControl === PAKO_EVASIVE_CONTROL ? planPakoEvasiveAction : driver.evasion ? planDispatchEvasion : asphaltWeave ? smartEscapeRunner : null;
       const previousGoalId = obsWorld.pursuit?.gta?.escapeGoal?.id;
       const guarded = selectDispatchMovement(obsWorld, action, alternate);
@@ -159252,6 +162302,7 @@ self.onmessage = (event) => {
       if (!recordState) setPedestrianNitroHold(world2.player, pedestrianNitroHold);
       driver.inferenceMs = performance.now() - start;
       const goal = obsWorld.pursuit?.gta?.escapeGoal;
+      restoreMutedVisual();
       world2.command({
         type: "pursuit-drive",
         action: dispatchCommandAction(submitted),
@@ -159333,6 +162384,8 @@ self.onmessage = (event) => {
       driver.policy = null;
       world2.command({ type: "pursuit-drive", action: PURSUIT_STOP });
       return true;
+    } finally {
+      restoreMutedVisual();
     }
   }
 
@@ -160924,6 +163977,7 @@ self.onmessage = (event) => {
     graphicsAdapter ?? ""
   );
   var isIntegratedApu = !isDiscreteGpu && /Radeon\(TM\)\s*(\w+\s+)?Graphics|Intel|UHD|Iris|SwiftShader|Basic Render|Microsoft Basic/i.test(graphicsAdapter ?? "");
+  var isSoftwareGl = /SwiftShader|llvmpipe|Basic Render Driver|Microsoft Basic/i.test(graphicsAdapter ?? "");
   var supportsLiveReflections = renderer.capabilities.isWebGL2 && renderer.extensions.has("EXT_color_buffer_float");
   var maxDisplayEdge = Math.min(renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
   var gpuTier = isIntegratedApu ? "integrated" : isDiscreteGpu ? "high-vram" : "standard";
@@ -160933,15 +163987,15 @@ self.onmessage = (event) => {
   var CITY_INTEGRITY3 = "city-integrity-v1";
   var LIVE_MANUAL_DRIVE_PROFILE2 = "live-manual-v1";
   var CRAZY_BACKLOG_SECONDS = 0.1;
-  var METRO_BACKLOG_SECONDS = 0.05;
-  var HEAVY_BACKLOG_SECONDS = 0.025;
+  var METRO_BACKLOG_SECONDS = 0.068;
+  var HEAVY_BACKLOG_SECONDS = 0.052;
   var HEAVY_FRAME_ENTER_MS = 15;
   var HEAVY_FRAME_EXIT_MS = 12;
   var heavySimFrames = false;
   renderer.domElement.className = "scene";
   document.body.prepend(renderer.domElement);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.type = isIntegratedApu ? BasicShadowMap : PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.info.autoReset = false;
   renderer.debug.checkShaderErrors = false;
@@ -161056,6 +164110,9 @@ self.onmessage = (event) => {
       camera.updateProjectionMatrix();
     }
     cameraSnap = true;
+    if (world === lastShadowWorld) {
+      lastShadowFrame = renderedFrames;
+    }
     clock = new FixedClock();
     lastTime = null;
     return true;
@@ -161112,6 +164169,7 @@ self.onmessage = (event) => {
     grade: getDriveCandidate(activeVisualCandidateId).grade ?? CITY_CLEAR_CINEMATIC_GRADE
   });
   var metroReflections = createMetroPlanarReflections(renderer);
+  var lastWetReflectionSample = null;
   function syncAtmosphereControlsUi(cand = getDriveCandidate(activeVisualCandidateId)) {
     const sel = $2("atmosphereProfileSelect");
     if (sel && sel.value !== cand.id) sel.value = cand.id;
@@ -161159,6 +164217,7 @@ self.onmessage = (event) => {
     if (typeof lastShadowWorld !== "undefined") {
       lastShadowWorld = null;
     }
+    lastWetReflectionSample = null;
     metroReflections?.clear?.();
     syncAtmosphereControlsUi(cand);
     return activeVisualCandidateId;
@@ -161175,6 +164234,8 @@ self.onmessage = (event) => {
   var reverseStopLatchUntilMs = 0;
   var curbGuardNoticeUntilMs = 0;
   var wasInspectionSteering = false;
+  var currentVehicleSpeedScale = 1.45;
+  var currentVehicleSpeedScope = "all";
   var worlds = { metro: new World({
     cityVersion: 5,
     densityProfile: METRO_DENSE_CITY,
@@ -161187,6 +164248,11 @@ self.onmessage = (event) => {
   }, "metro") };
   worlds.metro.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
   worlds.metro.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
+  worlds.metro.command({
+    type: "vehicle-speed-control",
+    scale: currentVehicleSpeedScale,
+    scope: currentVehicleSpeedScope
+  });
   var directorTimeline = new DirectorTimeline({ maxFrames: 3600 });
   var directorCameras = createDirectorCameras();
   directorTimeline.record(worlds.metro);
@@ -161667,6 +164733,23 @@ self.onmessage = (event) => {
     const nextWorld = worlds[next] ?? new World(nextConfig, next);
     if (next === "metro") {
       nextWorld.config.emergencyIntelligenceProfile = EMERGENCY_INTELLIGENCE_VERSION;
+      const curSpd = nextWorld.getVehicleSpeedControl?.();
+      if (!curSpd || curSpd.scale !== currentVehicleSpeedScale || curSpd.scope !== currentVehicleSpeedScope) {
+        nextWorld.command({
+          type: "vehicle-speed-control",
+          scale: currentVehicleSpeedScale,
+          scope: currentVehicleSpeedScope
+        });
+      }
+    } else if (next === SURVIVE_PREVIEW) {
+      const curSpd = nextWorld.getVehicleSpeedControl?.();
+      if (!curSpd || curSpd.scale !== currentVehicleSpeedScale || curSpd.scope !== currentVehicleSpeedScope) {
+        nextWorld.command({
+          type: "vehicle-speed-control",
+          scale: currentVehicleSpeedScale,
+          scope: currentVehicleSpeedScope
+        });
+      }
     }
     if (next === "vehicle" && !worlds.vehicle) {
       nextWorld.command({ type: "vehicle-test", operation: "reset" }, false);
@@ -161852,6 +164935,13 @@ self.onmessage = (event) => {
     if (environment === "metro" && preservedVehicle === KING_LONG_MICROBUS_ID) {
       replacement.command({ type: "player-vehicle", model: KING_LONG_MICROBUS_ID });
     }
+    if (environment === "metro") {
+      replacement.command({
+        type: "vehicle-speed-control",
+        scale: currentVehicleSpeedScale,
+        scope: currentVehicleSpeedScope
+      });
+    }
     if (replacement.pursuit?.packLab) packDrillWorld = replacement;
     if (environment === "metro") citySurviveRunCount = 0;
     view.dispose();
@@ -161871,6 +164961,16 @@ self.onmessage = (event) => {
         tempGroup.add(sample);
         tempPooled.push(sample);
         activeView.metroSkinnedCompiled.add(url);
+      }
+    }
+    if (activeView.metroPedestrianPool) {
+      for (const list of activeView.metroPedestrianPool.values()) {
+        for (const item of list ?? []) {
+          if (item?.visual && !item.visual.parent) {
+            tempGroup.add(item.visual);
+            tempPooled.push(item.visual);
+          }
+        }
       }
     }
     if (!tempPooled.length) return;
@@ -161922,6 +165022,7 @@ self.onmessage = (event) => {
       }
     }
   }
+  var _rendererProgramsPrewarmed = false;
   function scheduleAssetPrewarm(targetView) {
     targetView.shaderAssetsReady = false;
     if (targetView.assetsReady) {
@@ -161930,7 +165031,20 @@ self.onmessage = (event) => {
     }
     targetView.whenAssetsReady?.then(() => {
       if (targetView.disposed) return;
+      if (targetView !== view) {
+        targetView._allPeoplePrewarmed = true;
+        targetView.shaderAssetsReady = true;
+        return;
+      }
+      if (_rendererProgramsPrewarmed) {
+        uploadSceneTextures(targetView.scene);
+        targetView._allPeoplePrewarmed = true;
+        targetView.shaderAssetsReady = true;
+        return;
+      }
       prewarmSceneShaders(targetView.scene, targetView);
+      _rendererProgramsPrewarmed = true;
+      targetView._allPeoplePrewarmed = true;
       targetView.shaderAssetsReady = true;
     });
   }
@@ -161957,23 +165071,73 @@ self.onmessage = (event) => {
       }
     });
   }
-  function uploadParkedStreetCells(scene, activeView, group) {
+  function uploadParkedStreetCells(scene, activeView) {
+    if (isSoftwareGl) return;
     const parked = activeView.egyptStreets?.parkedMeshes?.() ?? [];
     if (!parked.length) return;
     const culled = parked.map((mesh) => mesh.frustumCulled);
     const shadowNeedsUpdate = renderer.shadowMap.needsUpdate;
+    const prevTone = renderer.toneMapping;
+    const proxyMeshes = [];
+    const proxyGeom = new BoxGeometry(0.25, 0.25, 0.25);
     try {
+      const uniqueMats = /* @__PURE__ */ new Set();
       parked.forEach((mesh) => {
         mesh.frustumCulled = false;
-        group.add(mesh);
+        scene.add(mesh);
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) if (m) uniqueMats.add(m);
       });
+      uploadSceneTextures(scene);
       renderer.shadowMap.needsUpdate = false;
+      renderer.toneMapping = ACESFilmicToneMapping;
       renderer.setRenderTarget(frontPreviewTarget);
       renderer.render(scene, frontCamera);
-    } finally {
-      renderer.shadowMap.needsUpdate = shadowNeedsUpdate;
       parked.forEach((mesh, index) => {
         mesh.removeFromParent();
+        mesh.frustumCulled = culled[index];
+      });
+      if (cinematicPost?.target && uniqueMats.size > 0) {
+        camera.updateMatrixWorld();
+        camera.getWorldDirection(prewarmForward);
+        const px2 = camera.position.x + prewarmForward.x * 8;
+        const py2 = camera.position.y + prewarmForward.y * 8;
+        const pz2 = camera.position.z + prewarmForward.z * 8;
+        for (const mat of uniqueMats) {
+          const pm = new Mesh(proxyGeom, mat);
+          pm.position.set(px2, py2, pz2);
+          pm.castShadow = true;
+          pm.receiveShadow = true;
+          pm.frustumCulled = false;
+          pm.updateMatrixWorld(true);
+          scene.add(pm);
+          proxyMeshes.push(pm);
+        }
+        const prevScissorTest = renderer.getScissorTest?.() ?? false;
+        const prevScissor = new Vector4();
+        renderer.getScissor?.(prevScissor);
+        const prevAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        renderer.toneMapping = NoToneMapping;
+        renderer.shadowMap.needsUpdate = true;
+        renderer.setRenderTarget(cinematicPost.target);
+        renderer.setScissorTest?.(true);
+        renderer.setScissor?.(0, 0, 1, 1);
+        try {
+          renderer.render(scene, camera);
+        } finally {
+          renderer.setScissor?.(prevScissor);
+          renderer.setScissorTest?.(prevScissorTest);
+          renderer.autoClear = prevAutoClear;
+        }
+      }
+    } finally {
+      for (const pm of proxyMeshes) pm.removeFromParent();
+      proxyGeom.dispose();
+      renderer.toneMapping = prevTone;
+      renderer.shadowMap.needsUpdate = shadowNeedsUpdate;
+      parked.forEach((mesh, index) => {
+        if (mesh.parent === scene) mesh.removeFromParent();
         mesh.frustumCulled = culled[index];
       });
     }
@@ -161982,6 +165146,10 @@ self.onmessage = (event) => {
   var prewarmForward = new Vector3();
   function prewarmLiveReflectionPass(scene, activeView) {
     if (!supportsLiveReflections || !activeView.streetSurfaces) return;
+    if (effectiveWetness() < 0.06) {
+      metroReflections.clear();
+      return;
+    }
     camera.updateMatrixWorld();
     camera.getWorldDirection(prewarmForward);
     prewarmPlane.x = camera.position.x + prewarmForward.x * 12;
@@ -162068,9 +165236,29 @@ self.onmessage = (event) => {
       tempPooled.push(node5);
     }
     uploadSceneTextures(scene);
-    scene.traverse((child) => {
-      if (child.isInstancedMesh && child.count === 0 && child.instanceMatrix) forceVisible(child);
-    });
+    const forceAncestorsVisible = (node5) => {
+      let cur = node5;
+      while (cur && cur !== scene) {
+        if (!cur.visible) forceVisible(cur);
+        cur = cur.parent;
+      }
+    };
+    const savedEmgRanges = [];
+    const prewarmZeroRangeNode = (child) => {
+      if (child.isInstancedMesh && child.count === 0 && child.instanceMatrix) {
+        forceAncestorsVisible(child);
+        forceVisible(child);
+      } else if ((child.isMesh || child.isLine || child.isPoints) && child.geometry?.drawRange?.count === 0) {
+        const posCount = child.geometry.attributes?.position?.count ?? 0;
+        if (posCount >= 3) {
+          forceAncestorsVisible(child);
+          forceVisible(child);
+          savedEmgRanges.push([child.geometry, child.geometry.drawRange.start, child.geometry.drawRange.count]);
+          child.geometry.setDrawRange(0, 3);
+        }
+      }
+    };
+    scene.traverse(prewarmZeroRangeNode);
     const recoveryGroup = pursuitRecoveryView.group;
     if (!recoveryGroup.parent) {
       scene.add(recoveryGroup);
@@ -162079,21 +165267,45 @@ self.onmessage = (event) => {
     recoveryGroup.traverse((child) => {
       if (child.isMesh || child.isLine) forceVisible(child);
     });
+    const emgGroup = emergencyTrajectoryView?.group ?? null;
+    if (emgGroup) {
+      if (!emgGroup.parent) {
+        scene.add(emgGroup);
+        tempAdded.push(emgGroup);
+      }
+      forceVisible(emgGroup);
+      emgGroup.traverse(prewarmZeroRangeNode);
+    }
+    for (const extraGrp of [activeView.crashEffects?.layer, activeView.celAnimation?.group]) {
+      if (extraGrp) {
+        if (!extraGrp.parent) {
+          scene.add(extraGrp);
+          tempAdded.push(extraGrp);
+        }
+        forceVisible(extraGrp);
+        extraGrp.traverse(prewarmZeroRangeNode);
+      }
+    }
     if (activeView.pursuitView?.prewarmMaterials) {
       cleanupPursuitPrewarm = activeView.pursuitView.prewarmMaterials(tempGroup, activeView.metroModels);
     }
+    const tempTrafficSamples = [];
     if (activeView.metroModels?.acquire) {
-      try {
-        tempTrafficSample = activeView.metroModels.acquire({
-          kind: "sedan",
-          phase: 0,
-          width: 1.9,
-          length: 4.5,
-          height: 1.47
-        });
-        if (tempTrafficSample?.visual) tempGroup.add(tempTrafficSample.visual);
-      } catch {
-        tempTrafficSample = null;
+      for (const kind of ["sedan", "taxi", "suv", "van", "microbus", "truck", "tuktuk", "bus", "pickup"]) {
+        try {
+          const sample = activeView.metroModels.acquire({
+            kind,
+            phase: 0,
+            width: 1.9,
+            length: 4.5,
+            height: 1.47
+          });
+          if (sample?.visual) {
+            tempGroup.add(sample.visual);
+            tempTrafficSamples.push(sample);
+          }
+        } catch {
+        }
       }
     }
     if (activeView.metroSkinnedPrototypes) {
@@ -162103,6 +165315,20 @@ self.onmessage = (event) => {
           tempGroup.add(sample);
           tempPooled.push(sample);
           activeView.metroSkinnedCompiled.add(url);
+        }
+      }
+    }
+    if (activeView.metroPedestrianPool) {
+      for (const list of activeView.metroPedestrianPool.values()) {
+        for (const item of list ?? []) {
+          const vis = item?.visual;
+          if (vis && !vis.parent) {
+            tempGroup.add(vis);
+            tempPooled.push(vis);
+            vis.traverse((part) => {
+              if (part.isMesh || part.isSkinnedMesh) forceVisible(part);
+            });
+          }
         }
       }
     }
@@ -162124,7 +165350,21 @@ self.onmessage = (event) => {
     }
     const prevTarget = renderer.getRenderTarget?.() ?? null;
     const prevToneMapping = renderer.toneMapping;
+    const savedTempCull = [];
     try {
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(prewarmForward);
+      tempGroup.position.set(
+        camera.position.x + prewarmForward.x * 10,
+        camera.position.y + prewarmForward.y * 10,
+        camera.position.z + prewarmForward.z * 10
+      );
+      tempGroup.traverse((part) => {
+        if (part.isMesh || part.isSkinnedMesh || part.isSprite || part.isLine) {
+          savedTempCull.push([part, part.frustumCulled]);
+          part.frustumCulled = false;
+        }
+      });
       tempGroup.updateMatrixWorld(true);
       prewarmLiveReflectionPass(scene, activeView);
       if (cinematicPost?.target) {
@@ -162132,6 +165372,22 @@ self.onmessage = (event) => {
         renderer.setRenderTarget(cinematicPost.target);
       }
       renderer.compile(scene, camera);
+      if (typeof renderer.render === "function") {
+        const prevScissorTest = renderer.getScissorTest?.() ?? false;
+        const prevScissor = new Vector4();
+        renderer.getScissor?.(prevScissor);
+        const prevAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        renderer.setScissorTest?.(true);
+        renderer.setScissor?.(0, 0, 1, 1);
+        try {
+          renderer.render(scene, camera);
+        } finally {
+          renderer.setScissor?.(prevScissor);
+          renderer.setScissorTest?.(prevScissorTest);
+          renderer.autoClear = prevAutoClear;
+        }
+      }
       renderer.toneMapping = ACESFilmicToneMapping;
       setCelSensorCleanMode(true);
       activeView.celAnimation?.setSensorCleanMode?.(true);
@@ -162139,24 +165395,36 @@ self.onmessage = (event) => {
       try {
         renderer.setRenderTarget(frontPreviewTarget);
         renderer.compile(scene, frontCamera);
+        if (typeof renderer.render === "function" && frontPreviewTarget) {
+          renderer.render(scene, frontCamera);
+        }
       } finally {
         activeView.streetSurfaces?.setSensorCleanMode?.(false);
         activeView.celAnimation?.setSensorCleanMode?.(false);
         setCelSensorCleanMode(false);
       }
       uploadParkedStreetCells(scene, activeView, tempGroup);
+      renderer.getContext?.()?.finish?.();
     } catch {
     } finally {
+      for (let i = savedTempCull.length - 1; i >= 0; i--) {
+        savedTempCull[i][0].frustumCulled = savedTempCull[i][1];
+      }
       renderer.toneMapping = prevToneMapping;
       renderer.setRenderTarget?.(prevTarget);
       for (let i = tempPooled.length - 1; i >= 0; i--) {
         tempPooled[i].removeFromParent();
       }
-      if (tempTrafficSample?.visual) {
-        tempTrafficSample.visual.removeFromParent();
-        activeView.metroModels?.release?.(tempTrafficSample.entry);
+      for (let i = tempTrafficSamples.length - 1; i >= 0; i--) {
+        const sample = tempTrafficSamples[i];
+        sample.visual?.removeFromParent();
+        activeView.metroModels?.release?.(sample.entry);
       }
       cleanupPursuitPrewarm?.();
+      for (let i = savedEmgRanges.length - 1; i >= 0; i--) {
+        const [geom, st, cnt] = savedEmgRanges[i];
+        geom.setDrawRange(st, cnt);
+      }
       for (let i = tempAdded.length - 1; i >= 0; i--) {
         tempAdded[i].removeFromParent();
       }
@@ -162182,7 +165450,7 @@ self.onmessage = (event) => {
       }
     }
   });
-  var useFleetDisplayScale = () => hasMetroGraphics(world) && isIntegratedApu && graphics.value.preset === "auto" && world.pursuit?.phase === "running" && Boolean(world.pursuit.crazy?.parking);
+  var useFleetDisplayScale = () => hasMetroGraphics(world) && isIntegratedApu && graphics.value.preset === "auto";
   var fleetDisplayScale = false;
   function resize() {
     if (graphicsSuspended) return;
@@ -162193,11 +165461,11 @@ self.onmessage = (event) => {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : devicePixelRatio || 1;
     const nativeRatio = directorOpen ? Math.min(dpr, 2) : Math.min(
       Math.round(dpr * 1e3) / 1e3,
-      isIntegratedApu ? 1.25 : 1.5
+      isIntegratedApu ? 1 : 1.5
     );
     const width = viewportWidth, height = viewportHeight;
     fleetDisplayScale = !directorOpen && useFleetDisplayScale();
-    const scale = fleetDisplayScale ? Math.min(72, graphics.value.renderScale) : graphics.value.renderScale;
+    const scale = fleetDisplayScale ? Math.min(48, graphics.value.renderScale) : graphics.value.renderScale;
     const pixelRatio = directorOpen ? nativeRatio : hasMetroGraphics(world) ? Math.min(
       nativeRatio * scale / 100,
       2,
@@ -162698,6 +165966,19 @@ self.onmessage = (event) => {
     if (event2.code === "KeyU") $2("neuralNetBtn")?.click();
     if (event2.code === "KeyM") $2("directorViewBtn")?.click();
     if (event2.code === "KeyL" && !inPhoneForm && !isEditing(event2.target)) toggleDaylightMode();
+    if (!inPhoneForm && !isEditing(event2.target)) {
+      if (event2.code === "BracketLeft") {
+        event2.preventDefault();
+        applyVehicleSpeedControl({
+          scale: Math.round((currentVehicleSpeedScale - 0.15) * 100) / 100
+        });
+      } else if (event2.code === "BracketRight") {
+        event2.preventDefault();
+        applyVehicleSpeedControl({
+          scale: Math.round((currentVehicleSpeedScale + 0.15) * 100) / 100
+        });
+      }
+    }
     if (event2.code === "KeyC") {
       directorCameras.resetOrbit();
       if (cameraMode === "cockpit") setChaseCameraStyle("chasing");
@@ -163034,6 +166315,147 @@ self.onmessage = (event) => {
     syncAtmosphereControlsUi();
   }
   mountAtmosphereAndAudioUi();
+  function formatVehicleSpeedScale(scale) {
+    const rounded = Math.round(scale * 100) / 100;
+    return Number.isInteger(rounded) ? `${rounded.toFixed(1)}` : `${rounded}`;
+  }
+  function syncVehicleSpeedUi() {
+    const ctrl = world?.getVehicleSpeedControl?.() ?? {
+      scale: currentVehicleSpeedScale,
+      scope: currentVehicleSpeedScope,
+      playerMaxSpeedMps: Number((world?.player?.maxSpeed ?? 0).toFixed(2)),
+      playerMaxSpeedKmh: Math.round((world?.player?.maxSpeed ?? 0) * 3.6),
+      simTimeScale: 1,
+      stepDt: STEP
+    };
+    const activeScale = environment === "metro" || environment === SURVIVE_PREVIEW ? ctrl.scale : currentVehicleSpeedScale;
+    const activeScope = environment === "metro" || environment === SURVIVE_PREVIEW ? ctrl.scope : currentVehicleSpeedScope;
+    const kmh = environment === "metro" || environment === SURVIVE_PREVIEW ? ctrl.playerMaxSpeedKmh : worlds.metro?.getVehicleSpeedControl?.().playerMaxSpeedKmh ?? ctrl.playerMaxSpeedKmh;
+    const readout = `${formatVehicleSpeedScale(activeScale)}\xD7 \xB7 ${kmh} km/h`;
+    const scopeLabel = activeScope === "player" ? "My Car" : "All Cars";
+    const summaryText = `${formatVehicleSpeedScale(activeScale)}\xD7 \xB7 ${scopeLabel}`;
+    const hudOut = $2("vehicleSpeedValue");
+    if (hudOut && hudOut.textContent !== readout) hudOut.textContent = readout;
+    const settingsOut = $2("settingsVehicleSpeedValue");
+    if (settingsOut && settingsOut.textContent !== readout) settingsOut.textContent = readout;
+    const summaryEl = $2("settingsVehicleSpeedSummary");
+    if (summaryEl && summaryEl.textContent !== summaryText) summaryEl.textContent = summaryText;
+    const strScale = String(activeScale);
+    const hudRange = $2("vehicleSpeedRange");
+    if (hudRange && hudRange.value !== strScale) hudRange.value = strScale;
+    const settingsRange = $2("settingsVehicleSpeedRange");
+    if (settingsRange && settingsRange.value !== strScale) settingsRange.value = strScale;
+    const scopeBtn = $2("vehicleSpeedScopeBtn");
+    if (scopeBtn) {
+      if (scopeBtn.textContent !== scopeLabel) scopeBtn.textContent = scopeLabel;
+      if (scopeBtn.dataset.scope !== activeScope) scopeBtn.dataset.scope = activeScope;
+      const pressedAll = String(activeScope === "all");
+      if (scopeBtn.getAttribute("aria-pressed") !== pressedAll) {
+        scopeBtn.setAttribute("aria-pressed", pressedAll);
+      }
+    }
+    const settingsScope = $2("settingsVehicleSpeedScope");
+    if (settingsScope && settingsScope.value !== activeScope) {
+      settingsScope.value = activeScope;
+    }
+    const presetBtns = document.querySelectorAll("[data-speed-preset]");
+    for (let i = 0; i < presetBtns.length; i++) {
+      const btn = presetBtns[i];
+      const presetVal = Number(btn.getAttribute("data-speed-preset"));
+      const isActive = String(Math.abs(presetVal - activeScale) < 0.015);
+      if (btn.getAttribute("aria-pressed") !== isActive) {
+        btn.setAttribute("aria-pressed", isActive);
+      }
+    }
+  }
+  function applyVehicleSpeedControl({ scale, scope, targetWorld = world } = {}) {
+    const rawScale = scale !== void 0 ? Number(scale) : currentVehicleSpeedScale;
+    const nextScale = Math.round(
+      clamp2(Number.isFinite(rawScale) ? rawScale : currentVehicleSpeedScale, 0.75, 3) * 100
+    ) / 100;
+    const nextScope = scope !== void 0 ? scope === "player" ? "player" : "all" : currentVehicleSpeedScope;
+    currentVehicleSpeedScale = nextScale;
+    currentVehicleSpeedScope = nextScope;
+    if (targetWorld?.command) {
+      targetWorld.command({
+        type: "vehicle-speed-control",
+        scale: currentVehicleSpeedScale,
+        scope: currentVehicleSpeedScope
+      });
+    } else if (targetWorld?.setVehicleSpeedControl) {
+      targetWorld.setVehicleSpeedControl({
+        scale: currentVehicleSpeedScale,
+        scope: currentVehicleSpeedScope
+      });
+    }
+    if (worlds.metro && worlds.metro !== targetWorld && worlds.metro.command) {
+      worlds.metro.command({
+        type: "vehicle-speed-control",
+        scale: currentVehicleSpeedScale,
+        scope: currentVehicleSpeedScope
+      });
+    }
+    lastInput = "";
+    syncVehicleSpeedUi();
+    updateUI();
+    return {
+      ...targetWorld?.getVehicleSpeedControl?.() ?? {
+        scale: currentVehicleSpeedScale,
+        scope: currentVehicleSpeedScope,
+        playerMaxSpeedMps: Number((targetWorld?.player?.maxSpeed ?? 0).toFixed(2)),
+        playerMaxSpeedKmh: Math.round((targetWorld?.player?.maxSpeed ?? 0) * 3.6),
+        simTimeScale: 1,
+        stepDt: STEP
+      },
+      simTimeScale
+    };
+  }
+  function mountVehicleSpeedControls() {
+    const onRange = (event2) => {
+      const val = Number(event2.currentTarget.value);
+      if (Number.isFinite(val)) {
+        applyVehicleSpeedControl({ scale: val });
+      }
+    };
+    const hudRange = $2("vehicleSpeedRange");
+    if (hudRange) {
+      hudRange.addEventListener("input", onRange);
+      hudRange.addEventListener("change", onRange);
+    }
+    const settingsRange = $2("settingsVehicleSpeedRange");
+    if (settingsRange) {
+      settingsRange.addEventListener("input", onRange);
+      settingsRange.addEventListener("change", onRange);
+    }
+    for (const btn of document.querySelectorAll("[data-speed-preset]")) {
+      btn.addEventListener("click", (event2) => {
+        event2.currentTarget?.blur?.();
+        const val = Number(btn.getAttribute("data-speed-preset"));
+        if (Number.isFinite(val)) {
+          applyVehicleSpeedControl({ scale: val });
+        }
+      });
+    }
+    const scopeBtn = $2("vehicleSpeedScopeBtn");
+    if (scopeBtn) {
+      scopeBtn.addEventListener("click", (event2) => {
+        event2.currentTarget?.blur?.();
+        applyVehicleSpeedControl({
+          scope: currentVehicleSpeedScope === "all" ? "player" : "all"
+        });
+      });
+    }
+    const settingsScope = $2("settingsVehicleSpeedScope");
+    if (settingsScope) {
+      settingsScope.addEventListener("change", (event2) => {
+        applyVehicleSpeedControl({
+          scope: event2.currentTarget.value === "player" ? "player" : "all"
+        });
+      });
+    }
+    syncVehicleSpeedUi();
+  }
+  mountVehicleSpeedControls();
   var heardRun = null;
   var heardEvent = 0;
   var scoredRun = null;
@@ -163147,26 +166569,41 @@ self.onmessage = (event) => {
   function senseScanInterval() {
     return hasMetroGraphics(world) && !cityPerception?.open && !world.pursuit ? PURSUIT_SCAN_TICKS * 2 : PURSUIT_SCAN_TICKS;
   }
+  function isInspectorPanelOpen() {
+    const panel = $2("inspectorPanel");
+    return Boolean(panel && !panel.hidden);
+  }
+  function stepPursuitDriverOnly() {
+    const run = world.pursuit;
+    if (run?.phase !== "running") return;
+    const capture = Boolean(run.trace);
+    if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
+    const visual = world.visualState;
+    const cameraStream = run.cityChase && visual?.available && visualClient.getFreshResult(visual.streamId, visual.frameId) ? visual.streamId : null;
+    const faulted = applyFrozenDispatchAction(world, run.frozenDriver, cameraStream);
+    recordFrozenActuator(world, run);
+    if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
+    if (capture && !run.pendingTrace) {
+      run.traceAction = run.manualAction;
+      run.pendingTrace = startPursuitDecision(world, currentPursuitDecision(run));
+    }
+    if (faulted) updateUI();
+  }
   function stepWorld() {
     const run = world.pursuit;
     const capture = run?.phase === "running" && run.trace;
     if (run?.phase === "running") {
-      if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
-      const visual = world.visualState;
-      const cameraStream = run.cityChase && visual?.available && visualClient.getFreshResult(visual.streamId, visual.frameId) ? visual.streamId : null;
-      const faulted = applyFrozenDispatchAction(world, run.frozenDriver, cameraStream);
-      recordFrozenActuator(world, run);
-      if (capture && run.pendingTrace && run.traceAction !== run.manualAction) flushDecisionTrace(world, run);
-      if (capture && !run.pendingTrace) {
-        run.traceAction = run.manualAction;
-        run.pendingTrace = startPursuitDecision(world, currentPursuitDecision(run));
-      }
-      if (faulted) updateUI();
+      stepPursuitDriverOnly();
     }
     world.step();
-    directorTimeline.record(world);
+    const recordInterval = run?.phase === "running" && !directorPanel?.open ? 12 : 6;
+    const recordPhaseOffset = run?.phase === "running" && !directorPanel?.open ? 3 : 0;
+    if (directorPanel?.open || (world.tick + recordPhaseOffset) % recordInterval === 0) {
+      directorTimeline.record(world);
+    }
     const pursuitScan = world.pursuit?.phase === "running" && world.pursuit.gta?.scan;
-    if (!pursuitScan && environment === "metro" && (senseWorld !== world || !senseScan || world.tick < senseScan.tick || world.tick - senseScan.tick >= senseScanInterval())) {
+    const inspectorPanelOpen = isInspectorPanelOpen();
+    if (!pursuitScan && environment === "metro" && (cityPerception?.open || inspectorPanelOpen) && (senseWorld !== world || !senseScan || world.tick < senseScan.tick || world.tick - senseScan.tick >= senseScanInterval())) {
       senseWorld = world;
       senseScan = senseScanner.sample(world);
     }
@@ -163229,6 +166666,7 @@ self.onmessage = (event) => {
         checkpointStatus = `Built-in RL PPO \xB7 ${formatPpoSummary(policy)} \xB7 SHA-256 ${sha256.slice(0, 12)}`;
       }
       if (!labPpoCheckpoints.has(raw.observation)) labPpoCheckpoints.set(raw.observation, raw);
+      prewarmPursuitControllerJit(worlds.metro, policy, raw.observation);
     } catch (error) {
       if (!dispatchCheckpoint && !checkpointStatus)
         checkpointStatus = `Built-in RL unavailable: ${error.message}. Manual Chase is available.`;
@@ -163558,6 +166996,11 @@ self.onmessage = (event) => {
       traffic: 24,
       pedestrians: 24
     }, "metro");
+    next.command({
+      type: "vehicle-speed-control",
+      scale: currentVehicleSpeedScale,
+      scope: currentVehicleSpeedScope
+    });
     stageAiSurviveEncirclement(next, { seed, scenario: resolvedScenario });
     next.pursuit.cityChase = true;
     const release = approvedPakoPolicy();
@@ -163578,7 +167021,10 @@ self.onmessage = (event) => {
     settingsOpen(false);
     activate(SURVIVE_PREVIEW);
     setChaseCameraStyle("chasing");
-    if ((!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
+    const surviveVisionUiOpen = Boolean(
+      cameraScreenVisible || cityPerception?.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"
+    );
+    if (surviveVisionUiOpen && (!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
       void startLocalCamera({ fallbackOnUnavailable: true });
     }
     paused = false;
@@ -163754,7 +167200,10 @@ self.onmessage = (event) => {
     }
     if (simple) {
       active2.pursuit.cityChase = true;
-      if ((!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
+      const chaseVisionUiOpen = Boolean(
+        cameraScreenVisible || cityPerception?.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision"
+      );
+      if (chaseVisionUiOpen && (!visualClient.enabled || visualClient.restartRequired) && !cameraStartup) {
         void startLocalCamera({ fallbackOnUnavailable: true });
       }
     }
@@ -164405,6 +167854,21 @@ self.onmessage = (event) => {
     const words2 = baseKey.replace(/[-_]+/g, " ").trim();
     return words2 ? words2.charAt(0).toUpperCase() + words2.slice(1) : "Ready";
   }
+  function setText3(el, val) {
+    if (!el) return;
+    const str = String(val ?? "");
+    if (el.textContent !== str) el.textContent = str;
+  }
+  function setAttr2(el, name, val) {
+    if (!el) return;
+    const str = String(val ?? "");
+    if (el.getAttribute(name) !== str) el.setAttribute(name, str);
+  }
+  function setHidden2(el, hidden) {
+    if (!el) return;
+    const next = Boolean(hidden);
+    if (el.hidden !== next) el.hidden = next;
+  }
   function updateUI() {
     const drivingPursuit = world.pursuit?.phase === "running" ? world.pursuit : null;
     const dispatchDriving = drivingPursuit?.gta?.config.ruleset === "dispatch-v1";
@@ -164412,11 +167876,13 @@ self.onmessage = (event) => {
     const cairoManual = cairoState?.active && cairoState.driverMode === "manual";
     const touchDriving = (drivingPursuit?.survival || dispatchDriving || cairoManual) && world.mode === "manual" && !graphicsSuspended && !paused && !isInspection() && !focusedPersonId;
     const pursuitTouch = $2("pursuitTouch");
-    pursuitTouch.hidden = !touchDriving;
+    setHidden2(pursuitTouch, !touchDriving);
     const touchLabel = cairoManual ? "Cairo Traffic driving controls" : dispatchDriving ? "Pursuit driving controls" : "Arcade steering";
-    if (pursuitTouch.getAttribute("aria-label") !== touchLabel) pursuitTouch.setAttribute("aria-label", touchLabel);
-    $2("pursuitTouchReverse").hidden = $2("pursuitTouchThrottle").hidden = !(dispatchDriving || cairoManual);
-    if ($2("touchNitro")) $2("touchNitro").hidden = !dispatchDriving;
+    setAttr2(pursuitTouch, "aria-label", touchLabel);
+    const hideTouchThrottle = !(dispatchDriving || cairoManual);
+    setHidden2($2("pursuitTouchReverse"), hideTouchThrottle);
+    setHidden2($2("pursuitTouchThrottle"), hideTouchThrottle);
+    setHidden2($2("touchNitro"), !dispatchDriving);
     if (!touchDriving) {
       touchPursuit.clear();
       touchNitroActive = false;
@@ -164424,65 +167890,79 @@ self.onmessage = (event) => {
     saveVisionComparison();
     if (pursuitPreview && pursuitPreview.run !== activeCinematic()) pursuitPreview = null;
     updatePreview();
-    $2("pauseBtn").textContent = paused ? "Resume" : "Pause";
+    setText3($2("pauseBtn"), paused ? "Resume" : "Pause");
     cairoChaosHud?.update(cairoState ? {
       ...cairoState,
       egoSpeedMps: world.player.speed,
       egoReason: world.player.reason
     } : null);
-    $2("chaosDriverBtn")?.setAttribute("data-chaos-driver", cairoState?.driverMode === "manual" ? "auto" : "manual");
+    setAttr2($2("chaosDriverBtn"), "data-chaos-driver", cairoState?.driverMode === "manual" ? "auto" : "manual");
     document.body.classList.toggle("cairo-active", Boolean(cairoState?.active));
     document.body.classList.toggle("chase-active", isPursuing());
-    $2("phoneToggleBtn").disabled = environment === "vehicle" || environment === "vision" || environment === "pursuit" || isPursuing();
-    if (isPursuing() && !$2("inGamePhone").hidden) {
-      $2("inGamePhone").hidden = true;
-      $2("phoneToggleBtn").setAttribute("aria-expanded", "false");
+    const phoneDisabled = environment === "vehicle" || environment === "vision" || environment === "pursuit" || isPursuing();
+    if ($2("phoneToggleBtn") && $2("phoneToggleBtn").disabled !== phoneDisabled) {
+      $2("phoneToggleBtn").disabled = phoneDisabled;
     }
-    $2("cairoChaosBtn").hidden = environment !== "metro";
-    $2("speedVal").textContent = Math.round(Math.abs(world.player.speed) * 3.6);
+    if (isPursuing() && !$2("inGamePhone").hidden) {
+      setHidden2($2("inGamePhone"), true);
+      setAttr2($2("phoneToggleBtn"), "aria-expanded", "false");
+    }
+    setHidden2($2("cairoChaosBtn"), environment !== "metro");
+    setText3($2("speedVal"), Math.round(Math.abs(world.player.speed) * 3.6));
+    syncVehicleSpeedUi();
     const signedPlayerSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
     const rawGear = world.player.vehicle?.controls?.gear;
     const gearLabel = rawGear === "D" || rawGear === "N" || rawGear === "R" ? rawGear : rawGear === -1 ? "R" : rawGear === 1 ? signedPlayerSpeed > 0.05 ? "D" : "N" : signedPlayerSpeed < -0.05 ? "R" : (world.player.speed ?? 0) > 0.05 ? "D" : "N";
     const gearBadge = $2("gearBadge");
     if (gearBadge) {
-      if (gearBadge.textContent !== gearLabel) gearBadge.textContent = gearLabel;
+      setText3(gearBadge, gearLabel);
       if (gearBadge.dataset.gear !== gearLabel) gearBadge.dataset.gear = gearLabel;
     }
     const frozen = drivingPursuit?.frozenDriver;
     const canResumeRl = Boolean(
       drivingPursuit && (frozen?.status === "manual" && (frozen.savedPolicy || dispatchCheckpoint?.policy) || !frozen && drivingPursuit.cityChase && dispatchCheckpoint?.policy)
     );
-    $2("selfDrivingBtn").disabled = Boolean(world.player.curbSupportId);
-    $2("aiToggleBtn").textContent = frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive";
-    $2("aiToggleBtn").setAttribute("aria-pressed", String(frozen ? frozen.status === "active" : world.mode === "auto"));
-    $2("drivingHelp").textContent = frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto";
+    const selfDriveDisabled = Boolean(world.player.curbSupportId);
+    if ($2("selfDrivingBtn") && $2("selfDrivingBtn").disabled !== selfDriveDisabled) {
+      $2("selfDrivingBtn").disabled = selfDriveDisabled;
+    }
+    setText3($2("aiToggleBtn"), frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive");
+    setAttr2($2("aiToggleBtn"), "aria-pressed", String(frozen ? frozen.status === "active" : world.mode === "auto"));
+    setText3($2("drivingHelp"), frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto");
     if ($2("chaseCamBtn")) {
-      $2("chaseCamBtn").textContent = chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car";
-      $2("chaseCamBtn").setAttribute("aria-pressed", String(chaseCameraStyle === "chasing"));
+      setText3($2("chaseCamBtn"), chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car");
+      setAttr2($2("chaseCamBtn"), "aria-pressed", String(chaseCameraStyle === "chasing"));
     }
-    if ($2("reset360CamBtn")) {
-      $2("reset360CamBtn").hidden = !directorCameras.orbit.userActive;
-    }
+    setHidden2($2("reset360CamBtn"), !directorCameras.orbit.userActive);
     const coldBootVisionStarting = Boolean(
       environment === "metro" && !isPursuing() && !world.streetChaos?.active && world.mode === "auto" && cityDriver === "vision-first" && (cameraStartup || visualClient?.enabled && visualClient.status?.status !== "ready") && ["camera-evidence-unavailable", "driving", "ready", "district-road-limit"].includes(world.player.reason)
     );
     const resolvedSafetyReason = signedPlayerSpeed < -0.05 && ["driving", "ready"].includes(world.player.reason) ? "Reversing" : formatSafetyReason(world.player.reason);
     const curbGuardNoticeActive = performance.now() < curbGuardNoticeUntilMs && Boolean(world.player.curbSupportId) && world.mode !== "auto" && !isPursuing();
-    $2("safetyStatus").textContent = graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason;
+    setText3($2("safetyStatus"), graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason);
     const controlBasis = frozen?.status === "active" ? "Frozen PPO" : isPursuing() ? world.mode === "auto" ? "Virtual ranging" : "Manual" : "Control";
     const cameraControlReason = isPursuing() && world.player.reason === "driving" ? "Driving" : resolvedSafetyReason;
-    $2("cameraDecision").textContent = `${controlBasis}: ${cameraControlReason}${world.player.blockedBy ? ` \xB7 ${world.player.blockedBy}` : ""}`;
-    $2("tripLabel").textContent = world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone";
-    $2("diagnostics").textContent = `Seed: ${world.config.seed} \xB7 Tick ${world.tick} | ${world.capacity.traffic} vehicles / ${world.capacity.pedestrians} pedestrians | ${Math.round(world.metrics.distance)} m | Safety interventions: ${world.metrics.interventions} | Player wait: ${world.metrics.waitSeconds.toFixed(1)} s`;
-    $2("scenarioStatus").textContent = world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule";
+    setText3(
+      $2("cameraDecision"),
+      `${controlBasis}: ${cameraControlReason}${world.player.blockedBy ? ` \xB7 ${world.player.blockedBy}` : ""}`
+    );
+    setText3($2("tripLabel"), world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone");
+    setText3(
+      $2("diagnostics"),
+      `Seed: ${world.config.seed} \xB7 Tick ${world.tick} | ${world.capacity.traffic} vehicles / ${world.capacity.pedestrians} pedestrians | ${Math.round(world.metrics.distance)} m | Safety interventions: ${world.metrics.interventions} | Player wait: ${world.metrics.waitSeconds.toFixed(1)} s`
+    );
+    setText3($2("scenarioStatus"), world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule");
     const encounter = world.cityEncounters?.events.findLast((event2) => event2.phase === "applied");
-    $2("cityDriverSettings").hidden = !hasCityCameraDriver(world);
-    $2("cityDriver").value = cityDriver;
-    if (hasCityCameraDriver(world)) $2("cityDriverStatus").textContent = cityDriver === "sensors-only" ? "Camera does not control speed in this comparison." : cityCameraError ? `${cityCameraError} Retry from Camera, or use Sensors only.` : cameraStartup ? "Starting the local detector. The car waits for fresh frames." : "The local detector starts when you choose a destination or switch to autopilot.";
-    $2("streetEncounterStatus").hidden = environment !== "metro";
-    $2("streetEncounterStatus").textContent = world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.";
-    $2("graphicsAdapter").textContent = graphicsAdapter ?? "Adapter not reported by this browser";
-    $2("loadingStatus").textContent = view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`;
+    setHidden2($2("cityDriverSettings"), !hasCityCameraDriver(world));
+    if ($2("cityDriver") && $2("cityDriver").value !== cityDriver) $2("cityDriver").value = cityDriver;
+    if (hasCityCameraDriver(world)) setText3(
+      $2("cityDriverStatus"),
+      cityDriver === "sensors-only" ? "Camera does not control speed in this comparison." : cityCameraError ? `${cityCameraError} Retry from Camera, or use Sensors only.` : cameraStartup ? "Starting the local detector. The car waits for fresh frames." : "The local detector starts when you choose a destination or switch to autopilot."
+    );
+    setHidden2($2("streetEncounterStatus"), environment !== "metro");
+    setText3($2("streetEncounterStatus"), world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.");
+    setText3($2("graphicsAdapter"), graphicsAdapter ?? "Adapter not reported by this browser");
+    setText3($2("loadingStatus"), view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`);
     inspector.update(world, perceptionOverlay.latest, {
       checkpointAvailable: Boolean(dispatchCheckpoint),
       decisionEnsemble: tacticalDecisionEnsemble
@@ -164504,9 +167984,10 @@ self.onmessage = (event) => {
       const targetWorld = inMetro ? world : worlds.metro;
       const isMicrobus = targetWorld?.player?.vehicleModel === KING_LONG_MICROBUS_ID;
       const chaseActive = inMetro && (world.pursuit?.phase === "running" || Boolean(world.pursuit?.reviewUntilTick));
-      switchCarBtn.textContent = isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus";
-      switchCarBtn.disabled = chaseActive;
-      switchCarBtn.title = chaseActive ? "End Chase before switching vehicle" : !inMetro ? "Return to City and switch vehicle" : isMicrobus ? "Switch from King Long microbus to Jetour T2 SUV" : "Switch from Jetour T2 SUV to King Long microbus";
+      setText3(switchCarBtn, isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus");
+      if (switchCarBtn.disabled !== chaseActive) switchCarBtn.disabled = chaseActive;
+      const nextSwitchTitle = chaseActive ? "End Chase before switching vehicle" : !inMetro ? "Return to City and switch vehicle" : isMicrobus ? "Switch from King Long microbus to Jetour T2 SUV" : "Switch from Jetour T2 SUV to King Long microbus";
+      if (switchCarBtn.title !== nextSwitchTitle) switchCarBtn.title = nextSwitchTitle;
     }
     visionPanel?.update({
       world,
@@ -164532,12 +168013,11 @@ self.onmessage = (event) => {
       });
     }
     if (environment === "vision")
-      $2("loadingStatus").textContent = world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`;
-    $2("cameraLabel").firstChild.textContent = sensorCamera === "rear" ? "Rear camera " : "Front camera ";
+      setText3($2("loadingStatus"), world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`);
+    setText3($2("cameraLabel")?.firstChild, sensorCamera === "rear" ? "Rear camera " : "Front camera ");
     const driveSenseCaption = $2("driveSenseCameraCaption") ?? document.querySelector("#driveSense .drive-sense-views figure:nth-child(2) figcaption");
     if (driveSenseCaption) {
-      const nextSenseCaption = sensorCamera === "rear" ? "Rear camera" : "Front camera";
-      if (driveSenseCaption.textContent !== nextSenseCaption) driveSenseCaption.textContent = nextSenseCaption;
+      setText3(driveSenseCaption, sensorCamera === "rear" ? "Rear camera" : "Front camera");
     }
     if (environment === "metro") {
       const roadReading = onRoadLimit(world, world.player);
@@ -164553,18 +168033,26 @@ self.onmessage = (event) => {
       const districtInfo = resolveCairoDistrict(world.player.x, world.player.z);
       const street = road4?.zone === "avenue" ? "Avenue" : width > 0 && width <= 3.8 ? "Alley" : "Neighborhood";
       const pace = Number.isFinite(limit) ? ` \xB7 limit ${Math.round(Math.min(limit, world.player.maxSpeed) * 3.6)} km/h` : "";
-      const livePeopleCount = world.actors.reduce((sum, actor) => sum + (actor.type === "pedestrian" ? 1 : 0), 0);
+      let livePeopleCount = world._cachedPedestrianCount;
+      if (livePeopleCount === void 0 || world._cachedPedestrianActorsLen !== world.actors.length) {
+        livePeopleCount = 0;
+        for (let i = 0; i < world.actors.length; i++) {
+          if (world.actors[i].type === "pedestrian") livePeopleCount++;
+        }
+        world._cachedPedestrianCount = livePeopleCount;
+        world._cachedPedestrianActorsLen = world.actors.length;
+      }
       const streetNameAr = roadIdentity?.nameAr ?? districtInfo.shortAr;
-      if ($2("districtHudBadge")) $2("districtHudBadge").hidden = false;
-      if ($2("districtHudAr")) $2("districtHudAr").textContent = `${districtInfo.shortAr} \xB7 ${streetNameAr}`;
-      if ($2("districtHudEn")) $2("districtHudEn").textContent = `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`;
-      $2("loadingStatus").textContent = `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`;
-      $2("mapLabel").textContent = isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`;
+      setHidden2($2("districtHudBadge"), false);
+      setText3($2("districtHudAr"), `${districtInfo.shortAr} \xB7 ${streetNameAr}`);
+      setText3($2("districtHudEn"), `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`);
+      setText3($2("loadingStatus"), `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`);
+      setText3($2("mapLabel"), isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`);
       if (isPursuing())
-        $2("tripLabel").textContent = world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits";
+        setText3($2("tripLabel"), world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits");
       else if (world.destination && !world.player.path.length && world.pursuit?.resumeTrip && !world.pursuit.tripResumed)
-        $2("tripLabel").textContent = "Trip paused \xB7 choose a destination";
-      $2("pursuitPanelHost").hidden = !streetPursuitOpen;
+        setText3($2("tripLabel"), "Trip paused \xB7 choose a destination");
+      setHidden2($2("pursuitPanelHost"), !streetPursuitOpen);
       const rushCity = (world.config.cityVersion ?? 0) >= 4;
       const selectedLevel = pako && world.config.cityVersion >= 5 ? grandCityChaseLevel : streetPursuitLevel;
       const metroSnapshot = result && (!pako || result.cityChase || result.pako) ? pursuitSnapshot(world) : null;
@@ -164684,25 +168172,30 @@ self.onmessage = (event) => {
     }
     if (vehicleSwitchNotice) {
       if (performance.now() < vehicleSwitchNotice.until && !isPursuing()) {
-        $2("tripLabel").textContent = vehicleSwitchNotice.text;
-        if (viewportWidth <= 1050) $2("safetyStatus").textContent = vehicleSwitchNotice.text;
+        setText3($2("tripLabel"), vehicleSwitchNotice.text);
+        if (viewportWidth <= 1050) setText3($2("safetyStatus"), vehicleSwitchNotice.text);
       } else {
         vehicleSwitchNotice = null;
       }
     }
     const nowMapMs = performance.now();
-    if (!isPursuing() || nowMapMs - lastMapDrawMs >= 360) {
+    const minMapIntervalMs = isPursuing() ? 360 : 220;
+    if (lastMapWorld !== world || nowMapMs - lastMapDrawMs >= minMapIntervalMs) {
+      lastMapWorld = world;
       lastMapDrawMs = nowMapMs;
-      drawMap();
+      drawMinimap();
     }
   }
   var lastMapDrawMs = -999;
+  var lastMapWorld = null;
   var map = $2("minimap").getContext("2d");
-  function drawMap() {
+  function drawMinimap() {
     const metroMap = world.environment === "metro";
+    const pxWorld = world.player?.x ?? 0;
+    const pzWorld = world.player?.z ?? 0;
     const scale = metroMap ? (world.config.cityVersion ?? 0) >= 5 ? 0.78 : 1.35 : environment === "pursuit" ? 1.55 : environment === "egypt" ? 1.4 : environment === "city" ? 0.93 : 2.25;
-    const cx = 110 - (metroMap ? world.player.x * scale : 0);
-    const cz = 110 - (metroMap ? world.player.z * scale : 0);
+    const cx = 110 - (metroMap ? pxWorld * scale : 0);
+    const cz = 110 - (metroMap ? pzWorld * scale : 0);
     map.clearRect(0, 0, 220, 220);
     map.fillStyle = CEL_UI_TOKENS.minimapGround;
     map.fillRect(0, 0, 220, 220);
@@ -164840,6 +168333,7 @@ self.onmessage = (event) => {
       map.fillStyle = CEL_UI_TOKENS.minimapParked;
       for (const st of world.statics) {
         if (st.kind !== "parked-vehicle") continue;
+        if (Math.abs(st.x - pxWorld) > 220 || Math.abs(st.z - pzWorld) > 220) continue;
         const sx = cx + st.x * scale, sz = cz + st.z * scale;
         if (sx < -4 || sx > 224 || sz < -4 || sz > 224) continue;
         map.fillRect(sx - 1.1, sz - 1.1, 2.2, 2.2);
@@ -164852,6 +168346,7 @@ self.onmessage = (event) => {
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 9e-3);
     for (const actor of world.actors) {
       if (actor === world.player) continue;
+      if (Math.abs(actor.x - pxWorld) > 220 || Math.abs(actor.z - pzWorld) > 220) continue;
       const wreck = Boolean(world.streetChaos?.active && (actor.chaosAccident || accidentIds?.has?.(actor.id) || accidentIds?.includes?.(actor.id)));
       if (actor.type === "pedestrian" && !wreck && !showPedestriansOnMinimap) continue;
       const mx = cx + actor.x * scale, mz = cz + actor.z * scale;
@@ -164944,6 +168439,14 @@ self.onmessage = (event) => {
   var tacticalDecisionEnsemble = new TacticalDecisionEnsemble(2026);
   setSharedSequentialDecisionEnsemble(tacticalDecisionEnsemble);
   var emergencyModelsLoaded = false;
+  function prewarmDrivingHotPaths() {
+    try {
+      if (typeof prewarmEmergencyController === "function") {
+        prewarmEmergencyController();
+      }
+    } catch {
+    }
+  }
   async function loadDefaultEmergencyModels() {
     try {
       const [ppoResp, wmResp] = await Promise.all([
@@ -164958,8 +168461,10 @@ self.onmessage = (event) => {
         loaded.residualWorldModel = LearnedResidualWorldModel.fromJSON(await wmResp.json());
       }
       setDefaultEmergencyModels(loaded);
+      prewarmDrivingHotPaths();
       emergencyModelsLoaded = Boolean(loaded.temporalPolicy && loaded.residualWorldModel);
     } catch {
+      prewarmDrivingHotPaths();
     }
   }
   function updateEmergencyHud() {
@@ -164967,28 +168472,24 @@ self.onmessage = (event) => {
     if (!hud) return;
     const diag = getLiveEmergencyDiagnostics(world);
     if (!diag?.active) {
-      hud.hidden = true;
+      setHidden2(hud, true);
       return;
     }
-    hud.hidden = false;
+    setHidden2(hud, false);
     const titleEl = $2("emergencyHudTitle");
     const stateEl = $2("emergencyHudState");
     const authEl = $2("emergencyHudAuthority");
     const stratEl = $2("emergencyHudStrategy");
     const sysSel = $2("emergencyBaselineSelect");
-    if (titleEl) {
-      titleEl.textContent = `${diag.title} \xB7 ${diag.titleAr}`;
-    }
+    setText3(titleEl, `${diag.title} \xB7 ${diag.titleAr}`);
     if (stateEl) {
-      stateEl.textContent = diag.fsmState;
-      stateEl.setAttribute("data-state", diag.fsmState);
+      setText3(stateEl, diag.fsmState);
+      setAttr2(stateEl, "data-state", diag.fsmState);
     }
-    if (authEl) {
-      authEl.textContent = `AI ${Math.round((diag.authority ?? 0) * 100)}%`;
-    }
+    setText3(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
     if (stratEl) {
       const outTag = diag.outcome ? diag.outcome.collisionFree ? "Safe" : diag.outcome.chainReactionTriggered ? "Chain Reaction!" : "Contact!" : "Live";
-      stratEl.textContent = `${diag.selectedStrategyId} \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`;
+      setText3(stratEl, `${diag.selectedStrategyId} \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`);
     }
     if (sysSel && sysSel.value !== diag.systemId) {
       sysSel.value = diag.systemId;
@@ -165487,8 +168988,8 @@ self.onmessage = (event) => {
   var reflectionExcluded = new Array(11).fill(null);
   function previewRefreshCadence(grandMetro) {
     if (!grandMetro) return 4;
-    const fast = (world.player?.speed ?? 0) > 25 || cameraImpactPulse > 0.2 || Boolean(world.pursuit);
-    if (!cameraScreenVisible) return fast ? 12 : 10;
+    const fast = Math.abs(world.player?.speed ?? 0) > 20 || cameraImpactPulse > 0.2 || Boolean(world.pursuit);
+    if (!cameraScreenVisible) return isIntegratedApu ? fast ? 96 : 30 : fast ? 18 : 12;
     return fast ? 8 : 6;
   }
   var frameCameras = [null, null, null];
@@ -165496,9 +168997,13 @@ self.onmessage = (event) => {
   var lastPreviewTargetWorld = null;
   var lastPreviewSensorCam = null;
   var lastPreviewRenderFrame = -999;
+  var deferredPursuitStepPending = false;
+  var frameSkipScenePass = false;
+  var avgDisplayDeltaS = 1 / 60;
   function frame(time) {
     requestAnimationFrame(frame);
     if (graphicsSuspended) return;
+    frameSkipScenePass = false;
     const frameStartMs = performance.now();
     renderer.info.reset();
     const delta = lastTime === null ? 1 / 60 : Math.max(0, (time - lastTime) / 1e3);
@@ -165529,12 +169034,58 @@ self.onmessage = (event) => {
         if (survivePreviewSettlingFrames > 0) survivePreviewSettlingFrames--;
         clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
       } else {
-        const frameSteps = world.environment === "metro" ? heavySimFrames ? 1 : 2 : Infinity;
         const liveSpeedScale = directorTimeline.playing ? Math.max(0.05, directorTimeline.speed) : 0;
         const timeScale = simTimeScale !== 1 ? simTimeScale : 1;
         if (liveSpeedScale > 0) {
+          const activeRun = world.environment === "metro" && world.pursuit?.phase === "running" ? world.pursuit : null;
+          const pDriver = activeRun?.frozenDriver;
+          const pScan = activeRun?.gta?.scan;
+          const aiScanReady = Boolean(
+            activeRun && timeScale <= 1 && pDriver && (pDriver.status === "active" || pDriver.status === "waiting-for-scan") && pScan && pDriver.lastTick !== pScan.tick
+          );
+          if (delta > 8e-3 && delta < 0.026) {
+            avgDisplayDeltaS = avgDisplayDeltaS * 0.82 + delta * 0.18;
+          } else if (delta >= 0.026 && avgDisplayDeltaS < 0.0176) {
+            avgDisplayDeltaS = avgDisplayDeltaS * 0.96 + 1 / 60 * 0.04;
+          }
+          const sub60Display = avgDisplayDeltaS >= 0.0178;
+          const rawEffAdvanceS = delta * (survivalReview && !reducedMotion.matches ? 0.33 : 1) * liveSpeedScale * timeScale;
+          const effAdvanceS = world.environment === "metro" && timeScale <= 1 ? Math.min(rawEffAdvanceS, 0.036) : rawEffAdvanceS;
+          let frameSteps;
+          let skipScenePassThisFrame = false;
+          if (activeRun && timeScale <= 1 && isIntegratedApu) {
+            if (clock.maxBacklogSeconds < 0.14) clock.maxBacklogSeconds = 0.14;
+            const availTicks = Math.floor((clock.accumulator + effAdvanceS + 1e-6) / STEP);
+            if (aiScanReady && !deferredPursuitStepPending) {
+              const aiT0 = performance.now();
+              stepPursuitDriverOnly();
+              if (performance.now() - aiT0 >= 6 || !frameSkipScenePass && lastFrameWorkMs > 7.8) {
+                skipScenePassThisFrame = renderedFrames > 4 && !cameraSnap;
+              }
+              deferredPursuitStepPending = true;
+              frameSteps = 0;
+            } else if (deferredPursuitStepPending) {
+              deferredPursuitStepPending = false;
+              skipScenePassThisFrame = renderedFrames > 4 && !cameraSnap;
+              frameSteps = availTicks >= 4 ? 4 : sub60Display || availTicks >= 3 ? 3 : 2;
+            } else {
+              const needTwoSteps = sub60Display || availTicks >= 3;
+              if (needTwoSteps || !frameSkipScenePass && lastFrameWorkMs > 7.8) {
+                skipScenePassThisFrame = renderedFrames > 4 && !cameraSnap;
+              }
+              frameSteps = needTwoSteps ? 2 : 1;
+            }
+          } else {
+            deferredPursuitStepPending = false;
+            if (world.environment === "metro" && isIntegratedApu && !frameSkipScenePass && lastFrameWorkMs > 9.5) {
+              skipScenePassThisFrame = renderedFrames > 6 && !cameraSnap;
+            }
+            const allowTwoSteps = !heavySimFrames && (timeScale > 1 || !isIntegratedApu || sub60Display);
+            frameSteps = world.environment === "metro" ? allowTwoSteps ? 2 : 1 : Infinity;
+          }
+          frameSkipScenePass = skipScenePassThisFrame;
           clock.advance(
-            delta * (survivalReview && !reducedMotion.matches ? 0.33 : 1) * liveSpeedScale * timeScale,
+            effAdvanceS,
             stepWorld,
             frameSteps
           );
@@ -165574,7 +169125,8 @@ self.onmessage = (event) => {
     if (!reducedMotion?.matches && !paused && !inTimelineReview) {
       updateCelShaderTime(time * 1e-3);
     }
-    if (view.celAnimation) {
+    const skipHeavyScanFx = Boolean(isIntegratedApu && world.pursuit?.phase === "running" && (deferredPursuitStepPending || stepsRanThisFrame >= 2 || stepsRanThisFrame > 0 && (world.tick % 6 === 0 || Math.floor(world.tick / 6) !== Math.floor(tickBeforeAdvance / 6))));
+    if (view.celAnimation && !skipHeavyScanFx) {
       const celOptions = celAnimationOptions;
       celOptions.paused = paused || inTimelineReview || surviveIntroDirector.active || Boolean(reducedMotion?.matches);
       celOptions.inspection = isInspection();
@@ -165589,7 +169141,12 @@ self.onmessage = (event) => {
     const simSecNow = world.tick / 60;
     const visionIntervalTicks = 6;
     const visionUiOpen = Boolean(cameraScreenVisible || cityPerception?.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision");
-    const shadowFrames = (world.config.cityVersion ?? 0) >= 4 ? isIntegratedApu ? 24 : 16 : 1;
+    const activePursuitRunning = world.pursuit?.phase === "running";
+    const highSpeedDriving = Math.abs(world.player?.speed ?? 0) > 20;
+    const shadowFrames = (world.config.cityVersion ?? 0) >= 5 ? isIntegratedApu ? activePursuitRunning ? 120 : highSpeedDriving ? 64 : 36 : activePursuitRunning || highSpeedDriving ? 32 : 24 : (world.config.cityVersion ?? 0) >= 4 ? isIntegratedApu ? 24 : 16 : 1;
+    const pursuitAiScanThisFrame = Boolean(
+      activePursuitRunning && (deferredPursuitStepPending || stepsRanThisFrame >= 2 || stepsRanThisFrame > 0 && (world.tick % 6 === 0 || Math.floor(world.tick / 6) !== Math.floor(tickBeforeAdvance / 6) || Number.isFinite(world.pursuit?.gta?.scan?.tick) && world.pursuit.gta.scan.tick > tickBeforeAdvance))
+    );
     let visionIntervalScale = 1, visionAllowed = true;
     if (environment === "metro" && !visionUiOpen) {
       const grandMetroVision = hasMetroGraphics(world);
@@ -165613,8 +169170,8 @@ self.onmessage = (event) => {
       directorTimeline.mode !== "review" && visionAllowed && (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks * visionIntervalScale)
     );
     const currentImpactsPre = world.player?.vehicle?.damage?.impactCount ?? 0;
-    const deferShadowOnHeavyTick = environment === "metro" && world === lastShadowWorld && renderedFrames - lastShadowFrame < shadowFrames + 16 && (stepsRanThisFrame > 0 || currentImpactsPre > lastImpactCount || lastFrameWorkMs > 11);
-    const shadowForced = environment !== "metro" || world !== lastShadowWorld || isInspection() || cameraSnap || appliedCutaway !== cutaway;
+    const deferShadowOnHeavyTick = pursuitAiScanThisFrame || environment === "metro" && world === lastShadowWorld && renderedFrames - lastShadowFrame < shadowFrames + 16 && (stepsRanThisFrame > 0 || currentImpactsPre > lastImpactCount || lastFrameWorkMs > 11);
+    const shadowForced = (environment !== "metro" || world !== lastShadowWorld || isInspection() || cameraSnap || appliedCutaway !== cutaway) && !pursuitAiScanThisFrame;
     shadowDeferrable = false;
     if (shadowForced || !wantVisionSample && !deferShadowOnHeavyTick && renderedFrames - lastShadowFrame >= shadowFrames) {
       renderer.shadowMap.needsUpdate = true;
@@ -165828,7 +169385,7 @@ self.onmessage = (event) => {
     ) : null;
     const extraPreviewCam = !directorActive && preview ? frontCamera : null;
     const extraVisionCam = captureVision && wantVisionSample && cameraMode !== "chase" ? visionCamera : null;
-    const compactCrowd = Boolean(world.pursuit?.crazy && isIntegratedApu && ["auto", "performance"].includes(graphics.value.preset));
+    const compactCrowd = Boolean(isIntegratedApu && ["auto", "performance"].includes(graphics.value.preset));
     let prepareArgs = framePrepareArgs;
     if (directorActive && preparedDirectorCams?.length) {
       prepareArgs = {
@@ -165840,8 +169397,11 @@ self.onmessage = (event) => {
       frameCameras[1] = extraPreviewCam;
       frameCameras[2] = extraVisionCam;
       framePrepareArgs.compactCrowd = compactCrowd;
+      framePrepareArgs.skipResidency = Boolean(pursuitAiScanThisFrame && renderedFrames > 4);
     }
-    view.prepareFrame(prepareArgs);
+    if (!(frameSkipScenePass && view._residencyPrimedOnce && !directorActive)) {
+      view.prepareFrame(prepareArgs);
+    }
     const simVisualTimeS = time * 1e-3;
     updateCelShaderTime(simVisualTimeS);
     view.updateNoirEnvironment?.({
@@ -165852,14 +169412,17 @@ self.onmessage = (event) => {
       wetnessOverride: weatherWetnessOverride
     });
     const cityAudioRolling = (environment === "metro" || environment === SURVIVE_PREVIEW || environment === "pursuit") && !paused && !document.hidden && !inTimelineReview;
-    pursuitAudio.update(world, cityAudioRolling, {
-      rainRate: effectiveRainRate(),
-      wetness: effectiveWetness(),
-      cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
-      cameraPos: camera.position,
-      cameraHeading: Math.atan2(-camera.matrixWorld.elements[8], -camera.matrixWorld.elements[10])
-    });
-    if (view._shadowFrustumDirty) {
+    if (!(isIntegratedApu && pursuitAiScanThisFrame)) {
+      pursuitAudio.update(world, cityAudioRolling, {
+        rainRate: effectiveRainRate(),
+        wetness: effectiveWetness(),
+        cameraMode: cameraMode === "cockpit" ? "driver" : cameraMode,
+        cameraPos: camera.position,
+        cameraHeading: Math.atan2(-camera.matrixWorld.elements[8], -camera.matrixWorld.elements[10])
+      });
+    }
+    const minDirtyShadowFrames = isIntegratedApu ? activePursuitRunning ? 120 : 48 : 12;
+    if (view._shadowFrustumDirty && !pursuitAiScanThisFrame && renderedFrames - lastShadowFrame >= minDirtyShadowFrames) {
       view._shadowFrustumDirty = false;
       renderer.shadowMap.needsUpdate = true;
       lastShadowWorld = world;
@@ -165903,7 +169466,10 @@ self.onmessage = (event) => {
     const routeVisible = view.route.visible;
     const activePursuit = world.pursuit?.phase === "running" ? world.pursuit : null;
     const showForecastGhosts = (environment === "metro" || environment === SURVIVE_PREVIEW) && !isInspection();
-    if (showForecastGhosts) {
+    const wantForecastUpdate = showForecastGhosts && Boolean(
+      cityPerception?.open || sensorView || cameraScreenVisible || isInspectorPanelOpen()
+    );
+    if (wantForecastUpdate) {
       const pursuitScan = activePursuit?.gta?.scan;
       if (!pursuitScan && (senseWorld !== world || !senseScan || !paused && (world.tick < senseScan.tick || world.tick - senseScan.tick >= senseScanInterval()))) {
         senseWorld = world;
@@ -165981,35 +169547,46 @@ self.onmessage = (event) => {
       if (apuSculptPt) apuSculptPt.visible = false;
       try {
         const reflectionPlanes = streetSurfaces?.reflectionPlanes;
-        if (settings2.reflections === "live" && supportsLiveReflections && reflectionPlanes?.length && !world.pursuit) {
-          const reflectionCapturesBefore = metroReflections.captureCount();
-          const excluded = reflectionExcluded;
-          excluded[0] = view.route;
-          excluded[1] = view.trajectoryOverlays;
-          excluded[2] = pedestrianForecastView.group;
-          excluded[3] = pursuitRecoveryView.group;
-          excluded[4] = view.crashEffects?.layer;
-          excluded[5] = view.celAnimation?.group;
-          excluded[6] = view.contactShadows?.mesh;
-          excluded[7] = streetSurfaces.fxGroup;
-          excluded[8] = rigOverlayNodes?.debugRays;
-          excluded[9] = sceneOverlayNodes.pursuitHalos;
-          excluded[10] = view.cityProps?.root ?? null;
-          const silhouetteMeshes = view.metroSilhouettes?.meshList;
-          let excludedCount = 11;
-          if (view.rainAtmosphere?.root) excluded[excludedCount++] = view.rainAtmosphere.root;
-          if (silhouetteMeshes) for (let i = 0; i < silhouetteMeshes.length; i++) excluded[excludedCount++] = silhouetteMeshes[i];
-          excluded.length = excludedCount;
-          const reflection = metroReflections.capture(view.scene, camera, reflectionPlanes, time, excluded);
-          streetSurfaces.setLiveReflection(reflection);
-          reflectionCapturedThisFrame = metroReflections.captureCount() > reflectionCapturesBefore;
-          if (shadowDeferrable && renderer.shadowMap.needsUpdate && reflectionCapturedThisFrame) {
-            renderer.shadowMap.needsUpdate = false;
-            shadowPassFrames--;
-            lastShadowFrame = renderedFrames - 99;
-            lastShadowDeferredFrame = renderedFrames;
+        const currentWetness = effectiveWetness();
+        if (currentWetness < 0.06 || isIntegratedApu) {
+          lastWetReflectionSample = null;
+          metroReflections.clear();
+        } else if (settings2.reflections === "live" && supportsLiveReflections && reflectionPlanes?.length) {
+          const allowCaptureNow = !activePursuitRunning || renderedFrames % 4 === 0 || !lastWetReflectionSample;
+          if (allowCaptureNow) {
+            const reflectionCapturesBefore = metroReflections.captureCount();
+            const excluded = reflectionExcluded;
+            excluded[0] = view.route;
+            excluded[1] = view.trajectoryOverlays;
+            excluded[2] = pedestrianForecastView.group;
+            excluded[3] = pursuitRecoveryView.group;
+            excluded[4] = view.crashEffects?.layer;
+            excluded[5] = view.celAnimation?.group;
+            excluded[6] = view.contactShadows?.mesh;
+            excluded[7] = streetSurfaces.fxGroup;
+            excluded[8] = rigOverlayNodes?.debugRays;
+            excluded[9] = sceneOverlayNodes.pursuitHalos;
+            excluded[10] = view.cityProps?.root ?? null;
+            const silhouetteMeshes = view.metroSilhouettes?.meshList;
+            let excludedCount = 11;
+            if (view.rainAtmosphere?.root) excluded[excludedCount++] = view.rainAtmosphere.root;
+            if (silhouetteMeshes) for (let i = 0; i < silhouetteMeshes.length; i++) excluded[excludedCount++] = silhouetteMeshes[i];
+            excluded.length = excludedCount;
+            const reflection = metroReflections.capture(view.scene, camera, reflectionPlanes, time, excluded);
+            lastWetReflectionSample = reflection;
+            streetSurfaces.setLiveReflection(reflection);
+            reflectionCapturedThisFrame = metroReflections.captureCount() > reflectionCapturesBefore;
+            if (shadowDeferrable && renderer.shadowMap.needsUpdate && reflectionCapturedThisFrame) {
+              renderer.shadowMap.needsUpdate = false;
+              shadowPassFrames--;
+              lastShadowFrame = renderedFrames - 99;
+              lastShadowDeferredFrame = renderedFrames;
+            }
+          } else {
+            streetSurfaces.setLiveReflection(lastWetReflectionSample);
           }
         } else {
+          lastWetReflectionSample = null;
           metroReflections.clear();
         }
         view.metroMaterialDetail?.setEnabled(settings2.detail === "fine");
@@ -166047,6 +169624,7 @@ self.onmessage = (event) => {
         postState.lensEffects = settings2.lensEffects;
         postState.edgeSmoothing = settings2.edgeSmoothing;
         postState.driverRain = cameraMode === "cockpit" ? effectiveRainRate() : 0;
+        postState.reuseSceneTarget = Boolean(frameSkipScenePass && !directorActive);
         postState.enabled = true;
         withChaseSuvCull(renderCinematicPostPass);
       } finally {
@@ -166077,6 +169655,7 @@ self.onmessage = (event) => {
       postState.outlineStrength = 0;
       postState.lensEffects = true;
       postState.edgeSmoothing = Boolean(graphics.value?.edgeSmoothing);
+      postState.reuseSceneTarget = false;
       postState.enabled = true;
       withChaseSuvCull(renderCinematicPostPass);
       const postStats = cinematicPost.stats();
@@ -166103,7 +169682,7 @@ self.onmessage = (event) => {
       const shadowJustUpdated = lastShadowFrame === renderedFrames - 1;
       const previewCadence = previewRefreshCadence(grandCityMetro);
       const forceFreshPreview = !grandCityMetro && environment !== "metro" || lastPreviewTargetWorld !== world || lastPreviewSensorCam !== sensorCamera || renderedFrames - lastPreviewRenderFrame >= previewCadence;
-      const heavyPassThisFrame = shadowJustUpdated || reflectionCapturedThisFrame;
+      const heavyPassThisFrame = shadowJustUpdated || reflectionCapturedThisFrame || pursuitAiScanThisFrame;
       if (forceFreshPreview && (!heavyPassThisFrame || lastPreviewTargetWorld !== world || lastPreviewSensorCam !== sensorCamera || renderedFrames - lastPreviewRenderFrame >= previewCadence + 3)) {
         renderFrontPreviewTargetPass();
       }
@@ -166126,7 +169705,7 @@ self.onmessage = (event) => {
     totalFrameCalls = renderer.info.render.calls;
     totalFrameTriangles = renderer.info.render.triangles;
     const metroShadowJustUpdated = environment === "metro" && lastShadowFrame === renderedFrames - 1;
-    if (time - lastUI > 180 && !metroShadowJustUpdated && (environment !== "metro" || lastPerceptionTime !== time)) {
+    if (time - lastUI > 180 && !metroShadowJustUpdated && !pursuitAiScanThisFrame && (environment !== "metro" || lastPerceptionTime !== time)) {
       updateUI();
       lastUI = time;
     } else if (neuralNetPanel?.open && stepsRanThisFrame > 0) {
@@ -166179,6 +169758,23 @@ self.onmessage = (event) => {
     },
     get emergencyModelsReady() {
       return emergencyModelsLoaded;
+    },
+    vehicleSpeed: {
+      get: () => ({
+        ...world?.getVehicleSpeedControl?.() ?? {
+          scale: currentVehicleSpeedScale,
+          scope: currentVehicleSpeedScope,
+          playerMaxSpeedMps: Number((world?.player?.maxSpeed ?? 0).toFixed(2)),
+          playerMaxSpeedKmh: Math.round((world?.player?.maxSpeed ?? 0) * 3.6),
+          simTimeScale: 1,
+          stepDt: STEP
+        },
+        simTimeScale
+      }),
+      set: ({ scale, scope } = {}) => applyVehicleSpeedControl({
+        ...scale !== void 0 ? { scale } : {},
+        ...scope !== void 0 ? { scope } : {}
+      })
     },
     emergencyIntelligence: {
       get ready() {
@@ -166423,6 +170019,17 @@ self.onmessage = (event) => {
       lastCrowdSpawn: world?.lastCrowdSpawn ?? null
     }),
     forecastDiagnostics: () => {
+      if ((environment === "metro" || environment === SURVIVE_PREVIEW) && !senseForecasts?.length) {
+        const pursuitScan = world?.pursuit?.phase === "running" ? world.pursuit?.gta?.scan : null;
+        if (!pursuitScan && (senseWorld !== world || !senseScan)) {
+          senseWorld = world;
+          senseScan = senseScanner.sample(world);
+        }
+        const activeScan = pursuitScan || senseScan;
+        if (activeScan) {
+          senseForecasts = pedestrianForecasts({ scan: activeScan, tick: world.tick, pair: null, paused });
+        }
+      }
       let visibleInstances = 0;
       pedestrianForecastView?.group?.traverse?.((c) => {
         if (c.isInstancedMesh && c.visible) visibleInstances += c.count ?? 0;
@@ -166657,8 +170264,18 @@ self.onmessage = (event) => {
     replay: () => world.replay(),
     command: (command) => {
       const res = world.command(command);
+      if (command?.type === "vehicle-speed-control") {
+        const ctrl = world?.getVehicleSpeedControl?.();
+        if (ctrl) {
+          currentVehicleSpeedScale = ctrl.scale;
+          currentVehicleSpeedScope = ctrl.scope;
+        }
+        syncVehicleSpeedUi();
+        updateUI();
+      }
       if (command?.type === "street-pursuit-start" || command?.type === "player-vehicle" || command?.type === "spawn-crowd-ahead" || command?.type === "street-chaos-start") {
         markShadowMapDirty();
+        syncVehicleSpeedUi();
       }
       return res;
     },

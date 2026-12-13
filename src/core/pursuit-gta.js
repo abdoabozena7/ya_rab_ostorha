@@ -6,7 +6,7 @@ import {
 import { METRO_CITY_CURBS, METRO_CURB_SUPPORT, curbStaticsInBounds, prepareCurbSweepStatics, sweepSafeWithCurbs } from "./pako-curb.js";
 import { PATROL_CHAIN_YIELD, PATROL_LATERAL_YIELD } from "./pako-patrol-yield.js";
 import { METRO_CRAZY_ASSAULT, METRO_CRAZY_FLEET, METRO_CRAZY_MODE, isCrazyMode } from "./metro-crazy.js";
-import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT } from "./pursuit-controls.js";
+import { OBSERVED_CORRIDOR_MEMORY, OBSERVED_CORRIDOR_RETREAT, getActorSpeedControlInfo } from "./pursuit-controls.js";
 import {
   CITY_FAIR_POLICE, CITY_PACK_PRESSURE, CITY_SUSTAINED_PACK, TACTICAL_PURSUIT_MODE,
   canPatrolUseCurbPrivilege, isFairCityPolice, isSustainedCityPack, isTacticalPursuit,
@@ -212,13 +212,40 @@ export function resolveGtaChaseConfig(options = {}, level = GtaChaseConfig.wante
   return Object.freeze(config);
 }
 
+const gtaSpeedControlMetaMap = new WeakMap();
+const gtaNonTacticalPatrolBaseMap = new WeakMap();
+
+export function patrolSpeedScaleFactor(sTraffic = 1) {
+  if (!Number.isFinite(sTraffic) || sTraffic === 1) return 1;
+  return sTraffic < 1 ? Math.max(0.5, sTraffic) : 1 + 0.65 * (sTraffic - 1);
+}
+
+export function setGtaSpeedControlMeta(gta, meta) {
+  if (!gta || typeof gta !== "object") return;
+  if (!meta) {
+    gtaSpeedControlMetaMap.delete(gta);
+    return;
+  }
+  gtaSpeedControlMetaMap.set(gta, meta);
+}
+
+export function getGtaSpeedControlMeta(gta) {
+  return gta && typeof gta === "object" ? (gtaSpeedControlMetaMap.get(gta) ?? null) : null;
+}
+
 export function initializeGtaPursuit(state, player, config) {
   const dispatch = config.ruleset === DISPATCH_RULESET;
   const highTempo = config.chasePaceProfile === HIGH_TEMPO_CHASE_PROFILE;
   const relentless = isRelentlessRamPursuit(config);
   const baseChaseMaxSpeed = playerVehicleDimensions(player).chaseMaxSpeedMps;
-  const fairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) && !relentless
+  const speedCtrl = getActorSpeedControlInfo(player);
+  const trafficScale = speedCtrl ? (speedCtrl.scope === "all" ? speedCtrl.scale : 1) : 1;
+  const patrolMult = patrolSpeedScaleFactor(trafficScale);
+  const rawFairPatrolMaxSpeedMps = isFairCityPolice(config) && !isSustainedCityPack(config) && !relentless
     ? (highTempo && baseChaseMaxSpeed !== undefined ? 31 : baseChaseMaxSpeed) : undefined;
+  const fairPatrolMaxSpeedMps = rawFairPatrolMaxSpeedMps === undefined
+    ? undefined
+    : rawFairPatrolMaxSpeedMps * patrolMult;
   state.wantedLevel = config.wantedLevelStart;
   state.stepEvents = [];
   state.gta = {
@@ -229,6 +256,14 @@ export function initializeGtaPursuit(state, player, config) {
     ...(config.cityPackPressure ? { pressure: { contactTicks: 0, stage: 0, relays: new Map(),
       ...(isSustainedCityPack(config) ? { arrivals: 0 } : {}) } } : {}),
   };
+  if (speedCtrl && (speedCtrl.scale !== 1 || speedCtrl.scope !== "all")) {
+    setGtaSpeedControlMeta(state.gta, {
+      scale: speedCtrl.scale,
+      scope: speedCtrl.scope,
+      trafficScale,
+      baseFairPatrolMaxSpeedMps: rawFairPatrolMaxSpeedMps,
+    });
+  }
   if (state.gta.pressure) state.metrics.civilianVehicleContacts = 0;
   if (dispatch) state.response.dispatch = createDispatchResponse();
 }
@@ -243,11 +278,26 @@ function dispatchPatrolSpec(state, unitType) {
   const relentless = isRelentlessRamPursuit(config);
   const spec = tacticalPatrolSpec(unitType, state.wantedLevel, config.npcSpeedMultiplier,
     (sustained || relentless) ? undefined : config.policeFairness);
+  const meta = getGtaSpeedControlMeta(state.gta);
+  const patrolMult = meta ? patrolSpeedScaleFactor(meta.trafficScale) : 1;
+  if (patrolMult === 1) {
+    return {
+      ...spec,
+      maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (relentless ? 38 : sustained ? 36 : Infinity)),
+      acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1),
+      braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1),
+    };
+  }
+  const accelScale = patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult;
+  const brakeScale = patrolMult > 1 ? 1 + 0.30 * (patrolMult - 1) : 1;
   return {
     ...spec,
-    maxSpeed: Math.min(spec.maxSpeed, fairPatrolMaxSpeedMps ?? (relentless ? 38 : sustained ? 36 : Infinity)),
-    acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1),
-    braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1),
+    maxSpeed: Math.min(
+      spec.maxSpeed * patrolMult,
+      fairPatrolMaxSpeedMps ?? (relentless ? 38 * patrolMult : sustained ? 36 * patrolMult : Infinity),
+    ),
+    acceleration: spec.acceleration * (relentless ? 1.22 : sustained ? 1.18 : 1) * accelScale,
+    braking: spec.braking * (relentless ? 1.12 : sustained ? 1.1 : 1) * brakeScale,
   };
 }
 
@@ -256,6 +306,8 @@ export function initializeGtaPatrol(car, unitType, state) {
   const { config, fairPatrolMaxSpeedMps } = state.gta;
   const tactical = isTacticalPursuit(state);
   const faster = config.ruleset === DISPATCH_RULESET && DISPATCH_LIGHT_PACE[unitType];
+  const meta = getGtaSpeedControlMeta(state.gta);
+  const patrolMult = meta ? patrolSpeedScaleFactor(meta.trafficScale) : 1;
   car.unitType = unitType;
   car.aiState = "APPROACH";
   car.squadRole = "SUPPORT";
@@ -279,10 +331,15 @@ export function initializeGtaPatrol(car, unitType, state) {
     };
     car.maxSpeed = spec.maxSpeed;
   } else {
-    car.spec = { acceleration: faster?.acceleration ?? profile.acceleration, steerRate: profile.steerRate,
-      wheelbase: unitType === "swat" ? 3.15 : VEHICLE.wheelbase };
-    car.maxSpeed = faster ? Math.min(DISPATCH_LIGHT_CAP, faster.speed * config.npcSpeedMultiplier)
+    const baseAccel = faster?.acceleration ?? profile.acceleration;
+    const baseMaxSpeed = faster
+      ? Math.min(DISPATCH_LIGHT_CAP, faster.speed * config.npcSpeedMultiplier)
       : profile.speed * config.npcSpeedMultiplier;
+    const accelScale = patrolMult === 1 ? 1 : (patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult);
+    gtaNonTacticalPatrolBaseMap.set(car, { baseMaxSpeed, baseAccel });
+    car.spec = { acceleration: baseAccel * accelScale, steerRate: profile.steerRate,
+      wheelbase: unitType === "swat" ? 3.15 : VEHICLE.wheelbase };
+    car.maxSpeed = baseMaxSpeed * patrolMult;
   }
   car.gtaAI = { order: state.gta.serial, nextPlan: tactical ? (state.gta.serial % 12) : 0, stuckTicks: 0, behindTicks: 0 };
   initializeGtaDurability(car, profile.health, profile.mass);
@@ -296,6 +353,38 @@ export function refreshTacticalPatrolSpecs(state) {
     car.spec = { ...car.spec, acceleration: spec.acceleration, braking: spec.braking,
       steerRate: spec.steerRate, reverseSpeed: spec.reverseSpeed };
     car.maxSpeed = spec.maxSpeed;
+  }
+}
+
+export function syncGtaPursuitSpeedControl(state, _player, { scale = 1, scope = "all" } = {}) {
+  if (!state?.gta) return;
+  const trafficScale = scope === "all" ? scale : 1;
+  const patrolMult = patrolSpeedScaleFactor(trafficScale);
+  const prevMeta = getGtaSpeedControlMeta(state.gta);
+  const baseFair = prevMeta && Object.hasOwn(prevMeta, "baseFairPatrolMaxSpeedMps")
+    ? prevMeta.baseFairPatrolMaxSpeedMps
+    : state.gta.fairPatrolMaxSpeedMps;
+  setGtaSpeedControlMeta(state.gta, {
+    scale,
+    scope,
+    trafficScale,
+    baseFairPatrolMaxSpeedMps: baseFair,
+  });
+  if (baseFair !== undefined) {
+    state.gta.fairPatrolMaxSpeedMps = baseFair * patrolMult;
+  }
+  if (isTacticalPursuit(state)) {
+    refreshTacticalPatrolSpecs(state);
+  } else if (state.patrols) {
+    const accelScale = patrolMult === 1 ? 1 : (patrolMult > 1 ? 1 + 0.45 * (patrolMult - 1) : patrolMult);
+    for (const car of state.patrols) {
+      if (car.aiState === "WRECKED") continue;
+      const base = gtaNonTacticalPatrolBaseMap.get(car);
+      if (base) {
+        car.maxSpeed = base.baseMaxSpeed * patrolMult;
+        if (car.spec) car.spec = { ...car.spec, acceleration: base.baseAccel * accelScale };
+      }
+    }
   }
 }
 
@@ -610,7 +699,7 @@ export function gtaPatrolCommand(world, car, planRoute, canDriveDirect, steerBia
       : (isAggressiveChase(s) || tactical) && tracked
         ? aggressivePatrolPace(s, car, reportSpeed, range)
         : tactical && !tracked
-          ? Math.min(car.maxSpeed, 25.5 * config.npcSpeedMultiplier)
+          ? Math.min(car.maxSpeed, 25.5 * config.npcSpeedMultiplier * patrolSpeedScaleFactor(getGtaSpeedControlMeta(s.gta)?.trafficScale ?? 1))
           : Math.min(car.maxSpeed, Math.max(5.5,
             (dispatch && tracked ? reportSpeed * 1.14 : reportSpeed) + 2.8 + range * .15) * config.npcSpeedMultiplier);
   let state, aim, command;

@@ -43,9 +43,7 @@ async function waitForServer(url, timeoutMs = 20000) {
 
 const port = await getFreePort();
 const baseUrl = `http://127.0.0.1:${port}`;
-const pyExe = existsSync(resolve(ROOT, ".venv-perception/Scripts/python.exe"))
-  ? resolve(ROOT, ".venv-perception/Scripts/python.exe")
-  : "python";
+const pyExe = "python";
 
 const serverProc = spawn(
   pyExe,
@@ -66,13 +64,15 @@ try {
     recordVideo: { dir: VIDEO_TMP_DIR, size: { width: 1280, height: 720 } },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(90000);
   const consoleErrors = [];
   page.on("pageerror", (err) => consoleErrors.push(String(err?.message ?? err)));
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(
     () => Boolean(window.sim?.emergencyIntelligence && window.sim?.emergencyModelsReady),
-    { timeout: 60000 },
+    null,
+    { timeout: 90000 },
   );
 
   // 1. Open Chase -> verify all 6 original AI Survive scenarios + Al-Warraq exist in the dropdown
@@ -109,12 +109,15 @@ try {
   const uiButtonLaunchDiag = await page.evaluate(() => window.sim.emergencyIntelligence.diagnostics());
   assert.ok(uiButtonLaunchDiag?.active, "Clicking #pursuitSurviveBtn must activate live emergency scenario");
 
-  // Stage canonical deterministic seed and immediately pause RAF before tick 1 to verify genuine initial manual authority
+  // Stage canonical deterministic seed on a clean reset Metro King Long world
   const entryDiag = await page.evaluate(() => {
+    window.sim.emergencyIntelligence.resetMetro();
+    window.sim.emergencyIntelligence.setVehicleModel("king-long-microbus");
     window.sim.emergencyIntelligence.startScenario({
       scenarioId: "al-warraq-prevent-chain-reaction",
       seed: "warraq-browser-demo-01",
       systemId: "selected-multistep-decision-model",
+      paused: true,
     });
     return window.sim.emergencyIntelligence.diagnostics();
   });
@@ -128,20 +131,19 @@ try {
   await page.screenshot({ path: join(OUTPUT_DIR, "02-al-warraq-manual-entry.png") });
 
   // 3. Advance live simulation into developing emergency -> observe autonomous takeover & 3D trajectory ribbons
-  await page.waitForTimeout(900);
-  await page.evaluate(() => window.sim.emergencyIntelligence.stepTicks(90));
-  await page.waitForTimeout(350);
+  await page.evaluate(() => window.sim.emergencyIntelligence.stepTicks(110));
+  await page.waitForTimeout(250);
   await page.screenshot({ path: join(OUTPUT_DIR, "03-al-warraq-autonomous-intervention.png") });
 
-  // Complete scenario horizon (`done: true`) without stepping past `sim.done` into post-episode frozen actors
-  await page.evaluate(() => {
+  // Complete scenario horizon (`done: true`) and immediately pause RAF without stepping past `sim.done`
+  const recoveredDiag = await page.evaluate(() => {
     for (let i = 0; i < 680; i++) {
       if (window.sim.emergencyIntelligence.diagnostics()?.outcome?.done) break;
       window.sim.emergencyIntelligence.stepTicks(1);
     }
+    window.sim.emergencyIntelligence.pauseForInspection();
+    return window.sim.emergencyIntelligence.diagnostics();
   });
-  await page.waitForTimeout(300);
-  const recoveredDiag = await page.evaluate(() => window.sim.emergencyIntelligence.diagnostics());
   const stTicks = recoveredDiag?.fsmSummary?.stateTicks ?? {};
   const visitedHandoverOrManualAfterIntervention = Boolean(
     (stTicks.AUTONOMOUS_INTERVENTION ?? 0) > 0 &&

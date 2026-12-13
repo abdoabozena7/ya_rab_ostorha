@@ -710,7 +710,8 @@ function treeCrownSeed(id) {
 }
 
 /** Render residency never adds/removes physical props. All hulls stay in World. */
-export function createCityPropsView(scene, world) {
+export function createCityPropsView(scene, world, options = {}) {
+  const lowPower = Boolean(options?.lowPower);
   const root = new THREE.Group();
   root.name = "city-solid-reactive-props";
   scene.add(root);
@@ -759,6 +760,30 @@ export function createCityPropsView(scene, world) {
   const ficusUpperCrown = createNileFicusUpperCrownGeometry();
   const signalPoleGeo = createCairoSignalPoleGeometry();
   const signalLensGeo = createCairoSignalLensesGeometry();
+  const ensureBatch = (geometry, mat, castShadow = true, cap = 512) => {
+    const key = `${geometry.uuid}:${mat.uuid}`;
+    let batch = batches.get(key);
+    if (!batch) {
+      batch = new THREE.InstancedMesh(geometry, mat, cap);
+      batch.name = `city-prop-batch-${batches.size}`;
+      batch.count = 0;
+      batch.userData.prewarmInstanceCount = 1;
+      batch.frustumCulled = false;
+      batch.castShadow = castShadow;
+      batch.receiveShadow = castShadow;
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batches.set(key, batch);
+      root.add(batch);
+    }
+    return batch;
+  };
+  for (const boxMat of [stone, dark, espressoEnamel, cedar, ochreTrim, cedarDark, canvasIvory, ...canopyMats, ...crateMats]) {
+    ensureBatch(box, boxMat, true, 512);
+  }
+  for (const treeGeo of [palmLowerTrunk, palmUpperCrown, ficusLowerTrunk, ficusUpperCrown, signalPoleGeo]) {
+    ensureBatch(treeGeo, treeVertexMat, true, 512);
+  }
+  ensureBatch(signalLensGeo, signalLensMat, false, 256);
   [box, palmLowerTrunk, palmUpperCrown, ficusLowerTrunk, ficusUpperCrown, signalPoleGeo, signalLensGeo]
     .forEach(g => geometries.add(g));
   const add = (parent, geometry, mat, x, y, z, width, height, length, castShadow = true) => {
@@ -784,12 +809,13 @@ export function createCityPropsView(scene, world) {
     const group = new THREE.Group();
     const s = entry.scale;
     const spread = 0.96 + 0.08 * ((entry.yaw / (Math.PI * 2)) % 1);
+    const castPalmShadow = !lowPower;
     group.position.set(entry.x, entry.y, entry.z);
-    const collar = add(group, box, stone, 0, 0.05 * s, 0, 1.24 * s, 0.10 * s, 1.24 * s, true);
-    const bed = add(group, box, dark, 0, 0.068 * s, 0, 0.92 * s, 0.06 * s, 0.92 * s, true);
-    const trunk = add(group, palmLowerTrunk, treeVertexMat, 0, 0, 0, s, s, s, true);
+    const collar = add(group, box, stone, 0, 0.05 * s, 0, 1.24 * s, 0.10 * s, 1.24 * s, castPalmShadow);
+    const bed = add(group, box, dark, 0, 0.068 * s, 0, 0.92 * s, 0.06 * s, 0.92 * s, castPalmShadow);
+    const trunk = add(group, palmLowerTrunk, treeVertexMat, 0, 0, 0, s, s, s, castPalmShadow);
     trunk.rotation.y = entry.yaw;
-    const crown = add(group, palmUpperCrown, treeVertexMat, 0, 2.35 * s, 0, s * spread, s, s * spread, true);
+    const crown = add(group, palmUpperCrown, treeVertexMat, 0, 2.35 * s, 0, s * spread, s, s * spread, castPalmShadow);
     crown.rotation.y = entry.yaw;
     group.updateMatrix();
     group.updateMatrixWorld(true);
@@ -896,8 +922,10 @@ export function createCityPropsView(scene, world) {
     if (staticsChanged || roadsChanged || anchorsMoved(anchors)) {
       rememberAnchors(anchors);
       const wanted = new Set();
+      const siteEnterM = lowPower ? 82 : 180;
+      const siteReleaseM = lowPower ? 98 : 205;
       for (const site of sites) {
-        const reach = residents.has(site.id) ? 205 : 180;
+        const reach = residents.has(site.id) ? siteReleaseM : siteEnterM;
         if (!anchors.some(a => a && (a.x - site.x) ** 2 + (a.z - site.z) ** 2 <= reach * reach)) continue;
         wanted.add(site.id);
         let visual = residents.get(site.id) ?? built.get(site.id);
@@ -928,8 +956,10 @@ export function createCityPropsView(scene, world) {
       }
 
       const wantedDecor = new Set();
+      const decorEnterM = lowPower ? 88 : 210;
+      const decorReleaseM = lowPower ? 104 : 235;
       for (const entry of decorEntries) {
-        const reach = decorResidents.has(entry.id) ? 235 : 210;
+        const reach = decorResidents.has(entry.id) ? decorReleaseM : decorEnterM;
         if (!anchors.some(a => a && (a.x - entry.x) ** 2 + (a.z - entry.z) ** 2 <= reach * reach)) continue;
         wantedDecor.add(entry.id);
         let dVis = decorResidents.get(entry.id) ?? decorBuilt.get(entry.id);
@@ -966,20 +996,14 @@ export function createCityPropsView(scene, world) {
     if (!dirty) return;
     for (const batch of batches.values()) batch.count = 0;
     const packVisualMeshes = meshes => {
+      const minCap = Math.min(512, Math.max(64, (residents.size + decorResidents.size) * 4));
       for (const part of meshes) {
-        const key = `${part.geometry.uuid}:${part.material.uuid}`;
-        let batch = batches.get(key);
-        if (!batch) {
-          const cap = Math.max(64, (sites.length + decorEntries.length) * 4);
-          batch = new THREE.InstancedMesh(part.geometry, part.material, cap);
-          batch.name = `city-prop-batch-${batches.size}`;
-          batch.count = 0;
-          batch.frustumCulled = false;
-          batch.castShadow = part.castShadow;
-          batch.receiveShadow = part.receiveShadow;
-          batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          batches.set(key, batch);
-          root.add(batch);
+        let batch = ensureBatch(part.geometry, part.material, part.castShadow, minCap);
+        if (batch.instanceMatrix.count < minCap) {
+          root.remove(batch);
+          batch.dispose();
+          batches.delete(`${part.geometry.uuid}:${part.material.uuid}`);
+          batch = ensureBatch(part.geometry, part.material, part.castShadow, minCap);
         }
         if (batch.count < batch.instanceMatrix.count) {
           batch.setMatrixAt(batch.count++, part.matrixWorld);

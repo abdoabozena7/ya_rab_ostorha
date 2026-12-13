@@ -293,15 +293,23 @@ function roadsOf(world) {
 function buildRoadContext(world, roads, ego) {
   const known = roads.length > 0;
   const body = { x: ego.x, z: ego.z, heading: ego.heading, width: ego.width, length: ego.length };
-  const onRoad = known ? bodyOnRoad(body, roads, 0.05) : true;
   const frame = known ? laneFrame(world ?? { drivingRoads: roads }, body, { maxPsi: 1.35 }) : null;
   const halfEgo = ego.width * 0.5;
   const roadWidthM = frame?.road?.width ?? 12;
   const halfW = frame?.halfW ?? roadWidthM * 0.5;
   const lat = frame ? frame.lat : 0;
+  const headingErrorRad = frame ? frame.psi : 0;
+  const clearlyInsideFrameRoad =
+    Boolean(frame) &&
+    Math.abs(lat) + halfEgo * Math.abs(Math.cos(headingErrorRad)) + ego.length * 0.5 * Math.abs(Math.sin(headingErrorRad)) <=
+      halfW - 0.08 &&
+    body.x >= (frame.road.axis === "z" ? frame.road.fixed - halfW : frame.road.min + ego.length * 0.5) &&
+    body.x <= (frame.road.axis === "z" ? frame.road.fixed + halfW : frame.road.max - ego.length * 0.5) &&
+    body.z >= (frame.road.axis === "z" ? frame.road.min + ego.length * 0.5 : frame.road.fixed - halfW) &&
+    body.z <= (frame.road.axis === "z" ? frame.road.max - ego.length * 0.5 : frame.road.fixed + halfW);
+  const onRoad = known ? (clearlyInsideFrameRoad ? true : bodyOnRoad(body, roads, 0.05)) : true;
   const leftMarginM = known ? clampN(halfW - lat - halfEgo, -2, 24) : 8;
   const rightMarginM = known ? clampN(halfW + lat - halfEgo, -2, 24) : 8;
-  const headingErrorRad = frame ? frame.psi : 0;
   return {
     known,
     hasLaneFrame: Boolean(frame),
@@ -326,19 +334,38 @@ function sampleSurfaceContext(terrain, ego, gripOverride) {
     return {
       kind: "asphalt", gripFactor: g, minGripAhead: g, waterDepthM: 0, sandDepthM: 0,
       gradeSin: 0, rollingDragMps2: 0, lookaheadKind: "asphalt", fromTerrain: false,
+      flatDryAhead: g >= 0.999,
     };
   }
   const here = sampleCitySurface(terrain, ego.x, ego.z, ego.heading, _surfScratchA);
   let minGrip = here.gripMultiplier;
   let kind = here.surfaceKind;
+  let allFlatDry =
+    here.surfaceKind === "asphalt" &&
+    here.gripMultiplier >= 0.999 &&
+    Math.abs(fin(here.gradeSin)) < 1e-4 &&
+    fin(here.rollingDragMps2) < 1e-4 &&
+    fin(here.waterDepthM) < 1e-4 &&
+    fin(here.sandDepthM) < 1e-4;
   const hs = Math.sin(ego.heading), hc = Math.cos(ego.heading);
-  const lookahead = [6, 14, 26];
+  const lookahead = [6, 14, 26, 44, 64];
   for (let i = 0; i < lookahead.length; i++) {
     const d = lookahead[i];
     const s = sampleCitySurface(terrain, ego.x + hs * d, ego.z + hc * d, ego.heading, _surfScratchB);
-    if (s.gripMultiplier < minGrip) {
+    if (i < 3 && s.gripMultiplier < minGrip) {
       minGrip = s.gripMultiplier;
       kind = s.surfaceKind;
+    }
+    if (
+      allFlatDry &&
+      (s.surfaceKind !== "asphalt" ||
+        s.gripMultiplier < 0.999 ||
+        Math.abs(fin(s.gradeSin)) >= 1e-4 ||
+        fin(s.rollingDragMps2) >= 1e-4 ||
+        fin(s.waterDepthM) >= 1e-4 ||
+        fin(s.sandDepthM) >= 1e-4)
+    ) {
+      allFlatDry = false;
     }
   }
   const g = clampN(gripOverride ?? here.gripMultiplier, 0.3, 1.2);
@@ -352,6 +379,7 @@ function sampleSurfaceContext(terrain, ego, gripOverride) {
     rollingDragMps2: fin(here.rollingDragMps2),
     lookaheadKind: kind,
     fromTerrain: true,
+    flatDryAhead: allFlatDry && g >= 0.999,
   };
 }
 
@@ -1455,14 +1483,24 @@ function constantVelocityTtc(ego, p, horizon = 6, step = 0.1) {
   if (Math.abs(dx0) > 130 || Math.abs(dz0) > 130) return horizon;
   const evx = Math.sin(ego.heading) * ego.speed;
   const evz = Math.cos(ego.heading) * ego.speed;
+  const ped = p.kind === "pedestrian";
+  const rvx = p.vx - evx, rvz = p.vz - evz;
+  const rEgo = Math.hypot(ego.width * 0.5, ego.length * 0.5);
+  const rPart = ped ? (p.radius ?? MODEL_CONSTANTS.pedestrianRadiusM) : Math.hypot(p.width * 0.5, p.length * 0.5);
+  const rSum = rEgo + rPart + 0.25;
+  const rv2 = rvx * rvx + rvz * rvz;
+  const tClosest = rv2 > 1e-8 ? clampN(-(dx0 * rvx + dz0 * rvz) / rv2, 0, horizon) : 0;
+  const minDx = dx0 + rvx * tClosest, minDz = dz0 + rvz * tClosest;
+  if (minDx * minDx + minDz * minDz > rSum * rSum) return horizon;
   _ttcA.heading = ego.heading;
   _ttcA.width = ego.width;
   _ttcA.length = ego.length;
   _ttcB.heading = p.heading;
   _ttcB.width = p.width;
   _ttcB.length = p.length;
-  const ped = p.kind === "pedestrian";
   for (let t = 0; t <= horizon + 1e-9; t += step) {
+    const cx = dx0 + rvx * t, cz = dz0 + rvz * t;
+    if (cx * cx + cz * cz > rSum * rSum) continue;
     _ttcA.x = ego.x + evx * t;
     _ttcA.z = ego.z + evz * t;
     const bx = p.x + p.vx * t;
@@ -1665,10 +1703,12 @@ function stoppingSpeedForDistance(distM, decelMps2, reactionS) {
   return -a * reactionS + Math.sqrt((a * reactionS) ** 2 + 2 * a * d);
 }
 
+const _occCorners = new Float64Array(8);
+
 function buildOcclusionZones(ego, participants, statics) {
   const zones = [];
   const c = Math.cos(ego.heading), s = Math.sin(ego.heading);
-  const corners = new Float64Array(8);
+  const corners = _occCorners;
   const halfPath = ego.width * 0.5 + 0.3;
   const decel = Math.max(2.5, 0.85 * ego.maxBrakeMps2);
 
@@ -1764,7 +1804,8 @@ function buildOcclusionZones(ego, participants, statics) {
     const st = statics[i];
     const big = Math.max(st.width, st.length);
     if (big > 10 || big < 1.2) continue;
-    if (Math.hypot(st.x - ego.x, st.z - ego.z) > 40) continue;
+    const sdx = st.x - ego.x, sdz = st.z - ego.z;
+    if (sdx * sdx + sdz * sdz > 1600) continue;
     consider({ kind: "static", x: st.x, z: st.z, heading: st.heading, width: st.width, length: st.length, speed: 0, heavy: false, trackId: -1 }, `s${i}`);
   }
   zones.sort((a, b) => b.phantomEntryProb / (1 + b.startRangeM / 25) - a.phantomEntryProb / (1 + a.startRangeM / 25));
@@ -1794,6 +1835,19 @@ function zoneShadowFor(zones, centerRad, halfSpan, rear) {
 
 const RAY_KIND_SEVERITY = Object.freeze({ pedestrian: 4, police: 3, static: 2, vehicle: 1, none: 0 });
 
+const CORRIDOR_RAY_INDICES = Object.freeze(
+  DECISION_CORRIDOR_DEFS.map((def) => {
+    const centerRad = (def.centerDeg * Math.PI) / 180;
+    const halfSpan = (def.halfSpanDeg * Math.PI) / 180;
+    const idxs = [];
+    for (let i = 0; i < PURSUIT_SCAN_RAYS; i++) {
+      const bearing = wrapPi(i * RAY_STEP_RAD);
+      if (Math.abs(angleDelta(bearing, centerRad)) <= halfSpan + 1e-6) idxs.push(i);
+    }
+    return Int32Array.from(idxs);
+  }),
+);
+
 function rayIsDropped(r) {
   return !r || !isNum(r.rangeM) || r.kind === "dropout" || r.valid === false;
 }
@@ -1801,6 +1855,7 @@ function rayIsDropped(r) {
 function buildCorridors(c, zones) {
   const { ego, road, participants } = c;
   const rays = c.rays ?? [];
+  const usePrecomputedRays = rays.length === PURSUIT_SCAN_RAYS;
   const halfL = ego.length * 0.5;
   const halfW = ego.width * 0.5;
   const sh = Math.sin(ego.heading);
@@ -1834,23 +1889,44 @@ function buildCorridors(c, zones) {
     let inWindow = 0;
     let dropped = 0;
     let rayHit = false;
-    for (let i = 0; i < rays.length; i++) {
-      const bearing = wrapPi(i * RAY_STEP_RAD);
-      if (Math.abs(angleDelta(bearing, centerRad)) > halfSpan + 1e-6) continue;
-      inWindow++;
-      const r = rays[i];
-      if (rayIsDropped(r)) {
-        dropped++;
-        continue;
+    if (usePrecomputedRays) {
+      const rayIdxs = CORRIDOR_RAY_INDICES[d];
+      inWindow = rayIdxs.length;
+      for (let m = 0; m < inWindow; m++) {
+        const r = rays[rayIdxs[m]];
+        if (rayIsDropped(r)) {
+          dropped++;
+          continue;
+        }
+        const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
+        const net = Math.max(0, r.rangeM - halfL * 0.85);
+        if (kind !== "none") rayHit = true;
+        const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+        const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+        if (net < free - 0.15 || (Math.abs(net - free) <= 0.15 && (sev > curSev || (sev === curSev && net < free)))) {
+          free = net;
+          blocker = kind;
+        }
       }
-      const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
-      const net = Math.max(0, r.rangeM - halfL * 0.85);
-      if (kind !== "none") rayHit = true;
-      const sev = RAY_KIND_SEVERITY[kind] ?? 0;
-      const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
-      if (net < free - 0.15 || (Math.abs(net - free) <= 0.15 && (sev > curSev || (sev === curSev && net < free)))) {
-        free = net;
-        blocker = kind;
+    } else {
+      for (let i = 0; i < rays.length; i++) {
+        const bearing = wrapPi(i * RAY_STEP_RAD);
+        if (Math.abs(angleDelta(bearing, centerRad)) > halfSpan + 1e-6) continue;
+        inWindow++;
+        const r = rays[i];
+        if (rayIsDropped(r)) {
+          dropped++;
+          continue;
+        }
+        const kind = RANGE_RAY_KINDS[r.kind] ?? "none";
+        const net = Math.max(0, r.rangeM - halfL * 0.85);
+        if (kind !== "none") rayHit = true;
+        const sev = RAY_KIND_SEVERITY[kind] ?? 0;
+        const curSev = RAY_KIND_SEVERITY[blocker] ?? 0;
+        if (net < free - 0.15 || (Math.abs(net - free) <= 0.15 && (sev > curSev || (sev === curSev && net < free)))) {
+          free = net;
+          blocker = kind;
+        }
       }
     }
     if (def.centerDeg === 0 && !rayHit && c.longRange && Array.isArray(c.longRange.beams)) {
@@ -1952,20 +2028,35 @@ function buildCorridors(c, zones) {
     let minPass = forward ? Math.max(6.2, halfW * 3.1) : 4.2;
     if (
       def.id === "CENTER" &&
-      (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static")
+      (blocker === "vehicle" || blocker === "heavy-tanker" || blocker === "police" || blocker === "static" || Boolean(c.longCenterThreat))
     ) {
       const normalHeadwayFollow =
+        !c.longCenterThreat &&
         blocker !== "static" &&
         centerLead !== null &&
         centerLeadSpeedAlong >= ego.speed - 2.0 &&
         centerLeadAccelAlong >= -1.5 &&
         Math.abs(centerLead.relForwardM - (ego.length + centerLead.length) * 0.5 - free) <= 6.5;
       if (!normalHeadwayFollow) {
-        const stopThresh = Math.min(
-          PURSUIT_SCAN_RANGE_M - 3.5,
-          Math.max(14, (ego.speed * ego.speed) / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3.0),
-        );
-        minPass = Math.max(minPass, stopThresh);
+        const hsLongActive =
+          ego.speed > 23.5 &&
+          (Boolean(c.longCenterThreat) ||
+            (centerLead !== null && centerLead.relForwardM > 45 && centerLeadSpeedAlong < ego.speed - 7.5));
+        if (hsLongActive) {
+          const egoStopNeedM =
+            (ego.speed * ego.speed) / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + 0.45 * ego.speed + 3.5;
+          minPass = Math.max(minPass, Math.min(96, egoStopNeedM));
+          if (c.longCenterThreat) {
+            free = Math.min(free, Math.max(0, c.longCenterThreat.curLongMinM - halfL * 0.85));
+            closingTtc = Math.min(closingTtc, c.longCenterThreat.longTtc);
+          }
+        } else {
+          const stopThresh = Math.min(
+            PURSUIT_SCAN_RANGE_M - 3.5,
+            Math.max(14, (ego.speed * ego.speed) / (2 * Math.max(2.8, ego.maxBrakeMps2)) + 3.0),
+          );
+          minPass = Math.max(minPass, stopThresh);
+        }
       }
     }
     closingTtc = Math.min(6, closingTtc);
@@ -2239,14 +2330,25 @@ function buildHazards(c, corridors, zones) {
   const passableForward = forwardCorr.filter((x) => x.passable);
   const egoStopNeedM =
     (ego.speed * ego.speed) / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + ego.speed * 0.45 + 3.5;
-  const dynamicSafeCenter = clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
   const inLaneLeadAlong = nearestInLaneLead ? nearestInLaneLead.vx * sh + nearestInLaneLead.vz * ch : null;
   const inLaneLeadAccel = nearestInLaneLead
     ? isNum(nearestInLaneLead.accelAlong)
       ? nearestInLaneLead.accelAlong
       : fin(nearestInLaneLead.ax) * sh + fin(nearestInLaneLead.az) * ch
     : 0;
+  const hsLongActive =
+    ego.speed > 23.5 &&
+    (Boolean(c.longCenterThreat) ||
+      (nearestInLaneLead !== null && nearestInLaneLead.relForwardM > 45 && inLaneLeadAlong < ego.speed - 7.5));
+  const dynamicSafeCenter = hsLongActive
+    ? clampN(Math.max(15.5, egoStopNeedM), 15.5, Math.min(96, Math.max(PURSUIT_SCAN_RANGE_M - 1.5, egoStopNeedM)))
+    : clampN(Math.max(15.5, egoStopNeedM), 15.5, PURSUIT_SCAN_RANGE_M - 1.5);
+  if (c.longCenterThreat) {
+    frontTtc = Math.min(frontTtc, c.longCenterThreat.longTtc, c.longCenterThreat.longDeficitTtc);
+    linearFrontTtc = Math.min(linearFrontTtc, c.longCenterThreat.longTtc);
+  }
   const peacefulCenterFollow =
+    !c.longCenterThreat &&
     nearestInLaneLead !== null &&
     (byId.CENTER.blockerKind === "vehicle" ||
       byId.CENTER.blockerKind === "heavy-tanker" ||
@@ -2657,6 +2759,15 @@ function createEstimatorState(options) {
     prevEgo: null,
     staticCache: { x: NaN, z: NaN, tick: -1e9, list: null, source: null },
     lastState: null,
+    prevLongCenterMinM: Infinity,
+    prevLongCenterTick: -1,
+    longCenterMinM: Infinity,
+    longCenterClosingMps: 0,
+    longCenterKind: "none",
+    longCenterOffsetRightM: 0,
+    longCenterBeamCount: 0,
+    longCenterScanTick: -1,
+    longCenterValid: false,
   };
 }
 
@@ -2670,6 +2781,15 @@ function resetEstimatorState(state) {
   state.prevEgo = null;
   state.staticCache = { x: NaN, z: NaN, tick: -1e9, list: null, source: null };
   state.lastState = null;
+  state.prevLongCenterMinM = Infinity;
+  state.prevLongCenterTick = -1;
+  state.longCenterMinM = Infinity;
+  state.longCenterClosingMps = 0;
+  state.longCenterKind = "none";
+  state.longCenterOffsetRightM = 0;
+  state.longCenterBeamCount = 0;
+  state.longCenterScanTick = -1;
+  state.longCenterValid = false;
   if (state.options.scanner == null) state.scanner = null;
 }
 
@@ -2841,10 +2961,66 @@ function estimateWithState(state, world, opts) {
   }
   const cam = readCameraTracks(world);
   let participants;
+  let longCenterThreat = null;
   if (oracle) {
     participants = limitParticipants(buildOracleParticipants(world, ego, road.referenceHeading), ego);
   } else {
     if (scan && scan.tick !== state.lastScanTick) {
+      const beams = scan.longRangeForward?.beams;
+      if (Array.isArray(beams) && beams.length > 0) {
+        let curLongMinM = Infinity;
+        let curLongKind = "none";
+        for (let i = 0; i < beams.length; i++) {
+          const b = beams[i];
+          if (!b || b.kind === "none" || b.kind === "dropout") continue;
+          if (Math.abs(b.offsetRightM ?? 0) > 1.1) continue;
+          const d = isNum(b.forwardM) ? b.forwardM : b.rangeM;
+          if (isNum(d) && d < 102 && d < curLongMinM) {
+            curLongMinM = d;
+            curLongKind = b.kind;
+          }
+        }
+        if (curLongMinM < 102) {
+          let nearOffSum = 0;
+          let nearCnt = 0;
+          for (let i = 0; i < beams.length; i++) {
+            const b = beams[i];
+            if (!b || b.kind === "none" || b.kind === "dropout") continue;
+            const off = b.offsetRightM ?? 0;
+            if (Math.abs(off) > 1.1) continue;
+            const d = isNum(b.forwardM) ? b.forwardM : b.rangeM;
+            if (isNum(d) && Math.abs(d - curLongMinM) <= 1.8) {
+              nearOffSum += off;
+              nearCnt++;
+            }
+          }
+          const dtLong = state.prevLongCenterTick >= 0 ? (scan.tick - state.prevLongCenterTick) * STEP : 0;
+          if (dtLong >= 0.08 && dtLong <= 0.65 && isNum(state.prevLongCenterMinM) && state.prevLongCenterMinM < 102) {
+            const rawClosing = (state.prevLongCenterMinM - curLongMinM) / dtLong;
+            if (rawClosing >= -15 && rawClosing <= ego.speed + 14) {
+              state.longCenterMinM = curLongMinM;
+              state.longCenterClosingMps = rawClosing;
+              state.longCenterKind = curLongKind;
+              state.longCenterOffsetRightM = nearCnt > 0 ? nearOffSum / nearCnt : 0;
+              state.longCenterBeamCount = nearCnt;
+              state.longCenterScanTick = scan.tick;
+              state.longCenterValid = true;
+            } else {
+              state.longCenterValid = false;
+            }
+          } else {
+            state.longCenterValid = false;
+          }
+          state.prevLongCenterMinM = curLongMinM;
+          state.prevLongCenterTick = scan.tick;
+        } else {
+          state.prevLongCenterMinM = Infinity;
+          state.prevLongCenterTick = scan.tick;
+          state.longCenterValid = false;
+          state.longCenterMinM = Infinity;
+          state.longCenterClosingMps = 0;
+        }
+      }
       ingestScan(state, scan, ego, road.referenceHeading, tick);
       state.lastScanTick = scan.tick;
     }
@@ -2860,6 +3036,86 @@ function estimateWithState(state, world, opts) {
       if (p.confidence < 0.1 || Math.hypot(p.x - ego.x, p.z - ego.z) > 115) continue;
       participants.push(p);
     }
+
+    // Legal 104 m forward range-rate lookahead strictly above 23.5 m/s (all <= 23.5 m/s suites 100% unaffected)
+    if (ego.speed > 23.5 && state.longCenterValid && state.longCenterScanTick >= 0) {
+      const scanAgeLong = Math.max(0, (tick - state.longCenterScanTick) * STEP);
+      if (scanAgeLong <= 0.25) {
+        const curLongMinM = Math.max(1, state.longCenterMinM - state.longCenterClosingMps * Math.min(scanAgeLong, 0.12));
+        const longClosingMps = state.longCenterClosingMps;
+        if (curLongMinM > 45 && curLongMinM < 98 && longClosingMps >= Math.max(7.5, ego.speed * 0.35)) {
+          const egoStopNeedM =
+            (ego.speed * ego.speed) / (2 * Math.max(2.5, ego.maxBrakeMps2 * 0.88)) + 0.45 * ego.speed + 3.5;
+          const longTtc = curLongMinM / longClosingMps;
+          const longDeficitTtc = clampN(
+            0.85 + 1.05 * (curLongMinM / Math.max(20, egoStopNeedM)),
+            0.72,
+            1.90,
+          );
+          longCenterThreat = {
+            curLongMinM,
+            longClosingMps,
+            egoStopNeedM,
+            longTtc,
+            longDeficitTtc,
+            kind: state.longCenterKind,
+          };
+          const alreadyTrackedInCenter = participants.some(
+            (p) => Math.abs(p.relRightM) <= 1.85 && Math.abs(p.relForwardM - curLongMinM) <= 8.0,
+          );
+          if (!alreadyTrackedInCenter) {
+            const isPed = state.longCenterKind === "pedestrian";
+            const isHeavy = !isPed && state.longCenterBeamCount >= 5;
+            const proxyLen = isPed ? 0.7 : isHeavy ? MODEL_CONSTANTS.heavyPriorLengthM : MODEL_CONSTANTS.defaultVehicleLengthM;
+            const proxyWid = isPed ? 0.7 : isHeavy ? MODEL_CONSTANTS.tankerWidthM : MODEL_CONSTANTS.defaultVehicleWidthM;
+            const vLeadAlong =
+              state.longCenterKind === "static" || isPed ? 0 : Math.max(0, ego.speed - longClosingMps);
+            const sh = Math.sin(ego.heading), ch = Math.cos(ego.heading);
+            const relFwdCenter = curLongMinM + proxyLen * 0.5;
+            const relRightCenter = state.longCenterOffsetRightM;
+            const px = ego.x + relRightCenter * ch + relFwdCenter * sh;
+            const pz = ego.z - relRightCenter * sh + relFwdCenter * ch;
+            participants.push(
+              finalizeParticipant(
+                {
+                  trackId: 900001,
+                  scannerTrackId: -1,
+                  kind: participantKindLabel(
+                    isPed ? "pedestrian" : state.longCenterKind === "police" ? "police" : "vehicle",
+                    isHeavy,
+                  ),
+                  source: "range",
+                  provenance: OBSERVATION_PROVENANCE.SENSOR_DERIVED,
+                  x: px,
+                  z: pz,
+                  vx: sh * vLeadAlong,
+                  vz: ch * vLeadAlong,
+                  ax: 0,
+                  az: 0,
+                  heading: road.referenceHeading,
+                  speed: vLeadAlong,
+                  width: proxyWid,
+                  length: proxyLen,
+                  positionStdM: 0.45,
+                  velocityStdMps: 0.9,
+                  confidence: 0.78,
+                  ageS: scanAgeLong,
+                  lifetimeS: 0.2,
+                  observed: scanAgeLong <= 0.2,
+                  isHeavyVehicle: isHeavy,
+                  heavyScore: isHeavy ? 0.75 : 0,
+                  relForwardM: 0,
+                  relRightM: 0,
+                  ttcS: 6,
+                },
+                ego,
+              ),
+            );
+          }
+        }
+      }
+    }
+
     limitParticipants(participants, ego);
   }
 
@@ -2869,9 +3125,16 @@ function estimateWithState(state, world, opts) {
   const dtS = state.lastTick >= 0 && tick > state.lastTick ? (tick - state.lastTick) * STEP : PURSUIT_SCAN_TICKS * STEP;
   const ws = assembleWorldState({
     tick, tS, dtS, ego, road, surface, statics, roads, terrain: world.terrain ?? null,
-    participants, rays, longRange: scan ? scan.longRangeForward : null, sensor, humanIntent,
+    participants, rays, longRange: scan ? scan.longRangeForward : null, longCenterThreat, sensor, humanIntent,
     provenance: oracle ? OBSERVATION_PROVENANCE.GROUND_TRUTH_ORACLE : OBSERVATION_PROVENANCE.ESTIMATED_WORLD_STATE,
-    sources: { range: Boolean(scan), camera: cam.tracks.length > 0, odometry: true, roadMap: roads.length > 0, oracle },
+    sources: {
+      range: Boolean(scan),
+      scanTick: scan && isNum(scan.tick) ? scan.tick : -1,
+      camera: cam.tracks.length > 0,
+      odometry: true,
+      roadMap: roads.length > 0,
+      oracle,
+    },
     fsm: interventionContext(opts),
     cameraAlert: cam.alert,
   });
@@ -3040,6 +3303,9 @@ const BRANCH = WORLD_MODEL_BRANCH_IDS;
 const PERSIST_S = 1.0;
 const ACC_PERSIST_MAX = 2.5;
 
+const _preparedParticipantsCache = new WeakMap();
+const _residualCache = new WeakMap();
+
 /** Pre-allocated ego trajectory container shared by rollouts and predictors. */
 export function createEgoTrajectory(horizonSteps, stepDt, ego = null) {
   const n = horizonSteps + 1;
@@ -3050,6 +3316,8 @@ export function createEgoTrajectory(horizonSteps, stepDt, ego = null) {
     x: new Float64Array(n),
     z: new Float64Array(n),
     heading: new Float64Array(n),
+    sin: new Float64Array(n),
+    cos: new Float64Array(n),
     speed: new Float64Array(n),
     accel: new Float64Array(n),
     width: ego ? ego.width : 1.85,
@@ -3066,7 +3334,18 @@ export function createEgoTrajectory(horizonSteps, stepDt, ego = null) {
  *   - null/empty: constant velocity and heading.
  */
 export function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps, stepDt) {
-  if (egoStepCommands && egoStepCommands.isEgoTrajectory) return egoStepCommands;
+  if (egoStepCommands && egoStepCommands.isEgoTrajectory) {
+    if (!egoStepCommands.sin) {
+      const n = egoStepCommands.heading.length;
+      egoStepCommands.sin = new Float64Array(n);
+      egoStepCommands.cos = new Float64Array(n);
+      for (let k = 0; k < n; k++) {
+        egoStepCommands.sin[k] = Math.sin(egoStepCommands.heading[k]);
+        egoStepCommands.cos[k] = Math.cos(egoStepCommands.heading[k]);
+      }
+    }
+    return egoStepCommands;
+  }
   const ego = worldState.ego;
   const traj = createEgoTrajectory(horizonSteps, stepDt, ego);
   const wheelbase = ego.spec?.wheelbase ?? 2.6;
@@ -3075,6 +3354,8 @@ export function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps
   traj.x[0] = ego.x;
   traj.z[0] = ego.z;
   traj.heading[0] = ego.heading;
+  traj.sin[0] = Math.sin(ego.heading);
+  traj.cos[0] = Math.cos(ego.heading);
   traj.speed[0] = ego.speed;
   traj.accel[0] = ego.accelMps2 ?? 0;
   for (let k = 1; k <= horizonSteps; k++) {
@@ -3083,6 +3364,8 @@ export function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps
       traj.x[k] = cmd.x;
       traj.z[k] = cmd.z;
       traj.heading[k] = isNum(cmd.heading) ? cmd.heading : traj.heading[k - 1];
+      traj.sin[k] = Math.sin(traj.heading[k]);
+      traj.cos[k] = Math.cos(traj.heading[k]);
       traj.speed[k] = isNum(cmd.speed) ? cmd.speed : Math.hypot(cmd.x - traj.x[k - 1], cmd.z - traj.z[k - 1]) / stepDt;
       traj.accel[k] = isNum(cmd.accelMps2) ? cmd.accelMps2 : (traj.speed[k] - traj.speed[k - 1]) / stepDt;
       continue;
@@ -3103,6 +3386,8 @@ export function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps
     const hm = traj.heading[k - 1] + 0.5 * yaw * stepDt;
     const vm = 0.5 * (v0 + v1);
     traj.heading[k] = traj.heading[k - 1] + yaw * stepDt;
+    traj.sin[k] = Math.sin(traj.heading[k]);
+    traj.cos[k] = Math.cos(traj.heading[k]);
     traj.x[k] = traj.x[k - 1] + Math.sin(hm) * vm * stepDt;
     traj.z[k] = traj.z[k - 1] + Math.cos(hm) * vm * stepDt;
     traj.speed[k] = v1;
@@ -3111,9 +3396,19 @@ export function normalizeEgoTrajectory(worldState, egoStepCommands, horizonSteps
   return traj;
 }
 
-function prepareParticipants(worldState) {
+function prepareParticipants(worldState, pruneOffCorridor = false) {
+  let entry = _preparedParticipantsCache.get(worldState);
+  if (entry) return pruneOffCorridor ? entry.pruned : entry.full;
   const list = Array.isArray(worldState.participants) ? worldState.participants : [];
-  const out = [];
+  const full = [];
+  const pruned = [];
+  const ego = worldState.ego;
+  const road = worldState.road;
+  const roadKnown = Boolean(road?.known);
+  const halfRoadKeep = ((road?.roadWidthM ?? 16) * 0.5) + 7.5;
+  const refCos = roadKnown ? Math.cos(road.referenceHeading ?? ego.heading) : 1;
+  const refSin = roadKnown ? Math.sin(road.referenceHeading ?? ego.heading) : 0;
+  const maxFwdHorizon = Math.max(72, (ego?.speed ?? 0) * 3.3 + 16);
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
     if (!p || !isNum(p.x) || !isNum(p.z)) continue;
@@ -3122,7 +3417,8 @@ function prepareParticipants(worldState) {
     const heavy = !ped && (Boolean(p.isHeavyVehicle) || p.kind === "heavy-tanker");
     const vx = fin(p.vx), vz = fin(p.vz);
     const speed = Math.hypot(vx, vz);
-    out.push({
+    const dist = ego ? Math.hypot(p.x - ego.x, p.z - ego.z) : 0;
+    const item = {
       index: i,
       id: p.trackId ?? i,
       src: p,
@@ -3130,7 +3426,7 @@ function prepareParticipants(worldState) {
       ped,
       heavy,
       police: p.kind === "police",
-      x: p.x, z: p.z, vx, vz, speed,
+      x: p.x, z: p.z, vx, vz, speed, dist,
       heading: isNum(p.heading) ? p.heading : speed > 0.5 ? Math.atan2(vx, vz) : 0,
       width: fin(p.width, ped ? 0.7 : MODEL_CONSTANTS.defaultVehicleWidthM),
       length: fin(p.length, ped ? 0.7 : MODEL_CONSTANTS.defaultVehicleLengthM),
@@ -3140,14 +3436,40 @@ function prepareParticipants(worldState) {
       sigmaV: Math.max(0.1, fin(p.velocityStdMps, 0.5)),
       sigmaA: ped ? MODEL_CONSTANTS.sigmaAccelPedestrianMps2 : heavy ? MODEL_CONSTANTS.sigmaAccelHeavyMps2 : MODEL_CONSTANTS.sigmaAccelVehicleMps2,
       confidence: fin(p.confidence, 1),
-    });
+    };
+    full.push(item);
+    let relevant = true;
+    if (ego) {
+      const rf = fin(p.relForwardM, 0);
+      if (rf < -44 && speed <= Math.max(0, (ego.speed ?? 0) - 1.5)) relevant = false;
+      else if (rf > maxFwdHorizon + speed * 1.5) relevant = false;
+      else if (roadKnown) {
+        const dx = p.x - ego.x, dz = p.z - ego.z;
+        const pRoadLat = (road.lateralOffsetM ?? 0) + (dx * refCos - dz * refSin);
+        const vToward = Math.abs(vx * refCos - vz * refSin);
+        if (Math.abs(pRoadLat) > halfRoadKeep + vToward * 3.2) relevant = false;
+      }
+    }
+    if (relevant) pruned.push(item);
   }
-  return out;
+  const addOrder = (arr) => {
+    const orderIdx = Array.from({ length: arr.length }, (_, k) => k).sort((a, b) => arr[a].dist - arr[b].dist);
+    arr.orderIdx = orderIdx;
+    return arr;
+  };
+  entry = { full: addOrder(full), pruned: addOrder(pruned) };
+  _preparedParticipantsCache.set(worldState, entry);
+  return pruneOffCorridor ? entry.pruned : entry.full;
 }
 
 function createPredTrajectory(H, p) {
   const n = H + 1;
   return {
+    id: null,
+    weight: 1,
+    altType: undefined,
+    zoneProb: undefined,
+    phantom: undefined,
     x: new Float64Array(n), z: new Float64Array(n),
     vx: new Float64Array(n), vz: new Float64Array(n),
     heading: new Float64Array(n), speed: new Float64Array(n),
@@ -3165,12 +3487,33 @@ function seedPredTrajectory(tr, p) {
   tr.speed[0] = p.speed;
 }
 
+const _nomSimScratch = {
+  cap: 0,
+  spd: new Float64Array(0),
+  ux: new Float64Array(0),
+  uz: new Float64Array(0),
+  alert: new Float64Array(0),
+  a0: new Float64Array(0),
+  latLeft: new Float64Array(0),
+};
+
+function ensureNomScratch(n) {
+  if (_nomSimScratch.cap < n) {
+    const cap = Math.max(n, 24);
+    _nomSimScratch.cap = cap;
+    _nomSimScratch.spd = new Float64Array(cap);
+    _nomSimScratch.ux = new Float64Array(cap);
+    _nomSimScratch.uz = new Float64Array(cap);
+    _nomSimScratch.alert = new Float64Array(cap);
+    _nomSimScratch.a0 = new Float64Array(cap);
+    _nomSimScratch.latLeft = new Float64Array(cap);
+  }
+  return _nomSimScratch;
+}
+
 function initSimState(P) {
   const n = P.length;
-  const st = {
-    spd: new Float64Array(n), ux: new Float64Array(n), uz: new Float64Array(n),
-    alert: new Float64Array(n), a0: new Float64Array(n), latLeft: new Float64Array(n),
-  };
+  const st = ensureNomScratch(n);
   for (let i = 0; i < n; i++) initSimStateAt(st, P, i);
   return st;
 }
@@ -3215,10 +3558,11 @@ function findLeader(P, i, k1, dt, px, pz, ux, uz, ego, view, thirdParty, out) {
   out.found = false;
   out.gap = Infinity;
   const p = P[i];
-  const eh = ego.heading[k1];
+  const es = ego.sin ? ego.sin[k1] : Math.sin(ego.heading[k1]);
+  const ec = ego.cos ? ego.cos[k1] : Math.cos(ego.heading[k1]);
   considerLeader(
     out, px, pz, ux, uz, p.length, p.width,
-    ego.x[k1], ego.z[k1], Math.sin(eh) * ego.speed[k1], Math.cos(eh) * ego.speed[k1], ego.accel[k1], ego.length, ego.width,
+    ego.x[k1], ego.z[k1], es * ego.speed[k1], ec * ego.speed[k1], ego.accel[k1], ego.length, ego.width,
   );
   if (!thirdParty) return out;
   for (let j = 0; j < P.length; j++) {
@@ -3296,6 +3640,19 @@ function stepPedestrian(P, i, k, dt, view, st, alt) {
 }
 
 function fillSigma(tr, p, H, dt, factor = 1) {
+  if (factor === 1 && dt === 0.05 && H <= 64) {
+    let base = p._sigma05;
+    if (!base) {
+      base = new Float64Array(65);
+      for (let k = 0; k <= 64; k++) {
+        const t = k * 0.05;
+        base[k] = Math.min(MODEL_CONSTANTS.maxSigmaM, p.sigma0 + p.sigmaV * t + 0.5 * p.sigmaA * t * t);
+      }
+      p._sigma05 = base;
+    }
+    tr.sigma.set(base.subarray(0, H + 1));
+    return;
+  }
   for (let k = 0; k <= H; k++) {
     const t = k * dt;
     const s = (p.sigma0 + p.sigmaV * t + 0.5 * p.sigmaA * t * t) * factor;
@@ -3320,18 +3677,44 @@ function simulateNominal(P, ego, H, dt, thirdParty) {
   return view;
 }
 
+const _altSimScratch = {
+  cap: 0,
+  spd: new Float64Array(0),
+  ux: new Float64Array(0),
+  uz: new Float64Array(0),
+  alert: new Float64Array(0),
+  a0: new Float64Array(0),
+  latLeft: new Float64Array(0),
+};
+
+function ensureAltScratch(n) {
+  if (_altSimScratch.cap < n) {
+    const cap = Math.max(n, 24);
+    _altSimScratch.cap = cap;
+    _altSimScratch.spd = new Float64Array(cap);
+    _altSimScratch.ux = new Float64Array(cap);
+    _altSimScratch.uz = new Float64Array(cap);
+    _altSimScratch.alert = new Float64Array(cap);
+    _altSimScratch.a0 = new Float64Array(cap);
+    _altSimScratch.latLeft = new Float64Array(cap);
+  }
+  return _altSimScratch;
+}
+
 function simulateAlternate(P, i, alt, ego, H, dt, nominalView, thirdParty) {
   const p = P[i];
   const tr = createPredTrajectory(H, p);
   seedPredTrajectory(tr, p);
-  const view = nominalView.slice();
-  view[i] = tr;
-  const st = initSimState(P);
+  const prevView = nominalView[i];
+  nominalView[i] = tr;
+  const st = ensureAltScratch(i + 1);
+  initSimStateAt(st, P, i);
   if (alt.type === "cutin") st.latLeft[i] = alt.maxShift;
   for (let k = 1; k <= H; k++) {
-    if (p.ped) stepPedestrian(P, i, k, dt, view, st, alt);
-    else stepVehicle(P, i, k, dt, ego, view, st, alt, thirdParty, MODEL_CONSTANTS.perceptionReactionS);
+    if (p.ped) stepPedestrian(P, i, k, dt, nominalView, st, alt);
+    else stepVehicle(P, i, k, dt, ego, nominalView, st, alt, thirdParty, MODEL_CONSTANTS.perceptionReactionS);
   }
+  nominalView[i] = prevView;
   fillSigma(tr, p, H, dt, 1.15);
   return tr;
 }
@@ -3417,25 +3800,44 @@ function buildPhantom(zone, ego, H, dt) {
 }
 
 function packPrediction(model, worldState, P, ego, H, dt, nominal, alternates, phantoms, residual) {
-  const participants = [];
+  const nP = P.length;
+  const participants = new Array(nP);
   const scenarios = [];
-  const weights = [];
-  for (let i = 0; i < P.length; i++) {
+  let nominalW = 1;
+  for (let i = 0; i < nP; i++) {
     const p = P[i];
     const alt = alternates[i];
     const ph = phantoms[i];
     const wAlt = alt ? alt.weight : 0;
-    // A phantom is an adversarial contingency, not a likely event: its scenario weight is capped
-    // (it must not dominate expected risk / CVaR) while the unmodified zone probability is kept
-    // in `zoneProb` for the speed-margin gate.
     const wPh = ph ? Math.min(ph.weight, MODEL_CONSTANTS.phantomScenarioWeightCap) : 0;
-    const branches = [{ id: BRANCH.KEEP, weight: Math.max(0.2, 1 - wAlt - wPh), ...nominal[i] }];
-    if (alt) branches.push({ id: BRANCH.ALT, weight: wAlt, altType: alt.type, ...alt.traj });
-    if (ph) branches.push({ id: BRANCH.PHANTOM, weight: wPh, zoneProb: ph.weight, ...nominal[i], phantom: ph.phantom });
+    const keepBr = nominal[i];
+    keepBr.id = BRANCH.KEEP;
+    keepBr.weight = Math.max(0.2, 1 - wAlt - wPh);
+    const branches = [keepBr];
+    if (alt) {
+      const altBr = alt.traj;
+      altBr.id = BRANCH.ALT;
+      altBr.weight = wAlt;
+      altBr.altType = alt.type;
+      branches.push(altBr);
+    }
+    if (ph) {
+      branches.push({
+        id: BRANCH.PHANTOM,
+        weight: wPh,
+        altType: undefined,
+        zoneProb: ph.weight,
+        phantom: ph.phantom,
+        x: keepBr.x, z: keepBr.z, vx: keepBr.vx, vz: keepBr.vz,
+        heading: keepBr.heading, speed: keepBr.speed, sigma: keepBr.sigma,
+        width: keepBr.width, length: keepBr.length, radius: keepBr.radius,
+      });
+    }
     let sum = 0;
     for (let b = 0; b < branches.length; b++) sum += branches[b].weight;
     for (let b = 0; b < branches.length; b++) branches[b].weight /= sum;
-    participants.push({
+    nominalW *= branches[0].weight;
+    participants[i] = {
       index: p.index,
       trackId: p.id,
       kind: p.kind,
@@ -3446,19 +3848,17 @@ function packPrediction(model, worldState, P, ego, H, dt, nominal, alternates, p
       radius: p.radius,
       confidence: p.confidence,
       branches,
-    });
-    weights.push(branches.map((b) => b.weight));
+    };
   }
-  // Nominal scenario plus single deviations (all other participants keep their lane), renormalised.
-  let nominalW = 1;
-  for (let i = 0; i < weights.length; i++) nominalW *= weights[i][0];
   scenarios.push({ id: "nominal", weight: nominalW, picks: [] });
-  for (let i = 0; i < weights.length; i++) {
+  for (let i = 0; i < nP; i++) {
+    const brs = participants[i].branches;
+    if (brs.length <= 1) continue;
     let others = 1;
-    for (let j = 0; j < weights.length; j++) if (j !== i) others *= weights[j][0];
-    for (let b = 1; b < weights[i].length; b++) {
-      const phantom = participants[i].branches[b].id === BRANCH.PHANTOM;
-      scenarios.push({ id: `${participants[i].trackId}:${participants[i].branches[b].id}`, weight: weights[i][b] * others, picks: [[i, b]], phantom });
+    for (let j = 0; j < nP; j++) if (j !== i) others *= participants[j].branches[0].weight;
+    for (let b = 1; b < brs.length; b++) {
+      const phantom = brs[b].id === BRANCH.PHANTOM;
+      scenarios.push({ id: `${participants[i].trackId}:${brs[b].id}`, weight: brs[b].weight * others, picks: [[i, b]], phantom });
     }
   }
   let total = 0;
@@ -3481,7 +3881,7 @@ function predictInternal(model, worldState, egoStepCommands, horizonSteps, stepD
   const H = Math.max(1, Math.round(horizonSteps));
   const dt = stepDt > 0 ? stepDt : 0.05;
   const ego = normalizeEgoTrajectory(worldState, egoStepCommands, H, dt);
-  const P = prepareParticipants(worldState);
+  const P = prepareParticipants(worldState, options.pruneOffCorridor === true);
   const thirdParty = options.thirdPartyInteractions !== false;
   const nominal = simulateNominal(P, ego, H, dt, thirdParty);
   const probabilistic = model !== WORLD_MODEL_IDS.DETERMINISTIC;
@@ -3490,11 +3890,11 @@ function predictInternal(model, worldState, egoStepCommands, horizonSteps, stepD
   const phantoms = new Array(P.length).fill(null);
   const cutLogits = residual ? applyResidualCorrections(residual, worldState, P, nominal, H, dt) : null;
   if (probabilistic) {
-    const order = P.map((p, i) => ({ i, d: Math.hypot(p.x - worldState.ego.x, p.z - worldState.ego.z) })).sort((a, b) => a.d - b.d);
+    const orderIdx = P.orderIdx;
     const maxAlt = options.maxAlternateParticipants ?? 8;
     let used = 0;
-    for (let n = 0; n < order.length && used < maxAlt; n++) {
-      const i = order[n].i;
+    for (let n = 0; n < orderIdx.length && used < maxAlt; n++) {
+      const i = orderIdx[n];
       const spec = chooseAlternate(P[i], worldState, cutLogits ? cutLogits.get(P[i].id) : undefined);
       if (!spec) continue;
       used++;
@@ -3832,12 +4232,25 @@ export class LearnedResidualWorldModel {
   }
 }
 
-function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
+const _resFeatScratch = new Float32Array(RESIDUAL_INPUT_DIM);
+const _resOutScratch = new Float32Array(RESIDUAL_OUTPUT_DIM);
+
+function getCachedResidualDeltas(model, worldState, P, H, dt) {
+  let cachedList = _residualCache.get(worldState);
+  if (cachedList) {
+    for (let c = 0; c < cachedList.length; c++) {
+      const hit = cachedList[c];
+      if (hit.model === model && hit.P === P && hit.H === H && hit.dt === dt) return hit;
+    }
+  } else {
+    cachedList = [];
+    _residualCache.set(worldState, cachedList);
+  }
   const logits = new Map();
   const ego = worldState.ego;
   const c0 = Math.cos(ego.heading), s0 = Math.sin(ego.heading);
-  const feat = new Float32Array(RESIDUAL_INPUT_DIM);
-  const out = new Float32Array(RESIDUAL_OUTPUT_DIM);
+  const feat = _resFeatScratch;
+  const out = _resOutScratch;
   const A = RESIDUAL_ANCHOR_FRACTIONS.length;
   const rows = {
     dx: new Float64Array(A + 1), dz: new Float64Array(A + 1),
@@ -3845,10 +4258,10 @@ function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
   };
   const ks = new Int32Array(A + 1);
   for (let a = 0; a < A; a++) ks[a + 1] = Math.max(1, Math.round(RESIDUAL_ANCHOR_FRACTIONS[a] * H));
+  const perParticipant = new Array(P.length).fill(null);
   for (let i = 0; i < P.length; i++) {
     const p = P[i];
     if (p.confidence < 0.15) continue;
-    const tr = nominal[i];
     let cutLogit = 0;
     for (let a = 0; a < A; a++) {
       const t = ks[a + 1] * dt;
@@ -3861,20 +4274,44 @@ function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
       rows.lv[a + 1] = out[4];
       cutLogit = out[5];
     }
+    const dx = new Float64Array(H + 1);
+    const dz = new Float64Array(H + 1);
+    const dvx = new Float64Array(H + 1);
+    const dvz = new Float64Array(H + 1);
+    const sigScale = new Float64Array(H + 1);
     for (let k = 1; k <= H; k++) {
       let a = 1;
       while (a < A && ks[a] < k) a++;
       const k0 = ks[a - 1], k1 = ks[a];
       const u = k1 > k0 ? (k - k0) / (k1 - k0) : 1;
-      const lerp = (arr) => arr[a - 1] + u * (arr[a] - arr[a - 1]);
-      tr.x[k] += lerp(rows.dx);
-      tr.z[k] += lerp(rows.dz);
-      tr.vx[k] += lerp(rows.vx);
-      tr.vz[k] += lerp(rows.vz);
-      tr.sigma[k] *= Math.exp(0.5 * lerp(rows.lv));
+      dx[k] = rows.dx[a - 1] + u * (rows.dx[a] - rows.dx[a - 1]);
+      dz[k] = rows.dz[a - 1] + u * (rows.dz[a] - rows.dz[a - 1]);
+      dvx[k] = rows.vx[a - 1] + u * (rows.vx[a] - rows.vx[a - 1]);
+      dvz[k] = rows.vz[a - 1] + u * (rows.vz[a] - rows.vz[a - 1]);
+      sigScale[k] = Math.exp(0.5 * (rows.lv[a - 1] + u * (rows.lv[a] - rows.lv[a - 1])));
+    }
+    perParticipant[i] = { dx, dz, dvx, dvz, sigScale };
+    logits.set(p.id, cutLogit);
+  }
+  const entry = { model, P, H, dt, perParticipant, logits };
+  cachedList.push(entry);
+  return entry;
+}
+
+function applyResidualCorrections(model, worldState, P, nominal, H, dt) {
+  const { perParticipant, logits } = getCachedResidualDeltas(model, worldState, P, H, dt);
+  for (let i = 0; i < P.length; i++) {
+    const d = perParticipant[i];
+    if (!d) continue;
+    const tr = nominal[i];
+    for (let k = 1; k <= H; k++) {
+      tr.x[k] += d.dx[k];
+      tr.z[k] += d.dz[k];
+      tr.vx[k] += d.dvx[k];
+      tr.vz[k] += d.dvz[k];
+      tr.sigma[k] *= d.sigScale[k];
       tr.speed[k] = Math.hypot(tr.vx[k], tr.vz[k]);
     }
-    logits.set(p.id, cutLogit);
   }
   return logits;
 }

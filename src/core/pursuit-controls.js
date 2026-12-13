@@ -14,12 +14,55 @@ export const NITRO_SPEC = Object.freeze({
   maxBoostSpeedMps: 38.5,
 });
 
+const actorSpeedControlMap = new WeakMap();
+
+export function setActorSpeedControlInfo(actor, info) {
+  if (!actor || typeof actor !== "object") return;
+  if (!info) {
+    actorSpeedControlMap.delete(actor);
+    return;
+  }
+  actorSpeedControlMap.set(actor, {
+    scale: Number.isFinite(info.scale) ? info.scale : 1,
+    scope: info.scope === "player" ? "player" : "all",
+  });
+}
+
+export function getActorSpeedControlInfo(body) {
+  if (!body || typeof body !== "object") return null;
+  const specScale = body.spec?.speedControlScale;
+  if (Number.isFinite(specScale)) {
+    return {
+      scale: specScale,
+      scope: body.spec.speedControlScope === "player" ? "player" : "all",
+    };
+  }
+  const mapped = actorSpeedControlMap.get(body);
+  if (mapped) return mapped;
+  if (Number.isFinite(body._speedControlScale)) {
+    return {
+      scale: body._speedControlScale,
+      scope: body._speedControlScope === "player" ? "player" : "all",
+    };
+  }
+  return null;
+}
+
+export function getActorSpeedControlScale(body) {
+  const info = getActorSpeedControlInfo(body);
+  return info ? info.scale : 1;
+}
+
 export function nitroBoostLimits(body) {
   const baseMaxSpeed = body.maxSpeed ?? 9.72;
+  const speedScale = getActorSpeedControlScale(body);
   return body.vehicleModel === KING_LONG_MICROBUS_ID
     ? { maxSpeed: baseMaxSpeed, accelMultiplier: KING_LONG_MICROBUS.nitroAccelerationMultiplier }
     : {
-        maxSpeed: Math.min(NITRO_SPEC.maxBoostSpeedMps, baseMaxSpeed * NITRO_SPEC.speedMultiplier),
+        maxSpeed: Math.min(
+          NITRO_SPEC.maxBoostSpeedMps * speedScale,
+          baseMaxSpeed * NITRO_SPEC.speedMultiplier,
+        ),
         accelMultiplier: NITRO_SPEC.accelMultiplier,
       };
 }

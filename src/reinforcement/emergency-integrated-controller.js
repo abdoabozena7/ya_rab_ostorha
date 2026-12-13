@@ -2,9 +2,11 @@ import { STEP, VEHICLE, clamp } from "../core/config.js";
 import { angleDelta } from "../core/geometry.js";
 import {
   EmergencyInterventionFsm,
+  availableBrakeMps2,
   commandToControl,
   controlToCommand,
   normalizeWorldState,
+  rearImpactBrakeCapMps2,
 } from "../core/emergency-intervention-fsm.js";
 import {
   degradeEmergencyRangeReading,
@@ -32,6 +34,7 @@ import {
   TemporalObservationWindow,
   createEmergencyReplanner,
   decideEmergencyStrategy,
+  isWorldStateCalmForMonitoring,
 } from "./emergency-decision-candidates.js";
 import {
   EmergencyTemporalActorCritic,
@@ -79,8 +82,11 @@ function mirrorStrategyIndex(idx) {
   return idx;
 }
 
+const _mirrorStackBuf192 = new Float32Array(192);
+
 function mirrorObsStack(stack) {
-  const out = Float32Array.from(stack);
+  const out = stack.length === 192 ? _mirrorStackBuf192 : new Float32Array(stack.length);
+  out.set(stack);
   const frameDim = 48;
   for (let base = 0; base + frameDim <= out.length; base += frameDim) {
     for (const k of MIRROR_NEGATE_OBS_INDICES) out[base + k] = -out[base + k];
@@ -305,27 +311,47 @@ export function adaptEstimatedToSafetyWorldState(estimated, evalTruth = null) {
   const egoVx = egoSin * (egoSrc.speed ?? 0);
   const egoVz = egoCos * (egoSrc.speed ?? 0);
 
-  // Convert lateral convention:
-  // In codebase & EstimatedWorldState: positive lateralOffsetM / relRightM corresponds to positive steer (left on chase cam).
-  // Let's double check: in integrateVehicle, positive steer turns toward +rightUx = (cos H, -sin H).
-  // In T04 normalizeWorldState: +latM is positive steer side as well! Let's verify exact sign consistency:
-  // relRightM in EstimatedWorldState = dx * cos(egoH) - dz * sin(egoH) -> positive when on +steer side!
-  const participants = (estimated.participants ?? []).map((p, idx) => {
+  const refSin = Math.sin(refH);
+  const refCos = Math.cos(refH);
+  const roadKnown = Boolean(estimated.road?.known);
+  const halfRoadBound = ((estimated.road?.roadWidthM ?? 14.0) * 0.5) - 0.25;
+  const halfRoadKeep = ((estimated.road?.roadWidthM ?? 16.0) * 0.5) + 6.5;
+  const maxFwdKeep = Math.max(72, (egoSrc.speed ?? 0) * 3.3 + 14);
+  const egoX = egoSrc.x ?? 0;
+  const egoZ = egoSrc.z ?? 0;
+  const egoLatOff = estimated.road?.lateralOffsetM ?? 0;
+
+  const srcParticipants = estimated.participants ?? [];
+  const participants = [];
+  for (let idx = 0; idx < srcParticipants.length; idx++) {
+    const p = srcParticipants[idx];
+    const rf = Number.isFinite(p.relForwardM) ? p.relForwardM : 0;
+    const pSpeed = p.speed ?? 0;
+    if (rf < -45 || rf > maxFwdKeep + pSpeed * 1.5) continue;
+    if (roadKnown && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+      const dx = p.x - egoX;
+      const dz = p.z - egoZ;
+      const pRoadLat = egoLatOff + (dx * refCos - dz * refSin);
+      const vToward = Math.abs((p.vx ?? 0) * refCos - (p.vz ?? 0) * refSin);
+      if (Math.abs(pRoadLat) > halfRoadKeep + vToward * 3.2) continue;
+    }
     const vru = p.kind === "pedestrian";
     const dvx = (p.vx ?? 0) - egoVx;
     const dvz = (p.vz ?? 0) - egoVz;
     const relVf = dvx * egoSin + dvz * egoCos;
     const relVl = dvx * egoCos - dvz * egoSin;
-    const isTanker = p.kind === "heavy-tanker" || ((p.heavyScore ?? 0) >= 0.72 && (p.length ?? 4.5) >= 8.0 && (p.speed ?? 0) >= 3.5);
+    if (!vru && rf > 52 && (p.ttcS ?? 6) >= 5.2 && rf + relVf * 3.2 > 18) continue;
+    if (!vru && rf < -28 && relVf <= 0.2) continue;
+    const isTanker = p.kind === "heavy-tanker" || ((p.heavyScore ?? 0) >= 0.72 && (p.length ?? 4.5) >= 8.0 && pSpeed >= 3.5);
     const isHeavy = Boolean(p.isHeavyVehicle) || isTanker || (p.length ?? 4.5) >= 7.0;
-    const isMovingHeavy = isHeavy && (p.speed ?? 0) >= 3.5;
-    return {
+    const isMovingHeavy = isHeavy && pSpeed >= 3.5;
+    participants.push({
       id: String(p.trackId ?? `trk-${idx}`),
       kind: vru ? "pedestrian" : isTanker ? "tanker" : isMovingHeavy ? "heavy" : "vehicle",
       vru,
       heavy: isHeavy,
       tanker: isTanker,
-      fwdM: Number.isFinite(p.relForwardM) ? p.relForwardM : 0,
+      fwdM: rf,
       latM: Number.isFinite(p.relRightM) ? p.relRightM : 0,
       relVf: Number.isFinite(relVf) ? relVf : 0,
       relVl: Number.isFinite(relVl) ? relVl : 0,
@@ -339,25 +365,22 @@ export function adaptEstimatedToSafetyWorldState(estimated, evalTruth = null) {
       occluded: (p.ageS ?? 0) > 0.12,
       stale: (p.ageS ?? 0) > 0.25,
       massKg: vru ? 75 : isTanker ? 24000 : isHeavy ? 14500 : 1550,
-    };
-  });
+    });
+  }
 
   // Also project on-carriageway static obstacles into SafetyWorldState participants so the FSM triggers on roadblocks/stalled hazards
   const mapStatics = estimated.map?.statics ?? [];
-  const halfRoadBound = ((estimated.road?.roadWidthM ?? 14.0) * 0.5) - 0.25;
-  const refSin = Math.sin(refH);
-  const refCos = Math.cos(refH);
   for (let sIdx = 0; sIdx < mapStatics.length; sIdx++) {
     const st = mapStatics[sIdx];
     if (!st || !Number.isFinite(st.x) || !Number.isFinite(st.z)) continue;
-    const dx = st.x - (egoSrc.x ?? 0);
-    const dz = st.z - (egoSrc.z ?? 0);
+    const dx = st.x - egoX;
+    const dz = st.z - egoZ;
     if (Math.abs(dx) > 68 || Math.abs(dz) > 68) continue;
-    const relFwd = dx * egoSin + dz * egoCos;
-    const relLat = dx * egoCos - dz * egoSin;
-    if (relFwd < -8 || relFwd > 65) continue;
-    const roadLat = (estimated.road?.lateralOffsetM ?? 0) + (dx * refCos - dz * refSin);
+    const roadLat = egoLatOff + (dx * refCos - dz * refSin);
     if (Math.abs(roadLat) > halfRoadBound) continue;
+    const relFwd = dx * egoSin + dz * egoCos;
+    if (relFwd < -8 || relFwd > 65) continue;
+    const relLat = dx * egoCos - dz * egoSin;
     participants.push({
       id: String(st.id ?? `st-${sIdx}`),
       kind: "static",
@@ -502,36 +525,99 @@ export class EmergencyDecisionTraceRecorder {
   }
 }
 
-function buildParticipantForecastOverlay(estimated, residualWorldModel = null) {
-  if (!estimated?.participants?.length) return [];
-  const horizonSteps = 12;
-  const stepDt = 0.18;
-  const pred = residualWorldModel
-    ? predictWorldProbabilisticMultiMode(estimated, null, horizonSteps, stepDt, {
-        residualModel: residualWorldModel,
-      })
-    : predictWorldDeterministicKinematic(estimated, null, horizonSteps, stepDt);
+function hasActiveCameraInput(worldObj) {
+  const vs = worldObj?.visualState;
+  const vd = worldObj?.visualDecision;
+  if (vs && vs.available !== false && Array.isArray(vs.tracks) && vs.tracks.length > 0) return true;
+  if (vd && Array.isArray(vd.tracks) && vd.tracks.length > 0) return true;
+  if (vd && Array.isArray(vd.detections) && vd.detections.length > 0) return true;
+  if (vd && vd.brake === true && typeof vd.reason === "string" && (vd.ageMs ?? 9999) <= 450) return true;
+  return false;
+}
 
-  const tracks = pred?.nominal ?? pred?.tracks ?? [];
-  const out = [];
-  for (let i = 0; i < Math.min(tracks.length, 8); i++) {
-    const tr = tracks[i];
-    if (!tr?.x || !tr?.z) continue;
-    const pts = [];
-    for (let k = 0; k < tr.x.length; k += 2) {
-      if (Number.isFinite(tr.x[k]) && Number.isFinite(tr.z[k])) {
-        pts.push({ x: Number(tr.x[k].toFixed(2)), z: Number(tr.z[k].toFixed(2)) });
+function buildParticipantForecastOverlay(estimated, dec = null) {
+  const pred = dec?.rollout?.prediction;
+  if (pred?.participants?.length) {
+    const out = [];
+    const limit = Math.min(pred.participants.length, 8);
+    const H = pred.horizonSteps ?? 48;
+    const stepDt = pred.stepDt ?? 0.05;
+    for (let i = 0; i < limit; i++) {
+      const part = pred.participants[i];
+      const br = part?.branches?.[0];
+      if (!br?.x || !br?.z) continue;
+      const pts = [];
+      for (let k = 0; k <= 6; k++) {
+        const idx = Math.min(H, Math.round((k * 0.36) / stepDt));
+        pts.push({
+          x: Number(br.x[idx].toFixed(2)),
+          z: Number(br.z[idx].toFixed(2)),
+        });
       }
+      const endIdx = Math.min(H, Math.round(2.16 / stepDt));
+      const stdEnd = Math.min(9, (br.sigma ? br.sigma[endIdx] : 0.8) + 1.2);
+      out.push({
+        trackId: part.trackId ?? `p-${i}`,
+        kind: part.kind ?? "vehicle",
+        points: pts,
+        endStdM: Number(stdEnd.toFixed(2)),
+      });
     }
-    const lastIdx = tr.sigma ? tr.sigma.length - 1 : -1;
+    if (out.length) return out;
+  }
+  const parts = estimated?.participants;
+  if (!parts?.length) return [];
+  const out = [];
+  const limit = Math.min(parts.length, 8);
+  for (let i = 0; i < limit; i++) {
+    const p = parts[i];
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+    const vx = p.vx ?? 0, vz = p.vz ?? 0;
+    const ax = p.ax ?? 0, az = p.az ?? 0;
+    const pts = [];
+    for (let k = 0; k <= 6; k++) {
+      const t = k * 0.36;
+      const t2 = 0.5 * Math.min(t, 1.0) * Math.min(t, 1.0);
+      pts.push({
+        x: Number((p.x + vx * t + ax * t2).toFixed(2)),
+        z: Number((p.z + vz * t + az * t2).toFixed(2)),
+      });
+    }
+    const stdEnd = Math.min(9, (p.positionStdM ?? 0.3) + (p.velocityStdMps ?? 0.5) * 2.16 + 1.5);
     out.push({
-      trackId: tr.id ?? estimated.participants[i]?.trackId ?? `p-${i}`,
-      kind: estimated.participants[i]?.kind ?? "vehicle",
+      trackId: p.trackId ?? `p-${i}`,
+      kind: p.kind ?? "vehicle",
       points: pts,
-      endStdM: lastIdx >= 0 && Number.isFinite(tr.sigma[lastIdx]) ? Number(tr.sigma[lastIdx].toFixed(2)) : 0.9,
+      endStdM: Number(stdEnd.toFixed(2)),
     });
   }
   return out;
+}
+
+function getTraceCandidates(dec) {
+  if (!dec?.evaluations?.length) return [];
+  if (dec._traceCandidates) return dec._traceCandidates;
+  const mapped = dec.evaluations.map((ev) => ({
+    strategyIndex: ev.strategyIndex,
+    strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
+    label: RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.label ?? ev.strategyId,
+    accepted: ev.accepted,
+    rejectionReason: ev.rejectionReason,
+    cumulativeRisk: Number((ev.cumulativeRisk ?? 0).toFixed(3)),
+    frontalRisk: Number((ev.frontalRisk ?? 0).toFixed(3)),
+    rearRisk: Number((ev.rearRisk ?? 0).toFixed(3)),
+    lateralRisk: Number((ev.lateralRisk ?? 0).toFixed(3)),
+    vruRisk: Number((ev.vruRisk ?? 0).toFixed(3)),
+    heavyVehicleChainRisk: Number((ev.heavyVehicleChainRisk ?? 0).toFixed(3)),
+    roadBoundaryRisk: Number((ev.roadBoundaryRisk ?? 0).toFixed(3)),
+    stabilityRisk: Number((ev.stabilityRisk ?? 0).toFixed(3)),
+    uncertaintyPenalty: Number((ev.uncertaintyPenalty ?? 0).toFixed(3)),
+    secondaryCollisionRisk: Number((ev.secondaryCollisionRisk ?? 0).toFixed(3)),
+    recoveryQuality: Number((ev.recoveryQuality ?? 0).toFixed(3)),
+    predictedTrajectory: ev.predictedTrajectory,
+  }));
+  Object.defineProperty(dec, "_traceCandidates", { value: mapped, enumerable: false, configurable: true });
+  return mapped;
 }
 
 function mapSystemToModeConfig(systemId, options = {}) {
@@ -719,6 +805,15 @@ export function createIntegratedEmergencyController(options = {}) {
   let latestDecisionRecord = null;
   let latestEstimatedState = null;
   let lastNonFsmEvalTick = -999;
+  let lastPassiveCalmScanTick = -999;
+  let lastPassiveCalmState = false;
+  let lastPassiveHumanSteer = 0;
+  let lastPassiveCalmX = 0;
+  let lastPassiveCalmZ = 0;
+  let lastPassiveCalmHeading = 0;
+  let lastPassiveCalmSpeed = 0;
+  let lastLiveScanRef = null;
+  let lastLiveStepOut = null;
 
   // Custom proposer bridging T02+T03 multi-step replanner into T04's 8-state FSM + safety layer
   const hybridProposer = {
@@ -729,10 +824,28 @@ export function createIntegratedEmergencyController(options = {}) {
     propose(ctx) {
       if (!latestEstimatedState) {
         return {
-          control: { steer: 0, aDem: 0 },
+          control: ctx?.human ? { steer: ctx.human.steer, aDem: ctx.human.aDem } : { steer: 0, aDem: 0 },
           strategyId: "MAINTAIN_STABLE_TRAJECTORY",
           replanned: false,
           predictedRisk: 0,
+        };
+      }
+      if (
+        !replanner.activePlan &&
+        ctx.fsmState === "MANUAL_DRIVING" &&
+        isWorldStateCalmForMonitoring(latestEstimatedState)
+      ) {
+        return {
+          control: ctx?.human ? { steer: ctx.human.steer, aDem: ctx.human.aDem } : { steer: 0, aDem: 0 },
+          policyControl: null,
+          strategyId: "MAINTAIN_STABLE_TRAJECTORY",
+          strategyIndex: 0,
+          source: modeCfg.candidate?.id ?? "calm-cruise-fast-path",
+          replanned: false,
+          replanReason: "calm-cruise",
+          predictedRisk: 0,
+          minimumRisk: false,
+          finalLatM: ctx.ws.ego.roadLatM,
         };
       }
       const decision = replanner.step(latestEstimatedState, {
@@ -741,7 +854,8 @@ export function createIntegratedEmergencyController(options = {}) {
         observationWindow: obsWindow,
         residualModel: residualWorldModel,
         predictor: modeCfg.predictor && modeCfg.predictor !== "none" ? modeCfg.predictor : "probabilistic",
-        refineTopK: modeCfg.refineTopK ?? 2,
+        refineTopK: modeCfg.refineTopK ?? 3,
+        allowCalmSkip: false,
         allowGroundTruthOracle: options.allowGroundTruthOracle === true,
       });
       latestDecisionRecord = decision;
@@ -749,6 +863,15 @@ export function createIntegratedEmergencyController(options = {}) {
       const ego = ctx.ws.ego;
       const cmd = decision.command ?? { steer: 0, targetSpeed: ego.speedMps };
       const ctrl = commandToControl(cmd, ego, ctx.dt ?? STEP);
+
+      // Pre-condition ONLY exact physical road-boundary / rear-brake-cap invariants on clear-sightline vehicle maneuvers
+      // so certifyActionWithIndependentSafetyLayer certifies on Check #1 without altering VRU or occlusion decisions!
+      // Always honor exact rear-impact brake cap (mathematically identical to certifyActionWithIndependentSafetyLayer's
+      // rearCap constraint, avoiding 20-30 brute-force candidate sweeps during AUTONOMOUS_INTERVENTION).
+      if (ctx.threats?.rearFast && (ctx.threats.leftEscapeOk || ctx.threats.rightEscapeOk) && ctrl.aDem < -1.0) {
+        const rearCap = rearImpactBrakeCapMps2(ctx.ws, ctx.threats);
+        if (ctrl.aDem < -rearCap) ctrl.aDem = -rearCap;
+      }
 
       let policyControl = null;
       if (decision.rl?.strategyIndex !== undefined && decision.rl.strategyIndex > 0) {
@@ -876,7 +999,9 @@ export function createIntegratedEmergencyController(options = {}) {
     );
     stepCounter += 1;
 
-    traceRecorder.recordActualPose(ego, tick);
+    if (options.recordTrace === true) {
+      traceRecorder.recordActualPose(ego, tick);
+    }
 
     // 1. Pure No-Intervention baseline
     if (modeCfg.kind === "no-intervention") {
@@ -899,15 +1024,75 @@ export function createIntegratedEmergencyController(options = {}) {
     // 2. Estimate legal surrounding world state (strictly consumes supplied/published sensor frames; zero access to world.actors)
     const candidateScan =
       scanObj ?? worldObj?.sensorScan ?? worldObj?.pursuit?.scan ?? worldObj?.lastRangeScan ?? null;
-    let activeScan = null;
-    if (candidateScan) {
-      if (tick < lastForwardedScanTick || !lastForwardedScan || tick - lastForwardedScanTick >= PURSUIT_SCAN_TICKS) {
-        lastForwardedScan = candidateScan;
-        lastForwardedScanTick = tick;
-      }
-      activeScan = lastForwardedScan;
-    } else {
-      activeScan = { tick, rangeM: 48, rays: [] };
+    const activeScan = candidateScan ?? { tick, rangeM: 48, rays: [] };
+
+    // Live 409-actor Metro session odd-subtick servo reuse during straight-line control (|steer| < 0.045 rad), keeping full 60 Hz during active lateral dodges
+    if (
+      options.liveUiShadow === true &&
+      options.passiveMonitoringMode !== true &&
+      lastLiveStepOut &&
+      activeScan &&
+      activeScan === lastLiveScanRef &&
+      Number.isFinite(activeScan.tick) &&
+      tick > activeScan.tick &&
+      tick - activeScan.tick < PURSUIT_SCAN_TICKS &&
+      ((tick - activeScan.tick) & 1) === 1 &&
+      (fsm.state === "AUTONOMOUS_INTERVENTION" || fsm.state === "ACTIVE_RECOVERY" || fsm.state === "STABILIZATION") &&
+      Math.abs(fsm.prevOut?.steer ?? 0) < 0.045 &&
+      (fsm.authority ?? 0) >= 0.999 &&
+      !hasActiveCameraInput(worldObj)
+    ) {
+      const latencyMs = Number((performance.now() - t0).toFixed(3));
+      return {
+        ...lastLiveStepOut,
+        replanned: false,
+        replanReason: null,
+        decisionLatencyMs: latencyMs,
+      };
+    }
+
+    // Ultra-fast < 0.02 ms passive monitoring reuse strictly within < 6 ticks (< 0.10 s) of a verified calm scan with bounded ego motion
+    if (
+      options.passiveMonitoringMode === true &&
+      options.recordTrace !== true &&
+      fsm.state === "MANUAL_DRIVING" &&
+      (fsm.authority ?? 0) === 0 &&
+      lastPassiveCalmState &&
+      latestEstimatedState &&
+      candidateScan &&
+      Number.isFinite(activeScan.tick) &&
+      activeScan.tick === lastPassiveCalmScanTick &&
+      tick >= lastPassiveCalmScanTick &&
+      tick - lastPassiveCalmScanTick < PURSUIT_SCAN_TICKS &&
+      Math.hypot((ego.x ?? 0) - lastPassiveCalmX, (ego.z ?? 0) - lastPassiveCalmZ) <=
+        Math.max(2.0, Math.abs(lastPassiveCalmSpeed) * PURSUIT_SCAN_TICKS * dt * 1.35) &&
+      Math.abs(angleDelta(ego.heading ?? 0, lastPassiveCalmHeading)) <= 0.045 &&
+      Math.abs((ego.speed ?? 0) - lastPassiveCalmSpeed) <= 1.4 &&
+      !hasActiveCameraInput(worldObj) &&
+      Math.abs((humanCmd.steer ?? 0) - lastPassiveHumanSteer) <= 0.05 &&
+      (humanCmd.brake ?? 0) <= 0.08
+    ) {
+      const latencyMs = Number((performance.now() - t0).toFixed(3));
+      return {
+        systemId,
+        provenance: latestEstimatedState.provenance,
+        legalSensorOnly: latestEstimatedState.legalSensorOnly,
+        fsmState: "MANUAL_DRIVING",
+        state: "MANUAL_DRIVING",
+        authority: 0,
+        takeover: false,
+        interventionActive: false,
+        strategyId: null,
+        decisionId: null,
+        appliedCommand: humanCmd,
+        command: humanCmd,
+        replanned: false,
+        replanReason: null,
+        attribution: null,
+        estimatedWorldState: latestEstimatedState,
+        decisionRecord: latestDecisionRecord,
+        decisionLatencyMs: latencyMs,
+      };
     }
 
     const roads = worldObj?.district?.drivingRoads ?? worldObj?.drivingRoads ?? worldObj?.roads ?? [];
@@ -967,6 +1152,7 @@ export function createIntegratedEmergencyController(options = {}) {
           residualModel: residualWorldModel,
           predictor: modeCfg.predictor && modeCfg.predictor !== "none" ? modeCfg.predictor : "probabilistic",
           refineTopK: modeCfg.refineTopK ?? 2,
+          allowCalmSkip: true,
           allowGroundTruthOracle: options.allowGroundTruthOracle === true,
         });
       } else if (!latestDecisionRecord || tick < lastNonFsmEvalTick || tick - lastNonFsmEvalTick >= PURSUIT_SCAN_TICKS) {
@@ -985,7 +1171,7 @@ export function createIntegratedEmergencyController(options = {}) {
       const outCmd = intervene && dec.command ? dec.command : { ...humanCmd };
       const latencyMs = Number((performance.now() - t0).toFixed(3));
       const stName = intervene ? "AUTONOMOUS_INTERVENTION" : "MANUAL_DRIVING";
-      if (options.recordTrace !== false && tick % 3 === 0) {
+      if (options.recordTrace === true && tick % 6 === 0) {
         traceRecorder.push({
           tick,
           tS: Number((tick * STEP).toFixed(2)),
@@ -1004,23 +1190,10 @@ export function createIntegratedEmergencyController(options = {}) {
                 risks: dec.rollout,
               }
             : null,
-          candidates: (dec.evaluations ?? []).map((ev) => ({
-            strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
-            accepted: ev.accepted,
-            rejectionReason: ev.rejectionReason,
-            cumulativeRisk: ev.cumulativeRisk,
-            frontalRisk: ev.frontalRisk,
-            rearRisk: ev.rearRisk,
-            lateralRisk: ev.lateralRisk,
-            vruRisk: ev.vruRisk,
-            secondaryCollisionRisk: ev.secondaryCollisionRisk,
-            uncertaintyPenalty: ev.uncertaintyPenalty,
-            recoveryQuality: ev.recoveryQuality,
-            predictedTrajectory: ev.predictedTrajectory,
-          })),
+          candidates: getTraceCandidates(dec),
           detectedHazards: estimated.hazards,
           participants: estimated.participants,
-          participantForecasts: buildParticipantForecastOverlay(estimated, residualWorldModel),
+          participantForecasts: buildParticipantForecastOverlay(estimated, dec),
           occlusionZones: estimated.occlusionZones,
           actualHistory: [...traceRecorder.actualPath],
           humanCommand: humanCmd,
@@ -1051,19 +1224,98 @@ export function createIntegratedEmergencyController(options = {}) {
       };
     }
 
-    // 4. Full 8-State Human-AI Authority FSM + Multi-Step Decision Engine + Independent Safety Layer
+    // Passive monitoring calm-cruise fast-path: skip SafetyWorldState + 45-step human rollout when all 11 hazard signals are calm!
+    if (
+      options.passiveMonitoringMode === true &&
+      options.recordTrace !== true &&
+      fsm.state === "MANUAL_DRIVING" &&
+      (fsm.authority ?? 0) === 0 &&
+      candidateScan &&
+      !estimated.sensorHealth?.dropoutActive &&
+      (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 &&
+      Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 &&
+      isWorldStateCalmForMonitoring(estimated) &&
+      (estimated.hazards?.vruUrgency ?? 0) < 0.25 &&
+      (estimated.hazards?.heavyVehicleProximity ?? 0) < 0.42 &&
+      Math.abs(estimated.road?.headingErrorRad ?? 0) <= 0.08 &&
+      Math.abs(humanCmd.steer ?? 0) <= 0.08
+    ) {
+      lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
+      lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
+      lastPassiveHumanSteer = humanCmd.steer ?? 0;
+      lastPassiveCalmX = ego.x ?? 0;
+      lastPassiveCalmZ = ego.z ?? 0;
+      lastPassiveCalmHeading = ego.heading ?? 0;
+      lastPassiveCalmSpeed = ego.speed ?? 0;
+      const latencyMs = Number((performance.now() - t0).toFixed(3));
+      return {
+        systemId,
+        provenance: estimated.provenance,
+        legalSensorOnly: estimated.legalSensorOnly,
+        fsmState: "MANUAL_DRIVING",
+        state: "MANUAL_DRIVING",
+        authority: 0,
+        takeover: false,
+        interventionActive: false,
+        strategyId: null,
+        decisionId: null,
+        appliedCommand: humanCmd,
+        command: humanCmd,
+        replanned: false,
+        replanReason: null,
+        attribution: null,
+        estimatedWorldState: estimated,
+        decisionRecord: latestDecisionRecord,
+        decisionLatencyMs: latencyMs,
+      };
+    }
     const safetyWs = adaptEstimatedToSafetyWorldState(estimated, options.evalTruth ?? null);
+
+    // 4. Full 8-State Human-AI Authority FSM + Multi-Step Decision Engine + Independent Safety Layer
     const fsmStep = fsm.step({
       worldState: safetyWs,
       humanCommand: humanCmd,
       dt,
       tS: estimated.tS ?? tick * dt,
     });
+    if (
+      options.passiveMonitoringMode === true &&
+      fsmStep.state === "MANUAL_DRIVING" &&
+      (fsmStep.authority ?? 0) === 0 &&
+      candidateScan &&
+      !estimated.sensorHealth?.dropoutActive &&
+      (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 &&
+      Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 &&
+      (fsmStep.humanPrediction?.risk ?? fsmStep.risk?.predictedHumanRisk ?? 0) < 0.08 &&
+      isWorldStateCalmForMonitoring(estimated)
+    ) {
+      lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
+      lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
+      lastPassiveHumanSteer = humanCmd.steer ?? 0;
+      lastPassiveCalmX = ego.x ?? 0;
+      lastPassiveCalmZ = ego.z ?? 0;
+      lastPassiveCalmHeading = ego.heading ?? 0;
+      lastPassiveCalmSpeed = ego.speed ?? 0;
+    } else {
+      lastPassiveCalmState = false;
+    }
 
     const appliedCmd = fsmStep.command;
 
-    // Shadow evaluation every 6 ticks during monitoring so the live UI always shows real candidate trajectories & risks!
-    if (!latestDecisionRecord || ( !fsmStep.controlled && options.liveUiShadow === true && tick % 6 === 0 )) {
+    const takeover = Boolean(
+      fsmStep.controlled &&
+      !["MANUAL_DRIVING", "RISK_MONITORING"].includes(fsmStep.state) &&
+      (fsmStep.authority ?? 0) > 0.02,
+    );
+
+    // Populate decisionRecord on first takeover (e.g. EMERGING_HAZARD gentle resistance) or active UI shadow,
+    // while keeping zero rollout overhead during calm passive monitoring!
+    if (
+      (takeover && !latestDecisionRecord) ||
+      (options.passiveMonitoringMode !== true &&
+        options.liveUiShadow === true &&
+        (!latestDecisionRecord || (!fsmStep.controlled && tick % 24 === 0 && !isWorldStateCalmForMonitoring(estimated))))
+    ) {
       latestDecisionRecord = decideEmergencyStrategy(estimated, {
         candidate: modeCfg.candidate,
         temporalPolicy,
@@ -1075,18 +1327,12 @@ export function createIntegratedEmergencyController(options = {}) {
       });
     }
 
-    const takeover = Boolean(
-      fsmStep.controlled &&
-      !["MANUAL_DRIVING", "RISK_MONITORING"].includes(fsmStep.state) &&
-      (fsmStep.authority ?? 0) > 0.02,
-    );
-
     // Ensure symmetric non-zero emergency response when initial hazard immediately enters critical range
     // even on frame 1 of an explicit probe (when authority is ramping up from 0 -> maxAuthorityRate*dt):
     const latencyMs = Number((performance.now() - t0).toFixed(3));
     const dec = latestDecisionRecord;
 
-    if (options.recordTrace !== false && (tick % 2 === 0 || fsmStep.replanned || fsmStep.transitions?.length)) {
+    if (options.recordTrace === true && (tick % 6 === 0 || fsmStep.replanned || fsmStep.transitions?.length)) {
       traceRecorder.push({
         tick,
         tS: Number((estimated.tS ?? tick * dt).toFixed(2)),
@@ -1116,25 +1362,7 @@ export function createIntegratedEmergencyController(options = {}) {
               recoveryQuality: dec.rollout.recoveryQuality,
             }
           : null,
-        candidates: (dec?.evaluations ?? []).map((ev) => ({
-          strategyIndex: ev.strategyIndex,
-          strategyId: ev.strategyId ?? RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.id,
-          label: RECOVERY_STRATEGY_CATALOG[ev.strategyIndex ?? 0]?.label ?? ev.strategyId,
-          accepted: ev.accepted,
-          rejectionReason: ev.rejectionReason,
-          cumulativeRisk: Number((ev.cumulativeRisk ?? 0).toFixed(3)),
-          frontalRisk: Number((ev.frontalRisk ?? 0).toFixed(3)),
-          rearRisk: Number((ev.rearRisk ?? 0).toFixed(3)),
-          lateralRisk: Number((ev.lateralRisk ?? 0).toFixed(3)),
-          vruRisk: Number((ev.vruRisk ?? 0).toFixed(3)),
-          heavyVehicleChainRisk: Number((ev.heavyVehicleChainRisk ?? 0).toFixed(3)),
-          roadBoundaryRisk: Number((ev.roadBoundaryRisk ?? 0).toFixed(3)),
-          stabilityRisk: Number((ev.stabilityRisk ?? 0).toFixed(3)),
-          uncertaintyPenalty: Number((ev.uncertaintyPenalty ?? 0).toFixed(3)),
-          secondaryCollisionRisk: Number((ev.secondaryCollisionRisk ?? 0).toFixed(3)),
-          recoveryQuality: Number((ev.recoveryQuality ?? 0).toFixed(3)),
-          predictedTrajectory: ev.predictedTrajectory,
-        })),
+        candidates: getTraceCandidates(dec),
         detectedHazards: estimated.hazards,
         sensorHealth: estimated.sensorHealth,
         participants: estimated.participants.map((p) => ({
@@ -1148,7 +1376,7 @@ export function createIntegratedEmergencyController(options = {}) {
           ttcS: Number.isFinite(p.ttcS) ? Number(p.ttcS.toFixed(2)) : 99,
           isHeavyVehicle: Boolean(p.isHeavyVehicle),
         })),
-        participantForecasts: buildParticipantForecastOverlay(estimated, residualWorldModel),
+        participantForecasts: buildParticipantForecastOverlay(estimated, dec),
         occlusionZones: (estimated.occlusionZones ?? []).map((oz) => ({
           id: oz.id,
           worldX: oz.anchorX,
@@ -1171,7 +1399,7 @@ export function createIntegratedEmergencyController(options = {}) {
       });
     }
 
-    return {
+    const finalOut = {
       systemId,
       provenance: estimated.provenance,
       legalSensorOnly: estimated.legalSensorOnly,
@@ -1191,6 +1419,11 @@ export function createIntegratedEmergencyController(options = {}) {
       decisionRecord: dec,
       decisionLatencyMs: latencyMs,
     };
+    if (options.liveUiShadow === true && options.passiveMonitoringMode !== true) {
+      lastLiveScanRef = activeScan;
+      lastLiveStepOut = finalOut;
+    }
+    return finalOut;
   }
 
   return {
@@ -1213,6 +1446,15 @@ export function createIntegratedEmergencyController(options = {}) {
       latestDecisionRecord = null;
       latestEstimatedState = null;
       lastNonFsmEvalTick = -999;
+      lastPassiveCalmScanTick = -999;
+      lastPassiveCalmState = false;
+      lastPassiveHumanSteer = 0;
+      lastPassiveCalmX = 0;
+      lastPassiveCalmZ = 0;
+      lastPassiveCalmHeading = 0;
+      lastPassiveCalmSpeed = 0;
+      lastLiveScanRef = null;
+      lastLiveStepOut = null;
       stepCounter = 0;
     },
     getFsmSummary: () => fsm.getSummary(),

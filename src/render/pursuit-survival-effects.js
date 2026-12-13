@@ -88,6 +88,14 @@ export function createSurvivalEffects(parent) {
     mesh.frustumCulled = false;
     mesh.raycast = noRaycast;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    pose.position.set(0, -50, 0);
+    pose.rotation.set(0, 0, 0);
+    pose.scale.set(0.001, 0.001, 0.001);
+    pose.updateMatrix();
+    mesh.setMatrixAt(0, pose.matrix);
+    mesh.setColorAt(0, tint.setHex(0xffffff));
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    mesh.userData.prewarmInstanceCount = 1;
     layer.add(mesh);
     batches.push(mesh);
     return mesh;
@@ -299,6 +307,7 @@ export function createSurvivalEffects(parent) {
   }
   return {
     layer,
+    batches,
     appearance,
     update,
     diagnostics,

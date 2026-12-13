@@ -408,6 +408,9 @@ vec2 edgeSmoothingOffset(vec2 uv, vec3 center) {
 }
 
 vec3 sampleSceneRadial(vec2 uv) {
+if (uEdgeSmoothing < 0.5 && uStreak <= 1e-5 && uFringe <= 1e-5) {
+  return texture2D(tDiffuse, uv).rgb;
+}
   vec2 radialVec = uCenter - uv;
   float radialDist = length(radialVec);
   float edgeWeight = smoothstep(0.30, 0.96, radialDist);
@@ -417,6 +420,9 @@ vec3 sampleSceneRadial(vec2 uv) {
   float fringeAmt = uFringe * fringeScale * edgeWeight;
   bool noLensShift = streakAmt <= 1e-5 && fringeAmt <= 1e-5;
 
+if (uEdgeSmoothing < 0.5 && noLensShift) {
+  return texture2D(tDiffuse, uv).rgb;
+}
   if (uEdgeSmoothing > 0.5) {
     vec3 center = texture2D(tDiffuse, uv).rgb;
     vec2 offset = edgeSmoothingOffset(uv, center);
@@ -747,7 +753,10 @@ void main() {
   }
 
   vec3 rawSample = sampleSceneRadial(sampleUv);
-  rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample) + dropAdd;
+  if (uGlowGain > 0.0005) {
+    rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample);
+  }
+  rawSample += dropAdd;
 
   if (uCelMode > 0.5) {
     float sparkProbeR = uLinearInput > 0.5 ? rawSample.r : smoothstep(0.92, 1.0, rawSample.r) * 1.8;
@@ -756,7 +765,7 @@ void main() {
     vec3 col = uFilmGrade >= 0.5
       ? evaluateVibrantCelGrade(rawSample)
       : evaluateNeutralLinearToSrgb(rawSample);
-    float outline = evaluateGraphicNovelOutline(vUv);
+    float outline = uOutlineStrength > 0.001 ? evaluateGraphicNovelOutline(vUv) : 0.0;
     if (outline > 0.001) {
       col = mix(col, uInkColor, outline * (1.0 - incandescentSpark * 0.78));
     }
@@ -979,6 +988,7 @@ export function createCinematicPost(renderer, options = {}) {
   let outlineStrength = defaultOutlineStrength;
   let speedLinesStrength = 0;
   let disposed = false;
+  let hasValidTargetFrame = false;
   let sceneCalls = 0;
   let sceneTriangles = 0;
   let postCalls = enabled ? 1 : 0;
@@ -1059,6 +1069,7 @@ export function createCinematicPost(renderer, options = {}) {
     if (nextW === width && nextH === height) return;
     width = nextW;
     height = nextH;
+    hasValidTargetFrame = false;
     target.setSize(width, height);
     uniforms.tDiffuse.value = target.texture;
     if (target.depthTexture) {
@@ -1205,9 +1216,15 @@ export function createCinematicPost(renderer, options = {}) {
 
     try {
       applySampleBudget(edgeSmoothing);
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.setRenderTarget(target);
-      measureSceneRender(scene, camera);
+      if (!state.reuseSceneTarget || !hasValidTargetFrame) {
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.setRenderTarget(target);
+        measureSceneRender(scene, camera);
+        hasValidTargetFrame = true;
+      } else {
+        sceneCalls = 0;
+        sceneTriangles = 0;
+      }
 
       renderer.toneMapping = prevToneMapping;
       renderer.setRenderTarget(null);

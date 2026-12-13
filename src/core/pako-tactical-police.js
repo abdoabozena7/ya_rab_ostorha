@@ -59,6 +59,11 @@ let _roadDistCar = new Float64Array(128);
 let _ovCandX = new Float64Array(256);
 let _ovCandZ = new Float64Array(256);
 let _ovCandReach = new Float64Array(256);
+let _ovVehX = new Float64Array(128);
+let _ovVehZ = new Float64Array(128);
+let _ovVehVx = new Float64Array(128);
+let _ovVehVz = new Float64Array(128);
+let _ovVehReach = new Float64Array(128);
 const _ovActors = [];
 const _ovPeds = [];
 const _ovVehs = [];
@@ -1324,10 +1329,13 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
   if (Number.isSafeInteger(world.tick)) {
     const cached = overtakeDecisionCache.get(car);
+    const p = world.player;
+    const dSq = p ? (car.x - p.x) ** 2 + (car.z - p.z) ** 2 : 0;
+    const maxAge = dSq > 36 * 36 ? 6 : 3;
     if (
       cached &&
       world.tick > cached.tick &&
-      world.tick - cached.tick <= 3 &&
+      world.tick - cached.tick <= maxAge &&
       cached.actorsLen === (world.actors?.length ?? 0) &&
       Math.abs(cached.base - base) <= 0.08
     ) {
@@ -1520,6 +1528,28 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
 
   if (!blockerFound) return saveOvertake(null);
 
+  if (_ovVehX.length < vehicleCount) {
+    const vCap = vehicleCount * 2;
+    _ovVehX = new Float64Array(vCap);
+    _ovVehZ = new Float64Array(vCap);
+    _ovVehVx = new Float64Array(vCap);
+    _ovVehVz = new Float64Array(vCap);
+    _ovVehReach = new Float64Array(vCap);
+  }
+  for (let v = 0; v < vehicleCount; v++) {
+    const veh = vehicles[v];
+    _ovVehX[v] = veh.x;
+    _ovVehZ[v] = veh.z;
+    const h = veh.heading ?? 0;
+    const spd = veh.speed;
+    const moving = Number.isFinite(spd) && spd !== 0;
+    _ovVehVx[v] = Number.isFinite(veh.vx) ? veh.vx : moving ? Math.sin(h) * spd : 0;
+    _ovVehVz[v] = Number.isFinite(veh.vz) ? veh.vz : moving ? Math.cos(h) * spd : 0;
+    const vw = veh.width ?? VEHICLE.width;
+    const vl = veh.length ?? VEHICLE.length;
+    _ovVehReach[v] = probeHalfSpan + (Math.abs(vw) + Math.abs(vl)) * 0.5 + 0.5;
+  }
+
   const candidateSteers = _ovSteers;
   let steerCount = 0;
   for (let i = 0; i <= OVERTAKE_STEER_OFFSETS.length; i++) {
@@ -1639,14 +1669,38 @@ export function tacticalTrafficOvertake(world, car, baseSteer, desiredSpeed) {
         }
         if (!clear) break;
 
-        for (let v = 0; v < vehicles.length; v++) {
+        for (let v = 0; v < vehicleCount; v++) {
+          const vReach = _ovVehReach[v];
+          const vx0 = _ovVehX[v], vz0 = _ovVehZ[v];
+          const vxT = vx0 + _ovVehVx[v] * elapsed, vzT = vz0 + _ovVehVz[v] * elapsed;
+          const nearNow = Math.abs(prX - vx0) <= vReach && Math.abs(prZ - vz0) <= vReach;
+          const nearMoved = Math.abs(prX - vxT) <= vReach && Math.abs(prZ - vzT) <= vReach;
+          if (!nearNow && !nearMoved) continue;
           const veh = vehicles[v];
-          if (
-            gapBetween(probe, veh) < 0.42 ||
-            gapBetween(probe, advanceActorPose(veh, elapsed)) < 0.42
-          ) {
+          if (nearNow && gapBetween(probe, veh) < 0.42) {
             clear = false;
             break;
+          }
+          if (nearMoved) {
+            if (_ovVehVx[v] === 0 && _ovVehVz[v] === 0) {
+              if (!nearNow && gapBetween(probe, veh) < 0.42) {
+                clear = false;
+                break;
+              }
+            } else {
+              movedActorScratch.x = vxT;
+              movedActorScratch.z = vzT;
+              movedActorScratch.heading = veh.heading ?? 0;
+              movedActorScratch.width = veh.width;
+              movedActorScratch.length = veh.length;
+              movedActorScratch.radius = veh.radius;
+              movedActorScratch.type = veh.type;
+              movedActorScratch.kind = veh.kind;
+              if (gapBetween(probe, movedActorScratch) < 0.42) {
+                clear = false;
+                break;
+              }
+            }
           }
         }
         if (!clear) break;

@@ -30,8 +30,16 @@ export function startPursuitDecision(world, { source, policyId = null, status = 
     .filter(track => typeof track?.kind === "string" && track.kind !== "static")
     .slice(0, 16).map(track => ({ ...track, forecast: forecastPursuitSurface(track) })) : [];
   const sampleTick = Number.isSafeInteger(scan?.tick) ? scan.tick : null;
-  const returns = Array.isArray(scan?.rays) ? scan.rays.flatMap((ray, i) =>
-    ray && ray.kind !== "none" && Number.isFinite(ray.rangeM) ? [[i, ray.kind, ray.rangeM]] : []) : [];
+  const returns = [];
+  if (Array.isArray(scan?.rays)) {
+    const rays = scan.rays;
+    for (let i = 0; i < rays.length; i++) {
+      const ray = rays[i];
+      if (ray && ray.kind !== "none" && Number.isFinite(ray.rangeM)) {
+        returns.push([i, ray.kind, ray.rangeM]);
+      }
+    }
+  }
   const route = pursuit.route;
   return { tick: world.tick, timeS: world.tick * STEP, recordedAt: new Date().toISOString(),
     phase: pursuit.phase, paused, source, policyId, status,

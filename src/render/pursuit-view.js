@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CAIRO_ATLAS_WHITE_UV } from "./cairo-vehicle-plates.js";
 import { createSurvivalEffects } from "./pursuit-survival-effects.js";
 import { applyTrafficCrashDamage, prewarmTrafficCrashDamage } from "./unified-traffic-model.js";
 import { DRIVE_PALETTE } from "./cel-art-direction.js";
@@ -118,13 +119,14 @@ function splitPaint(points, signedDistance) {
 function twoToneShell(source, unitType = "cruiser") {
   // The procedural traffic shell is a non-indexed, flat-normal color buffer.
   // Substitute a patrol-only buffer; the residency pool keeps its exact source.
-  const { position, normal, color } = source.attributes;
+  const { position, normal, color, uv } = source.attributes;
   if (!position || !normal || !color || source.index || !source.boundingBox) return null;
   const { min, max } = source.boundingBox;
   const height = max.y - min.y, length = max.z - min.z;
   const centerZ = (max.z + min.z) / 2;
   if (!positive(height) || !positive(length)) return null;
   const read = (attribute, i) => [attribute.getX(i), attribute.getY(i), attribute.getZ(i)];
+  const readUv = uv ? (i) => [uv.getX(i), uv.getY(i)] : null;
   // Find highest upward-facing painted body vertex, skipping dark TRIM roof rails (linear maxRGB < 0.05) on SUVs!
   let top = -1;
   let bestY = -Infinity;
@@ -145,20 +147,27 @@ function twoToneShell(source, unitType = "cruiser") {
   const isSwat = unitType === "swat";
   const ink = new THREE.Color(isSwat ? 0x263a56 : 0x2b4263).toArray();
   const chalk = new THREE.Color(DRIVE_PALETTE.policeCrispWhite).toArray();
-  const positions = [], normals = [], colors = [];
-  const emit = (points, n, rgb) => {
-    for (let i = 1; i < points.length - 1; i++)
-      for (const point of [points[0], points[i], points[i + 1]]) {
+  const positions = [], normals = [], colors = [], uvs = [];
+  const emit = (points, n, rgb, triUvs = null) => {
+    for (let i = 1; i < points.length - 1; i++) {
+      const idxs = [0, i, i + 1];
+      for (const k of idxs) {
+        const point = points[k];
         positions.push(...point);
         normals.push(...n);
         colors.push(...rgb);
+        if (readUv) {
+          const u = triUvs?.[k] ?? CAIRO_ATLAS_WHITE_UV;
+          uvs.push(u[0], u[1]);
+        }
       }
+    }
   };
   for (let i = 0; i < position.count; i += 3) {
     const points = [read(position, i), read(position, i + 1), read(position, i + 2)];
     const n = read(normal, i), rgb = read(color, i);
     if (!colorsMatch(rgb, base)) {
-      emit(points, n, rgb); // Retain windows, roof rails, running gear, handles, and lamps.
+      emit(points, n, rgb, readUv ? [readUv(i), readUv(i + 1), readUv(i + 2)] : null); // Retain windows, roof rails, running gear, handles, plates, and lamps.
       continue;
     }
     const y = (points.reduce((sum, p) => sum + p[1], 0) / 3 - min.y) / height;
@@ -188,10 +197,12 @@ function twoToneShell(source, unitType = "cruiser") {
       emit(points, n, ink);
     }
   }
-  return new THREE.BufferGeometry()
+  const geom = new THREE.BufferGeometry()
     .setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
     .setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3))
     .setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  if (readUv) geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  return geom;
 }
 
 function diffuserProfile() {
@@ -215,7 +226,9 @@ function diffuserProfile() {
   return profile;
 }
 
-function fitPatrolKit(kit, source, actorRoot, actor, style) {
+const _patrolRoofMetricsCache = new WeakMap();
+
+function measurePatrolSourceMetrics(source, actorRoot) {
   actorRoot.updateWorldMatrix(true, true);
   const toLocal = actorRoot.matrixWorld.clone().invert();
   const bounds = new THREE.Box3();
@@ -229,9 +242,45 @@ function fitPatrolKit(kit, source, actorRoot, actor, style) {
     pick.push(part);
     if (part.material?.name === "paint") painted.push(part);
   });
-  if (bounds.isEmpty()) return false;
+  if (bounds.isEmpty()) return null;
   const size = bounds.getSize(new THREE.Vector3());
   const center = bounds.getCenter(new THREE.Vector3());
+  if (!positive(size.x) || !positive(size.y) || !positive(size.z)) return null;
+  const probeZ = center.z - size.z * 0.055;
+  let roofTopY = bounds.max.y;
+  const roofRay = new THREE.Raycaster(
+    new THREE.Vector3(center.x, bounds.max.y + 0.6, probeZ).applyMatrix4(actorRoot.matrixWorld),
+    new THREE.Vector3(0, -1, 0).transformDirection(actorRoot.matrixWorld).normalize(),
+    0.01,
+    1.4,
+  );
+  const roofHit = roofRay.intersectObjects(pick, false)[0];
+  if (roofHit) {
+    const localHitY = roofHit.point.clone().applyMatrix4(toLocal).y;
+    if (localHitY > bounds.min.y + size.y * 0.72) roofTopY = localHitY;
+  }
+  return { bounds, size, center, roofTopY, toLocal, pick, painted };
+}
+
+function fitPatrolKit(kit, source, actorRoot, actor, style) {
+  const cacheGeom = kit.liveryShell ? (kit.originalShell ?? kit.liveryShell.geometry) : null;
+  let metrics = cacheGeom ? _patrolRoofMetricsCache.get(cacheGeom) : null;
+  if (!metrics) {
+    const measured = measurePatrolSourceMetrics(source, actorRoot);
+    if (!measured) return false;
+    if (cacheGeom) {
+      metrics = {
+        size: measured.size,
+        center: measured.center,
+        minY: measured.bounds.min.y,
+        roofTopY: measured.roofTopY,
+      };
+      _patrolRoofMetricsCache.set(cacheGeom, metrics);
+    } else {
+      metrics = measured;
+    }
+  }
+  const { size, center, roofTopY } = metrics;
   const width = Math.min(size.x, actor.width);
   const length = Math.min(size.z, actor.length);
   if (!positive(width) || !positive(length) || !positive(size.y)) return false;
@@ -242,20 +291,6 @@ function fitPatrolKit(kit, source, actorRoot, actor, style) {
   const barHeight = size.y * (cinematic ? 0.026 : 0.055);
   const lensHeight = size.y * (cinematic ? 0.052 : rush ? 0.112 : 0.084);
   const barZ = center.z - length * 0.055;
-
-  // Measure actual centerline roof height so SUV roof rails never float the lightbar in mid-air!
-  let roofTopY = bounds.max.y;
-  const roofRay = new THREE.Raycaster(
-    new THREE.Vector3(center.x, bounds.max.y + 0.6, barZ).applyMatrix4(actorRoot.matrixWorld),
-    new THREE.Vector3(0, -1, 0).transformDirection(actorRoot.matrixWorld).normalize(),
-    0.01,
-    1.4,
-  );
-  const roofHit = roofRay.intersectObjects(pick, false)[0];
-  if (roofHit) {
-    const localHitY = roofHit.point.clone().applyMatrix4(toLocal).y;
-    if (localHitY > bounds.min.y + size.y * 0.72) roofTopY = localHitY;
-  }
 
   kit.housing.scale.set(barWidth, barHeight, barDepth);
   kit.housing.position.set(center.x, roofTopY + barHeight * 0.5, barZ);
@@ -275,6 +310,7 @@ function fitPatrolKit(kit, source, actorRoot, actor, style) {
     kit.stripe.visible = false;
     return true;
   }
+  const { bounds, toLocal, pick, painted } = metrics;
   // Project the door stripe to the mounted mesh rather than inventing a box
   // outside its doors. Refit only when the real body replaces the fallback.
   const ray = new THREE.Raycaster();
@@ -464,7 +500,7 @@ export function createPursuitView(scene, world) {
     root.visible = false;
     const housing = new THREE.Mesh(box, paints.casing);
     housing.name = "pursuit-lightbar-housing";
-    housing.castShadow = true;
+    housing.castShadow = false;
     const lenses = staticLenses.map(material => new THREE.Mesh(box, material));
     for (const [i, lens] of lenses.entries())
       lens.name = i ? "pursuit-lightbar-red" : "pursuit-lightbar-blue";
@@ -719,10 +755,11 @@ export function createPursuitView(scene, world) {
         const healthLoss = positive(actor.maxHealth) && finite(actor.health)
           ? THREE.MathUtils.clamp((actor.maxHealth - actor.health) / actor.maxHealth, 0, 1)
           : 0;
-        const frontDmg = Math.max(hitSpec?.front ?? 0, wrecked ? 0.72 : healthLoss * 0.65);
-        const rearDmg = hitSpec?.rear ?? 0;
-        const leftDmg = hitSpec?.left ?? 0;
-        const rightDmg = hitSpec?.right ?? 0;
+        const q = (v) => (v <= 0.005 ? 0 : Math.round(v * 40) / 40);
+        const frontDmg = q(Math.max(hitSpec?.front ?? 0, wrecked ? 0.72 : healthLoss * 0.65));
+        const rearDmg = q(hitSpec?.rear ?? 0);
+        const leftDmg = q(hitSpec?.left ?? 0);
+        const rightDmg = q(hitSpec?.right ?? 0);
         const damage = kit.damage;
         if (damage.front !== frontDmg || damage.rear !== rearDmg || damage.left !== leftDmg ||
             damage.right !== rightDmg || damage.wrecked !== wrecked) {
@@ -831,21 +868,34 @@ export function createPursuitView(scene, world) {
     contactCircle.dispose();
     for (const paint of Object.values(paints)) paint.dispose();
     survivalEffects?.dispose();
+    prewarmHaloMat?.dispose();
+    prewarmHaloMat = null;
     for (const pair of rushLenses ?? []) for (const lens of pair) lens.dispose();
     for (const lens of new Set(cinematicLenses?.flat())) lens.dispose();
   }
 
   let prewarmedDefaultShells = false;
+  let prewarmHaloMat = null;
+  const prewarmLiveryMaterials = new Set();
   function prewarmMaterials(targetGroup, metroModels = null) {
     if (disposed || !targetGroup) return () => {};
+    survivalEffects ??= createSurvivalEffects(layer);
+    const prevSurvVis = survivalEffects.layer.visible;
+    const savedSurvCounts = [];
+    survivalEffects.layer.visible = true;
+    for (const b of survivalEffects.batches ?? EMPTY) {
+      savedSurvCounts.push([b, b.count]);
+      if (b.count === 0) b.count = 1;
+    }
     if (metroModels?.acquire && !prewarmedDefaultShells) {
       prewarmedDefaultShells = true;
       for (const [kind, width, length, height] of [
-        ["sedan", 1.9, 4.5, 1.47], ["suv", 2.0, 4.7, 1.84], ["van", 2.05, 5.1, 2.05],
+        ["sedan", 1.9, 4.5, 1.47], ["taxi", 1.9, 4.5, 1.47], ["suv", 2.0, 4.7, 1.84],
+        ["van", 2.05, 5.1, 2.05], ["pickup", 2.0, 5.0, 1.82], ["truck", 2.35, 6.2, 2.55],
       ]) prewarmActorShell({ kind, phase: 0, width, length, height }, metroModels);
     }
-    const tempDisposables = [];
-    const haloMat = new THREE.SpriteMaterial({
+    // Keep prewarmHaloMat alive until pursuitView.dispose() so Three.js never evicts the compiled SpriteMaterial program!
+    prewarmHaloMat ??= new THREE.SpriteMaterial({
       map: sharedGlowTexture(),
       color: 0x3b9eff,
       transparent: true,
@@ -854,15 +904,16 @@ export function createPursuitView(scene, world) {
       depthWrite: false,
       toneMapped: false,
     });
-    tempDisposables.push(haloMat);
-    const haloSprite = new THREE.Sprite(haloMat);
+    const haloSprite = new THREE.Sprite(prewarmHaloMat);
     targetGroup.add(haloSprite);
+    const diffGeom = (diffuser ??= diffuserProfile());
     for (const mat of [
       paints.casing,
       paints.centerMount,
       paints.coolLens,
       paints.warmLens,
       paints.trim,
+      paints.shoulder,
       paints.closure,
       paints.gtaPatrol,
       paints.gtaInterceptor,
@@ -878,13 +929,29 @@ export function createPursuitView(scene, world) {
       const m2 = new THREE.Mesh(box, mat);
       m2.castShadow = true;
       m2.receiveShadow = true;
-      targetGroup.add(m1, m2);
+      const m3 = new THREE.Mesh(diffGeom, mat);
+      m3.castShadow = true;
+      m3.receiveShadow = true;
+      targetGroup.add(m1, m2, m3);
+    }
+    const firstLiveryGeom = patrolShells.values().next().value ?? null;
+    if (firstLiveryGeom && prewarmLiveryMaterials.size > 0) {
+      for (const lMat of prewarmLiveryMaterials) {
+        const lm1 = new THREE.Mesh(firstLiveryGeom, lMat);
+        lm1.castShadow = false;
+        lm1.receiveShadow = false;
+        const lm2 = new THREE.Mesh(firstLiveryGeom, lMat);
+        lm2.castShadow = true;
+        lm2.receiveShadow = true;
+        targetGroup.add(lm1, lm2);
+      }
     }
     const refl = new THREE.Mesh(warningStripes, paints.reflector);
     const ring = new THREE.Mesh(contactCircle, paints.contact);
     targetGroup.add(refl, ring);
     return () => {
-      for (const d of tempDisposables) d.dispose();
+      for (const [b, cnt] of savedSurvCounts) b.count = cnt;
+      if (survivalEffects) survivalEffects.layer.visible = prevSurvVis;
     };
   }
 
@@ -893,7 +960,25 @@ export function createPursuitView(scene, world) {
     try {
       const sample = metroModels.acquire(actor);
       const shell = sample?.visual?.getObjectByName?.("traffic-shell");
-      if (shell?.isMesh && shell.geometry) liveryFor(shell.geometry);
+      if (shell?.isMesh && shell.geometry) {
+        if (shell.material) prewarmLiveryMaterials.add(shell.material);
+        liveryFor(shell.geometry, "cruiser");
+        liveryFor(shell.geometry, "swat");
+        if (!_patrolRoofMetricsCache.has(shell.geometry) && sample.visual) {
+          const holder = new THREE.Group();
+          holder.add(sample.visual);
+          const measured = measurePatrolSourceMetrics(sample.visual, holder);
+          if (measured) {
+            _patrolRoofMetricsCache.set(shell.geometry, {
+              size: measured.size,
+              center: measured.center,
+              minY: measured.bounds.min.y,
+              roofTopY: measured.roofTopY,
+            });
+          }
+          holder.remove(sample.visual);
+        }
+      }
       if (sample?.entry) metroModels.release(sample.entry);
     } catch {
       // ignore fallback mock models

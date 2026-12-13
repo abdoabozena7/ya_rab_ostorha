@@ -2642,10 +2642,23 @@ function sweptContactBoundsInto({ a, next, radius }, out, offset) {
   out[offset + 3] = Math.max(a.z, next.z) + z;
 }
 
-function indexStaticSpan(grid, left, right, bottom, top, i) {
+function indexStaticSpan(grid, left, right, bottom, top, i, populateMap = true) {
   const { cells, flatCells, touched } = grid;
   const useFlat = left >= -CONTACT_GRID_HALF && right < CONTACT_GRID_HALF &&
     bottom >= -CONTACT_GRID_HALF && top < CONTACT_GRID_HALF;
+  if (useFlat && !populateMap) {
+    for (let x = left; x <= right; x++) {
+      const rowBase = (x + CONTACT_GRID_HALF) << 8;
+      for (let z = bottom; z <= top; z++) {
+        const idx = rowBase | (z + CONTACT_GRID_HALF);
+        let flat = flatCells[idx];
+        if (!flat) flatCells[idx] = flat = [];
+        if (!flat.length) touched.push(flat);
+        flat.push(i);
+      }
+    }
+    return;
+  }
   for (let x = left; x <= right; x++) {
     let row = cells.get(x);
     if (!row) cells.set(x, row = new Map());
@@ -2730,10 +2743,21 @@ function sameStatic(entry, body) {
 const CONTACT_GRID_HALF = 128;
 const CONTACT_GRID_DIM = 256;
 
-function dispatchStaticContacts(world) {
+function dispatchStaticContacts(world, tacticalV5 = false) {
   const { statics } = world;
   const last = staticContactGrids.get(world);
   if (world.pursuit?.crazy && last?.index === world.staticIndex && last.activeCount === statics.length) return last;
+  if (tacticalV5 && statics.length > 500 && !last?.active && last?.index === world.staticIndex &&
+      last.staticsRef === statics && last.entries.length === statics.length) {
+    let tailOk = true;
+    for (let i = statics.length - 4; i < statics.length; i++) {
+      if (!sameStatic(last.entries[i], statics[i])) {
+        tailOk = false;
+        break;
+      }
+    }
+    if (tailOk) return last;
+  }
   if (world.pursuit?.crazy?.parking && last && statics.length < last.activeCount) {
     const active = new Uint8Array(last.entries.length);
     const byId = new Map();
@@ -2776,6 +2800,7 @@ function dispatchStaticContacts(world) {
   touched.length = 0;
   entryIndex.clear();
   byId.clear();
+  let needMapCells = false;
   for (let i = 0; i < statics.length; i++) {
     const a = statics[i];
     let entry = entries[i];
@@ -2805,15 +2830,27 @@ function dispatchStaticContacts(world) {
     if (plan.erased !== undefined) delete plan.erased;
     if (plan.impulse !== undefined) delete plan.impulse;
     const box = bounds[i];
-    indexStaticSpan(next, Math.floor(box[0] / CONTACT_CELL_M), Math.floor(box[1] / CONTACT_CELL_M),
-      Math.floor(box[2] / CONTACT_CELL_M), Math.floor(box[3] / CONTACT_CELL_M), i);
+    if (!needMapCells && (
+      Math.floor(box[0] / CONTACT_CELL_M) < -CONTACT_GRID_HALF ||
+      Math.floor(box[1] / CONTACT_CELL_M) >= CONTACT_GRID_HALF ||
+      Math.floor(box[2] / CONTACT_CELL_M) < -CONTACT_GRID_HALF ||
+      Math.floor(box[3] / CONTACT_CELL_M) >= CONTACT_GRID_HALF
+    )) {
+      needMapCells = true;
+    }
     entryIndex.set(a.id, i);
     byId.set(a.id, plans[i]);
+  }
+  for (let i = 0; i < statics.length; i++) {
+    const box = bounds[i];
+    indexStaticSpan(next, Math.floor(box[0] / CONTACT_CELL_M), Math.floor(box[1] / CONTACT_CELL_M),
+      Math.floor(box[2] / CONTACT_CELL_M), Math.floor(box[3] / CONTACT_CELL_M), i, needMapCells);
   }
   plans.length = bounds.length = entries.length = statics.length;
   next.active = null;
   next.activeCount = statics.length;
   next.index = world.staticIndex;
+  next.staticsRef = statics;
   if (!last) staticContactGrids.set(world, next);
   return next;
 }
@@ -3452,8 +3489,38 @@ function updateClearance(world, playerMotion, plans, solids = [], staticGrid = n
   s.near = near;
 }
 
-function projectGtaVehicle(actor, command, out = null) {
-  const next = integrateVehicle(actor, command, STEP, out ? seedFullVehiclePose(out, actor) : null);
+function seedCurbRolloutPose(out, source) {
+  out.id = source.id;
+  out.type = source.type;
+  out.kind = source.kind;
+  out.x = source.x;
+  out.z = source.z;
+  out.y = source.y;
+  out.heading = source.heading;
+  out.speed = source.speed;
+  out.steer = source.steer;
+  out.maxSpeed = source.maxSpeed;
+  out.spec = source.spec;
+  out.length = source.length;
+  out.width = source.width;
+  out.radius = source.radius;
+  out.vehicleModel = source.vehicleModel;
+  out.giantScale = source.giantScale;
+  out.arcadeSlip = source.arcadeSlip;
+  out.realisticDynamics = source.realisticDynamics;
+  out.wheelInteractionPhysics = source.wheelInteractionPhysics;
+  out.chaseSlipRad = source.chaseSlipRad;
+  out.gtaSlipMps = source.gtaSlipMps;
+  out.gtaYawRate = source.gtaYawRate;
+  out.curbSupportId = source.curbSupportId;
+  out.supportHeightM = source.supportHeightM;
+  clearVehicleMotion(out);
+  return out;
+}
+
+function projectGtaVehicle(actor, command, out = null, fastCurbSeed = false) {
+  const target = out ? (fastCurbSeed ? seedCurbRolloutPose(out, actor) : seedFullVehiclePose(out, actor)) : null;
+  const next = integrateVehicle(actor, command, STEP, target);
   if (actor.gtaSlipMps !== undefined || actor.gtaYawRate !== undefined) integrateGtaSlip(actor, next);
   else integrateCivilianGtaSlip(actor, next);
   return next;
@@ -3465,7 +3532,7 @@ const curbBrakingPose = {};
 function projectCurbStep(actor, command) {
   // Curb sweeps only retain adjacent poses. The accepted plan uses separate storage.
   const out = actor === curbRolloutA ? curbRolloutB : curbRolloutA;
-  return projectGtaVehicle(actor, command, hasCivilianGtaSlip(actor) ? null : out);
+  return projectGtaVehicle(actor, command, hasCivilianGtaSlip(actor) ? null : out, true);
 }
 
 function usesManualPursuitControl(world) {
@@ -3505,14 +3572,112 @@ function fillMotionPlan(out, a, next, command, guard, distance, radius, stop, cu
 }
 
 function seedFullVehiclePose(out, source) {
-  // Match the fresh-spread integration path, including optional source fields and motion side tables.
-  for (const key in out) if (!Object.hasOwn(source, key)) delete out[key];
-  for (const key in source) if (Object.hasOwn(source, key)) out[key] = source[key];
+  // Match the fresh-spread integration path without `delete` deoptimizing `out` into V8 dictionary mode.
+  for (const key in out) {
+    if (!Object.hasOwn(source, key)) {
+      out = {};
+      break;
+    }
+  }
+  Object.assign(out, source);
   clearVehicleMotion(out);
   return out;
 }
 
-function motionPlan(world, actor, action, streetHooks, draft, fullVehPose, probePose, civilianPose) {
+const pursuitRoadGridCache = new WeakMap();
+const PURSUIT_ROAD_CELL_M = 64;
+const PURSUIT_ROAD_PAD_M = 76;
+
+function localPursuitRoads(roads, body) {
+  if (!Array.isArray(roads) || roads.length <= 16 || !body) return roads;
+  let grid = pursuitRoadGridCache.get(roads);
+  if (!grid || grid.len !== roads.length) {
+    const map = new Map();
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if (!r) continue;
+      const pad = (r.width ?? 14) * 0.5 + PURSUIT_ROAD_PAD_M;
+      let minX, maxX, minZ, maxZ;
+      if (r.axis === "z") {
+        minX = r.fixed - pad; maxX = r.fixed + pad;
+        minZ = r.min - pad; maxZ = r.max + pad;
+      } else if (r.axis === "x") {
+        minX = r.min - pad; maxX = r.max + pad;
+        minZ = r.fixed - pad; maxZ = r.fixed + pad;
+      } else if (r.axis === "diag") {
+        const rx2 = r.x2 ?? r.x1 + r.ux * r.length;
+        const rz2 = r.z2 ?? r.z1 + r.uz * r.length;
+        minX = Math.min(r.x1, rx2) - pad; maxX = Math.max(r.x1, rx2) + pad;
+        minZ = Math.min(r.z1, rz2) - pad; maxZ = Math.max(r.z1, rz2) + pad;
+      } else {
+        continue;
+      }
+      const x0 = Math.floor(minX / PURSUIT_ROAD_CELL_M);
+      const x1 = Math.floor(maxX / PURSUIT_ROAD_CELL_M);
+      const z0 = Math.floor(minZ / PURSUIT_ROAD_CELL_M);
+      const z1 = Math.floor(maxZ / PURSUIT_ROAD_CELL_M);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = (cx << 16) ^ (cz & 0xffff);
+          let bucket = map.get(key);
+          if (!bucket) { bucket = []; map.set(key, bucket); }
+          bucket.push(r);
+        }
+      }
+    }
+    grid = { len: roads.length, map };
+    pursuitRoadGridCache.set(roads, grid);
+  }
+  const cx = Math.floor(body.x / PURSUIT_ROAD_CELL_M);
+  const cz = Math.floor(body.z / PURSUIT_ROAD_CELL_M);
+  const subset = grid.map.get((cx << 16) ^ (cz & 0xffff));
+  return subset && subset.length ? subset : roads;
+}
+
+function fastInsideAxisRoad(pose, road, pad = 0.25) {
+  if (!road || (road.axis !== "z" && road.axis !== "x")) return false;
+  const hw = (road.width ?? 0) * 0.5 - pad;
+  if (hw <= 0) return false;
+  const h = pose.heading ?? 0;
+  const s = Math.abs(Math.sin(h)), c = Math.abs(Math.cos(h));
+  const bw = (pose.width ?? VEHICLE.width) * 0.5;
+  const bl = (pose.length ?? VEHICLE.length) * 0.5;
+  const ex = c * bw + s * bl;
+  const ez = s * bw + c * bl;
+  if (road.axis === "z") {
+    return pose.x - ex >= road.fixed - hw && pose.x + ex <= road.fixed + hw &&
+      pose.z - ez >= road.min + pad && pose.z + ez <= road.max - pad;
+  }
+  return pose.z - ez >= road.fixed - hw && pose.z + ez <= road.fixed + hw &&
+    pose.x - ex >= road.min + pad && pose.x + ex <= road.max - pad;
+}
+
+function canSkipCurbApproachSweep(actor, next, command, site) {
+  if (actor.curbSupportId || !site?.sites) return false;
+  const road = fleetRoadHints.get(actor) ?? actor.road;
+  if (!road || (road.axis !== "z" && road.axis !== "x")) return false;
+  if (!fastInsideAxisRoad(next, road, 0.22)) return false;
+  const maxPace = site.maxPace;
+  const pace = Math.hypot(next.speed ?? 0, next.gtaSlipMps ?? 0);
+  if (pace <= maxPace) return true;
+  if (Math.abs(command.steer ?? 0) > 0.035 || Math.abs(actor.steer ?? 0) > 0.035) return false;
+  const braking = Math.max(4.0, actor.spec?.braking ?? VEHICLE.braking);
+  const dStop = Math.max(0, (pace * pace - maxPace * maxPace) / (2 * braking)) + 2.5;
+  const sinH = Math.sin(next.heading ?? 0), cosH = Math.cos(next.heading ?? 0);
+  const sign = next.speed < 0 ? -1 : 1;
+  const endX = next.x + sinH * sign * dStop;
+  const endZ = next.z + cosH * sign * dStop;
+  const latPad = 0.35 + dStop * 0.06;
+  const hw = (road.width ?? 0) * 0.5 - (actor.width ?? VEHICLE.width) * 0.5 - latPad;
+  const hl = (actor.length ?? VEHICLE.length) * 0.5 + 0.5;
+  if (hw <= 0) return false;
+  if (road.axis === "z") {
+    return Math.abs(endX - road.fixed) <= hw && endZ >= road.min + hl && endZ <= road.max - hl;
+  }
+  return Math.abs(endZ - road.fixed) <= hw && endX >= road.min + hl && endX <= road.max - hl;
+}
+
+function motionPlan(world, actor, action, streetHooks, draft, fullVehPose, probePose, civilianPose, tacticalV5 = false) {
   let next, command, sweptTravel, curb, compact = 0, guard = "clear";
   const radius = shapeRadius(actor);
   if (actor.type === "pedestrian")
@@ -3593,19 +3758,29 @@ function motionPlan(world, actor, action, streetHooks, draft, fullVehPose, probe
       if (gta && isTacticalPursuit(world.pursuit) && command.reason !== "pedestrian-yield" && command.targetSpeed > 0) {
         const ai = actor.gtaAI;
         let overtake = null;
-        if (ai && ai.overtakeUntilTick > world.tick && ai.cachedOvertake) {
+        if (ai && ai.overtakeUntilTick > world.tick && (ai.cachedOvertake || (tacticalV5 && ai.cachedOvertake === null))) {
           overtake = ai.cachedOvertake;
         } else {
           overtake = tacticalTrafficOvertake(world, actor, command.steer, command.targetSpeed);
           if (ai) {
             ai.cachedOvertake = overtake;
-            ai.overtakeUntilTick = world.tick + (overtake ? 3 : 2);
+            const farPatrol = tacticalV5 && (actor.x - world.player.x) ** 2 + (actor.z - world.player.z) ** 2 > 68 * 68;
+            const stagger = tacticalV5 ? ((ai.order ?? 0) & 3) : 0;
+            ai.overtakeUntilTick = world.tick + (overtake ? (tacticalV5 ? 6 : 3) : farPatrol ? 18 : (tacticalV5 ? 9 : 2)) + stagger;
           }
         }
         if (overtake) command = dispatchPedestrianYield(world, actor, overtake, false);
       }
-      if (gta && world.pursuit.gta.config.patrolTrafficPreview && command.reason !== "tactical-overtake")
-        command = dispatchPatrolTrafficYield(world, actor, command);
+      if (gta && world.pursuit.gta.config.patrolTrafficPreview && command.reason !== "tactical-overtake") {
+        const ai = actor.gtaAI;
+        if (tacticalV5 && !isFairCityPolice(world.pursuit) && ai && ai.trafficClearTick === world.tick - 1 && Math.abs(actor.speed ?? 0) < 28) {
+          // Reuse verified empty 35m forward traffic corridor for 1 adjacent tick
+        } else {
+          const yielded = dispatchPatrolTrafficYield(world, actor, command);
+          if (tacticalV5 && ai) ai.trafficClearTick = yielded === command ? world.tick : -99;
+          command = yielded;
+        }
+      }
       if ((gta && world.pursuit.gta.config.patrolChainYield && world.pursuit.response.sightedBy.has(actor)) ||
           (crazyAssaultCar && distance(actor, world.player) < 28)) {
         const lead = world.player, relative = gtaLocal(actor, lead);
@@ -3703,22 +3878,29 @@ function motionPlan(world, actor, action, streetHooks, draft, fullVehPose, probe
     const site = world.pursuit.gta?.curb;
     const curbActor = actor === world.player || canPatrolUseCurbPrivilege(world, actor) ||
       crazyAssaultCar || world.pursuit.crazy?.cars.get(actor)?.curbPullout;
+    const localActorRoads = tacticalV5 ? localPursuitRoads(world.roads, actor) : world.roads;
     if (curbActor && site && nearCurb(site, actor)) {
       curb = site;
-      const limited = curbCommand(site, world.roads, actor, command, next, projectCurbStep);
-      if (limited !== command) next = projectGtaVehicle(actor, command = limited);
+      if (!(tacticalV5 && actor !== world.player && canSkipCurbApproachSweep(actor, next, command, site))) {
+        const limited = curbCommand(site, localActorRoads, actor, command, next, projectCurbStep);
+        if (limited !== command) next = projectGtaVehicle(actor, command = limited);
+      }
     }
     next.reason = command.reason ?? "driving";
     next.blockedBy = command.blockedBy ?? null;
     const roads = streetHooks || actor === world.player ? world.roads : world.drivingRoads;
     sweptTravel = travel(actor, next, radius);
-    const boundarySafe = sweptTravel <= 0
+    const hintRoad = tacticalV5 && actor !== world.player && !actor.curbSupportId
+      ? (fleetRoadHints.get(actor) ?? actor.road)
+      : null;
+    const fastInteriorSafe = Boolean(hintRoad && fastInsideAxisRoad(actor, hintRoad, 0.12) && fastInsideAxisRoad(next, hintRoad, 0.12));
+    const boundarySafe = sweptTravel <= 0 || fastInteriorSafe
       ? true
       : !curb
         ? actor !== world.player && (roads === world.roads || roads === world.drivingRoads)
           ? fleetRoadStep(world, actor, next, radius, roads)
-          : sweepSafe(actor, next, noBodies, roads).safe
-        : actor === world.player || sweepSafeWithCurbs(actor, next, noBodies, world.roads, curb).safe;
+          : sweepSafe(actor, next, noBodies, roads === world.roads ? localActorRoads : roads).safe
+        : actor === world.player || sweepSafeWithCurbs(actor, next, noBodies, localActorRoads, curb).safe;
     if (sweptTravel > 0 && !boundarySafe) {
       guard = "road-boundary";
       sweptTravel = 0;
@@ -4036,16 +4218,18 @@ const _sirenActorScratch = [];
 const _sirenStepProbe = { id: "", type: "pedestrian", x: 0, z: 0, heading: 0, radius: 0.34 };
 
 function buildPursuitPedPlan(world, s, a, idx, px, pz, tacticalV5, requested, streetHooks, lodPool) {
-  if (tacticalV5 && !isCrowdAheadPedestrian(a) && !s.crazy) {
+  const explicitMotion = Boolean(a.motionMode && a.motionMode !== "ambient");
+  if (tacticalV5 && !isCrowdAheadPedestrian(a) && !explicitMotion) {
     const dx = a.x - px, dz = a.z - pz;
     const distSq = dx * dx + dz * dz;
-    const fleet = Boolean(s.crazy?.parking);
-    if (fleet || distSq > 65 * 65) {
-      const strideMask = distSq > 120 * 120 ? 7 : 3;
+    const fleet = Boolean(!s.crazy && s.crazy?.parking);
+    const minLodDistSq = s.crazy ? 75 * 75 : 54 * 54;
+    if (fleet || distSq > minLodDistSq) {
+      const strideMask = distSq > 140 * 140 ? 15 : distSq > 90 * 90 ? 7 : 3;
       if (((world.tick + idx) & strideMask) !== 0) {
         const cached = distantActorCmdCache.get(a);
         if (cached && world.tick - cached.tick <= strideMask) {
-          if (a.speed === 0 && (a.pause ?? 0) > STEP) {
+          if (a.speed === 0) {
             const next = lodPool.pedPoses[idx];
             next.id = a.id;
             next.type = a.type;
@@ -4055,7 +4239,7 @@ function buildPursuitPedPlan(world, s, a, idx, px, pz, tacticalV5, requested, st
             next.heading = a.heading;
             next.speed = 0;
             next.radius = a.radius;
-            next.pause = Math.max(0, a.pause - STEP);
+            next.pause = Math.max(0, (a.pause ?? 0) - STEP);
             const rad = shapeRadius(a);
             const po = lodPool.planObjs[idx];
             po.a = a; po.next = next; po.command = null; po.guard = "clear";
@@ -4063,9 +4247,9 @@ function buildPursuitPedPlan(world, s, a, idx, px, pz, tacticalV5, requested, st
             po.impulse = undefined; po.erased = false; po.compact = 1; po.curb = undefined;
             return po;
           }
-          const goal = a.target ?? a.walkGoal;
-          if (a.speed > 0 && (a.pause ?? 0) === 0 && goal &&
-              (goal.x - a.x) ** 2 + (goal.z - a.z) ** 2 > 4.84) {
+          const goal = (s.crazy ? s.crazy.people?.get(a)?.waypoint : null) ?? a.target ?? a.walkGoal ?? a.walkRoute?.[0];
+          if (a.speed > 0 && (a.pause ?? 0) === 0 && (!goal ||
+              (goal.x - a.x) ** 2 + (goal.z - a.z) ** 2 > 0.25)) {
             const next = lodPool.pedPoses[idx];
             next.id = a.id;
             next.type = a.type;
@@ -4208,27 +4392,81 @@ function buildPursuitPedPlan(world, s, a, idx, px, pz, tacticalV5, requested, st
   return plan;
 }
 
+function isFarFromPatrols(x, z, patrolXs, patrolZs, patrolCount, minSq) {
+  for (let i = 0; i < patrolCount; i++) {
+    const dx = x - patrolXs[i], dz = z - patrolZs[i];
+    if (dx * dx + dz * dz <= minSq) return false;
+  }
+  return true;
+}
+
 function buildPursuitVehPlan(world, s, player, a, idx, px, pz, tacticalV5, requested, streetHooks, lodPool) {
   const inPatrols = Boolean(s.patrols?.has?.(a));
+  const heavySiege = (s.patrols?.size ?? 0) >= 15;
+  if (tacticalV5 && inPatrols && a !== player && a.aiState !== "WRECKED" && !a.gtaRoadblock &&
+      !a.curbSupportId && Math.abs(a.gtaSlipMps ?? 0) < 0.05 && (heavySiege || !s.response?.sightedBy?.has(a))) {
+    const dxP = a.x - px, dzP = a.z - pz;
+    const distSqP = dxP * dxP + dzP * dzP;
+    const minCacheDistSq = heavySiege ? 16 * 16 : 52 * 52;
+    const patrolMask = distSqP > (heavySiege ? 42 * 42 : 90 * 90) ? 7 : 3;
+    if (distSqP > minCacheDistSq && ((world.tick + idx) & patrolMask) !== 0) {
+      const cached = distantActorCmdCache.get(a);
+      if (cached && world.tick - cached.tick <= patrolMask && cached.cmd) {
+        const cmd = cached.cmd;
+        const rad = shapeRadius(a);
+        const fullOut = (lodPool.fullVehPoses[idx] ??= {});
+        let next = projectGtaVehicle(a, cmd, fullOut);
+        lodPool.fullVehPoses[idx] = next;
+        next.reason = cmd.reason ?? "driving";
+        next.blockedBy = cmd.blockedBy ?? null;
+        let swept = travel(a, next, rad), guard = "clear";
+        if (swept > 0 && !fleetRoadStep(world, a, next, rad, world.roads)) {
+          guard = "road-boundary";
+          swept = 0;
+          next = { ...a, speed: 0, steer: next.steer, reason: guard, blockedBy: null, gtaSlipMps: 0, gtaYawRate: 0 };
+        }
+        return fillMotionPlan(lodPool.planObjs[idx], a, next, cmd, guard, swept, rad, 1, undefined);
+      }
+    }
+  }
   if (tacticalV5 && a !== player && !inPatrols && !hasCivilianGtaSlip(a) &&
       !(s.crazy && s.crazy.cars.get(a)?.curbPullout)) {
     const dx = a.x - px, dz = a.z - pz;
     const distSq = dx * dx + dz * dz;
-    const relentless = isRelentlessRamPursuit(s) || s.crazy?.mode === METRO_CRAZY_ASSAULT;
+    const crazyAssault = s.crazy?.mode === METRO_CRAZY_ASSAULT && s.crazy.cars.has(a);
     const fleet = Boolean(s.crazy?.parking);
-    const lodDistSq = relentless ? 95 * 95 : fleet ? 54 * 54 : 72 * 72;
-    if ((!relentless && fleet) || distSq > lodDistSq) {
-      const strideMask = relentless
-        ? (distSq > 135 * 135 ? 7 : 3)
-        : fleet
-          ? (distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1)
-          : distSq > 120 * 120 ? 7 : 3;
+    const lodDistSq = crazyAssault ? 115 * 115 : fleet ? 42 * 42 : 42 * 42;
+    if ((!crazyAssault && fleet) || distSq > lodDistSq) {
+      const farAmbient = !crazyAssault && distSq > 95 * 95 &&
+        isFarFromPatrols(a.x, a.z, lodPool.patrolXs, lodPool.patrolZs, lodPool.patrolCount, 65 * 65);
+      const strideMask = farAmbient
+        ? (distSq > 200 * 200 ? 31 : distSq > 155 * 155 ? 15 : 7)
+        : crazyAssault
+          ? (distSq > 145 * 145 ? 15 : distSq > 115 * 115 ? 7 : 3)
+          : fleet
+            ? (distSq > 116 * 116 ? 15 : distSq > lodDistSq ? 7 : 1)
+            : distSq > 120 * 120 ? 7 : 3;
       if (((world.tick + idx) & strideMask) !== 0) {
         const cached = distantActorCmdCache.get(a);
         if (cached && world.tick - cached.tick <= strideMask && cached.cmd) {
           const cmd = cached.cmd;
           const rad = shapeRadius(a);
           const probeOut = lodPool.vehPoses[idx];
+          if (Math.abs(a.speed ?? 0) < 1e-4 && Math.abs(cmd.targetSpeed ?? 0) < 1e-4) {
+            probeOut.id = a.id;
+            probeOut.kind = a.kind;
+            probeOut.y = a.y;
+            probeOut.supportHeightM = a.supportHeightM;
+            probeOut.districtSources = undefined;
+            vehicleProbeInto(a, 0, probeOut);
+            probeOut.reason = cmd.reason ?? "holding";
+            probeOut.blockedBy = cmd.blockedBy ?? null;
+            const po = lodPool.planObjs[idx];
+            po.a = a; po.next = probeOut; po.command = cmd; po.guard = "clear";
+            po.travel = 0; po.radius = rad; po.stop = 1; po.hit = null;
+            po.impulse = undefined; po.erased = false; po.compact = 3; po.curb = undefined;
+            return po;
+          }
           probeOut.id = a.id;
           probeOut.kind = a.kind;
           probeOut.y = a.y;
@@ -4239,15 +4477,19 @@ function buildPursuitVehPlan(world, s, player, a, idx, px, pz, tacticalV5, reque
           next.reason = cmd.reason ?? "driving";
           next.blockedBy = cmd.blockedBy ?? null;
           let swept = travel(a, next, rad), guard = "clear";
-          if (swept > 0 && !fleetRoadStep(world, a, next, rad, world.roads)) {
-            guard = "road-boundary";
-            swept = 0;
-            next.x = a.x;
-            next.z = a.z;
-            next.heading = a.heading;
-            next.speed = 0;
-            next.reason = guard;
-            next.blockedBy = null;
+          if (swept > 0) {
+            const hintRoad = farAmbient ? (fleetRoadHints.get(a) ?? a.road) : null;
+            const fastMidRoadOk = Boolean(hintRoad && fastInsideAxisRoad(a, hintRoad, 0.12) && fastInsideAxisRoad(next, hintRoad, 0.12));
+            if (!fastMidRoadOk && !fleetRoadStep(world, a, next, rad, world.roads)) {
+              guard = "road-boundary";
+              swept = 0;
+              next.x = a.x;
+              next.z = a.z;
+              next.heading = a.heading;
+              next.speed = 0;
+              next.reason = guard;
+              next.blockedBy = null;
+            }
           }
           const po = lodPool.planObjs[idx];
           po.a = a; po.next = next; po.command = cmd; po.guard = guard;
@@ -4260,7 +4502,7 @@ function buildPursuitVehPlan(world, s, player, a, idx, px, pz, tacticalV5, reque
   }
   const plan = motionPlan(world, a, requested, streetHooks, lodPool.planObjs[idx],
     lodPool.fullVehPoses[idx] ??= {}, lodPool.probePoses[idx] ??= {},
-    world.config?.cityVersion >= 5 ? lodPool.civilianPoses[idx] ??= {} : null);
+    world.config?.cityVersion >= 5 ? lodPool.civilianPoses[idx] ??= {} : null, tacticalV5);
   if (tacticalV5 && a !== player) {
     const existing = distantActorCmdCache.get(a);
     if (existing) {
@@ -4403,13 +4645,13 @@ export function stepPursuit(world, action, streetHooks = null) {
   }
   if (s.survival) updateSurvivalBeforeMotion(world);
   if (!s.gta) updateEvents(world);
-  if (!s.crazy || !world.actorIndex?.matchesItems(world.actors))
+  if (!world.actorIndex?.matchesItems(world.actors))
     world.actorIndex = acquireWorldActorIndex(world, world.actors);
   if (s.crazy) stepCrazyPressure(world);
   const tacticalV5 =
     isTacticalPursuit(s) &&
     (world.config?.cityVersion ?? 0) >= 5 &&
-    (world.actors?.length ?? 0) >= 220;
+    ((world.actors?.length ?? 0) >= 220 || Boolean(s.survive && (world.actors?.length ?? 0) >= 48));
   const px = player.x, pz = player.z;
   for (let i = 0; i < world.actors.length; i++) {
     const a = world.actors[i];
@@ -4425,6 +4667,24 @@ export function stepPursuit(world, action, streetHooks = null) {
   }
   const actorsLen = world.actors.length;
   const lodPool = getPursuitLodPool(world, actorsLen);
+  if (tacticalV5) {
+    const pxs = (lodPool.patrolXs ??= new Float64Array(32));
+    const pzs = (lodPool.patrolZs ??= new Float64Array(32));
+    let pCount = 0;
+    if (s.patrols?.size) {
+      for (const pat of s.patrols) {
+        if (pat.aiState === "WRECKED") continue;
+        if (pCount < pxs.length) {
+          pxs[pCount] = pat.x;
+          pzs[pCount] = pat.z;
+          pCount++;
+        }
+      }
+    }
+    lodPool.patrolCount = pCount;
+  } else {
+    lodPool.patrolCount = 0;
+  }
   const plans = lodPool.plans;
   for (let idx = 0; idx < actorsLen; idx++) {
     const a = world.actors[idx];
@@ -4439,25 +4699,48 @@ export function stepPursuit(world, action, streetHooks = null) {
     // teleport in front of the prop that would swallow its actual impact.
     const curbWorld = lodPool.curbWorld;
     const curbStatics = lodPool.curbStatics;
-    let count = 0, nearReactiveProp = false;
-    for (let i = 0; i < world.statics.length; i++) {
-      const body = world.statics[i];
-      if (!body.propImpact) {
-        curbStatics[count++] = body;
-      } else if (!nearReactiveProp) {
-        const { forward, right } = gtaLocal(player, body);
-        nearReactiveProp = forward > -player.length / 2 && forward < 8 + Math.abs(player.speed) * .3 &&
-          Math.abs(right) < player.width / 2 + Math.hypot(body.width, body.length) / 2 + .3;
+    let reactiveProps = lodPool.reactiveProps;
+    if (!reactiveProps || lodPool.curbStaticIndex !== world.staticIndex || lodPool.curbStaticsRawLen !== world.statics.length) {
+      reactiveProps = lodPool.reactiveProps = [];
+      let count = 0;
+      for (let i = 0; i < world.statics.length; i++) {
+        const body = world.statics[i];
+        if (!body.propImpact) curbStatics[count++] = body;
+        else reactiveProps.push(body);
+      }
+      curbStatics.length = count;
+      lodPool.curbStaticIndex = world.staticIndex;
+      lodPool.curbStaticsRawLen = world.statics.length;
+    }
+    let nearReactiveProp = false;
+    const maxPropFwd = 8 + Math.abs(player.speed) * .3;
+    const pHalfL = player.length / 2;
+    const pHalfW = player.width / 2;
+    for (let i = 0; i < reactiveProps.length; i++) {
+      const body = reactiveProps[i];
+      if (Math.abs(body.x - player.x) > maxPropFwd + 6 || Math.abs(body.z - player.z) > maxPropFwd + 6) continue;
+      const { forward, right } = gtaLocal(player, body);
+      if (forward > -pHalfL && forward < maxPropFwd &&
+          Math.abs(right) < pHalfW + Math.hypot(body.width, body.length) / 2 + .3) {
+        nearReactiveProp = true;
+        break;
       }
     }
-    curbStatics.length = count;
-    curbWorld.roads = world.roads;
+    curbWorld.roads = tacticalV5 ? localPursuitRoads(world.roads, player) : world.roads;
     curbWorld.statics = nearReactiveProp ? noBodies : curbStatics;
-    const clearanceCurb = nearReactiveProp
-      ? { ...ego.curb, maxPace: Math.max(ego.curb.maxPace,
+    let clearanceCurb = ego.curb;
+    if (nearReactiveProp) {
+      if (!lodPool.reactiveCurb || lodPool.reactiveCurbBase !== ego.curb) {
+        lodPool.reactiveCurb = { ...ego.curb };
+        lodPool.reactiveCurbBase = ego.curb;
+      }
+      lodPool.reactiveCurb.maxPace = Math.max(
+        ego.curb.maxPace,
         Math.hypot(player.speed, player.gtaSlipMps ?? 0),
-        Math.hypot(ego.next.speed, ego.next.gtaSlipMps ?? 0)) + .001 }
-      : ego.curb;
+        Math.hypot(ego.next.speed, ego.next.gtaSlipMps ?? 0),
+      ) + .001;
+      clearanceCurb = lodPool.reactiveCurb;
+    }
     const rejected = curbClearance(curbWorld, clearanceCurb, ego, plans, projectCurbStep);
     if (rejected) {
       const { reason, blockedBy = null } = rejected;
@@ -4477,7 +4760,7 @@ export function stepPursuit(world, action, streetHooks = null) {
       }
     }
   }
-  const staticGrid = s.street && s.response?.dispatch && dispatchStaticContacts(world);
+  const staticGrid = s.street && s.response?.dispatch && dispatchStaticContacts(world, tacticalV5);
   const solids = staticGrid?.plans ?? fillStaticPlans(world.statics, lodPool.solids);
   const freshImpacts = s.gta?.config.damageFeedback === DISPATCH_DAMAGE_FEEDBACK ? lodPool.impacts : null;
   if (freshImpacts) freshImpacts.length = 0;

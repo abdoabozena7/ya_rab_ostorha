@@ -1,3 +1,4 @@
+import { angleDelta } from "../core/geometry.js";
 import {
   AL_WARRAQ_SCENARIO_META,
   EMERGENCY_SURVIVE_SCENARIO_CATALOG,
@@ -45,6 +46,16 @@ export const SYSTEM_DISPLAY_LABELS = Object.freeze({
 });
 
 const worldSessions = new WeakMap();
+
+function hasActiveLiveCameraAlert(world) {
+  const vs = world?.visualState;
+  const vd = world?.visualDecision;
+  if (vs && vs.available !== false && Array.isArray(vs.tracks) && vs.tracks.length > 0) return true;
+  if (vd && Array.isArray(vd.tracks) && vd.tracks.length > 0) return true;
+  if (vd && Array.isArray(vd.detections) && vd.detections.length > 0) return true;
+  if (vd && vd.brake === true && typeof vd.reason === "string" && (vd.ageMs ?? 9999) <= 450) return true;
+  return false;
+}
 
 export function getLiveEmergencySession(world) {
   return world ? (worldSessions.get(world) ?? null) : null;
@@ -219,9 +230,10 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
         startedTick: world.tick ?? 0,
         controller: createIntegratedEmergencyController({
           systemId: "selected-multistep-decision-model",
-          liveUiShadow: true,
-          recordTrace: true,
-          traceCapacity: 360,
+          liveUiShadow: false,
+          recordTrace: false,
+          passiveMonitoringMode: true,
+          traceCapacity: 64,
         }),
         lastStepOut: null,
         playerManualOverrideTicks: 0,
@@ -231,9 +243,48 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
       worldSessions.set(world, passive);
     }
     if ((player.speed ?? 0) >= 3.5 || passive.lastStepOut?.takeover) {
+      const tick = world.tick ?? 0;
+      const lastScanTick = passive.lastSensorTick ?? -999;
+      const prevOut = passive.lastStepOut;
+      if (
+        !prevOut?.takeover &&
+        prevOut?.fsmState === "MANUAL_DRIVING" &&
+        (prevOut.authority ?? 0) === 0 &&
+        tick > lastScanTick &&
+        tick - lastScanTick < 6 &&
+        !prevOut.estimatedWorldState?.sensorHealth?.dropoutActive &&
+        (prevOut.estimatedWorldState?.sensorHealth?.scanAgeS ?? 99) < 0.12
+      ) {
+        const hz = prevOut.estimatedWorldState?.hazards;
+        if (
+          hz &&
+          (hz.frontTtcS ?? 6) >= 3.6 &&
+          (hz.rearTtcS ?? 6) >= 2.8 &&
+          !hz.cutInThreat &&
+          !hz.vruInPath &&
+          (hz.criticalHazardScore ?? 0) < 0.15 &&
+          (hz.emergingHazardScore ?? 0) < 0.16 &&
+          !hz.centerBlocked &&
+          Math.min(prevOut.estimatedWorldState?.road?.leftMarginM ?? 0, prevOut.estimatedWorldState?.road?.rightMarginM ?? 0) >= 1.35 &&
+          Math.hypot((player.x ?? 0) - (passive.lastCalmX ?? player.x ?? 0), (player.z ?? 0) - (passive.lastCalmZ ?? player.z ?? 0)) <=
+            Math.max(2.0, Math.abs(passive.lastCalmSpeed ?? player.speed ?? 0) * 6 * (1 / 60) * 1.35) &&
+          Math.abs(angleDelta(player.heading ?? 0, passive.lastCalmHeading ?? player.heading ?? 0)) < 0.035 &&
+          Math.abs((player.speed ?? 0) - (passive.lastCalmSpeed ?? player.speed ?? 0)) <= 1.4 &&
+          !hasActiveLiveCameraAlert(world) &&
+          Math.abs((manualCommand.steer ?? 0) - (passive.lastCalmSteer ?? 0)) <= 0.05 &&
+          (manualCommand.brake ?? 0) <= 0.08
+        ) {
+          return manualCommand;
+        }
+      }
       sampleLiveWorldRangeSensor(world, passive);
       const stepOut = passive.controller.step(world, manualCommand);
       passive.lastStepOut = stepOut;
+      passive.lastCalmSteer = manualCommand.steer ?? 0;
+      passive.lastCalmX = player.x ?? 0;
+      passive.lastCalmZ = player.z ?? 0;
+      passive.lastCalmHeading = player.heading ?? 0;
+      passive.lastCalmSpeed = player.speed ?? 0;
       if (stepOut.takeover && stepOut.appliedCommand) {
         const outCmd = stepOut.appliedCommand;
         return {
@@ -253,6 +304,133 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
   }
 
   return manualCommand;
+}
+
+let _prewarmDoneBasic = false;
+let _prewarmDoneModels = false;
+
+/**
+ * Lightweight startup JIT pre-warmer: executes 2 tiny synthetic ticks so V8 compiles the
+ * Kalman estimator, 8-state FSM, vehicle plant integrator, and multi-step rollout/neural paths
+ * once at boot instead of freezing the first manual drive or emergency frame.
+ */
+export function prewarmEmergencyController(options = {}) {
+  const { temporalPolicy: defPpo, residualWorldModel: defWm } = getDefaultEmergencyModels();
+  const hasModels = Boolean((options?.temporalPolicy ?? defPpo) && (options?.residualWorldModel ?? defWm));
+  if (!options?.force && ((hasModels && _prewarmDoneModels) || (!hasModels && _prewarmDoneBasic))) {
+    return { ok: true, cached: true, elapsedMs: 0 };
+  }
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const rays0 = Array.from({ length: 72 }, (_, i) => ({
+    rangeM: i === 0 ? 18.0 : i === 36 ? 14.0 : 48,
+    kind: i === 0 || i === 36 ? "civilian" : "none",
+  }));
+  const rays6 = Array.from({ length: 72 }, (_, i) => ({
+    rangeM: i === 0 ? 16.6 : i === 36 ? 13.6 : 48,
+    kind: i === 0 || i === 36 ? "civilian" : "none",
+  }));
+  const longBeams = [-1.55, -1.03, -0.52, 0, 0.52, 1.03, 1.55].map((off) => ({
+    offsetRightM: off,
+    rangeM: Math.abs(off) <= 0.6 ? 18.0 : 104,
+    forwardM: Math.abs(off) <= 0.6 ? 18.0 : 104,
+    kind: Math.abs(off) <= 0.6 ? "civilian" : "none",
+  }));
+  const road = { id: "prewarm-avenue", axis: "z", fixed: 0, min: -120, max: 240, width: 14, laneOffsetM: 3.5 };
+  const player = {
+    id: "player",
+    type: "vehicle",
+    x: 0,
+    z: 0,
+    heading: 0,
+    speed: 18,
+    steer: 0,
+    width: 1.85,
+    length: 4.2,
+    maxSpeed: 26,
+    spec: {
+      wheelbase: 2.65,
+      maxSteer: 0.56,
+      steerRate: 0.9,
+      acceleration: 4.2,
+      braking: 7.5,
+      reverseSpeed: 4,
+      tireGripMps2: 8.2,
+      massKg: 1850,
+      realisticDynamics: true,
+      cityIntegrity: "city-integrity-v1",
+    },
+  };
+  const synthWorld = {
+    tick: 0,
+    mode: "manual",
+    player,
+    drivingRoads: [road],
+    district: { drivingRoads: [road] },
+    statics: [],
+    input: { steer: 0, targetSpeed: 18 },
+    sensorScan: {
+      tick: 0,
+      rangeM: 48,
+      rays: rays0,
+      tracks: [
+        {
+          trackId: 1,
+          kind: "civilian",
+          rightM: 0,
+          forwardM: 18.0,
+          ageS: 0,
+          motionKnown: true,
+          observedXM: 0,
+          observedZM: 18.0,
+          estimatedXMps: 0,
+          estimatedZMps: 4.0,
+        },
+      ],
+      longRangeForward: { maxRangeM: 104, beams: longBeams },
+    },
+  };
+  const ctrl = createIntegratedEmergencyController({
+    systemId: "selected-multistep-decision-model",
+    liveUiShadow: true,
+    recordTrace: true,
+    traceCapacity: 16,
+    ...(options?.temporalPolicy ? { temporalPolicy: options.temporalPolicy } : {}),
+    ...(options?.residualWorldModel ? { residualWorldModel: options.residualWorldModel } : {}),
+  });
+  for (let wTick = 0; wTick < 18; wTick++) {
+    synthWorld.tick = wTick;
+    player.z = wTick * 0.3;
+    if (wTick % 6 === 0) {
+      const fwd = Math.max(12.2, 18.0 - wTick * 0.24);
+      const scanRays = wTick === 0 ? rays0 : rays6;
+      scanRays[0].rangeM = fwd;
+      synthWorld.sensorScan = {
+        tick: wTick,
+        rangeM: 48,
+        rays: scanRays,
+        tracks: [
+          {
+            trackId: 1,
+            kind: "civilian",
+            rightM: 0,
+            forwardM: fwd,
+            ageS: 0,
+            motionKnown: wTick >= 6,
+            observedXM: 0,
+            observedZM: player.z + fwd,
+            estimatedXMps: 0,
+            estimatedZMps: 4.0,
+          },
+        ],
+        longRangeForward: { maxRangeM: 104, beams: longBeams },
+      };
+    }
+    ctrl.step(synthWorld, { steer: 0, targetSpeed: 18 });
+  }
+  _prewarmDoneBasic = true;
+  if (hasModels) _prewarmDoneModels = true;
+  const elapsedMs = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0).toFixed(2));
+  return { ok: true, cached: false, elapsedMs };
 }
 
 export function setLiveEmergencyTraceScrubIndex(world, frameIndex = -1) {

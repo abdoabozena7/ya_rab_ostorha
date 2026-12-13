@@ -207,32 +207,118 @@ function isRuntimeClosureStatic(body, closures, roadblockBarrier) {
   );
 }
 
+const declaredStaticGridCache = new WeakMap();
+const crazyStaticSetCache = new WeakMap();
+const DECLARED_GRID_CELL_M = 32;
+const SUPPORT_ON_ASPHALT = Object.freeze({ supported: true, onAsphalt: true });
+const SUPPORT_CURB = Object.freeze({ supported: true, onAsphalt: false });
+const SUPPORT_NONE = Object.freeze({ supported: false, onAsphalt: false });
+const _narrowSupportProbe = { type: "vehicle", x: 0, z: 0, heading: 0, width: 1.33, length: 4.2 };
+const _sampledPosesViews = Array.from({ length: _sampledPosesScratch.length + 1 }, (_, len) =>
+  _sampledPosesScratch.slice(0, len),
+);
+
+function getDeclaredStaticGrid(declared) {
+  let cached = declaredStaticGridCache.get(declared);
+  if (cached && cached.len === declared.length) return cached;
+  const cells = new Map();
+  let maxHalfSpan = 4;
+  for (let i = 0; i < declared.length; i++) {
+    const s = declared[i];
+    if (!s) continue;
+    const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
+    if (halfSpan > maxHalfSpan) maxHalfSpan = halfSpan;
+    const x0 = Math.floor((s.x - halfSpan) / DECLARED_GRID_CELL_M);
+    const x1 = Math.floor((s.x + halfSpan) / DECLARED_GRID_CELL_M);
+    const z0 = Math.floor((s.z - halfSpan) / DECLARED_GRID_CELL_M);
+    const z1 = Math.floor((s.z + halfSpan) / DECLARED_GRID_CELL_M);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = (cx << 16) ^ (cz & 0xffff);
+        let bucket = cells.get(key);
+        if (!bucket) {
+          bucket = [];
+          cells.set(key, bucket);
+        }
+        bucket.push(s);
+      }
+    }
+  }
+  cached = { len: declared.length, cells, maxHalfSpan, seen: new WeakSet() };
+  declaredStaticGridCache.set(declared, cached);
+  return cached;
+}
+
+function getCrazyPresentSet(obsWorld) {
+  if (!obsWorld.pursuit?.crazy || !Array.isArray(obsWorld.statics)) return null;
+  const key = obsWorld.staticIndex ?? obsWorld.statics;
+  let cached = crazyStaticSetCache.get(key);
+  if (!cached || cached.len !== obsWorld.statics.length) {
+    cached = { len: obsWorld.statics.length, set: new Set(obsWorld.statics) };
+    crazyStaticSetCache.set(key, cached);
+  }
+  return cached.set;
+}
+
 function collectDeclaredNearStatics(obsWorld, player, radiusM = 58) {
   const closures = obsWorld.pursuit?.closures;
   const roadblockBarrier = obsWorld.pursuit?.gta?.roadblock?.barrier;
-  const crazyPresent =
-    obsWorld.pursuit?.crazy && Array.isArray(obsWorld.statics)
-      ? new Set(obsWorld.statics)
-      : null;
+  const crazyPresent = getCrazyPresentSet(obsWorld);
   const declared =
     obsWorld.pursuit?.staticOverlay?.permanent ??
     obsWorld.district?.statics ??
     null;
+  const px = player.x;
+  const pz = player.z;
+  const out = [];
+
+  if (declared && declared.length > 96) {
+    const grid = getDeclaredStaticGrid(declared);
+    const pad = radiusM + 2;
+    const x0 = Math.floor((px - pad) / DECLARED_GRID_CELL_M);
+    const x1 = Math.floor((px + pad) / DECLARED_GRID_CELL_M);
+    const z0 = Math.floor((pz - pad) / DECLARED_GRID_CELL_M);
+    const z1 = Math.floor((pz + pad) / DECLARED_GRID_CELL_M);
+    const seen = new Set();
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const bucket = grid.cells.get((cx << 16) ^ (cz & 0xffff));
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const s = bucket[bi];
+          if (seen.has(s)) continue;
+          seen.add(s);
+          if (isRuntimeClosureStatic(s, closures, roadblockBarrier)) continue;
+          if (crazyPresent && s.kind === "parked-vehicle" && !crazyPresent.has(s)) continue;
+          const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
+          const dx = s.x - px;
+          const dz = s.z - pz;
+          const reach = radiusM + halfSpan;
+          if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+          if (dx * dx + dz * dz <= radiusM * radiusM) out.push(s);
+        }
+      }
+    }
+    return out;
+  }
+
   const source =
     declared ??
     (obsWorld.staticIndex?.near
       ? obsWorld.staticIndex.near(player, radiusM + 10)
       : (obsWorld.statics ?? []));
-  const out = [];
+  const rSq = radiusM * radiusM;
   for (let i = 0; i < source.length; i++) {
     const s = source[i];
     if (isRuntimeClosureStatic(s, closures, roadblockBarrier)) continue;
     if (crazyPresent && s.kind === "parked-vehicle" && !crazyPresent.has(s)) continue;
     const halfSpan = ((s.width ?? 4) + (s.length ?? 4)) * 0.5;
-    if (Math.abs(s.x - player.x) > radiusM + halfSpan || Math.abs(s.z - player.z) > radiusM + halfSpan) {
+    const dx = s.x - px;
+    const dz = s.z - pz;
+    if (Math.abs(dx) > radiusM + halfSpan || Math.abs(dz) > radiusM + halfSpan) {
       continue;
     }
-    if (distance(player, s) <= radiusM) out.push(s);
+    if (dx * dx + dz * dz <= rSq) out.push(s);
   }
   return out;
 }
@@ -245,12 +331,14 @@ function isPointOnDrivingAsphalt(px, pz, drivingRoads, margin = -0.05) {
 function boxGapToPoint(pose, px, pz, halfW, halfL) {
   const dx = px - pose.x;
   const dz = pz - pose.z;
-  const c = Math.cos(pose.heading);
-  const s = Math.sin(pose.heading);
+  const c = pose._hCached === pose.heading ? pose._cos : Math.cos(pose.heading);
+  const s = pose._hCached === pose.heading ? pose._sin : Math.sin(pose.heading);
   const right = Math.abs(dx * c - dz * s) - halfW;
   const forward = Math.abs(dx * s + dz * c) - halfL;
-  if (right <= 0 && forward <= 0) return Math.max(right, forward);
-  return Math.hypot(Math.max(0, right), Math.max(0, forward));
+  if (right <= 0 && forward <= 0) return right > forward ? right : forward;
+  const rPos = right > 0 ? right : 0;
+  const fPos = forward > 0 ? forward : 0;
+  return Math.sqrt(rPos * rPos + fPos * fPos);
 }
 
 /**
@@ -270,8 +358,8 @@ export function orientedVehicleGap(
 ) {
   const dx = boxX - egoPose.x;
   const dz = boxZ - egoPose.z;
-  const sA = Math.sin(egoPose.heading);
-  const cA = Math.cos(egoPose.heading);
+  const sA = egoPose._hCached === egoPose.heading ? egoPose._sin : Math.sin(egoPose.heading);
+  const cA = egoPose._hCached === egoPose.heading ? egoPose._cos : Math.cos(egoPose.heading);
   const cosRel = Math.abs(sA * boxSin + cA * boxCos);
   const sinRel = Math.abs(sA * boxCos - cA * boxSin);
 
@@ -281,13 +369,23 @@ export function orientedVehicleGap(
   const dFwdB = Math.abs(dx * boxSin + dz * boxCos) - (boxHalfL + egoHalfW * sinRel + egoHalfL * cosRel);
 
   if (dRightA <= 0 && dFwdA <= 0 && dRightB <= 0 && dFwdB <= 0) {
-    return Math.max(dRightA, dFwdA, dRightB, dFwdB);
+    const mA = dRightA > dFwdA ? dRightA : dFwdA;
+    const mB = dRightB > dFwdB ? dRightB : dFwdB;
+    return mA > mB ? mA : mB;
   }
   const gapA =
-    dRightA > 0 && dFwdA > 0 ? Math.hypot(dRightA, dFwdA) : Math.max(dRightA, dFwdA);
+    dRightA > 0 && dFwdA > 0
+      ? Math.sqrt(dRightA * dRightA + dFwdA * dFwdA)
+      : dRightA > dFwdA
+        ? dRightA
+        : dFwdA;
   const gapB =
-    dRightB > 0 && dFwdB > 0 ? Math.hypot(dRightB, dFwdB) : Math.max(dRightB, dFwdB);
-  return Math.max(gapA, gapB);
+    dRightB > 0 && dFwdB > 0
+      ? Math.sqrt(dRightB * dRightB + dFwdB * dFwdB)
+      : dRightB > dFwdB
+        ? dRightB
+        : dFwdB;
+  return gapA > gapB ? gapA : gapB;
 }
 
 function intrudesStatic(start, pose, obstacle, margin) {
@@ -320,23 +418,38 @@ function initRolloutPoseScratch(player, target, altBuf) {
   return target;
 }
 
+const _boostedSpecCache = new WeakMap();
+function getBoostedSpec(origSpec) {
+  const base = origSpec ?? VEHICLE;
+  let cached = _boostedSpecCache.get(base);
+  if (!cached) {
+    cached = {
+      ...base,
+      acceleration: (base.acceleration ?? VEHICLE.acceleration) * NITRO_SPEC.accelMultiplier,
+    };
+    _boostedSpecCache.set(base, cached);
+  }
+  return cached;
+}
+
 function stepKinematicRolloutPose(pose, altBuf, action) {
   if (usesCityPursuitRollout(pose.spec)) {
-    return stepCityPursuitPose(pose, action, ROLLOUT_TICKS_PER_STEP, pose, 0);
+    const out = stepCityPursuitPose(pose, action, ROLLOUT_TICKS_PER_STEP, pose, 0);
+    out._hCached = out.heading;
+    out._cos = Math.cos(out.heading);
+    out._sin = Math.sin(out.heading);
+    return out;
   }
   let cur = pose;
   let dst = altBuf;
-  const clean = stripNitro(action);
+  const clean = (action.nitro ?? 0) === 0 ? action : stripNitro(action);
   const boosted = (action.nitro ?? 0) >= 0.5 && clean.gear === 1 && clean.brake === 0 && clean.throttle > 0;
   for (let i = 0; i < ROLLOUT_TICKS_PER_STEP; i++) {
     const origSpec = cur.spec;
     const origMax = cur.maxSpeed ?? 28;
     if (boosted) {
       cur.maxSpeed = Math.min(NITRO_SPEC.maxBoostSpeedMps, origMax * NITRO_SPEC.speedMultiplier);
-      cur.spec = {
-        ...(origSpec ?? VEHICLE),
-        acceleration: (origSpec?.acceleration ?? VEHICLE.acceleration) * NITRO_SPEC.accelMultiplier,
-      };
+      cur.spec = getBoostedSpec(origSpec);
     }
     const next = integrateVehicle(cur, pursuitCommand(cur, clean, STEP), STEP, dst);
     cur.spec = origSpec;
@@ -362,6 +475,9 @@ function stepKinematicRolloutPose(pose, altBuf, action) {
     dst = cur;
     cur = next;
   }
+  cur._hCached = cur.heading;
+  cur._cos = Math.cos(cur.heading);
+  cur._sin = Math.sin(cur.heading);
   return cur;
 }
 
@@ -388,16 +504,21 @@ function filterNearbyRoads(roads, player, radiusM = 64) {
 }
 
 function checkPoseSupport(pose, roads, curb, allowCurbLip = false) {
-  if (!roads?.length) return { supported: true, onAsphalt: true };
-  if (bodyOnRoad(pose, roads)) return { supported: true, onAsphalt: true };
+  if (!roads?.length) return SUPPORT_ON_ASPHALT;
+  if (bodyOnRoad(pose, roads)) return SUPPORT_ON_ASPHALT;
   if (curb?.mode === METRO_CITY_CURBS && isPoseSupportedWithCurbs(curb, roads, pose)) {
-    if (allowCurbLip && pointOnRoad(pose, roads, -1.05)) return { supported: true, onAsphalt: false };
-    if (pointOnRoad(pose, roads, -0.35)) return { supported: true, onAsphalt: false };
+    if (allowCurbLip && pointOnRoad(pose, roads, -1.05)) return SUPPORT_CURB;
+    if (pointOnRoad(pose, roads, -0.35)) return SUPPORT_CURB;
   }
-  if (allowCurbLip && pointOnRoad(pose, roads, -0.95) && bodyOnRoad({ ...pose, width: pose.width * 0.72 }, roads)) {
-    return { supported: true, onAsphalt: false };
+  if (allowCurbLip && pointOnRoad(pose, roads, -0.95)) {
+    _narrowSupportProbe.x = pose.x;
+    _narrowSupportProbe.z = pose.z;
+    _narrowSupportProbe.heading = pose.heading;
+    _narrowSupportProbe.width = pose.width * 0.72;
+    _narrowSupportProbe.length = pose.length;
+    if (bodyOnRoad(_narrowSupportProbe, roads)) return SUPPORT_CURB;
   }
-  return { supported: false, onAsphalt: false };
+  return SUPPORT_NONE;
 }
 
 function offRoadDistanceM(p, roads) {
@@ -700,8 +821,13 @@ export function buildFusedEscapeWorldModel(obsWorld, scan = null, plannerState =
   const { player, visualState } = obsWorld;
   const allRoads = obsWorld.roads ?? obsWorld.district?.roads ?? [];
   const allDrivingRoads = obsWorld.drivingRoads ?? obsWorld.district?.drivingRoads ?? allRoads;
-  const roads = filterNearbyRoads(allRoads, player, 76);
-  const drivingRoads = filterNearbyRoads(allDrivingRoads, player, 76);
+  const horizonS = ROLLOUT_STEPS * ROLLOUT_DT;
+  const egoAbsSpd = Math.abs(player.speed ?? 0);
+  const maxReachableM = Math.max(egoAbsSpd, Math.min(player.maxSpeed ?? 30, egoAbsSpd + 22)) * horizonS;
+  const roadEnvM = clamp(maxReachableM + 26, 66, 132);
+  const staticEnvM = clamp(maxReachableM + 16, 48, 114);
+  const roads = filterNearbyRoads(allRoads, player, roadEnvM);
+  const drivingRoads = filterNearbyRoads(allDrivingRoads, player, roadEnvM);
   const rawCurb = obsWorld.pursuit?.gta?.curb ?? null;
   const effectiveCurb = getAsphaltEffectiveCurb(rawCurb) ?? rawCurb;
   const halfW = (player.width ?? VEHICLE.width) * 0.5;
@@ -711,7 +837,7 @@ export function buildFusedEscapeWorldModel(obsWorld, scan = null, plannerState =
   const cosEgo = Math.cos(player.heading ?? 0);
   const egoOnAsphalt = Boolean(drivingRoads?.length && bodyOnRoad(player, drivingRoads));
 
-  const nearStatics = collectDeclaredNearStatics(obsWorld, player, 58);
+  const nearStatics = collectDeclaredNearStatics(obsWorld, player, staticEnvM);
 
   const roadCtx = findCurrentRoadContext(player, drivingRoads);
   const asphaltGeomAheadM = measureContinuousAsphaltAheadM(
@@ -1802,7 +1928,7 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
   const latOffsets = [];
   const halfSteps = Math.max(1, Math.floor(maxSliceLat / latStepM));
   for (let k = -halfSteps; k <= halfSteps; k++) {
-    latOffsets.push(Number((k * latStepM).toFixed(3)));
+    latOffsets.push(Math.round(k * latStepM * 1000) / 1000);
   }
 
   const centerOriginX = wm.roadCtx.centerOriginX;
@@ -1814,6 +1940,23 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
   _sliceProbe.width = wm.halfW * 2;
   _sliceProbe.length = wm.halfL * 2;
   _sliceProbe.heading = roadHeading;
+  _sliceProbe._sin = roadSin;
+  _sliceProbe._cos = roadCos;
+  const sliceStatics = [];
+  const sliceHalfPad = wm.halfW + wm.halfL + 0.4;
+  for (let si = 0; si < wm.nearStatics.length; si++) {
+    const st = wm.nearStatics[si];
+    const halfSpan = ((st.width ?? 4) + (st.length ?? 4)) * 0.5;
+    const dxS = st.x - centerOriginX, dzS = st.z - centerOriginZ;
+    const sFwd = dxS * roadSin + dzS * roadCos - egoFwdOnRoad;
+    if (sFwd < -(halfSpan + 4.5) || sFwd > 38.5 + halfSpan) continue;
+    const sLat = Math.abs(dxS * roadRightX + dzS * roadRightZ);
+    if (sLat > maxSliceLat + halfSpan + 3.5) continue;
+    sliceStatics.push({ st, reach: halfSpan + sliceHalfPad });
+  }
+  const sliceVehBoxes = vehicleBoxes.filter(box => !(box.forwardM < -2.0 && Math.abs(box.rightM) < 2.4));
+  const sliceRayObs = wm.rayObstacles.filter(ro => ro.forwardM >= 1.5 && !(ro.kind === "pedestrian" && wm.egoOnAsphalt && !ro.onAsphalt));
+  const slicePedTracks = wm.fusedTracks.filter(tr => tr.kind === "pedestrian" && tr.forwardM >= -0.5);
 
   const evalOffsetAtTime = (d, lat, tEval, civExtraBufferM = 0.38) => {
     _sliceProbe.x = centerOriginX + roadSin * (egoFwdOnRoad + d) + roadRightX * lat;
@@ -1822,19 +1965,18 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
       return -1.0;
     }
     let minGap = 4.0;
-    for (let si = 0; si < wm.nearStatics.length; si++) {
-      const st = wm.nearStatics[si];
-      const reach = ((st.width ?? 4) + (st.length ?? 4)) * 0.5 + wm.halfW + wm.halfL + 0.4;
-      if (Math.abs(_sliceProbe.x - st.x) > reach || Math.abs(_sliceProbe.z - st.z) > reach) continue;
+    for (let si = 0; si < sliceStatics.length; si++) {
+      const item = sliceStatics[si];
+      const st = item.st;
+      if (Math.abs(_sliceProbe.x - st.x) > item.reach || Math.abs(_sliceProbe.z - st.z) > item.reach) continue;
       if (overlaps(_sliceProbe, st, 0.10)) return -0.5;
     }
-    for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-      const box = vehicleBoxes[bi];
-      // Do not extrapolate rear followers forward through ego to block ahead corridor stations
-      if (box.forwardM < -2.0 && Math.abs(box.rightM) < 2.4) continue;
+    for (let bi = 0; bi < sliceVehBoxes.length; bi++) {
+      const box = sliceVehBoxes[bi];
       const bx = box.x + box.vx * tEval;
       const bz = box.z + box.vz * tEval;
-      if (Math.abs(bx - _sliceProbe.x) > 6.8 || Math.abs(bz - _sliceProbe.z) > 6.8) continue;
+      const dxB = bx - _sliceProbe.x, dzB = bz - _sliceProbe.z;
+      if (dxB * dxB + dzB * dzB > 46.24) continue;
       const gap = orientedVehicleGap(
         _sliceProbe,
         wm.halfW,
@@ -1853,13 +1995,12 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
       if (effGap < minGap) minGap = effGap;
     }
     const tRay = Math.min(tEval, 1.50);
-    for (let ri = 0; ri < wm.rayObstacles.length; ri++) {
-      const ro = wm.rayObstacles[ri];
-      if (ro.forwardM < 1.5) continue;
-      if (ro.kind === "pedestrian" && wm.egoOnAsphalt && !ro.onAsphalt) continue;
+    for (let ri = 0; ri < sliceRayObs.length; ri++) {
+      const ro = sliceRayObs[ri];
       const rx = ro.x + ro.vx * tRay;
       const rz = ro.z + ro.vz * tRay;
-      if (Math.abs(rx - _sliceProbe.x) > 5.8 || Math.abs(rz - _sliceProbe.z) > 5.8) continue;
+      const dxR = rx - _sliceProbe.x, dzR = rz - _sliceProbe.z;
+      if (dxR * dxR + dzR * dzR > 33.64) continue;
       const gap = boxGapToPoint(_sliceProbe, rx, rz, wm.halfW, wm.halfL);
       const civPad = ro.kind === "civilian" ? civExtraBufferM : 0;
       const req = ro.kind === "pedestrian" ? 1.15 : 0.10 + civPad;
@@ -1867,11 +2008,12 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
       const effGap = gap - civPad;
       if (effGap < minGap) minGap = effGap;
     }
-    for (let ti = 0; ti < wm.fusedTracks.length; ti++) {
-      const tr = wm.fusedTracks[ti];
-      if (tr.kind !== "pedestrian" || tr.forwardM < -0.5) continue;
+    for (let ti = 0; ti < slicePedTracks.length; ti++) {
+      const tr = slicePedTracks[ti];
       const px = tr.x + tr.vx * tRay;
       const pz = tr.z + tr.vz * tRay;
+      const dxP = px - _sliceProbe.x, dzP = pz - _sliceProbe.z;
+      if (dxP * dxP + dzP * dzP > 36.0) continue;
       if (wm.egoOnAsphalt && !tr.onAsphalt && !isPointOnDrivingAsphalt(px, pz, wm.drivingRoads, -0.05)) continue;
       const gap = boxGapToPoint(_sliceProbe, px, pz, wm.halfW, wm.halfL);
       if (gap < 1.15) return gap - 1.15;
@@ -2046,11 +2188,8 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
       const maxShiftForStep = Math.max(2.80, stepD * 0.56);
       const midD = 0.5 * (dPrev + d);
       const tMid = Math.min(midD / egoPaceMps, 1.8);
-      const midClearFlags = new Uint8Array(2 * nLat - 1);
-      for (let m = 0; m < 2 * nLat - 1; m++) {
-        const midLat = (-halfSteps + 0.5 * m) * latStepM;
-        midClearFlags[m] = evalOffsetAtTime(midD, midLat, tMid, 0.38) >= 0 ? 1 : 0;
-      }
+      // 0 = untested, 1 = clear, 2 = blocked (evaluated lazily only for reachable DP transitions)
+      const midClearState = new Uint8Array(2 * nLat - 1);
       for (let k = 0; k < nLat; k++) {
         if (!rawSlices[si].clearFlags[k]) continue;
         const gap = rawSlices[si].clearances[k];
@@ -2061,7 +2200,14 @@ export function recognizeEnvironmentSituation(obsWorld, worldModel = null, optio
           if (prevScore === -Infinity) continue;
           const curShift = latOffsets[k] - latOffsets[kPrev];
           if (Math.abs(curShift) > maxShiftForStep + 1e-6) continue;
-          if (!midClearFlags[kPrev + k]) continue;
+          const mIdx = kPrev + k;
+          let mState = midClearState[mIdx];
+          if (mState === 0) {
+            const midLat = (-halfSteps + 0.5 * mIdx) * latStepM;
+            mState = evalOffsetAtTime(midD, midLat, tMid, 0.38) >= 0 ? 1 : 2;
+            midClearState[mIdx] = mState;
+          }
+          if (mState !== 1) continue;
           const latPrev2 = si === 1 ? egoLat0 : latOffsets[dpParents[si - 1][kPrev]];
           const prevShift = latOffsets[kPrev] - latPrev2;
           const secondDiffJerk = Math.abs(curShift - prevShift);
@@ -2974,6 +3120,9 @@ export function selectTacticalEscapeDecision(
   };
 }
 
+const HORIZON_PROBE_DISTS = Object.freeze([3.0, 8.0, 15.0, 24.5, 36.0]);
+const _horizonProbe = { type: "vehicle", x: 0, z: 0, heading: 0, width: 1.85, length: 4.2 };
+
 function estimateHorizonOpenRayM(endPose, worldModel, situation = null) {
   const { scan, roads, effectiveCurb, nearStatics, rayObstacles, fusedTracks, drivingRoads, halfW, halfL, egoOnAsphalt } =
     worldModel;
@@ -2981,21 +3130,18 @@ function estimateHorizonOpenRayM(endPose, worldModel, situation = null) {
   const vehicleBoxes = isV2 ? situation.vehicleBoxes : null;
   const sinH = Math.sin(endPose.heading);
   const cosH = Math.cos(endPose.heading);
-  const probe = {
-    type: "vehicle",
-    x: endPose.x,
-    z: endPose.z,
-    heading: endPose.heading,
-    width: halfW * 2,
-    length: halfL * 2,
-  };
+  const probe = _horizonProbe;
+  probe.x = endPose.x;
+  probe.z = endPose.z;
+  probe.heading = endPose.heading;
+  probe.width = halfW * 2;
+  probe.length = halfL * 2;
 
   // True spatial continuation check ahead of endPose (critical when starting from low speed!)
   let aheadClearM = 0;
   const alignedWithStreet = Math.abs(angleDelta(endPose.heading, worldModel.roadCtx.roadHeading)) <= 0.52;
-  const probeDists = [2.5, 5.5, 9.0, 13.5, 18.5, 24.0, 30.0, 36.0];
-  for (let pi = 0; pi < probeDists.length; pi++) {
-    const d = probeDists[pi];
+  for (let pi = 0; pi < HORIZON_PROBE_DISTS.length; pi++) {
+    const d = HORIZON_PROBE_DISTS[pi];
     probe.x = endPose.x + sinH * d;
     probe.z = endPose.z + cosH * d;
     const probeSupported = !alignedWithStreet
@@ -3147,6 +3293,13 @@ export function findDisplacementUnpin(world, worldModel, state, situation = null
   const roadHeading = model.roadCtx.roadHeading;
   const startRoadError = Math.abs(angleDelta(roadHeading, player.heading ?? 0));
   const failedActions = state.failedUnpinActions ??= new Map();
+  const closeUnpinStatics = nearStatics.filter((ob) => {
+    const r = Math.max(ob.width ?? 4, ob.length ?? 4) + halfL + 7.5;
+    return Math.abs(ob.x - player.x) <= r && Math.abs(ob.z - player.z) <= r;
+  });
+  const unpinCivBoxes = (situation?.vehicleBoxes ?? []).filter(
+    (b) => b.kind === "civilian" && Math.abs(b.x - player.x) <= 22 && Math.abs(b.z - player.z) <= 22,
+  );
   const returnsBySource = [fusedTracks, rayObstacles];
   const preview = (action) => {
     let pose = initRolloutPoseScratch(player, _rollPoseA, _rollPoseB);
@@ -3162,7 +3315,8 @@ export function findDisplacementUnpin(world, worldModel, state, situation = null
     let vehicleGap = 3.5;
     // A patrol is a rigid body: the car stops where it touches one unless the gap is opening.
     let solidStep = 0;
-    let usable = null;
+    let hasUsable = false;
+    let uX = 0, uZ = 0, uH = 0, uS = 0;
     for (let step = 1; step <= 11 && !solidStep; step++) {
       const next = stepKinematicRolloutPose(pose, spare, action);
       if (next !== pose) spare = pose;
@@ -3175,20 +3329,23 @@ export function findDisplacementUnpin(world, worldModel, state, situation = null
           return null;
         }
       }
-      for (const ob of nearStatics) {
+      for (let si = 0; si < closeUnpinStatics.length; si++) {
+        const ob = closeUnpinStatics[si];
         const radius = Math.max(ob.width ?? 4, ob.length ?? 4) + halfL + 1;
         if (Math.abs(ob.x - pose.x) <= radius && Math.abs(ob.z - pose.z) <= radius && intrudesStatic(player, pose, ob, 0.12)) return null;
       }
-      for (const box of situation?.vehicleBoxes ?? []) {
-        if (box.kind !== "civilian") continue;
+      for (let bi = 0; bi < unpinCivBoxes.length; bi++) {
+        const box = unpinCivBoxes[bi];
         const px = box.x + box.vx * t, pz = box.z + box.vz * t;
         if (Math.abs(px - pose.x) > 7.5 || Math.abs(pz - pose.z) > 7.5) continue;
         const gap = orientedVehicleGap(pose, halfW, halfL, px, pz, box.sin, box.cos, box.halfW, box.halfL);
         if (gap < 0.26 && !(gap >= 0.05 && gap >= box.startGap - 0.004)) return null;
-        vehicleGap = Math.min(vehicleGap, gap);
+        if (gap < vehicleGap) vehicleGap = gap;
       }
-      for (const returns of returnsBySource) {
-        for (const ob of returns) {
+      for (let srcIdx = 0; srcIdx < returnsBySource.length; srcIdx++) {
+        const returns = returnsBySource[srcIdx];
+        for (let oi = 0; oi < returns.length; oi++) {
+          const ob = returns[oi];
           const px = ob.x + ob.vx * t, pz = ob.z + ob.vz * t;
           if (Math.abs(px - pose.x) > 7.5 || Math.abs(pz - pose.z) > 7.5) continue;
           const gap = boxGapToPoint(pose, px, pz, halfW, halfL);
@@ -3200,13 +3357,17 @@ export function findDisplacementUnpin(world, worldModel, state, situation = null
             const min = ob.kind === "pedestrian" ? (ob.onAsphalt ? 1.10 : 0.48) : ob.kind === "civilian" ? 0.38 : 0.18;
             const separatingFromStatic = ob.kind === "static" && gap >= ob.startGap + 0.003 * step;
             if (gap < min && !separatingFromStatic && !(gap >= 0.1 && gap >= ob.startGap - 0.004)) return null;
-            if (ob.kind === "civilian") vehicleGap = Math.min(vehicleGap, gap);
+            if (ob.kind === "civilian" && gap < vehicleGap) vehicleGap = gap;
           }
         }
       }
-      if (!solidStep) usable = { x: pose.x, z: pose.z, heading: pose.heading, speed: pose.speed };
+      if (!solidStep) {
+        hasUsable = true;
+        uX = pose.x; uZ = pose.z; uH = pose.heading; uS = pose.speed;
+      }
     }
-    if (!usable) return null;
+    if (!hasUsable) return null;
+    const usable = { x: uX, z: uZ, heading: uH, speed: uS };
     const progress = ((usable.x - player.x) * sinH + (usable.z - player.z) * cosH) * action.gear;
     if (progress < 0.35) return null;
     const rayRoom = steeredRayRoomM(model.scan, player, halfL, action);
@@ -3323,9 +3484,63 @@ function evaluateRolloutCandidate(
   let sampledPoseCount = 1;
 
   const crazySurviveRollout = Boolean(obsWorld.pursuit?.crazy && obsWorld.pursuit?.survive);
-  const civBoxes = tactical.rolloutCivBoxes ??= (vehicleBoxes?.filter(ob => ob.kind === "civilian") ?? []);
-  const civTracks = tactical.rolloutCivTracks ??= fusedTracks.filter(ob => ob.kind === "civilian");
-  const civRays = tactical.rolloutCivRays ??= rayObstacles.filter(ob => ob.kind === "civilian");
+  const horizonEnvS = ROLLOUT_STEPS * ROLLOUT_DT;
+  const envRadiusM = (tactical._rolloutEnvRadiusM ??=
+    Math.max(Math.abs(player.speed ?? 0), Math.min(player.maxSpeed ?? 30, Math.abs(player.speed ?? 0) + 22)) * horizonEnvS + 10);
+  const rolloutStatics = (tactical.rolloutStatics ??= (() => {
+    const arr = [];
+    for (let si = 0; si < nearStatics.length; si++) {
+      const st = nearStatics[si];
+      const halfSpan = ((st.width ?? 4) + (st.length ?? 4)) * 0.5;
+      const dx = st.x - player.x;
+      const dz = st.z - player.z;
+      const maxR = envRadiusM + halfSpan;
+      if (dx * dx + dz * dz <= maxR * maxR) {
+        arr.push({ st, reach: halfSpan + egoSpan });
+      }
+    }
+    return arr;
+  })());
+  const civBoxes = (tactical.rolloutCivBoxes ??= (vehicleBoxes
+    ? vehicleBoxes.filter(ob => {
+        if (ob.kind !== "civilian") return false;
+        const dx = ob.x - player.x, dz = ob.z - player.z;
+        const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * horizonEnvS + 9;
+        return dx * dx + dz * dz <= maxR * maxR;
+      })
+    : []));
+  const policeBoxes = (tactical.rolloutPoliceBoxes ??= (vehicleBoxes
+    ? vehicleBoxes.filter(ob => {
+        if (ob.kind === "civilian") return false;
+        const dx = ob.x - player.x, dz = ob.z - player.z;
+        const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * 1.25 + 9;
+        return dx * dx + dz * dz <= maxR * maxR;
+      })
+    : null));
+  const civTracks = (tactical.rolloutCivTracks ??= fusedTracks.filter(ob => {
+    if (ob.kind !== "civilian") return false;
+    const dx = ob.x - player.x, dz = ob.z - player.z;
+    const maxR = envRadiusM + (ob.speedMps ?? 0) * horizonEnvS + 8;
+    return dx * dx + dz * dz <= maxR * maxR;
+  }));
+  const nonVehTracks = (tactical.rolloutNonVehTracks ??= fusedTracks.filter(tr => {
+    if (vehicleBoxes && (tr.kind === "police" || tr.kind === "civilian")) return false;
+    const dx = tr.x - player.x, dz = tr.z - player.z;
+    const maxR = envRadiusM + (tr.speedMps ?? 0) * horizonEnvS + 8;
+    return dx * dx + dz * dz <= maxR * maxR;
+  }));
+  const civRays = (tactical.rolloutCivRays ??= rayObstacles.filter(ob => {
+    if (ob.kind !== "civilian") return false;
+    const dx = ob.x - player.x, dz = ob.z - player.z;
+    const maxR = envRadiusM + Math.hypot(ob.vx ?? 0, ob.vz ?? 0) * horizonEnvS + 8;
+    return dx * dx + dz * dz <= maxR * maxR;
+  }));
+  const nonCivRays = (tactical.rolloutNonCivRays ??= rayObstacles.filter(ro => {
+    if (isV2 && ro.kind === "civilian") return false;
+    const dx = ro.x - player.x, dz = ro.z - player.z;
+    const maxR = envRadiusM + Math.hypot(ro.vx ?? 0, ro.vz ?? 0) * 1.25 + 8;
+    return dx * dx + dz * dz <= maxR * maxR;
+  }));
   const egoSpd0 = player.speed ?? 0;
   const egoVx0 = sinEgo0 * egoSpd0;
   const egoVz0 = cosEgo0 * egoSpd0;
@@ -3345,9 +3560,8 @@ function evaluateRolloutCandidate(
     if (step === 0) {
       firstAction = validatePursuitAction(stepAction);
       if (isV2 && !crazySurviveRollout && firstAction.gear === 1 && Math.abs(firstAction.steer) > 0.06) {
-        for (let ti = 0; ti < fusedTracks.length; ti++) {
-          const tr = fusedTracks[ti];
-          if (tr.kind !== "civilian") continue;
+        for (let ti = 0; ti < civTracks.length; ti++) {
+          const tr = civTracks[ti];
           if (
             Math.abs(tr.forwardM) <= halfL + 1.6 &&
             Math.abs(tr.rightM) > 0.25 &&
@@ -3378,35 +3592,37 @@ function evaluateRolloutCandidate(
     // Full-horizon (all steps 0 .. maxSteps - 1) hard zero-contact check for ALL civilian vehicles!
     if (isV2) {
       const forward = stepAction.gear === 1;
-      if (civBoxes.length) {
-        for (const box of civBoxes) {
-          if (forward && rearSameLane(box.forwardM, box.rightM, box.vx, box.vz)) continue;
-          if (
-            step === 0 &&
-            highSpeedFlankMicrobus &&
-            isFlankCivNow(box.forwardM, box.rightM) &&
-            box.startGap < 0.46 &&
-            firstAction.steer * -Math.sign(box.rightM) < 0.08
-          ) {
-            return null;
-          }
-          const bx = box.x + box.vx * t;
-          const bz = box.z + box.vz * t;
-          if (Math.abs(bx - pose.x) > 8.5 || Math.abs(bz - pose.z) > 8.5) continue;
-          const gap = orientedVehicleGap(pose, halfW, halfL, bx, bz, box.sin, box.cos, box.halfW, box.halfL);
-          if (gap < minObstacleClearanceM) minObstacleClearanceM = gap;
-          const escapingCloseCiv =
-            box.startGap < 0.38 &&
-            ((box.startGap >= 0.18 && gap >= box.startGap - 0.008) ||
-              (gap >= box.startGap + civStartPullAwayDelta && gap >= 0.04));
-          if (!escapingCloseCiv && gap < civRequiredGap(0.38, box.startGap, civUncertaintyPad(box.vx, box.vz, t))) return null;
+      for (let bi = 0; bi < civBoxes.length; bi++) {
+        const box = civBoxes[bi];
+        if (forward && rearSameLane(box.forwardM, box.rightM, box.vx, box.vz)) continue;
+        if (
+          step === 0 &&
+          highSpeedFlankMicrobus &&
+          isFlankCivNow(box.forwardM, box.rightM) &&
+          box.startGap < 0.46 &&
+          firstAction.steer * -Math.sign(box.rightM) < 0.08
+        ) {
+          return null;
         }
+        const bx = box.x + box.vx * t;
+        const bz = box.z + box.vz * t;
+        const dxB = bx - pose.x, dzB = bz - pose.z;
+        if (dxB * dxB + dzB * dzB > 72.25) continue;
+        const gap = orientedVehicleGap(pose, halfW, halfL, bx, bz, box.sin, box.cos, box.halfW, box.halfL);
+        if (gap < minObstacleClearanceM) minObstacleClearanceM = gap;
+        const escapingCloseCiv =
+          box.startGap < 0.38 &&
+          ((box.startGap >= 0.18 && gap >= box.startGap - 0.008) ||
+            (gap >= box.startGap + civStartPullAwayDelta && gap >= 0.04));
+        if (!escapingCloseCiv && gap < civRequiredGap(0.38, box.startGap, civUncertaintyPad(box.vx, box.vz, t))) return null;
       }
-      for (const tr of civTracks) {
+      for (let ti = 0; ti < civTracks.length; ti++) {
+        const tr = civTracks[ti];
         if (forward && rearSameLane(tr.forwardM, tr.rightM, tr.vx, tr.vz)) continue;
         const px = tr.x + tr.vx * t;
         const pz = tr.z + tr.vz * t;
-        if (Math.abs(px - pose.x) > 8.0 || Math.abs(pz - pose.z) > 8.0) continue;
+        const dxT = px - pose.x, dzT = pz - pose.z;
+        if (dxT * dxT + dzT * dzT > 64.0) continue;
         const flankNow = step < 8 && isFlankCivNow(tr.forwardM, tr.rightM);
         let gap = boxGapToPoint(pose, px, pz, halfW, halfL);
         if (flankNow) {
@@ -3422,11 +3638,13 @@ function evaluateRolloutCandidate(
             (gap >= tr.startGap + civStartPullAwayDelta && gap >= 0.06));
         if (!escapingCloseCiv && gap < civRequiredGap(reqTrackGap, tr.startGap, civUncertaintyPad(tr.vx, tr.vz, t))) return null;
       }
-      for (const ro of civRays) {
+      for (let ri = 0; ri < civRays.length; ri++) {
+        const ro = civRays[ri];
         if (forward && rearSameLane(ro.forwardM, ro.rightM, ro.vx, ro.vz)) continue;
         const px = ro.x + ro.vx * t;
         const pz = ro.z + ro.vz * t;
-        if (Math.abs(px - pose.x) > 8.0 || Math.abs(pz - pose.z) > 8.0) continue;
+        const dxR = px - pose.x, dzR = pz - pose.z;
+        if (dxR * dxR + dzR * dzR > 64.0) continue;
         let gap = boxGapToPoint(pose, px, pz, halfW, halfL);
         if (step < 8 && isFlankCivNow(ro.forwardM, ro.rightM)) {
           const rawGap = boxGapToPoint(pose, ro.x, ro.z, halfW, halfL);
@@ -3441,7 +3659,7 @@ function evaluateRolloutCandidate(
       }
     }
 
-    const checkEvery = step <= (isV2 ? 16 : 8) || step === maxSteps - 1 || (step & 1) === 1;
+    const checkEvery = step <= (isV2 ? (Math.abs(pose.speed ?? 0) > 22 ? 10 : 5) : 6) || step === maxSteps - 1 || (step & 1) === 1;
     if (checkEvery) {
       const sup = checkPoseSupport(pose, roads, effectiveCurb, allowCurbLip);
       if (sup.supported) {
@@ -3462,31 +3680,41 @@ function evaluateRolloutCandidate(
         unsupportedCount++;
         if (unsupportedCount > 1) return null;
       }
-      const poseOnDrivingAsphalt =
-        (sup.onAsphalt && (!drivingRoads?.length || bodyOnRoad(pose, drivingRoads))) ||
-        (isMicrobus && Boolean(drivingRoads?.length && pointOnRoad(pose, drivingRoads, 0.35)));
+      let poseOnDrivingAsphaltComputed = false;
+      let poseOnDrivingAsphaltVal = false;
+      const getPoseOnDrivingAsphalt = () => {
+        if (!poseOnDrivingAsphaltComputed) {
+          poseOnDrivingAsphaltComputed = true;
+          poseOnDrivingAsphaltVal =
+            (sup.onAsphalt && (!drivingRoads?.length || bodyOnRoad(pose, drivingRoads))) ||
+            (isMicrobus && Boolean(drivingRoads?.length && pointOnRoad(pose, drivingRoads, 0.35)));
+        }
+        return poseOnDrivingAsphaltVal;
+      };
       const hardVehWindow = isV2
         ? (Math.abs(player.speed ?? 0) < 5.0 ? t <= 1.35 : t <= 0.85)
         : t <= 0.45;
 
-      // Static building/barrier check with fast AABB reject (always hard constraint)
-      for (let si = 0; si < nearStatics.length; si++) {
-        const st = nearStatics[si];
-        const reach = ((st.width ?? 4) + (st.length ?? 4)) * 0.5 + egoSpan;
-        if (Math.abs(pose.x - st.x) > reach || Math.abs(pose.z - st.z) > reach) continue;
+      // Static building/barrier check with fast AABB + squared distance reject (always hard constraint)
+      for (let si = 0; si < rolloutStatics.length; si++) {
+        const item = rolloutStatics[si];
+        const st = item.st;
+        const dxS = pose.x - st.x, dzS = pose.z - st.z;
+        if (Math.abs(dxS) > item.reach || Math.abs(dzS) > item.reach) continue;
+        if (dxS * dxS + dzS * dzS > item.reach * item.reach) continue;
         if (intrudesStatic(player, pose, st, 0.16)) return null;
       }
 
       // Oriented 2D OBB Police Footprints in v2-full (civilians already checked at every single step above)
-      if (vehicleBoxes) {
+      if (policeBoxes) {
         const tBox = Math.min(t, 1.25);
-        for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-          const box = vehicleBoxes[bi];
-          if (box.kind === "civilian") continue;
+        for (let bi = 0; bi < policeBoxes.length; bi++) {
+          const box = policeBoxes[bi];
           if (stepAction.gear === 1 && box.forwardM < -(halfL + 0.35)) continue;
           const bx = box.x + box.vx * tBox;
           const bz = box.z + box.vz * tBox;
-          if (Math.abs(bx - pose.x) > 8.5 || Math.abs(bz - pose.z) > 8.5) continue;
+          const dxP = bx - pose.x, dzP = bz - pose.z;
+          if (dxP * dxP + dzP * dzP > 72.25) continue;
           const gap = orientedVehicleGap(
             pose,
             halfW,
@@ -3520,12 +3748,12 @@ function evaluateRolloutCandidate(
       }
 
       // Fused track clearance check (pedestrians & statics; v1-legacy also checks vehicle points here)
-      for (let ti = 0; ti < fusedTracks.length; ti++) {
-        const tr = fusedTracks[ti];
-        if (vehicleBoxes && (tr.kind === "police" || tr.kind === "civilian")) continue;
+      for (let ti = 0; ti < nonVehTracks.length; ti++) {
+        const tr = nonVehTracks[ti];
         const px = tr.x + tr.vx * t;
         const pz = tr.z + tr.vz * t;
-        if (Math.abs(px - pose.x) > 7.5 || Math.abs(pz - pose.z) > 7.5) continue;
+        const dxN = px - pose.x, dzN = pz - pose.z;
+        if (dxN * dxN + dzN * dzN > 56.25) continue;
         const gap = boxGapToPoint(pose, px, pz, halfW, halfL);
 
         if (tr.kind === "pedestrian") {
@@ -3536,7 +3764,7 @@ function evaluateRolloutCandidate(
             isPointOnDrivingAsphalt(px, pz, drivingRoads, 0.25);
           const pedNowOnAsphalt =
             tr.onAsphalt || steppingOntoRoad || isPointOnDrivingAsphalt(px, pz, drivingRoads, -0.05);
-          if (poseOnDrivingAsphalt && !pedNowOnAsphalt) {
+          if (!pedNowOnAsphalt && getPoseOnDrivingAsphalt()) {
             if (gap < (sup.onAsphalt ? 0.38 : 0.52)) return null;
           } else {
             if (gap < minOnAsphaltPedClearM) minOnAsphaltPedClearM = gap;
@@ -3573,19 +3801,19 @@ function evaluateRolloutCandidate(
 
       // Ray surface obstacles (civilians in v2 already checked at every step above)
       const tRay = isV2 ? Math.min(t, 1.25) : t;
-      for (let ri = 0; ri < rayObstacles.length; ri++) {
-        const ro = rayObstacles[ri];
-        if (isV2 && ro.kind === "civilian") continue;
+      for (let ri = 0; ri < nonCivRays.length; ri++) {
+        const ro = nonCivRays[ri];
         if (isV2 && stepAction.gear === 1 && ro.forwardM < -(halfL + 0.35) && ro.kind !== "static") {
           continue;
         }
         const px = ro.x + ro.vx * tRay;
         const pz = ro.z + ro.vz * tRay;
-        if (Math.abs(px - pose.x) > 7.5 || Math.abs(pz - pose.z) > 7.5) continue;
+        const dxRo = px - pose.x, dzRo = pz - pose.z;
+        if (dxRo * dxRo + dzRo * dzRo > 56.25) continue;
         const gap = boxGapToPoint(pose, px, pz, halfW, halfL);
 
         if (ro.kind === "pedestrian") {
-          if (poseOnDrivingAsphalt && !ro.onAsphalt) {
+          if (!ro.onAsphalt && getPoseOnDrivingAsphalt()) {
             if (gap < (sup.onAsphalt ? 0.36 : 0.50)) return null;
           } else {
             if (gap < minOnAsphaltPedClearM) minOnAsphaltPedClearM = gap;
@@ -3664,18 +3892,15 @@ function evaluateRolloutCandidate(
       return fwdFromEnd < reqStopM;
     };
 
-    if (vehicleBoxes) {
-      for (let bi = 0; bi < vehicleBoxes.length; bi++) {
-        const box = vehicleBoxes[bi];
-        if (box.kind !== "civilian") continue;
-        if (checkCivTerminalStop(box.x + box.vx * tEnd, box.z + box.vz * tEnd, box.vx, box.vz, box.halfL, 32.0)) {
-          return null;
-        }
+    const baseStopLookM = Math.max(32.0, ((pose.speed ?? 0) ** 2) / (2 * brakingDecel) + halfL + 6.0);
+    for (let bi = 0; bi < civBoxes.length; bi++) {
+      const box = civBoxes[bi];
+      if (checkCivTerminalStop(box.x + box.vx * tEnd, box.z + box.vz * tEnd, box.vx, box.vz, box.halfL, baseStopLookM)) {
+        return null;
       }
     }
-    for (let ti = 0; ti < fusedTracks.length; ti++) {
-      const tr = fusedTracks[ti];
-      if (tr.kind !== "civilian") continue;
+    for (let ti = 0; ti < civTracks.length; ti++) {
+      const tr = civTracks[ti];
       let tvx = tr.vx ?? 0;
       let tvz = tr.vz ?? 0;
       if (!isMicrobus && Math.hypot(tvx, tvz) < 2.0 && tr.forwardM > 6.0 && Number.isFinite(tr.rawForwardMps)) {
@@ -3687,21 +3912,21 @@ function evaluateRolloutCandidate(
           tvz = c0 * Math.max(-18.0, rawAlong);
         }
       }
-      if (checkCivTerminalStop(tr.x + tvx * tEnd, tr.z + tvz * tEnd, tvx, tvz, 0, 32.0)) {
+      if (checkCivTerminalStop(tr.x + tvx * tEnd, tr.z + tvz * tEnd, tvx, tvz, 0, baseStopLookM)) {
         return null;
       }
     }
-    for (let ri = 0; ri < rayObstacles.length; ri++) {
-      const ro = rayObstacles[ri];
-      if (ro.kind !== "civilian") continue;
-      if (checkCivTerminalStop(ro.x + ro.vx * tEnd, ro.z + ro.vz * tEnd, ro.vx, ro.vz, 0, 32.0)) {
+    for (let ri = 0; ri < civRays.length; ri++) {
+      const ro = civRays[ri];
+      if (checkCivTerminalStop(ro.x + ro.vx * tEnd, ro.z + ro.vz * tEnd, ro.vx, ro.vz, 0, baseStopLookM)) {
         return null;
       }
     }
     if (Array.isArray(worldModel.longRangeCivilianBeams) && (pose.speed ?? 0) > 14.0) {
+      const lrLookM = Math.max(44.0, baseStopLookM + 4.0);
       for (let bi = 0; bi < worldModel.longRangeCivilianBeams.length; bi++) {
         const cb = worldModel.longRangeCivilianBeams[bi];
-        if (checkCivTerminalStop(cb.x, cb.z, 0, 0, 0, 44.0)) {
+        if (checkCivTerminalStop(cb.x, cb.z, 0, 0, 0, lrLookM)) {
           return null;
         }
       }
@@ -3998,7 +4223,7 @@ function evaluateRolloutCandidate(
     }
   }
 
-  const sampledEgoPoses = _sampledPosesScratch.slice(0, sampledPoseCount);
+  const sampledEgoPoses = _sampledPosesViews[sampledPoseCount] ?? _sampledPosesScratch.slice(0, sampledPoseCount);
   const decisionPotentials = evaluateTacticalDecisionPotentials({
     egoPoses: sampledEgoPoses,
     dtStep: ROLLOUT_DT * 3,
@@ -4090,18 +4315,48 @@ export function searchKinodynamicEscapeRollouts(
   const roadRightZ = -Math.sin(roadHeading);
   const roadHalfW = worldModel.roadCtx.roadWidthM * 0.5;
   const maxLegalHalfLat = roadHalfW - worldModel.halfW + (tactical.allowCurbLip ? 0.58 : 0.05);
-  const gripLat = Math.min(6.6, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.88);
+  const highSpeedMode = (player.maxSpeed ?? 28) > 33 || Math.abs(player.speed ?? 0) > 30;
+  const gripLat = highSpeedMode
+    ? Math.min(9.8, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.84)
+    : Math.min(6.6, (player.spec?.tireGripMps2 ?? VEHICLE.tireGripMps2 ?? 7.5) * 0.88);
   const wheelbase = Math.max(1.6, player.spec?.wheelbase ?? VEHICLE.wheelbase);
   const maxSteer = player.spec?.maxSteer ?? VEHICLE.maxSteer;
 
   const realisticDrive = Boolean(usesCityPursuitRollout(player.spec) || player.spec?.realisticDynamics);
   const isMicrobusRollout = player.vehicleModel === "king-long-microbus";
-  const effDecel = isMicrobusRollout ? 5.5 : 8.0;
+  const rawBrakingMps2 = Math.max(5.5, player.spec?.braking ?? VEHICLE.braking);
+  const gripDecelBound = Number.isFinite(player.spec?.tireGripMps2)
+    ? Math.min(rawBrakingMps2, player.spec.tireGripMps2 * 0.90)
+    : rawBrakingMps2;
+  const effDecel = highSpeedMode
+    ? (isMicrobusRollout ? gripDecelBound * 0.78 : gripDecelBound * 0.88)
+    : (isMicrobusRollout ? 5.5 : 8.0);
   const lidarStopHorizonM = isMicrobusRollout
     ? (worldModel.longRangeForwardM >= 92 ? 36.5 : 30.5)
     : (worldModel.longRangeForwardM >= 92 ? 30.5 : 26.0);
-  const baseLidarCruiseMps =
-    isV2 && realisticDrive ? Math.sqrt(2 * effDecel * lidarStopHorizonM) : 38.5;
+  let baseLidarCruiseMps =
+    isV2 && realisticDrive ? Math.sqrt(2 * effDecel * lidarStopHorizonM) : Math.max(38.5, player.maxSpeed ?? 38.5);
+  if (highSpeedMode && isV2) {
+    const straightOpenAvenue =
+      Math.abs(worldModel.roadCtx.roadHeadingDelta) <= 0.24 &&
+      !worldModel.hasDirectPedHazard &&
+      !situation?.multiGateBlockage &&
+      !situation?.chicanePlan?.active;
+    const verifiedSightM =
+      worldModel.frontClearM < PURSUIT_SCAN_RANGE_M - 0.5 || !straightOpenAvenue
+        ? Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM)
+        : Math.min(worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM);
+    const hsReactS = 0.34;
+    const hsVisM = Math.max(12.0, verifiedSightM - 10.0);
+    let hsSightCapMps = Math.min(
+      player.maxSpeed ?? 48,
+      effDecel * (Math.sqrt(hsReactS * hsReactS + (2 * hsVisM) / effDecel) - hsReactS),
+    );
+    if (Number.isFinite(options?.routeCurveSpeedMps) && options.routeCurveSpeedMps > 0) {
+      hsSightCapMps = Math.min(hsSightCapMps, Math.max(15.5, options.routeCurveSpeedMps));
+    }
+    baseLidarCruiseMps = Math.max(14.5, hsSightCapMps);
+  }
 
   const nitroUrgency =
     tactical.nitroUrgency ?? analyzePursuitNitroUrgency(obsWorld, worldModel, situation, state);
@@ -4131,11 +4386,16 @@ export function searchKinodynamicEscapeRollouts(
   // distance the observed free corridor affords and anything above it coasts instead of braking.
   let lidarSafeCruiseMps = baseLidarCruiseMps;
   if (isV2 && realisticDrive && forbidRearRamSlowdown) {
-    const openAheadM = Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) - 6.0;
+    const openAheadM = (
+      highSpeedMode && worldModel.frontClearM >= PURSUIT_SCAN_RANGE_M - 0.5
+        ? Math.min(worldModel.longRangeForwardM, worldModel.directLaneClearM, worldModel.asphaltGeomAheadM)
+        : Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM)
+    ) - 6.0;
     if (openAheadM > 0) {
       const reactionS = 0.32;
       const stopLimitedMps = effDecel * (Math.sqrt(reactionS * reactionS + (2 * openAheadM) / effDecel) - reactionS);
-      lidarSafeCruiseMps = Math.max(baseLidarCruiseMps, Math.min(stopLimitedMps, player.maxSpeed ?? 27, 27));
+      const maxRearEscapeCap = highSpeedMode ? (player.maxSpeed ?? 48) : Math.min(player.maxSpeed ?? 27, 27);
+      lidarSafeCruiseMps = Math.max(baseLidarCruiseMps, Math.min(stopLimitedMps, maxRearEscapeCap));
     }
   }
   const capBrake = brake => (forbidRearRamSlowdown ? 0 : brake);
@@ -4154,33 +4414,12 @@ export function searchKinodynamicEscapeRollouts(
 
   const remainingStopM = Math.abs(player.speed ?? 0) * 0.3 +
     (player.speed ?? 0) ** 2 / (2 * Math.max(4, player.spec?.braking ?? VEHICLE.braking));
-  if (isV2 && !headOn && !state.sealedTrap && !state.jTurnCommit && !situation?.multiGateBlockage &&
-      tactical.tacticalMode === "OPEN_SPRINT" && ppoAction?.gear === 1 && ppoAction.brake <= 0.08 &&
-      Math.abs(ppoAction.steer) <= 0.13 && Math.abs(worldModel.roadCtx.roadHeadingDelta) < 0.17 &&
-      Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) >= Math.max(33, remainingStopM + 10) &&
-      !worldModel.onAsphaltPedCaution && !selectApproachingLaneLead(player, worldModel)) {
-    const action = makeAction(ppoAction.steer, Math.max(0.72, ppoAction.throttle), 0, 1);
-    const spec = {
-      id: "ppo-clear-corridor", family: "ppo", isPurePpo: true, progressHeading: roadHeading,
-      control: () => action,
-    };
-    const result = evaluateRolloutCandidate(obsWorld, worldModel, tactical, ppoAction, state, spec, situation, 18);
-    if (result && result.minObstacleClearanceM >= 0.62 && (result.impactCount === 0 || nitroUrgency.rearTailgateActive)) {
-      // The submitted action is certified with the full barrier, so the ranking must use the same verdict.
-      const checked = guardDispatchAction(obsWorld, result.firstAction);
-      if (!checked.reason) {
-        return { selectedAction: checked.action, usedPpoFusion: true, modelPreserved: true, bestTrajectory: result,
-          bestForwardTrajectory: result, purePpoTrajectory: result, candidateCount: 1, feasibleCount: 1 };
-      }
-    }
-  }
-
   tactical.approachLead = isV2 ? selectApproachingLaneLead(player, worldModel) : null;
   const nitroViabilityCache = new Map();
   const noBoostCorridor = { viable: false, maxSafeBoostSpeedMps: lidarSafeCruiseMps, effectiveClearM: 0 };
   const getSteeredNitroCorridor = (steerNorm) => {
     if (directPedNitroHold || (!nitroThreatEligible && !tactical.canRequestNitro)) return noBoostCorridor;
-    const qSteer = Math.round(clamp(steerNorm ?? 0, -1, 1) * 25) / 25;
+    const qSteer = Math.round(clamp(steerNorm ?? 0, -1, 1) * 10) / 10;
     let cached = nitroViabilityCache.get(qSteer);
     if (!cached) {
       cached = isSteeredNitroCorridorViable(
@@ -4199,6 +4438,29 @@ export function searchKinodynamicEscapeRollouts(
     }
     return cached;
   };
+
+  if (isV2 && !headOn && !state.sealedTrap && !state.jTurnCommit && !situation?.multiGateBlockage &&
+      tactical.tacticalMode === "OPEN_SPRINT" && ppoAction?.gear === 1 && ppoAction.brake <= 0.08 &&
+      Math.abs(ppoAction.steer) <= 0.24 && Math.abs(worldModel.roadCtx.roadHeadingDelta) < 0.20 &&
+      Math.min(worldModel.frontClearM, worldModel.longRangeForwardM, worldModel.directLaneClearM) >= Math.max(33, remainingStopM + 10) &&
+      !worldModel.onAsphaltPedCaution && !tactical.approachLead) {
+    const fastCorr = nitroThreatEligible || tactical.canRequestNitro ? getSteeredNitroCorridor(ppoAction.steer) : noBoostCorridor;
+    const wantFastNitro = Boolean((nitroThreatEligible || tactical.canRequestNitro) && fastCorr.viable && (player.speed ?? 0) <= fastCorr.maxSafeBoostSpeedMps);
+    const action = makeAction(ppoAction.steer, wantFastNitro ? Math.max(0.96, ppoAction.throttle) : Math.max(0.72, ppoAction.throttle), 0, 1, wantFastNitro ? 1 : 0);
+    const spec = {
+      id: "ppo-clear-corridor", family: "ppo", isPurePpo: true, progressHeading: roadHeading,
+      control: () => action,
+    };
+    const result = evaluateRolloutCandidate(obsWorld, worldModel, tactical, ppoAction, state, spec, situation, 16);
+    if (result && result.minObstacleClearanceM >= 0.62 && (result.impactCount === 0 || nitroUrgency.rearTailgateActive)) {
+      // The submitted action is certified with the full barrier, so the ranking must use the same verdict.
+      const checked = guardDispatchAction(obsWorld, result.firstAction);
+      if (!checked.reason && (!wantFastNitro || (checked.action.nitro ?? 0) >= 0.5)) {
+        return { selectedAction: checked.action, usedPpoFusion: true, modelPreserved: true, bestTrajectory: result,
+          bestForwardTrajectory: result, purePpoTrajectory: result, candidateCount: 1, feasibleCount: 1 };
+      }
+    }
+  }
 
   let minLongRangeCivM = Infinity;
   if (Array.isArray(worldModel.longRangeCivilianBeams)) {
@@ -4219,9 +4481,11 @@ export function searchKinodynamicEscapeRollouts(
       worldModel.longRangeForwardM >= 88 &&
       (!Array.isArray(worldModel.longRangeCivilianBeams) || worldModel.longRangeCivilianBeams.length === 0);
     const cleanRearEscape = nitroUrgency.rearTailgateActive && absSt <= 0.22 && stepCorr.effectiveClearM >= 20;
-    const hardPlantCap = cleanRearEscape
-      ? (isMicrobusRollout ? 22.5 : 24.5)
-      : straightLongRange ? (isMicrobusRollout ? 21.4 : 23.2) : (isMicrobusRollout ? 19.2 : 21.6);
+    const hardPlantCap = highSpeedMode
+      ? Math.max(isMicrobusRollout ? 22.5 : 24.5, Math.min(player.maxSpeed ?? 48, lidarSafeCruiseMps + 2.5))
+      : cleanRearEscape
+        ? (isMicrobusRollout ? 22.5 : 24.5)
+        : straightLongRange ? (isMicrobusRollout ? 21.4 : 23.2) : (isMicrobusRollout ? 19.2 : 21.6);
     return Math.min(stepCorr.maxSafeBoostSpeedMps, hardPlantCap);
   };
 
@@ -4358,7 +4622,8 @@ export function searchKinodynamicEscapeRollouts(
   }
 
   const safePpoOffsetHalfLat = Math.max(0.8, roadHalfW - worldModel.halfW - 0.28);
-  for (const dSteer of [-0.30, -0.15, 0.15, 0.30]) {
+  const ppoSteerDeltas = isV2 ? [-0.26, 0.26] : [-0.30, -0.15, 0.15, 0.30];
+  for (const dSteer of ppoSteerDeltas) {
     const pertSteer = clamp(cleanPpo.steer + dSteer, -1, 1);
     const pertThrottle = Math.abs(dSteer) > 0.2 ? Math.max(cleanPpo.throttle, 0.78) : Math.max(cleanPpo.throttle, 0.88);
     const pertTargetLat = clamp(
@@ -4463,8 +4728,8 @@ export function searchKinodynamicEscapeRollouts(
               1,
             );
       const spd = pose.speed ?? 0;
-      const stepCorr = getSteeredNitroCorridor(st);
-      const boostCeil = getSafeBoostSpeedCapMps(st, stepCorr);
+      const stepCorr = useNitroBoost ? getSteeredNitroCorridor(st) : noBoostCorridor;
+      const boostCeil = useNitroBoost ? getSafeBoostSpeedCapMps(st, stepCorr) : lidarSafeCruiseMps;
       const ceil = useNitroBoost && stepCorr.viable ? boostCeil : lidarSafeCruiseMps;
       if (isV2 && spd > ceil + 1.0) {
         return makeAction(st, 0, capBrake(clamp((spd - ceil) / 5.5, 0.18, 0.56)), 1, 0);
@@ -4629,14 +4894,20 @@ export function searchKinodynamicEscapeRollouts(
     };
   };
 
-  for (const dLat of S_CURVE_OFFSETS_M) {
-    specs.push(makeSCurveSpec(dLat, 36));
+  const openSCurveCapMps = Math.max(36, player.maxSpeed ?? 36);
+  const sCurveOffsets = isV2
+    ? (worldModel.bestGapOffsetM && ![-3.4, -2.0, -0.9, 0.9, 2.0, 3.4].some(v => Math.abs(v - worldModel.bestGapOffsetM) < 0.35)
+        ? [-3.4, -2.0, -0.9, 0.9, 2.0, 3.4, worldModel.bestGapOffsetM]
+        : [-3.4, -2.0, -0.9, 0.9, 2.0, 3.4])
+    : S_CURVE_OFFSETS_M;
+  for (const dLat of sCurveOffsets) {
+    specs.push(makeSCurveSpec(dLat, openSCurveCapMps));
     if (nitroThreatEligible) {
-      specs.push(makeSCurveSpec(dLat, 36, ":nitro", null, 2.20, true));
+      specs.push(makeSCurveSpec(dLat, openSCurveCapMps, ":nitro", null, 2.20, true));
     }
   }
   if (worldModel.directLaneClearM <= 18 && Math.abs(player.speed) < 14) {
-    for (const offset of [-3.4, -2.7, 2.7, 3.4]) {
+    for (const offset of [-3.2, 3.2]) {
       specs.push(makeSCurveSpec(offset, 13.5, ":early-shift", null, 3.6));
       if (nitroThreatEligible) {
         specs.push(makeSCurveSpec(offset, 28.0, ":early-shift-nitro", null, 3.6, true));
@@ -4645,13 +4916,13 @@ export function searchKinodynamicEscapeRollouts(
   }
   if (state.corridor?.road === worldModel.roadCtx.road && state.corridor.untilTick > obsWorld.tick) {
     const target = state.corridor.lateralM;
-    specs.push(makeSCurveSpec(target - worldModel.roadCtx.egoRightFromCenterM, 36, ":held", target));
+    specs.push(makeSCurveSpec(target - worldModel.roadCtx.egoRightFromCenterM, openSCurveCapMps, ":held", target));
     if (nitroThreatEligible) {
-      specs.push(makeSCurveSpec(target - worldModel.roadCtx.egoRightFromCenterM, 36, ":held-nitro", target, 2.15, true));
+      specs.push(makeSCurveSpec(target - worldModel.roadCtx.egoRightFromCenterM, openSCurveCapMps, ":held-nitro", target, 2.15, true));
     }
   }
   if (!(forbidRearRamSlowdown && (player.speed ?? 0) > 12.0)) {
-    for (const dLat of [-4.2, -3.4, -2.7, -1.6, 0, 1.6, 2.7, 3.4, 4.2]) {
+    for (const dLat of [-3.4, -1.8, 0, 1.8, 3.4]) {
       specs.push(makeSCurveSpec(dLat, 13.0, ":controlled"));
     }
   }
@@ -4696,15 +4967,16 @@ export function searchKinodynamicEscapeRollouts(
       });
     }
   }
+  const hsEvadeClearTriggerM = highSpeedMode ? Math.max(36, remainingStopM + 14) : 36;
   if (
     isV2 &&
     (player.speed ?? 0) >= 11.0 &&
     (worldModel.hasDirectPedHazard ||
       tactical.nitroSuppressedByCivilian ||
-      worldModel.directLaneClearM < 36 ||
+      worldModel.directLaneClearM < hsEvadeClearTriggerM ||
       worldModel.frontClearM < 30)
   ) {
-    for (const dLat of [-4.4, -3.4, -2.4, -1.4, 1.4, 2.4, 3.4, 4.4]) {
+    for (const dLat of [-3.8, -2.2, 2.2, 3.8]) {
       const targetLat = clamp(
         worldModel.roadCtx.egoRightFromCenterM + dLat,
         -maxLegalHalfLat,
@@ -4728,7 +5000,8 @@ export function searchKinodynamicEscapeRollouts(
             1,
           );
           if (spd > 14.0 || Math.abs(latErr) > 0.85) {
-            return makeAction(steer, 0, spd > 19.5 ? 0.90 : 0.68, 1, 0);
+            const cornerBrakeCap = realisticDrive && Math.abs(steer) > 0.22 ? 0.64 : 0.90;
+            return makeAction(steer, 0, spd > 19.5 ? cornerBrakeCap : Math.min(0.68, cornerBrakeCap), 1, 0);
           }
           return makeAction(steer, 0.78, 0, 1, 0);
         },
@@ -5894,10 +6167,15 @@ export function searchKinodynamicEscapeRollouts(
   const rawEvaluated = [];
   // Choose distinct first controls before the expensive plant simulation. Keep a representative
   // for each escape family and each side; do not exhaust dozens of nearly identical drive pedals.
-  const complicated = Boolean(situation?.forwardCorridorSealed || worldModel.inInitialSiegePocket || state.jTurnCommit);
-  const previewSteps = complicated ? ROLLOUT_STEPS : 18;
+  const complicated = Boolean(
+    situation?.forwardCorridorSealed ||
+    tactical.tacticalMode === "ENCIRCLEMENT_BREAKOUT" ||
+    state.jTurnCommit ||
+    (worldModel.inInitialSiegePocket && Math.abs(player.speed ?? 0) < 5.5),
+  );
+  const previewSteps = complicated ? 20 : 14;
   let candidates = specs;
-  if (isV2 && specs.length > 16) {
+  if (isV2 && specs.length > 10) {
     const buckets = new Map();
     const nearBlocker = Math.min(worldModel.frontClearM, worldModel.directLaneClearM) < 25;
     const recommendedSteer = options.nominalSteer ?? cleanPpo.steer;
@@ -5927,11 +6205,13 @@ export function searchKinodynamicEscapeRollouts(
       if (!previous || priority > previous.priority) buckets.set(key, ranked);
     }
     const ranked = [...buckets.values()].sort((a, b) => b.priority - a.priority);
-    candidates = ranked.slice(0, complicated ? 31 : nearBlocker || headOn ? 22 : 13).map(row => row.spec);
+    candidates = ranked.slice(0, complicated ? 12 : headOn ? 9 : nearBlocker ? 8 : 6).map(row => row.spec);
   }
-  for (const spec of candidates) {
+  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+    const spec = candidates[cIdx];
     const steps = spec.family === "reverse-j-turn" || spec.family === "u-turn-escape"
-      ? ROLLOUT_STEPS : previewSteps;
+      ? ROLLOUT_STEPS
+      : (cIdx < 6 ? previewSteps : Math.min(previewSteps, 14));
     const res = evaluateRolloutCandidate(obsWorld, worldModel, tactical, cleanPpo, state, spec, situation, steps);
     if (res) rawEvaluated.push(res);
   }
@@ -6099,23 +6379,62 @@ export function searchKinodynamicEscapeRollouts(
     return true;
   };
 
-  // Shield-admit top ranked candidates lazily so we typically run 1 stoppingSweep per scan instead of 35!
-  const verifyWithShield = (cand) => {
+  // Shield-admit top ranked candidates lazily with exact guardFrameCache key alignment + 2-side veto short-circuit.
+  const shieldBucketVerdicts = new Map();
+  let shieldMissCount = 0;
+  let firstMissSteer = null;
+  let forwardDriveVetoed = false;
+  const actionShieldBucketKey = (act, allowLip) =>
+    `${act.gear}:${(act.nitro ?? 0) >= 0.5 ? 1 : 0}:${Math.round((act.steer ?? 0) * 16)}:${Math.round((act.throttle ?? 0) * 6)}:${Math.round((act.brake ?? 0) * 6)}:${allowLip ? 1 : 0}`;
+  const verifyWithShield = (cand, maxMisses = 2) => {
     if (!cand) return null;
     if (cand._shieldChecked !== undefined) return cand._shieldOk ? cand : null;
-    // The submitted action is certified with the full barrier, so the ranking must use the same verdict.
-    const opts = cand.allowCurbLip ? { allowCurbLip: true } : null;
-    let v = guardDispatchAction(obsWorld, cand.firstAction, opts);
-    // If ego has been stalled by close-quarters police contact, allow turning out into a verified open gap
-    // while strictly enforcing 100% hard shield checks on civilians, pedestrians, statics, and curbs.
-    const canUnpinRammerReason = v.reason === "police";
+    if (forwardDriveVetoed && cand.firstAction.gear === 1 && (cand.firstAction.brake ?? 0) === 0) {
+      cand._shieldChecked = true;
+      cand._shieldOk = false;
+      return null;
+    }
+    const allowLip = Boolean(cand.allowCurbLip);
+    const bKey = actionShieldBucketKey(cand.firstAction, allowLip);
+    if (shieldBucketVerdicts.get(bKey) === false) {
+      cand._shieldChecked = true;
+      cand._shieldOk = false;
+      return null;
+    }
+    if (shieldMissCount >= maxMisses && (!cand.isPurePpo || shieldMissCount >= maxMisses + 1)) return null;
+    // After 1 forward miss, only spend the 2nd check on a genuinely distinct steering side (>= 0.22 rad apart).
     if (
-      canUnpinRammerReason &&
+      shieldMissCount >= 1 &&
+      firstMissSteer !== null &&
+      cand.firstAction.gear === 1 &&
+      (cand.firstAction.brake ?? 0) < 0.15 &&
+      Math.abs((cand.firstAction.steer ?? 0) - firstMissSteer) < 0.22
+    ) {
+      return null;
+    }
+    const eligiblePoliceUnpin =
       isV2 &&
       state.stalledScans >= 2 &&
       atRecoverySpeed(1.8) &&
       cand.firstAction.throttle > 0 &&
-      !isActionWedged(state, cand.firstAction, obsWorld.tick) &&
+      !isActionWedged(state, cand.firstAction, obsWorld.tick);
+    // Use exact opts (without verdictOnly) so guardFrameCache caches cleanAct for boosted twin & downstream callers!
+    const opts = allowLip ? { allowCurbLip: true } : null;
+    const cleanAct = stripNitro(cand.firstAction);
+    const cleanBKey = actionShieldBucketKey(cleanAct, allowLip);
+    if (shieldBucketVerdicts.get(cleanBKey) === false) {
+      shieldBucketVerdicts.set(bKey, false);
+      cand._shieldChecked = true;
+      cand._shieldOk = false;
+      return null;
+    }
+    let v = guardDispatchAction(obsWorld, cleanAct, opts);
+    if (!v.reason && (cand.firstAction.nitro ?? 0) >= 0.5) {
+      v = guardDispatchAction(obsWorld, cand.firstAction, opts);
+    }
+    if (
+      v.reason === "police" &&
+      eligiblePoliceUnpin &&
       isStepBoxClearOfPedAndCiv(cand.firstAction, 0.45)
     ) {
       const vu = guardDispatchAction(obsWorld, cand.firstAction, {
@@ -6131,18 +6450,32 @@ export function searchKinodynamicEscapeRollouts(
     cand._shieldChecked = true;
     // A stripped burst has a different trajectory; rank an evaluated clean alternative instead.
     cand._shieldOk = !v.reason && (!(cand.firstAction.nitro >= 0.5) || v.action.nitro >= 0.5);
-    if (cand._shieldOk) cand.firstAction = v.action;
+    if (cand._shieldOk) {
+      cand.firstAction = v.action;
+    } else {
+      shieldBucketVerdicts.set(bKey, false);
+      if (v.reason) {
+        shieldMissCount++;
+        shieldBucketVerdicts.set(cleanBKey, false);
+        if (cand.firstAction.gear === 1 && (cand.firstAction.brake ?? 0) === 0) {
+          if (firstMissSteer === null) firstMissSteer = cand.firstAction.steer ?? 0;
+          else if (shieldMissCount >= 2 && (player.speed ?? 0) >= 1.8) forwardDriveVetoed = true;
+        }
+      }
+    }
     return cand._shieldOk ? cand : null;
   };
 
-  let purePpoResult = null;
-  for (const c of rawEvaluated) {
+  let rawPurePpoCandidate = null;
+  for (let i = 0; i < rawEvaluated.length; i++) {
+    const c = rawEvaluated[i];
     if (c.isPurePpo && !isActionWedged(state, c.firstAction, obsWorld.tick)) {
-      purePpoResult = verifyWithShield(c);
-      if (purePpoResult) break;
+      rawPurePpoCandidate = c;
+      break;
     }
   }
 
+  const primaryMaxMisses = (player.speed ?? 0) >= 3.5 && !complicated ? 1 : 2;
   let bestOverallResult = null;
   let bestForwardResult = null;
   for (let i = 0; i < rawEvaluated.length; i++) {
@@ -6150,24 +6483,29 @@ export function searchKinodynamicEscapeRollouts(
     if (isV2 && isActionWedged(state, c.firstAction, obsWorld.tick)) continue;
     if (bestOverallResult && bestForwardResult) break;
     if (!bestOverallResult) {
-      if (verifyWithShield(c)) {
+      if (verifyWithShield(c, primaryMaxMisses)) {
         bestOverallResult = c;
         if (c.family !== "reverse-j-turn") bestForwardResult = c;
       }
     } else if (!bestForwardResult && c.family !== "reverse-j-turn") {
-      if (verifyWithShield(c)) bestForwardResult = c;
+      if (verifyWithShield(c, primaryMaxMisses)) bestForwardResult = c;
     }
+  }
+  if (!bestOverallResult && shieldMissCount >= primaryMaxMisses && (player.speed ?? 0) >= 3.5 && !complicated && rawEvaluated.length >= 2) {
+    forwardDriveVetoed = true;
   }
   if (isV2 && bestOverallResult && !bestOverallResult.modelPreserved &&
       bestOverallResult.firstAction.gear === 1 && bestOverallResult.firstAction.brake === 0 && !state.sealedTrap) {
     const scoreFloor = bestOverallResult.score - Math.max(2, 0.08 * Math.abs(bestOverallResult.score));
+    let mpShieldChecks = 0;
     for (const candidate of rawEvaluated) {
       if (candidate.score < scoreFloor) break;
       if (!candidate.modelPreserved || candidate.firstAction.gear !== 1 || candidate.firstAction.brake !== 0 ||
           candidate.impactCount !== 0 || candidate.sandwichRisk >= 0.15 ||
           candidate.minObstacleClearanceM < Math.max(0.55, bestOverallResult.minObstacleClearanceM - 0.4) ||
           isActionWedged(state, candidate.firstAction, obsWorld.tick)) continue;
-      if (verifyWithShield(candidate)) {
+      if (++mpShieldChecks > 1) break;
+      if (verifyWithShield(candidate, primaryMaxMisses + 1)) {
         bestOverallResult = bestForwardResult = candidate;
         break;
       }
@@ -6513,57 +6851,88 @@ export function searchKinodynamicEscapeRollouts(
   }
 
   // 2) Short-Horizon (0.50s = 10 steps) Shield-Verified Gauntlet Fallback when 1.5s horizon is overcrowded
-  if (isV2 && !bestOverallResult) {
+  const highSpeedAllLongFailed = rawEvaluated.length === 0 && (player.speed ?? 0) >= 5.5;
+  const shortMaxMisses = highSpeedAllLongFailed ? 1 : (player.speed ?? 0) >= 8.5 ? 2 : 3;
+  const shortMaxCands = highSpeedAllLongFailed ? 4 : 6;
+  if (isV2 && !bestOverallResult && !forwardDriveVetoed && shieldMissCount < shortMaxMisses) {
     const shortEvaluated = [];
-    for (let i = 0; i < specs.length; i++) {
-      if (specs[i].family === "reverse-j-turn" && tactical.tacticalMode !== "ENCIRCLEMENT_BREAKOUT") continue;
+    const seenShortBuckets = new Set();
+    const shortSource = candidates.length >= 8 ? candidates : specs;
+    for (let i = 0; i < shortSource.length && shortEvaluated.length < shortMaxCands; i++) {
+      const sp = shortSource[i];
+      if (sp.family === "reverse-j-turn" && tactical.tacticalMode !== "ENCIRCLEMENT_BREAKOUT") continue;
+      const firstPreview = sp.control(player, 0, ROLLOUT_DT);
+      const bKey = actionShieldBucketKey(firstPreview, Boolean(sp.allowCurbLip || tactical.allowCurbLip));
+      if (shieldBucketVerdicts.get(bKey) === false || seenShortBuckets.has(bKey)) continue;
+      seenShortBuckets.add(bKey);
       const res = evaluateRolloutCandidate(
         obsWorld,
         worldModel,
         tactical,
         cleanPpo,
         state,
-        specs[i],
+        sp,
         situation,
         10,
       );
       if (res) shortEvaluated.push(res);
     }
     shortEvaluated.sort((a, b) => b.score - a.score);
-    for (let i = 0; i < shortEvaluated.length; i++) {
+    for (let i = 0; i < shortEvaluated.length && !forwardDriveVetoed && shieldMissCount < shortMaxMisses; i++) {
       const sc = shortEvaluated[i];
       if (isActionWedged(state, sc.firstAction, obsWorld.tick)) continue;
       if (sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2) continue;
-      if (verifyWithShield(sc) && !(sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2)) {
+      if (verifyWithShield(sc, shortMaxMisses) && !(sc.firstAction.brake > 0 && Math.abs(player.speed ?? 0) < 2.2)) {
         bestOverallResult = sc;
         if (sc.family !== "reverse-j-turn") bestForwardResult = sc;
         break;
       }
+      if (highSpeedAllLongFailed && shieldMissCount >= 1) {
+        forwardDriveVetoed = true;
+        break;
+      }
+    }
+    if (highSpeedAllLongFailed && !bestOverallResult) {
+      forwardDriveVetoed = true;
     }
   }
 
-  // 2b) PhysicsBarrierAgent Kinematic-Search Dodge when moving fast and 10-step rollout was overcrowded
-  if (isV2 && !bestOverallResult && Math.abs(player.speed ?? 0) >= 1.8) {
-    const barrierCert = certifyActionWithPhysicsBarrier(obsWorld, stripNitro(cleanPpo), {
-      allowCurbLip: true,
-    });
-    if (
-      barrierCert &&
-      (!barrierCert.reason || barrierCert.usedKinematicSearch) &&
-      barrierCert.action &&
-      barrierCert.action.gear === 1 &&
-      (barrierCert.action.throttle ?? 0) >= 0.35 &&
-      (barrierCert.action.brake ?? 0) === 0 &&
-      // A dodge near a fast civilian must stay clear for the full second a late swerve takes to complete.
-      isStepBoxClearOfPedAndCiv(barrierCert.action, 1.0, false, 0.3)
-    ) {
+  // 2b) Fast Pre-Screened Kinematic-Barrier Dodge when moving fast and 10-step rollout was overcrowded
+  if (isV2 && !bestOverallResult && !forwardDriveVetoed && shieldMissCount < 2 && (player.speed ?? 0) >= 1.8) {
+    const baseDodgeSteer = clamp(cleanPpo.steer ?? 0, -1, 1);
+    const baseDodgeThr = clamp(cleanPpo.throttle ?? 0.75, 0.38, 1);
+    const dodgeOffsets = [0, -0.22, 0.22, -0.48, 0.48, -0.78, 0.78];
+    let dodgeAction = null;
+    let dodgeIntervened = false;
+    for (let di = 0; di < dodgeOffsets.length && shieldMissCount < 2; di++) {
+      const st = clamp(baseDodgeSteer + dodgeOffsets[di], -1, 1);
+      if (shieldMissCount === 1 && firstMissSteer !== null && Math.abs(st - firstMissSteer) < 0.22) continue;
+      const cand = makeAction(st, baseDodgeThr, 0, 1, 0);
+      const bKey = actionShieldBucketKey(cand, true);
+      if (shieldBucketVerdicts.get(bKey) === false) continue;
+      if (!isStepBoxClearOfPedAndCiv(cand, 1.0, false, 0.3)) {
+        shieldBucketVerdicts.set(bKey, false);
+        continue;
+      }
+      const chk = guardDispatchAction(obsWorld, cand, { allowCurbLip: true });
+      if (!chk.reason && chk.action.gear === 1 && (chk.action.throttle ?? 0) >= 0.35 && (chk.action.brake ?? 0) === 0) {
+        dodgeAction = chk.action;
+        dodgeIntervened = di > 0;
+        break;
+      }
+      shieldBucketVerdicts.set(bKey, false);
+      shieldMissCount++;
+      if (firstMissSteer === null) firstMissSteer = st;
+      else if (shieldMissCount >= 2) forwardDriveVetoed = true;
+    }
+    if (dodgeAction) {
       bestOverallResult = {
         id: "kinematic-barrier-dodge",
         family: "s-curve",
         isPurePpo: false,
-        modelPreserved: !barrierCert.intervened && preservesPpoSteering(barrierCert.action, ppoAction),
+        modelPreserved: !dodgeIntervened && preservesPpoSteering(dodgeAction, ppoAction),
         allowCurbLip: true,
-        firstAction: barrierCert.action,
+        firstAction: dodgeAction,
         endPose: { x: player.x, z: player.z, heading: player.heading, speed: player.speed },
         forwardOrEscapeDisplacementM: 2.0,
         displacementFromPocketOriginM: 0,
@@ -6828,20 +7197,43 @@ export function searchKinodynamicEscapeRollouts(
     }
 
     const tryStandardPass1 = () => {
+      let skippedWedged = false;
+      let passMisses = 0;
+      const maxPassMisses = atRecoverySpeed(1.8) ? 4 : 2;
+      const throttles = atRecoverySpeed(1.8) ? [0.90, 0.45] : [0.75, 0.25];
       for (const ignoreWedge of [false, true]) {
+        if (ignoreWedge && !skippedWedged) break;
         for (const g of gearOrder) {
           const steers = g === -1 ? revSteers : fwdSteers;
-          for (const thr of [0.90, 0.55, 0.25]) {
+          for (const thr of throttles) {
             for (const st of steers) {
+              if (passMisses >= maxPassMisses) return;
               const rawCand = makeAction(st, thr, 0, g, 0);
-              if (!ignoreWedge && isActionWedged(state, rawCand, obsWorld.tick)) continue;
-              if (!actionKeepsOrRecoversRoad(rawCand)) continue;
-              if ((g === -1 || closePedFront) && !isStepBoxClearOfPedAndCiv(rawCand, g === 1 ? 0.75 : 0.45)) continue;
+              const wedged = isActionWedged(state, rawCand, obsWorld.tick);
+              if (!ignoreWedge && wedged) {
+                skippedWedged = true;
+                continue;
+              }
+              if (ignoreWedge && !wedged) continue;
+              const bKey = actionShieldBucketKey(rawCand, true);
+              if (shieldBucketVerdicts.get(bKey) === false) continue;
+              if (!actionKeepsOrRecoversRoad(rawCand)) {
+                shieldBucketVerdicts.set(bKey, false);
+                continue;
+              }
+              if (!isStepBoxClearOfPedAndCiv(rawCand, g === 1 && closePedFront ? 0.75 : 0.45)) {
+                shieldBucketVerdicts.set(bKey, false);
+                continue;
+              }
               const chk = guardDispatchAction(obsWorld, rawCand, guardOpts);
               if (!chk.reason && !(forbidRearPushBrake && chk.action.gear === 1 && chk.action.throttle === 0 && chk.action.brake >= 0.99)) {
                 unpinAct = chk.action;
                 unpinGear = g;
                 return;
+              }
+              if (chk.reason) {
+                shieldBucketVerdicts.set(bKey, false);
+                passMisses++;
               }
             }
           }
@@ -6871,15 +7263,30 @@ export function searchKinodynamicEscapeRollouts(
         ? [0, revPrimary * 0.35, -revPrimary * 0.35, revPrimary * 0.65, -revPrimary * 0.65, revPrimary, -revPrimary]
         : [revPrimary, -revPrimary, revPrimary * 0.65, -revPrimary * 0.65, revPrimary * 0.35, -revPrimary * 0.35, 0];
       const unpinGears = preferRev ? [-1, 1] : revGearBlocked || pedCrossingOpenRoad ? [1] : [1, -1];
+      let skippedPoliceWedged = false;
+      let policeUnpinMisses = 0;
+      const unpinBucketRejects = new Set();
       for (const ignoreWedge of [false, true]) {
-        if (unpinAct) break;
+        if (unpinAct || policeUnpinMisses >= 5) break;
+        if (ignoreWedge && !skippedPoliceWedged) break;
         for (const ug of unpinGears) {
           const gSteers = ug === -1 ? fullRevUnpinSteers : fullFwdUnpinSteers;
-          for (const thr of [0.95, 0.55, 0.25]) {
+          for (const thr of [0.95, 0.45]) {
             for (const st of gSteers) {
+              if (policeUnpinMisses >= 5) break;
               const rawCand = makeAction(st, thr, 0, ug, 0);
-              if (!ignoreWedge && isActionWedged(state, rawCand, obsWorld.tick)) continue;
-              if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45, true)) continue;
+              const wedged = isActionWedged(state, rawCand, obsWorld.tick);
+              if (!ignoreWedge && wedged) {
+                skippedPoliceWedged = true;
+                continue;
+              }
+              if (ignoreWedge && !wedged) continue;
+              const ubKey = actionShieldBucketKey(rawCand, true);
+              if (unpinBucketRejects.has(ubKey)) continue;
+              if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45, true)) {
+                unpinBucketRejects.add(ubKey);
+                continue;
+              }
               const chk = guardDispatchAction(obsWorld, rawCand, unpinPoliceOpts);
               if (!chk.reason) {
                 unpinAct = chk.action;
@@ -6887,10 +7294,12 @@ export function searchKinodynamicEscapeRollouts(
                 usedPoliceUnpin = true;
                 break;
               }
+              unpinBucketRejects.add(ubKey);
+              policeUnpinMisses++;
             }
-            if (unpinAct) break;
+            if (unpinAct || policeUnpinMisses >= 5) break;
           }
-          if (unpinAct) break;
+          if (unpinAct || policeUnpinMisses >= 5) break;
         }
       }
     }
@@ -6906,8 +7315,10 @@ export function searchKinodynamicEscapeRollouts(
     ) {
       const microRevOpts = { allowCurbLip: true, allowPoliceUnpin: true };
       const microRevSteers = [revPrimary, -revPrimary, revPrimary * 0.65, -revPrimary * 0.65, 0];
+      let microMisses = 0;
       for (const thr of [0.85, 0.55]) {
         for (const st of microRevSteers) {
+          if (microMisses >= 3) break;
           const rawCand = makeAction(st, thr, 0, -1, 0);
           if (!isStepBoxClearOfPedAndCiv(rawCand, 0.45)) continue;
           const chk = guardDispatchAction(obsWorld, rawCand, microRevOpts);
@@ -6918,8 +7329,9 @@ export function searchKinodynamicEscapeRollouts(
             shortMicroRevUnpin = true;
             break;
           }
+          microMisses++;
         }
-        if (unpinAct) break;
+        if (unpinAct || microMisses >= 3) break;
       }
     }
     if (unpinAct) {
@@ -7090,8 +7502,28 @@ export function searchKinodynamicEscapeRollouts(
     state.jTurnCooldownUntilTick = obsWorld.tick + Math.round(1.4 / STEP);
   }
 
-  // PPO Policy Fusion: when a_ppo's rollout is collision-free, zero-impact, non-sandwiched, and scores close to top search trajectory,
-  // blend/apply a_ppo so the learned continuous policy actively drives!
+  // PPO Policy Fusion: verify purePpoCandidate lazily ONLY when bestOverallResult is eligible to fuse with it!
+  let purePpoResult = bestOverallResult?.isPurePpo ? bestOverallResult : null;
+  if (
+    !purePpoResult &&
+    bestOverallResult &&
+    rawPurePpoCandidate &&
+    rawPurePpoCandidate.family === "ppo" &&
+    (rawPurePpoCandidate.modelPreserved ||
+      ((rawPurePpoCandidate.impactCount ?? 0) === 0 && (rawPurePpoCandidate.sandwichRisk ?? 0) < 0.15)) &&
+    bestOverallResult.family !== "reverse-j-turn" &&
+    bestOverallResult.family !== "s-chicane" &&
+    bestOverallResult.family !== "labyrinth-chain" &&
+    bestOverallResult.family !== "ray-gap" &&
+    rawPurePpoCandidate.firstAction.gear === bestOverallResult.firstAction.gear &&
+    rawPurePpoCandidate.firstAction.brake === 0 &&
+    Math.abs(rawPurePpoCandidate.firstAction.steer - bestOverallResult.firstAction.steer) < 0.12 &&
+    (bestOverallResult.score <= 0
+      ? rawPurePpoCandidate.score >= bestOverallResult.score - 1.2
+      : rawPurePpoCandidate.score >= bestOverallResult.score * 0.92)
+  ) {
+    purePpoResult = verifyWithShield(rawPurePpoCandidate, shieldMissCount + 1);
+  }
   let selectedAction = bestOverallResult?.firstAction ?? null;
   let usedPpoFusion = Boolean(bestOverallResult?.isPurePpo);
   if (
@@ -7175,6 +7607,22 @@ export function planHybridEscape(obsWorld, ppoAction, options = {}) {
   const recognitionMode = options?.recognitionMode === "v1-legacy" ? "v1-legacy" : "v2-full";
   const isV2 = recognitionMode === "v2-full";
   const { player, tick } = obsWorld;
+  const ppoCacheKey = `${ppoAction?.steer}:${ppoAction?.throttle}:${ppoAction?.brake}:${ppoAction?.gear}:${ppoAction?.nitro ?? 0}`;
+  const optCacheKey = `${recognitionMode}:${options?.escapeHeading ?? ""}:${options?.nominalSteer ?? ""}:${options?.routeAction?.steer ?? ""}:${options?.routeCurveSpeedMps ?? ""}`;
+  if (
+    state._cachedHybridResult &&
+    state._cachedHybridTick === tick &&
+    state._cachedHybridScan === scan &&
+    state._cachedHybridPx === player.x &&
+    state._cachedHybridPz === player.z &&
+    state._cachedHybridPh === player.heading &&
+    state._cachedHybridPs === player.speed &&
+    state._cachedHybridVisual === obsWorld.visualState &&
+    state._cachedHybridPpoKey === ppoCacheKey &&
+    state._cachedHybridOptKey === optCacheKey
+  ) {
+    return state._cachedHybridResult;
+  }
   const episodeTick = tick - (obsWorld.pursuit?.startedTick ?? 0);
   const poseStalled = isV2 && isPursuitPoseStalled(obsWorld, scan);
 
@@ -7346,14 +7794,24 @@ export function planHybridEscape(obsWorld, ppoAction, options = {}) {
     rawSituation,
   );
   const searchTrajectoryId = searchResult.bestTrajectory?.id;
+  const searchHasCertifiedUnpin = Boolean(
+    searchResult.selectedAction &&
+      typeof searchTrajectoryId === "string" &&
+      searchTrajectoryId.startsWith("emergency-unpin"),
+  );
   const searchOpen = Boolean(
-    searchResult.selectedAction && searchResult.bestTrajectory &&
-      !(typeof searchTrajectoryId === "string" && searchTrajectoryId.startsWith("emergency-unpin")),
+    searchResult.selectedAction && searchResult.bestTrajectory && !searchHasCertifiedUnpin,
   );
   const stalledScans = state.stalledScans ?? 0;
   const wedged = isV2 && (jammed || stalledScans >= 5);
   let unpin = null;
-  if (wedged && !(searchOpen && !jammed && stalledScans < 6)) {
+  let ranDisplacementUnpin = false;
+  if (
+    wedged &&
+    !(searchOpen && !jammed && stalledScans < 6) &&
+    !(searchHasCertifiedUnpin && !jammed && stalledScans < 8)
+  ) {
+    ranDisplacementUnpin = true;
     unpin = findDisplacementUnpin(obsWorld, worldModel, state, rawSituation, options.nominalSteer ?? 0, jammed);
   } else {
     state.displacementUnpin = null;
@@ -7494,7 +7952,7 @@ export function planHybridEscape(obsWorld, ppoAction, options = {}) {
   }
   state.lastAction = appliedAction;
 
-  return {
+  const hybridOut = {
     plannerId: isV2 ? HYBRID_ESCAPE_PLANNER_V2 : HYBRID_ESCAPE_PLANNER_ID,
     recognitionMode,
     recognizedHazard: situation.recognizedHazard,
@@ -7517,5 +7975,17 @@ export function planHybridEscape(obsWorld, ppoAction, options = {}) {
     searchBestTrajectory: bestSummary,
     cameraForecast: worldModel.cameraForecast,
     worldModel,
+    _ranDisplacementUnpin: ranDisplacementUnpin,
   };
+  state._cachedHybridTick = tick;
+  state._cachedHybridScan = scan;
+  state._cachedHybridPx = player.x;
+  state._cachedHybridPz = player.z;
+  state._cachedHybridPh = player.heading;
+  state._cachedHybridPs = player.speed;
+  state._cachedHybridVisual = obsWorld.visualState;
+  state._cachedHybridPpoKey = ppoCacheKey;
+  state._cachedHybridOptKey = optCacheKey;
+  state._cachedHybridResult = hybridOut;
+  return hybridOut;
 }

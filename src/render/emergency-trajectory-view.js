@@ -22,7 +22,7 @@ function createSensorCleanRibbonLayer(group, name, colorHex, opacity, renderOrde
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
-  material.customProgramCacheKey = () => `emergency-traj-${name}-v1`;
+  material.customProgramCacheKey = () => "emergency-traj-shared-v1";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uCelSensorClean = CEL_GLOBAL_UNIFORMS.uCelSensorClean;
     shader.fragmentShader = shader.fragmentShader
