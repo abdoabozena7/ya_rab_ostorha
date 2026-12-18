@@ -3727,6 +3727,8 @@ function motionPlan(world, actor, action, streetHooks, draft, fullVehPose, probe
     const nitroMaxSpeed = actor === world.player ? command.maxSpeed : undefined;
     const nitroAccelMult = actor === world.player ? command.accelMultiplier : undefined;
     if (survival && actor === world.player && world.mode === "manual") command.arcadeDrift = true;
+    // Opt-in (evaluation Worlds): passive emergency protection of a human-driven player during a pursuit.
+    if (actor === world.player && world.config?.emergencyPursuitProtection === true) command = world.protectManualCommand(actor, command);
     if (streetHooks) command = streetHooks.vehicleCommand(actor, command);
     else if (pack && actor === world.player) command = world.safeSpeed(actor, command, false);
     let pedSuppressedNitro = false;

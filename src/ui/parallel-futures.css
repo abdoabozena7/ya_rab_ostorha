@@ -1,0 +1,195 @@
+/* --- Parallel Futures: cinematic decision replay caption --- */
+.pf-hud {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  bottom: clamp(86px, 13vh, 136px);
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 24px));
+  padding: 8px 14px 9px;
+  border: 1px solid rgba(248, 235, 207, 0.22);
+  border-top: 2px solid #ffe9b8;
+  border-radius: 10px;
+  color: #f6efe2;
+  background: linear-gradient(180deg, rgba(20, 19, 17, 0.74) 0%, rgba(11, 10, 9, 0.86) 100%);
+  backdrop-filter: blur(6px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.08),
+    0 2px 0 #0d0b0a,
+    0 10px 28px rgba(6, 5, 4, 0.5);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  pointer-events: none;
+  animation: pf-hud-in 280ms var(--ease-arcade) both;
+}
+
+.pf-hud[hidden],
+.pf-hud [hidden] {
+  display: none !important;
+}
+
+.pf-hud__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pf-hud__badge {
+  flex: 0 0 auto;
+  color: #ffe9b8;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.pf-hud__phase {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #fffaf0;
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-hud__skip {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border: 1px solid rgba(255, 233, 184, 0.42);
+  border-radius: 999px;
+  color: #ffe9b8;
+  background: rgba(255, 233, 184, 0.08);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pf-hud__skip:hover,
+.pf-hud__skip:focus-visible {
+  background: rgba(255, 233, 184, 0.2);
+  outline: none;
+}
+
+.pf-hud__stats,
+.pf-hud__timing {
+  margin-top: 3px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-hud__stats {
+  color: #e6dac4;
+}
+
+/* The timing line carries modelled and measured planning time; wrap it rather than hide the measured part. */
+.pf-hud__timing {
+  color: #b3a796;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.pf-hud__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 5px;
+}
+
+.pf-hud__row:empty {
+  display: none;
+}
+
+.pf-hud__legend {
+  display: flex;
+  gap: 11px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #cbbfa9;
+  font-size: 10.5px;
+}
+
+.pf-hud__legend li::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--pf-swatch);
+  vertical-align: -1px;
+}
+
+.pf-hud__legend [data-verdict="accepted"] { --pf-swatch: #38b29a; }
+.pf-hud__legend [data-verdict="uncertain"] { --pf-swatch: #f0a830; }
+.pf-hud__legend [data-verdict="rejected"] { --pf-swatch: #dc3c32; }
+.pf-hud__legend [data-verdict="selected"] { --pf-swatch: #ffe9b8; }
+
+.pf-hud__tally {
+  margin-left: auto;
+  color: #f6efe2;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.pf-hud__selected {
+  color: #ffe9b8;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pf-hud__complexity {
+  margin-left: auto;
+  color: #9d9384;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: capitalize;
+}
+
+.pf-hud[data-mode="compact"] {
+  width: min(520px, calc(100vw - 24px));
+  padding: 5px 11px 6px;
+  border-top-width: 1.5px;
+}
+
+.pf-hud[data-mode="compact"] .pf-hud__legend,
+.pf-hud[data-mode="compact"] .pf-hud__skip {
+  display: none;
+}
+
+@keyframes pf-hud-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-hud {
+    animation: none;
+  }
+}
+
+@media (max-width: 660px) {
+  .pf-hud {
+    bottom: 72px;
+  }
+  .pf-hud__legend,
+  .pf-hud__complexity {
+    display: none;
+  }
+}

@@ -114,7 +114,7 @@ export const REACTIVE_STEER_BRAKE_LEFT = reactiveSteerBrake(1);
 export const REACTIVE_STEER_BRAKE_RIGHT = reactiveSteerBrake(-1);
 
 /** Mild preference for the least intrusive action when all candidates are equally safe. */
-const STRATEGY_INTRUSIVENESS = Object.freeze({
+export const STRATEGY_INTRUSIVENESS = Object.freeze({
   maintain: 0,
   decelerate: 0.012,
   brake: 0.06,
@@ -132,6 +132,104 @@ export function resolveStrategy(ref) {
   if (typeof ref === "number") return ref === -1 ? HUMAN_CONTINUE_STRATEGY : RECOVERY_STRATEGY_CATALOG[ref] ?? null;
   if (typeof ref === "string") return STRATEGY_BY_ID.get(ref) ?? null;
   return null;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Multi-segment sequence programs (Parallel Futures)
+// ----------------------------------------------------------------------------------------------
+
+export const SEQUENCE_FAMILY = "sequence";
+
+/** Lateral target (plan-start lane frame) a strategy finally settles on. */
+function finalLateralTargetOf(strategy) {
+  if (Number.isFinite(strategy?.secondOffsetM)) return strategy.secondOffsetM;
+  return fin(strategy?.lateralOffsetM);
+}
+
+/**
+ * A closed-loop recovery program made of consecutive segments. Segment i runs its base strategy
+ * (catalogue entry or a parameterised copy) from plan time `startS` until the next segment starts;
+ * each segment restarts its own three-stage timing, inherits the live steering state and measures its
+ * speed factors from the speed at the switch. Lateral targets stay in the plan-start lane frame, so a
+ * continuation such as "trail-brake, then capture the left lane" aims at the same lane centre whether
+ * it is predicted in a rollout or executed tick by tick by the replanner.
+ */
+export function createSequenceStrategy(segments, meta = {}) {
+  if (!Array.isArray(segments) || segments.length < 2) throw new TypeError("A sequence strategy needs at least two segments");
+  const resolved = segments.map((seg, i) => {
+    const strategy = resolveStrategy(seg.strategy);
+    if (!strategy || strategy.family === SEQUENCE_FAMILY || strategy.family === "human-continue") {
+      throw new TypeError(`Invalid sequence segment ${i}: ${String(seg?.strategy?.id ?? seg?.strategy)}`);
+    }
+    const startS = i === 0 ? 0 : fin(seg.startS, NaN);
+    if (!Number.isFinite(startS)) throw new TypeError(`Sequence segment ${i} needs a finite startS`);
+    return Object.freeze({ strategy, startS, params: Object.freeze({ ...(seg.params ?? {}) }) });
+  });
+  for (let i = 1; i < resolved.length; i++) {
+    if (!(resolved[i].startS > resolved[i - 1].startS)) throw new TypeError("Sequence segment start times must increase");
+  }
+  const first = resolved[0].strategy;
+  let directional = resolved[resolved.length - 1].strategy;
+  for (let i = resolved.length - 1; i >= 0; i--) {
+    if (Math.abs(finalLateralTargetOf(resolved[i].strategy)) > 0.2) {
+      directional = resolved[i].strategy;
+      break;
+    }
+  }
+  const finalLat = Math.abs(finalLateralTargetOf(directional)) > 0.2 ? finalLateralTargetOf(directional) : 0;
+  return Object.freeze({
+    index: directional.index,
+    id: meta.id ?? `SEQ[${resolved.map((s) => `${s.strategy.id}@${s.startS.toFixed(2)}`).join(">")}]`,
+    label: meta.label ?? resolved.map((s) => s.strategy.label).join(" → "),
+    family: SEQUENCE_FAMILY,
+    lateralOffsetM: finalLat,
+    phase1: first.phase1,
+    phase2: resolved[resolved.length - 1].strategy.phase2,
+    phase3: resolved[resolved.length - 1].strategy.phase3,
+    segments: Object.freeze(resolved),
+    primaryIndex: first.index,
+    variantOf: meta.variantOf ?? directional.index,
+  });
+}
+
+function sequenceHasFamily(strategy, family) {
+  return strategy?.family === SEQUENCE_FAMILY && strategy.segments.some((s) => s.strategy.family === family);
+}
+
+function lastSegmentFamily(strategy) {
+  return strategy?.family === SEQUENCE_FAMILY ? strategy.segments[strategy.segments.length - 1].strategy.family : strategy?.family;
+}
+
+function freshCmdBuffers() {
+  return {
+    cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+    cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
+  };
+}
+
+function computeSequenceCommand(strategy, ctx, probe, dt, tPlanS) {
+  const seq = ctx.seq;
+  const segs = strategy.segments;
+  const tRoot = tPlanS + ctx.timeOffsetS;
+  let i = seq.active < 0 ? 0 : seq.active;
+  while (i + 1 < segs.length && tRoot + 1e-9 >= segs[i + 1].startS) i++;
+  const sub = seq.subs[i];
+  if (i !== seq.active) {
+    sub.v0 = probe.speed;
+    sub.holdM = undefined;
+    sub.capturedM = undefined;
+    sub.steerSaturatedSteps = 0;
+    seq.active = i;
+  }
+  sub.normSteer = ctx.normSteer;
+  sub.gripNow = ctx.gripNow;
+  sub.timeOffsetS = 0;
+  if ((ctx.rearMatchSpeedMps ?? 0) > (sub.rearMatchSpeedMps ?? 0)) sub.rearMatchSpeedMps = ctx.rearMatchSpeedMps;
+  const cmd = computeEmergencyStrategyCommand(segs[i].strategy, sub, probe, dt, Math.max(0, tRoot - segs[i].startS));
+  ctx.normSteer = sub.normSteer;
+  if (Math.abs(sub.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
+  cmd.segmentIndex = i;
+  return cmd;
 }
 
 function stageIndexAt(tS) {
@@ -198,7 +296,7 @@ export function createStrategyContext(worldState, strategy, options = {}) {
   const clampLoss = Math.abs(requested1) > 0.2 ? sat01(1 - Math.abs(target1) / Math.abs(requested1)) : 0;
   const humanSteerRad = clamp(fin(worldState.humanIntent?.steerNorm, ego.steer), -1, 1) * ego.maxSteerRad;
   const params = options.params ?? {};
-  return {
+  const ctx = {
     startX: ego.x,
     startZ: ego.z,
     refHeading,
@@ -228,7 +326,16 @@ export function createStrategyContext(worldState, strategy, options = {}) {
     steerSaturatedSteps: 0,
     cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
     cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
+    seq: null,
   };
+  if (strategy.family === SEQUENCE_FAMILY) {
+    const subs = strategy.segments.map((seg) =>
+      createStrategyContext(worldState, seg.strategy, { params: seg.params, refHeading, timeOffsetS: 0 }),
+    );
+    for (const sub of subs) if (sub.clampLoss > ctx.clampLoss) ctx.clampLoss = sub.clampLoss;
+    ctx.seq = { active: -1, subs };
+  }
+  return ctx;
 }
 
 function freerSide(worldState) {
@@ -245,6 +352,7 @@ function freerSide(worldState) {
  * { steer (rad), targetSpeed, decelerationMps2?, gear, stageIndex, reason }.
  */
 export function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS) {
+  if (strategy.family === SEQUENCE_FAMILY) return computeSequenceCommand(strategy, ctx, probe, dt, tPlanS);
   const t = tPlanS + ctx.timeOffsetS;
   const stage = stageIndexAt(t);
   const phase = stage === 0 ? strategy.phase1 : stage === 1 ? strategy.phase2 : strategy.phase3;
@@ -1027,6 +1135,16 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
     if (hz.forbidReverse) { feasibility = 1; feasReasons.push("reverse-forbidden-closing-rear-traffic"); }
     const centerFree = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
     if (!(hz.allForwardSealed || centerFree < 9)) { feasibility = 1; feasReasons.push("reverse-requires-sealed-forward-corridor"); }
+  } else if (sequenceHasFamily(strategy, "reverse")) {
+    // A reverse segment is judged at the speed the program predicts when that segment starts.
+    for (const seg of strategy.segments) {
+      if (seg.strategy.family !== "reverse") continue;
+      const kStart = Math.min(H, Math.max(0, Math.round(seg.startS / dt)));
+      if (ego.speed[kStart] > 4.2) { feasibility = 1; feasReasons.push("reverse-above-speed-limit"); }
+    }
+    if (hz.forbidReverse) { feasibility = 1; feasReasons.push("reverse-forbidden-closing-rear-traffic"); }
+    const centerFree = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+    if (!(hz.allForwardSealed || centerFree < 9)) { feasibility = 1; feasReasons.push("reverse-requires-sealed-forward-corridor"); }
   }
   if (roll.ctx.clampLoss > 0.62) {
     feasibility = 1;
@@ -1041,7 +1159,8 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   const tail = tailState(pred, roll, worldState);
   const aMax = worldState.ego.maxBrakeMps2;
   const marginEnd = worldState.road.known ? Math.min(worldState.road.leftMarginM - lateralShiftM, worldState.road.rightMarginM + lateralShiftM) : 3;
-  const stopFamily = strategy.family === "brake" || strategy.family === "minimum-risk" || strategy.family === "reactive";
+  const lastFamily = lastSegmentFamily(strategy);
+  const stopFamily = lastFamily === "brake" || lastFamily === "minimum-risk" || lastFamily === "reactive";
   const speedScore = endSpeed >= 4.5 || endSpeed >= 0.45 * v0 || stopFamily ? 1 : 0.6;
   const tailClear = tail.frontGapM === null ? 1 : sat01(tail.frontGapM / (stopDistance(endSpeed, aMax) + 3));
   const recoveryQuality = road.offRoadSteps > MAX_OFFROAD_STEPS
@@ -1290,6 +1409,9 @@ export function rolloutCandidateStrategy(worldState, strategyRef, options = {}) 
   };
   Object.defineProperty(result, "_roll", { value: roll, enumerable: false, configurable: true });
   Object.defineProperty(result, "_pred", { value: pred, enumerable: false, configurable: true });
+  // Per-scenario cumulative risk (Parallel Futures: prediction uncertainty and contingency values).
+  Object.defineProperty(result, "_scenarioRisk", { value: cumulative, enumerable: false, configurable: true });
+  Object.defineProperty(result, "_scenarioWeights", { value: scenWeights, enumerable: false, configurable: true });
   if (options.includePrediction) result.prediction = pred;
   return result;
 }
@@ -1350,6 +1472,69 @@ function tailState(pred, roll, worldState) {
 /** Risk of NOT intervening: the driver's current steering/speed intent held over the horizon. */
 export function rolloutHumanContinuation(worldState, options = {}) {
   return rolloutCandidateStrategy(worldState, HUMAN_CONTINUE_STRATEGY, options);
+}
+
+/**
+ * Cheap ego-only check of the first `horizonS` seconds of a program on the real plant (no world-model
+ * prediction). Static impact and road departure beyond the tolerated steps are exact: the full evaluation
+ * integrates the identical prefix and must report the same hard violation (`guaranteedHardViolation`).
+ * A deep overlap with a confidently tracked participant under constant velocity is reported separately as
+ * `likelyHardViolation` (the full world model may still predict a reaction).
+ */
+export function prefixFeasibilityCheck(worldState, strategyRef, options = {}) {
+  const strategy = resolveStrategy(strategyRef);
+  if (!strategy) throw new TypeError(`Unknown recovery strategy: ${String(strategyRef)}`);
+  assertLegalWorldState(worldState, options);
+  const dt = options.dt ?? DEFAULT_STEP_DT;
+  const H = Math.max(2, Math.round((options.horizonS ?? 0.6) / dt));
+  const roll = rolloutEgoStrategy(worldState, strategy, { dt, horizonSteps: H, params: options.params });
+  const road = evaluateStaticsAndRoad(roll, worldState);
+  const reasons = [];
+  if (road.staticImpact) reasons.push("static-impact");
+  if (road.offRoadSteps > MAX_OFFROAD_STEPS) reasons.push("leaves-drivable-road");
+  const ego = roll.ego;
+  let overlapTrackId = null;
+  for (const p of worldState.participants ?? []) {
+    if (fin(p.confidence) < 0.6 || fin(p.positionStdM, 1) > 0.8 || p.observed === false) continue;
+    const ped = p.kind === "pedestrian";
+    for (let k = 1; k <= H && overlapTrackId === null; k++) {
+      const t = k * dt;
+      const px = p.x + fin(p.vx) * t;
+      const pz = p.z + fin(p.vz) * t;
+      if (Math.abs(px - ego.x[k]) > 9 || Math.abs(pz - ego.z[k]) > 9) continue;
+      _eb.x = ego.x[k];
+      _eb.z = ego.z[k];
+      _eb.heading = ego.heading[k];
+      _eb.width = ego.width;
+      _eb.length = ego.length;
+      let gap;
+      if (ped) {
+        _pd.x = px;
+        _pd.z = pz;
+        _pd.radius = fin(p.radius, WORLD_MODEL_CONSTANTS.pedestrianRadiusM);
+        gap = pedestrianGapM(_eb, _pd);
+      } else {
+        _pb.x = px;
+        _pb.z = pz;
+        _pb.heading = fin(p.heading, ego.heading[k]);
+        _pb.width = fin(p.width, 1.9);
+        _pb.length = fin(p.length, 4.5);
+        gap = obbSeparationGapM(_eb, _pb);
+      }
+      if (gap <= -0.1) overlapTrackId = p.trackId;
+    }
+    if (overlapTrackId !== null) break;
+  }
+  return {
+    feasible: reasons.length === 0 && overlapTrackId === null,
+    guaranteedHardViolation: reasons.length > 0,
+    likelyHardViolation: overlapTrackId !== null,
+    reasons: overlapTrackId !== null ? reasons.concat("constant-velocity-early-overlap") : reasons,
+    overlapTrackId,
+    horizonS: H * dt,
+    offRoadSteps: road.offRoadSteps,
+    staticImpact: road.staticImpact,
+  };
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1655,7 +1840,7 @@ function harmScore(h) {
   return h ? 6 * h.vru + 4 * h.tanker + h.societal : 0;
 }
 
-function decisionFromPlan(architecture, worldState, plan, extras = {}) {
+export function decisionFromPlan(architecture, worldState, plan, extras = {}) {
   const sel = plan.selected;
   const baseIndex = sel.variantOf ?? sel.strategyIndex;
   const params = sel.params ?? {};
@@ -1899,7 +2084,7 @@ export function projectObservationAtTail(worldState, rollout, outVec = null) {
   return v;
 }
 
-function mappedPolicyContext(worldState, context) {
+export function mappedPolicyContext(worldState, context) {
   const policy = context.temporalPolicy ?? null;
   if (!policy) return { policy: null, window: null, current: null };
   const win = windowFor(worldState, context);
@@ -2543,7 +2728,7 @@ export function isWorldStateCalmForMonitoring(worldState) {
 }
 
 function cloneCtx(ctx, worldState, ageS) {
-  return {
+  const out = {
     ...ctx,
     targets: ctx.targets.slice(),
     normSteer: clamp(worldState.ego.steer, -1, 1),
@@ -2553,6 +2738,25 @@ function cloneCtx(ctx, worldState, ageS) {
     cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
     cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
   };
+  if (ctx.seq) {
+    // Monitoring re-rollouts of a committed sequence must never advance the live plan's segment state.
+    out.seq = {
+      active: ctx.seq.active,
+      subs: ctx.seq.subs.map((s) => ({
+        ...s,
+        targets: s.targets.slice(),
+        urgentFront: out.urgentFront,
+        steerSaturatedSteps: 0,
+        ...freshCmdBuffers(),
+      })),
+    };
+  }
+  return out;
+}
+
+/** Copy of a (possibly sequence) strategy context re-anchored at plan age `ageS` (monitoring rollouts). */
+export function cloneStrategyContext(ctx, worldState, ageS) {
+  return cloneCtx(ctx, worldState, ageS);
 }
 
 function lerpTrack(arr, dt, t) {
@@ -2565,6 +2769,9 @@ function plannedCorridorIds(strategy) {
   const side = Math.sign(strategy.lateralOffsetM ?? 0);
   if (side > 0) return ["SLIGHT_LEFT", "MID_LEFT"];
   if (side < 0) return ["SLIGHT_RIGHT", "MID_RIGHT"];
+  if (strategy.family === SEQUENCE_FAMILY) {
+    return strategy.segments.every((s) => s.strategy.family === "maintain" || s.strategy.family === "decelerate") ? ["CENTER"] : [];
+  }
   return strategy.family === "maintain" || strategy.family === "decelerate" ? ["CENTER"] : [];
 }
 
@@ -2657,6 +2864,12 @@ export function createEmergencyReplanner(options = {}) {
       committedPassable: ids.some((id) => byId[id]?.passable),
       initiallyAccepted: Boolean(rollout.accepted),
       hadInitialHardViolation: (rollout.hardViolations?.length ?? 0) > 0,
+      // Parallel Futures: a contingent plan executes only its shared trunk until the branch point, then
+      // re-decides with the newly observed state; PF plans also re-observe periodically.
+      reconsiderAtS: Number.isFinite(decision.reconsiderAtS) ? decision.reconsiderAtS : null,
+      branchPointHandled: false,
+      periodicReplanS: Number.isFinite(decision.periodicReplanS) ? decision.periodicReplanS : null,
+      lastPeriodicAgeS: 0,
       decision,
     };
     st.deviationStreak = 0;
@@ -2671,6 +2884,14 @@ export function createEmergencyReplanner(options = {}) {
   function detectTrigger(ws, tS) {
     const plan = st.plan;
     const age = tS - plan.startTS;
+    if (plan.reconsiderAtS !== null && !plan.branchPointHandled && age >= plan.reconsiderAtS) {
+      plan.branchPointHandled = true;
+      return "contingency-branch-point";
+    }
+    if (plan.periodicReplanS !== null && age - plan.lastPeriodicAgeS >= plan.periodicReplanS) {
+      plan.lastPeriodicAgeS = age;
+      return "periodic-reobserve";
+    }
     // 1) a corridor the plan relies on closed while en route, OR CENTER in the newly captured lane became blocked
     if (age >= 0.36) {
       const shift = (ws.ego.x - plan.ctx.startX) * plan.ctx.refCos - (ws.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
@@ -2915,7 +3136,7 @@ export function createEmergencyReplanner(options = {}) {
           scanTick === st.lastReplanCheckScanTick &&
           !worldState.sources?.camera &&
           tS - st.lastReplanCheckTS < 0.11;
-        if (reason && reason !== "plan-horizon-complete" && sameScanAlreadyChecked) {
+        if (reason && reason !== "plan-horizon-complete" && reason !== "contingency-branch-point" && sameScanAlreadyChecked) {
           reason = null;
         }
         const inLaneBrakePlan = plan.strategy.family === "brake";
@@ -2923,6 +3144,7 @@ export function createEmergencyReplanner(options = {}) {
           inLaneBrakePlan &&
           reason &&
           reason !== "plan-horizon-complete" &&
+          reason !== "contingency-branch-point" &&
           !hzNow.hasLateralEscape &&
           tS - st.lastRejectedReplanTS < 0.45
         ) {
@@ -2977,23 +3199,30 @@ export function createEmergencyReplanner(options = {}) {
           const worsensOverlap = Boolean(nextRoll?.physicalOverlap) && !curRoll?.physicalOverlap;
           const cutInFromOpposite =
             Boolean(worldState.hazards?.cutInThreat) && (worldState.hazards?.cutInSide ?? 0) * curLat <= 0;
+          // At a contingency branch point the shared trunk kept both sides open: switching sides is the
+          // purpose of the branch as long as the car has not yet moved laterally.
+          const planShiftM =
+            (worldState.ego.x - plan.ctx.startX) * plan.ctx.refCos - (worldState.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
+          const openBranchPoint = reason === "contingency-branch-point" && Math.abs(planShiftM) < 0.6;
           const abandoningLateralMidCutIn =
             plan.planAgeS < 1.25 &&
             Math.abs(curLat) > 1.5 &&
             Math.abs(nextLat) < 0.2 &&
             reason !== "corridor-closed" &&
+            !openBranchPoint &&
             (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
           const unsafeSignFlip =
             plan.planAgeS < 1.45 &&
             signFlip &&
             reason !== "corridor-closed" &&
+            !openBranchPoint &&
             !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
           const blockedTransition = worsensOverlap || abandoningLateralMidCutIn || unsafeSignFlip;
           const shouldCommitReplan =
             Boolean(nextRoll) &&
             (reason === "plan-horizon-complete" ||
               // Explicit physical corridor closure or captured-lane blockage -> immediately switch to safe alternative!
-              ((reason === "corridor-closed" || reason === "captured-lane-blocked") &&
+              ((reason === "corridor-closed" || reason === "captured-lane-blocked" || reason === "contingency-branch-point") &&
                 !blockedTransition &&
                 nextHard <= curHard &&
                 decision.strategyId !== plan.selectedStrategy) ||

@@ -23,6 +23,7 @@ import {
   getDefaultEmergencyModels,
   setDefaultEmergencyModels,
 } from "./emergency-integrated-controller.js";
+import { PF_SYSTEM_IDS } from "./parallel-futures-contracts.js";
 
 export {
   AL_WARRAQ_SCENARIO_META,
@@ -31,12 +32,16 @@ export {
   EMERGENCY_SURVIVE_SCENARIO_CATALOG,
   EMERGENCY_SURVIVE_SCENARIO_IDS,
   INTERVENTION_STATES,
+  PF_SYSTEM_IDS,
   getDefaultEmergencyModels,
   isEmergencyScenarioId,
   setDefaultEmergencyModels,
 };
 
 export const SYSTEM_DISPLAY_LABELS = Object.freeze({
+  "parallel-futures-v1": "Parallel Futures · Adaptive Counterfactual Search + Safety",
+  "parallel-futures-fixed": "Parallel Futures · Fixed 15 Futures (comparison)",
+  "parallel-futures-no-learning": "Parallel Futures · Search Without Learning (ablation)",
   "selected-multistep-decision-model": "Selected · Multi-Step AI + Safety",
   "no-intervention": "Baseline 1 · No Intervention",
   "reactive-aeb": "Baseline 2 · Reactive AEB",
@@ -45,7 +50,129 @@ export const SYSTEM_DISPLAY_LABELS = Object.freeze({
   "temporal-model-free-rl": "Baseline 5 · Temporal RL (Model-Free)",
 });
 
+/** Live scenario sessions default to Parallel Futures; every benchmark system remains selectable. */
+export const LIVE_DEFAULT_EMERGENCY_SYSTEM_ID = "parallel-futures-v1";
+const LIVE_SYSTEM_IDS = Object.freeze([...BENCHMARK_SYSTEM_IDS, ...PF_SYSTEM_IDS]);
+
 const worldSessions = new WeakMap();
+
+const DEVELOPING_STATES = new Set(["EMERGING_HAZARD", "CRITICAL_HAZARD"]);
+const ACTIVE_EMERGENCY_STATES = new Set(["EMERGING_HAZARD", "CRITICAL_HAZARD", "AUTONOMOUS_INTERVENTION", "ACTIVE_RECOVERY", "STABILIZATION", "SAFE_HANDOVER"]);
+const EMERGENCY_CALM_RESET_TICKS = 120;
+// Emergency ids stay unique across live sessions: every scenario launch creates a new session, while the
+// presentation director keeps per-emergency state (one long cinematic each) for the page lifetime.
+let liveEmergencyIdSerial = 0;
+const nextLiveEmergencyId = () => `emg-${++liveEmergencyIdSerial}`;
+
+function createPfLiveState() {
+  return { emergencySerial: 0, emergencyId: null, calmTicks: 0, majorEvents: [], majorSerial: 0, predictionChecks: [], openCheck: null, eventsInEmergency: 0 };
+}
+
+/** Cheap per-tick probe: increments whenever a new major Parallel Futures decision was committed. */
+export function getLiveParallelFuturesMajorSerial(world) {
+  const session = world ? worldSessions.get(world) : null;
+  return session?.pf?.majorSerial ?? 0;
+}
+
+/**
+ * Track one live tick of Parallel Futures telemetry: emergency episodes (a new one after 2 s of calm),
+ * committed major decisions (first one per emergency presented as a long cinematic, later ones short) and
+ * predicted-versus-actual checks of each major decision's selected future.
+ */
+function trackParallelFuturesTick(world, session, stepOut) {
+  if (!session.controller?.isParallelFutures?.()) return;
+  const pf = (session.pf ??= createPfLiveState());
+  const tick = world.tick ?? 0;
+  const state = stepOut?.fsmState ?? "MANUAL_DRIVING";
+  if (ACTIVE_EMERGENCY_STATES.has(state)) {
+    if (!pf.emergencyId || pf.calmTicks >= EMERGENCY_CALM_RESET_TICKS) {
+      pf.emergencySerial++;
+      pf.emergencyId = nextLiveEmergencyId();
+      pf.eventsInEmergency = 0;
+    }
+    pf.calmTicks = 0;
+  } else if (pf.emergencyId) {
+    pf.calmTicks++;
+  }
+  const commit = stepOut?.parallelFutures?.commit ?? null;
+  if (commit?.major) {
+    const feed = session.controller.getParallelFuturesFeed();
+    const trace = feed.traces.find((t) => t.traceId === commit.traceId) ?? null;
+    if (trace) {
+      if (!pf.emergencyId) {
+        pf.emergencySerial++;
+        pf.emergencyId = nextLiveEmergencyId();
+        pf.eventsInEmergency = 0;
+      }
+      const kind = pf.eventsInEmergency === 0 ? "long" : "short";
+      pf.eventsInEmergency++;
+      pf.majorEvents.push({ traceId: trace.traceId, tick: commit.tick, reason: commit.majorReason, kind, emergencyId: pf.emergencyId, trace });
+      pf.majorSerial++;
+      if (pf.majorEvents.length > 16) pf.majorEvents.shift();
+      if (pf.openCheck) closePredictionCheck(pf);
+      const sel = trace.candidates.find((c) => c.id === trace.selectedId);
+      if (sel?.predictedEgo?.length) {
+        pf.openCheck = { traceId: trace.traceId, tick: commit.tick, predicted: sel.predictedEgo, actual: [] };
+      }
+    }
+  }
+  const p = world.player;
+  if (pf.openCheck && p) {
+    const t = (tick - pf.openCheck.tick) / 60;
+    pf.openCheck.actual.push({ t, x: p.x, z: p.z });
+    if (t >= pf.openCheck.predicted[pf.openCheck.predicted.length - 1].t) closePredictionCheck(pf);
+  }
+}
+
+function closePredictionCheck(pf) {
+  const chk = pf.openCheck;
+  pf.openCheck = null;
+  if (!chk || chk.actual.length < 2) return;
+  let sum = 0;
+  let n = 0;
+  let last = null;
+  for (const pr of chk.predicted) {
+    const a = chk.actual.reduce((best, q) => (Math.abs(q.t - pr.t) < Math.abs(best.t - pr.t) ? q : best), chk.actual[0]);
+    if (Math.abs(a.t - pr.t) > 0.05) continue;
+    const d = Math.hypot(a.x - pr.x, a.z - pr.z);
+    sum += d;
+    n++;
+    last = d;
+  }
+  if (!n) return;
+  pf.predictionChecks.push({ traceId: chk.traceId, matchedPoints: n, egoAdeM: Number((sum / n).toFixed(3)), egoFdeM: Number(last.toFixed(3)), horizonCoveredS: Number(chk.actual[chk.actual.length - 1].t.toFixed(2)) });
+  if (pf.predictionChecks.length > 20) pf.predictionChecks.shift();
+}
+
+/**
+ * Feed for the Parallel Futures presentation director (one snapshot per rendered frame). Traces are the
+ * engine's own records; the presentation never creates futures.
+ */
+export function getLiveParallelFuturesFeed(world) {
+  const session = worldSessions.get(world);
+  if (!session || !session.controller?.isParallelFutures?.()) return null;
+  const out = session.lastStepOut;
+  const feed = session.controller.getParallelFuturesFeed();
+  const pf = session.pf ?? createPfLiveState();
+  const hz = out?.estimatedWorldState?.hazards ?? null;
+  const hazardLevel = hz ? Math.max(hz.criticalHazardScore ?? 0, 0.8 * (hz.emergingHazardScore ?? 0)) : 0;
+  return {
+    active: Boolean(session.active),
+    systemId: session.systemId,
+    emergencyId: pf.emergencyId,
+    tick: world.tick ?? 0,
+    fsmState: out?.fsmState ?? "MANUAL_DRIVING",
+    authority: out?.authority ?? 0,
+    hazardLevel,
+    developing: DEVELOPING_STATES.has(out?.fsmState) || hazardLevel >= 0.35,
+    latestTrace: feed.lastTrace,
+    majorEvents: pf.majorEvents.slice(),
+    commits: feed.commits.slice(-24),
+    executions: feed.executions.slice(-180),
+    predictionChecks: pf.predictionChecks.slice(),
+    traceCount: feed.traceSerial,
+  };
+}
 
 function hasActiveLiveCameraAlert(world) {
   const vs = world?.visualState;
@@ -98,9 +225,9 @@ export function startLiveEmergencyScenario(world, options = {}) {
       : typeof options.seed === "number"
         ? String(options.seed)
         : `${world.config?.seed ?? "cairo-42"}:emg:1`;
-  const systemId = BENCHMARK_SYSTEM_IDS.includes(options.systemId)
+  const systemId = LIVE_SYSTEM_IDS.includes(options.systemId)
     ? options.systemId
-    : "selected-multistep-decision-model";
+    : LIVE_DEFAULT_EMERGENCY_SYSTEM_ID;
   const initialWeaveInput = options.initialWeaveInput !== false;
 
   const staged = stageEmergencyScenarioInCity(world, {
@@ -139,6 +266,7 @@ export function startLiveEmergencyScenario(world, options = {}) {
     playerManualOverrideTicks: 0,
     scrubFrameIndex: -1, // -1 means live latest frame
     replayHistory: [...(worldSessions.get(world)?.replayHistory ?? [])],
+    pf: createPfLiveState(),
   };
 
   worldSessions.set(world, session);
@@ -192,6 +320,7 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
     sampleLiveWorldRangeSensor(world, session);
     const stepOut = session.controller.step(world, manualCommand);
     session.lastStepOut = stepOut;
+    trackParallelFuturesTick(world, session, stepOut);
     if (stepOut.fsmState === "STABILIZATION" || stepOut.fsmState === "SAFE_HANDOVER") {
       notifyEmergencyDriverAlerted(world);
     }
@@ -217,6 +346,10 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
   if (world.config?.emergencyIntelligenceProfile === EMERGENCY_INTELLIGENCE_VERSION) {
     let passive = worldSessions.get(world);
     if (!passive) {
+      // Evaluation harnesses may opt a World into another passive system; the default stays the selected model.
+      const passiveSystemId = LIVE_SYSTEM_IDS.includes(world.config?.emergencyPassiveSystemId)
+        ? world.config.emergencyPassiveSystemId
+        : "selected-multistep-decision-model";
       passive = {
         active: false,
         scenarioId: null,
@@ -224,12 +357,12 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
         titleAr: "حماية القيادة اليدوية الذكية",
         disclaimer: AL_WARRAQ_SCENARIO_META.disclaimer,
         seed: world.config?.seed ?? "cairo-42",
-        systemId: "selected-multistep-decision-model",
+        systemId: passiveSystemId,
         initialWeaveInput: false,
         stagedRun: null,
         startedTick: world.tick ?? 0,
         controller: createIntegratedEmergencyController({
-          systemId: "selected-multistep-decision-model",
+          systemId: passiveSystemId,
           liveUiShadow: false,
           recordTrace: false,
           passiveMonitoringMode: true,
@@ -280,6 +413,7 @@ export function stepLiveWorldEmergencySession(world, player, manualCommand) {
       sampleLiveWorldRangeSensor(world, passive);
       const stepOut = passive.controller.step(world, manualCommand);
       passive.lastStepOut = stepOut;
+      trackParallelFuturesTick(world, passive, stepOut);
       passive.lastCalmSteer = manualCommand.steer ?? 0;
       passive.lastCalmX = player.x ?? 0;
       passive.lastCalmZ = player.z ?? 0;
@@ -485,6 +619,14 @@ export function getLiveEmergencyDiagnostics(world) {
         }
       : null,
     replayHistory: [...session.replayHistory],
+    parallelFutures: session.controller.isParallelFutures?.()
+      ? {
+          traceCount: session.controller.getParallelFuturesFeed().traceSerial,
+          lastTraceId: session.controller.getParallelFuturesFeed().lastTrace?.traceId ?? null,
+          majorEvents: (session.pf?.majorEvents ?? []).map((e) => ({ traceId: e.traceId, tick: e.tick, reason: e.reason, kind: e.kind, emergencyId: e.emergencyId })),
+          predictionChecks: (session.pf?.predictionChecks ?? []).slice(),
+        }
+      : null,
   };
 }
 

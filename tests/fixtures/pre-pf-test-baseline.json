@@ -1,0 +1,25 @@
+{
+  "schema": "pre-pf-test-baseline-v1",
+  "capturedFrom": "commit 4c85b10 on main before any Parallel Futures change (the one tracked coordinator edit was stashed during the isolated rerun)",
+  "capturedAt": "2026-12-18",
+  "procedure": "1) full suite `npm test` (node --test tests/*.test.js) on the clean commit, which ran concurrently with tools/run-emergency-benchmark.mjs; 2) every file containing a failure re-run alone and sequentially (node --test --test-concurrency=1). Persistent = failed in both; loadSensitive = failed only under concurrent load.",
+  "fullSuite": { "tests": 979, "pass": 967, "fail": 11, "cancelled": 1, "durationS": 1176 },
+  "isolatedRerun": { "files": 11, "tests": 129, "pass": 122, "fail": 7, "cancelled": 0, "durationS": 1017 },
+  "persistentFailures": [
+    "createCityTerrain builds deterministic smooth Grand Cairo hills, surface zones, and O(1) spatial queries",
+    "audit \\#45: the fresh public Cairo-42 City clears the reserved turn and its long-wait tail",
+    "3. Performance benchmark: 180 PursuitScanner.sample calls average < 0.55 CPU ms (210 peds + 68 traffic + 14 patrols) and 10,000 querySurfaceKindFast calls finish in < 8 ms",
+    "smart route tracking completes a legally qualified, contact-free escape in the populated City",
+    "1. Strict sensor-only compliance: source audit & missing/trapped world.actors execution across planner, shield, and controller",
+    "accidents, ghorz and lane changes are driven physically from the default boulevard",
+    "Ghorz requested at tick 201 from the default Metro start weaves with no false rear-side emergency brake"
+  ],
+  "loadSensitiveFailures": [
+    "Persisted 3-specialist Sequential TacticalDecisionEnsemble achieves >=95% legal compliance on unseen seeds including highway-weave-dilemma",
+    "3. Grand City v5 population defaults (190) / limits (280) / >=300 spawn pool & 210-pedestrian CPU LOD < 2.5 ms/tick",
+    "2. Grand Metro City v5 curb 24 m spatial hash grid runs 2,000 curb/courtyard calls in < 25 ms with 100% mathematical parity",
+    "process supervisor times out and stops its owned child process",
+    "recording captures accepted actors and exact session parity"
+  ],
+  "note": "These failures pre-date Parallel Futures and are not fixed by it (unrelated areas: terrain/perf timing, district audit #45, smart city escape, nitro source audit, street chaos). Preservation means no new persistent failure."
+}

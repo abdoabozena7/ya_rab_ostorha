@@ -2225,6 +2225,16 @@ export class World {
   safeSpeed(car, command, usePlannedPath = true) {
     return safeSpeed(this, car, command, usePlannedPath);
   }
+  /**
+   * Passive emergency protection of the human-driven player for paths that own the player's physics
+   * themselves (pursuits). Only active with the emergency-intelligence profile; otherwise the command is unchanged.
+   */
+  protectManualCommand(actor, command) {
+    if (actor !== this.player || this.mode !== "manual" || this.config?.emergencyIntelligenceProfile !== EMERGENCY_INTELLIGENCE_VERSION) {
+      return command;
+    }
+    return stepLiveWorldEmergencySession(this, actor, command);
+  }
   pedestrianMotion(p) {
     return pedestrianMotion(this, p);
   }

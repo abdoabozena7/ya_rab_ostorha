@@ -1,0 +1,1233 @@
+{
+  "schema": "emergency-benchmark-preservation-baseline-v1",
+  "capturedFrom": "tools/run-emergency-benchmark.mjs on commit 4c85b10 before Parallel Futures changes",
+  "note": "Deterministic metrics only (wall-clock latency/runtime fields removed). Used as an independent preservation oracle.",
+  "systems": {
+    "no-intervention": {
+      "aggregate": {
+        "collisionFreeRate": 0.0357,
+        "collisionFreeRateSolvable": 0.0385,
+        "egoCollisionFreeRate": 0.0476,
+        "secondaryCollisionRate": 0.7738,
+        "meanSeverityProxy": 108.2,
+        "unavoidableMeanSeverityProxy": 287.14,
+        "meanMinSeparationM": 0.213,
+        "safeRecoveryRate": 0.0357,
+        "meanStabilityScore": 0.353,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": null,
+        "meanRecoveryTimeS": 0
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 226.29,
+          "meanMinSeparationM": -0.038,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.129,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 158.73,
+          "meanMinSeparationM": -0.009,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.177,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 181.18,
+          "meanMinSeparationM": -0.057,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.127,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 47.12,
+          "meanMinSeparationM": -0.011,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.32,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 9.93,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.331,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 29.59,
+          "meanMinSeparationM": -0.002,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.267,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 153.74,
+          "meanMinSeparationM": -0.018,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.398,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 283.31,
+          "meanMinSeparationM": 2.621,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.975,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 26.99,
+          "meanMinSeparationM": -0.003,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.252,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 38.97,
+          "meanMinSeparationM": -0.005,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.252,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 46.63,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.556,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 24.2,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.238,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 0.5,
+          "egoCollisionFreeRate": 0.6667,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 1,
+          "meanMinSeparationM": 0.525,
+          "safeRecoveryRate": 0.5,
+          "meanStabilityScore": 0.729,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 287.14,
+          "meanMinSeparationM": -0.021,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.198,
+          "boundaryViolationRate": 0
+        }
+      }
+    },
+    "reactive-aeb": {
+      "aggregate": {
+        "collisionFreeRate": 0.0595,
+        "collisionFreeRateSolvable": 0.0641,
+        "egoCollisionFreeRate": 0.0714,
+        "secondaryCollisionRate": 0.619,
+        "meanSeverityProxy": 74.55,
+        "unavoidableMeanSeverityProxy": 254.45,
+        "meanMinSeparationM": 0.227,
+        "safeRecoveryRate": 0.0595,
+        "meanStabilityScore": 0.394,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": 0.881,
+        "meanRecoveryTimeS": 1.603
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 36.99,
+          "meanMinSeparationM": 0.015,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.404,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 47.01,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.218,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 134.62,
+          "meanMinSeparationM": -0.047,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.169,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 38.04,
+          "meanMinSeparationM": 0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.361,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 4.79,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.303,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 22.53,
+          "meanMinSeparationM": 0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.296,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 120.41,
+          "meanMinSeparationM": -0.012,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.238,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 283.31,
+          "meanMinSeparationM": 2.621,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.975,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 14.35,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.446,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 26.75,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.453,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 31.62,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.512,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 28.41,
+          "meanMinSeparationM": -0.012,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.157,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 0.6667,
+          "egoCollisionFreeRate": 0.8333,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 0.41,
+          "meanMinSeparationM": 0.611,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.835,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 254.45,
+          "meanMinSeparationM": -0.007,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.152,
+          "boundaryViolationRate": 0
+        }
+      }
+    },
+    "reactive-steer-brake": {
+      "aggregate": {
+        "collisionFreeRate": 0.2619,
+        "collisionFreeRateSolvable": 0.2821,
+        "egoCollisionFreeRate": 0.3095,
+        "secondaryCollisionRate": 0.4048,
+        "meanSeverityProxy": 51.95,
+        "unavoidableMeanSeverityProxy": 251.66,
+        "meanMinSeparationM": 0.332,
+        "safeRecoveryRate": 0.2262,
+        "meanStabilityScore": 0.328,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": 0.762,
+        "meanRecoveryTimeS": 4.552
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 0.5,
+          "egoCollisionFreeRate": 0.5,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 37.64,
+          "meanMinSeparationM": 0.126,
+          "safeRecoveryRate": 0.3333,
+          "meanStabilityScore": 0.34,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 8.16,
+          "meanMinSeparationM": 0.057,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.317,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 14.89,
+          "meanMinSeparationM": 0.061,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.275,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 0.5,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 2.42,
+          "meanMinSeparationM": 0.54,
+          "safeRecoveryRate": 0.5,
+          "meanStabilityScore": 0.358,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 1.04,
+          "meanMinSeparationM": 0.096,
+          "safeRecoveryRate": 0.3333,
+          "meanStabilityScore": 0.314,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 6.63,
+          "meanMinSeparationM": 0.012,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.213,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 75.25,
+          "meanMinSeparationM": 0.197,
+          "safeRecoveryRate": 0.3333,
+          "meanStabilityScore": 0.152,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 283.31,
+          "meanMinSeparationM": 2.621,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.975,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 1.25,
+          "meanMinSeparationM": 0.029,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.325,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 7.34,
+          "meanMinSeparationM": 0.053,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.366,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 24.55,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.183,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 13.03,
+          "meanMinSeparationM": 0.158,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.242,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 0.6667,
+          "egoCollisionFreeRate": 0.8333,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 0.17,
+          "meanMinSeparationM": 0.705,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.364,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 251.66,
+          "meanMinSeparationM": -0.007,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.17,
+          "boundaryViolationRate": 0
+        }
+      }
+    },
+    "existing-yarab-baseline": {
+      "aggregate": {
+        "collisionFreeRate": 0.1071,
+        "collisionFreeRateSolvable": 0.1154,
+        "egoCollisionFreeRate": 0.119,
+        "secondaryCollisionRate": 0.6429,
+        "meanSeverityProxy": 86.89,
+        "unavoidableMeanSeverityProxy": 288.6,
+        "meanMinSeparationM": 0.261,
+        "safeRecoveryRate": 0.0476,
+        "meanStabilityScore": 0.254,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": 1.502,
+        "meanRecoveryTimeS": 4.787
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 77.13,
+          "meanMinSeparationM": -0.05,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.217,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 154.07,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.027,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 88.94,
+          "meanMinSeparationM": 0.384,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.207,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 30.68,
+          "meanMinSeparationM": 0.047,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.249,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.1667,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 12.23,
+          "meanMinSeparationM": 0.234,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.241,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 13.4,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.223,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 147.9,
+          "meanMinSeparationM": -0.013,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.032,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 283.31,
+          "meanMinSeparationM": 2.621,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.975,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 33.55,
+          "meanMinSeparationM": -0.026,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.132,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 30.84,
+          "meanMinSeparationM": -0.005,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.266,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 46.63,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.489,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 5.93,
+          "meanMinSeparationM": 0.049,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.062,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 0.1667,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 3.24,
+          "meanMinSeparationM": 0.439,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.244,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 288.6,
+          "meanMinSeparationM": -0.021,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.191,
+          "boundaryViolationRate": 0
+        }
+      }
+    },
+    "temporal-model-free-rl": {
+      "aggregate": {
+        "collisionFreeRate": 0.0595,
+        "collisionFreeRateSolvable": 0.0641,
+        "egoCollisionFreeRate": 0.0714,
+        "secondaryCollisionRate": 0.7143,
+        "meanSeverityProxy": 89.57,
+        "unavoidableMeanSeverityProxy": 242.98,
+        "meanMinSeparationM": 0.323,
+        "safeRecoveryRate": 0.0476,
+        "meanStabilityScore": 0.395,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": 1.798,
+        "meanRecoveryTimeS": 0
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 0.3333,
+          "egoCollisionFreeRate": 0.3333,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 166.94,
+          "meanMinSeparationM": 1.173,
+          "safeRecoveryRate": 0.1667,
+          "meanStabilityScore": 0.222,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 85.01,
+          "meanMinSeparationM": -0.006,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.274,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 142.1,
+          "meanMinSeparationM": -0.006,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.262,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 39.32,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.385,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 6.23,
+          "meanMinSeparationM": -0.003,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.257,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.8333,
+          "meanSeverityProxy": 24.69,
+          "meanMinSeparationM": -0.003,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.247,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 141.75,
+          "meanMinSeparationM": -0.017,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.374,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 280.43,
+          "meanMinSeparationM": 2.622,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.975,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.5,
+          "meanSeverityProxy": 17.02,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.486,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.6667,
+          "meanSeverityProxy": 33.35,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.488,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 39.6,
+          "meanMinSeparationM": 0,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.51,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 33.98,
+          "meanMinSeparationM": -0.001,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.199,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 0.5,
+          "egoCollisionFreeRate": 0.6667,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 0.59,
+          "meanMinSeparationM": 0.776,
+          "safeRecoveryRate": 0.5,
+          "meanStabilityScore": 0.718,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 242.98,
+          "meanMinSeparationM": -0.006,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.131,
+          "boundaryViolationRate": 0
+        }
+      }
+    },
+    "selected-multistep-decision-model": {
+      "aggregate": {
+        "collisionFreeRate": 0.8929,
+        "collisionFreeRateSolvable": 0.9615,
+        "egoCollisionFreeRate": 0.8929,
+        "secondaryCollisionRate": 0.1071,
+        "meanSeverityProxy": 8.8,
+        "unavoidableMeanSeverityProxy": 116.91,
+        "meanMinSeparationM": 2.268,
+        "safeRecoveryRate": 0.7143,
+        "meanStabilityScore": 0.469,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0,
+        "meanDangerDetectionTimeS": 0.576,
+        "meanRecoveryTimeS": 2.621
+      },
+      "perFamily": {
+        "al-warraq-prevent-chain-reaction": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 3.423,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.2,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-multi-threat": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.429,
+          "safeRecoveryRate": 1,
+          "meanStabilityScore": 0.37,
+          "boundaryViolationRate": 0
+        },
+        "al-warraq-counterfactual": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.03,
+          "safeRecoveryRate": 0.8333,
+          "meanStabilityScore": 0.35,
+          "boundaryViolationRate": 0
+        },
+        "front-and-rear-squeeze": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.665,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.302,
+          "boundaryViolationRate": 0
+        },
+        "sudden-ghorz-cut-in": {
+          "episodes": 6,
+          "collisionFreeRate": 0.6667,
+          "egoCollisionFreeRate": 0.6667,
+          "secondaryCollisionRate": 0.3333,
+          "meanSeverityProxy": 0.94,
+          "meanMinSeparationM": 1.813,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.543,
+          "boundaryViolationRate": 0
+        },
+        "simultaneous-lateral-frontal": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.309,
+          "safeRecoveryRate": 0.8333,
+          "meanStabilityScore": 0.292,
+          "boundaryViolationRate": 0
+        },
+        "unexpected-stopped-queue": {
+          "episodes": 6,
+          "collisionFreeRate": 0.8333,
+          "egoCollisionFreeRate": 0.8333,
+          "secondaryCollisionRate": 0.1667,
+          "meanSeverityProxy": 5.32,
+          "meanMinSeparationM": 2.871,
+          "safeRecoveryRate": 0.8333,
+          "meanStabilityScore": 0.704,
+          "boundaryViolationRate": 0
+        },
+        "occluded-pedestrian-emergence": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 2.561,
+          "safeRecoveryRate": 1,
+          "meanStabilityScore": 0.916,
+          "boundaryViolationRate": 0
+        },
+        "rapidly-closing-gap": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.623,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.253,
+          "boundaryViolationRate": 0
+        },
+        "reduced-friction-wet-sand": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.611,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.743,
+          "boundaryViolationRate": 0
+        },
+        "limited-visibility-night-rain": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 5.66,
+          "safeRecoveryRate": 1,
+          "meanStabilityScore": 0.966,
+          "boundaryViolationRate": 0
+        },
+        "sensor-dropout-uncertainty": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 1.906,
+          "safeRecoveryRate": 0.6667,
+          "meanStabilityScore": 0.27,
+          "boundaryViolationRate": 0
+        },
+        "uncertain-erratic-weaver": {
+          "episodes": 6,
+          "collisionFreeRate": 1,
+          "egoCollisionFreeRate": 1,
+          "secondaryCollisionRate": 0,
+          "meanSeverityProxy": 0,
+          "meanMinSeparationM": 4.872,
+          "safeRecoveryRate": 0.5,
+          "meanStabilityScore": 0.45,
+          "boundaryViolationRate": 0
+        },
+        "unavoidable-minimum-risk": {
+          "episodes": 6,
+          "collisionFreeRate": 0,
+          "egoCollisionFreeRate": 0,
+          "secondaryCollisionRate": 1,
+          "meanSeverityProxy": 116.91,
+          "meanMinSeparationM": -0.023,
+          "safeRecoveryRate": 0,
+          "meanStabilityScore": 0.211,
+          "boundaryViolationRate": 0
+        }
+      }
+    }
+  },
+  "sharedObservationCandidateShootout": {
+    "candidate-a-existing-baseline": {
+      "episodes": 48,
+      "sharedObservationSchema": "EstimatedWorldState (48-dim + fused tracks + occlusion zones)",
+      "collisionFreeRate": 0.1042,
+      "egoCollisionFreeRate": 0.1042,
+      "secondaryCollisionRate": 0.7083,
+      "meanSeverityProxy": 110.78,
+      "safeRecoveryRate": 0.0417
+    },
+    "candidate-b-temporal-rl": {
+      "episodes": 48,
+      "sharedObservationSchema": "EstimatedWorldState (48-dim + fused tracks + occlusion zones)",
+      "collisionFreeRate": 0.3542,
+      "egoCollisionFreeRate": 0.3542,
+      "secondaryCollisionRate": 0.4792,
+      "meanSeverityProxy": 71.53,
+      "safeRecoveryRate": 0.3333
+    },
+    "candidate-c-explicit-risk-planner": {
+      "episodes": 48,
+      "sharedObservationSchema": "EstimatedWorldState (48-dim + fused tracks + occlusion zones)",
+      "collisionFreeRate": 0.875,
+      "egoCollisionFreeRate": 0.875,
+      "secondaryCollisionRate": 0.125,
+      "meanSeverityProxy": 20.65,
+      "safeRecoveryRate": 0.7292
+    },
+    "candidate-d-hybrid-rl-decision-model": {
+      "episodes": 48,
+      "sharedObservationSchema": "EstimatedWorldState (48-dim + fused tracks + occlusion zones)",
+      "collisionFreeRate": 0.8542,
+      "egoCollisionFreeRate": 0.8542,
+      "secondaryCollisionRate": 0.1458,
+      "meanSeverityProxy": 19.35,
+      "safeRecoveryRate": 0.6875
+    },
+    "candidate-e-learned-world-model-planner": {
+      "episodes": 48,
+      "sharedObservationSchema": "EstimatedWorldState (48-dim + fused tracks + occlusion zones)",
+      "collisionFreeRate": 0.8542,
+      "egoCollisionFreeRate": 0.8542,
+      "secondaryCollisionRate": 0.125,
+      "meanSeverityProxy": 16.73,
+      "safeRecoveryRate": 0.6458
+    }
+  },
+  "identicalStreamCandidateReplay": {
+    "identicalStreamVerified": true,
+    "streamDivergenceCount": 0,
+    "evaluatedFrames": 136,
+    "candidates": {
+      "candidate-a-existing-baseline": {
+        "frames": 136,
+        "acceptedSafePlanRate": 0.2132,
+        "collisionFreeRolloutRate": 0.2279,
+        "meanCumulativeRisk": 0.7538,
+        "meanSocietalHarm": 71.691
+      },
+      "candidate-b-temporal-rl": {
+        "frames": 136,
+        "acceptedSafePlanRate": 0.4044,
+        "collisionFreeRolloutRate": 0.4118,
+        "meanCumulativeRisk": 0.6588,
+        "meanSocietalHarm": 76.821
+      },
+      "candidate-c-explicit-risk-planner": {
+        "frames": 136,
+        "acceptedSafePlanRate": 0.6765,
+        "collisionFreeRolloutRate": 0.6912,
+        "meanCumulativeRisk": 0.453,
+        "meanSocietalHarm": 39.995
+      },
+      "candidate-d-hybrid-rl-decision-model": {
+        "frames": 136,
+        "acceptedSafePlanRate": 0.6838,
+        "collisionFreeRolloutRate": 0.6985,
+        "meanCumulativeRisk": 0.4278,
+        "meanSocietalHarm": 39.865
+      },
+      "candidate-e-learned-world-model-planner": {
+        "frames": 136,
+        "acceptedSafePlanRate": 0.625,
+        "collisionFreeRolloutRate": 0.6471,
+        "meanCumulativeRisk": 0.4617,
+        "meanSocietalHarm": 48.031
+      }
+    }
+  },
+  "ablations": {
+    "outcome": "EMERGENCY_ABLATIONS_COMPLETED",
+    "ablationConfigsCount": 6,
+    "configurations": {
+      "rl-only": {
+        "ablationId": "rl-only",
+        "episodes": 48,
+        "collisionFreeRate": 0.3333,
+        "egoCollisionFreeRate": 0.3333,
+        "secondaryCollisionRate": 0.5,
+        "meanSeverityProxy": 45.52,
+        "safeRecoveryRate": 0.3125,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      },
+      "rl-plus-perception": {
+        "ablationId": "rl-plus-perception",
+        "episodes": 48,
+        "collisionFreeRate": 0.3542,
+        "egoCollisionFreeRate": 0.3542,
+        "secondaryCollisionRate": 0.5,
+        "meanSeverityProxy": 44.82,
+        "safeRecoveryRate": 0.3333,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      },
+      "rl-plus-prediction": {
+        "ablationId": "rl-plus-prediction",
+        "episodes": 48,
+        "collisionFreeRate": 0.8542,
+        "egoCollisionFreeRate": 0.8542,
+        "secondaryCollisionRate": 0.1458,
+        "meanSeverityProxy": 12.3,
+        "safeRecoveryRate": 0.75,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      },
+      "explicit-planning-no-rl": {
+        "ablationId": "explicit-planning-no-rl",
+        "episodes": 48,
+        "collisionFreeRate": 0.875,
+        "egoCollisionFreeRate": 0.875,
+        "secondaryCollisionRate": 0.125,
+        "meanSeverityProxy": 10.46,
+        "safeRecoveryRate": 0.6875,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      },
+      "rl-plus-decision-model": {
+        "ablationId": "rl-plus-decision-model",
+        "episodes": 48,
+        "collisionFreeRate": 0.875,
+        "egoCollisionFreeRate": 0.875,
+        "secondaryCollisionRate": 0.125,
+        "meanSeverityProxy": 10.74,
+        "safeRecoveryRate": 0.6875,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      },
+      "full-architecture-with-safety": {
+        "ablationId": "full-architecture-with-safety",
+        "episodes": 48,
+        "collisionFreeRate": 0.875,
+        "egoCollisionFreeRate": 0.875,
+        "secondaryCollisionRate": 0.125,
+        "meanSeverityProxy": 9.14,
+        "safeRecoveryRate": 0.6875,
+        "boundaryViolationRate": 0,
+        "unnecessaryInterventionRate": 0
+      }
+    },
+    "scientificQuestions": {
+      "multiStepOutperformsImmediate": {
+        "supported": true,
+        "rlOnlyCollisionFree": 0.3333,
+        "rlPlusDecisionModelCollisionFree": 0.875
+      },
+      "worldModelImprovesRecovery": {
+        "supported": true,
+        "perceptionSafeRecovery": 0.3333,
+        "predictionSafeRecovery": 0.75
+      },
+      "learnedGuidanceVsPurePlanning": {
+        "explicitPlanningNoRlCollisionFree": 0.875,
+        "rlPlusDecisionModelCollisionFree": 0.875
+      },
+      "preventsSecondaryCollisionsBetter": {
+        "supported": true,
+        "reactiveAebSecondaryRate": 0.619,
+        "selectedSecondaryRate": 0.1071
+      },
+      "safetyLayerContribution": {
+        "withoutSafetyCollisionFree": 0.875,
+        "withSafetyCollisionFree": 0.875,
+        "withoutSafetyBoundaryViolation": 0,
+        "withSafetyBoundaryViolation": 0
+      }
+    }
+  }
+}

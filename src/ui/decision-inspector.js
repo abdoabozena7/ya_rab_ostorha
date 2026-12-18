@@ -16,8 +16,10 @@ import {
 } from "../reinforcement/sequential-copilot.js";
 import {
   getLiveEmergencyDiagnostics,
+  getLiveParallelFuturesFeed,
   setLiveEmergencyTraceScrubIndex,
 } from "../reinforcement/emergency-live-session.js";
+import { maneuverNames } from "./parallel-futures-hud.js";
 
 const $ = (id) => document.getElementById(id);
 const readable = value => typeof value === "string" ? value.replace(/[-_]/g, " ").toLowerCase() : null;
@@ -454,6 +456,44 @@ export function createDecisionInspector() {
           : `REJ (${String(c.rejectionReason ?? "unsafe").slice(0, 14)})`;
 
         row.append(title, riskSub, verdict);
+        return row;
+      }),
+    );
+    renderParallelFuturesDecisions(world);
+  }
+
+  let pfInspectorSignature = "";
+  /** Recorded Parallel Futures major decisions; Replay re-presents the engine's own trace (never a re-plan). */
+  function renderParallelFuturesDecisions(world) {
+    const box = $("pfInspector");
+    const list = $("pfInspectorList");
+    if (!box || !list || typeof list.replaceChildren !== "function") return;
+    const feed = getLiveParallelFuturesFeed(world);
+    const events = feed?.majorEvents ?? [];
+    box.hidden = !feed;
+    const badge = $("pfInspectorBadge");
+    if (badge) badge.textContent = `${feed?.traceCount ?? 0} traces · ${events.length} major`;
+    const signature = events.map((e) => e.traceId).join("|");
+    if (signature === pfInspectorSignature) return;
+    pfInspectorSignature = signature;
+    list.replaceChildren(
+      ...events.slice(-8).reverse().map((event) => {
+        const trace = event.trace;
+        const row = document.createElement("div");
+        row.className = "decision-candidate-row pf-inspector__row";
+        const title = document.createElement("span");
+        const selected = trace.candidates.find((c) => c.id === trace.selectedId);
+        title.textContent = `t=${trace.tS.toFixed(2)}s · ${readable(event.reason)} · ${maneuverNames(selected).join(" → ")}`;
+        const stats = document.createElement("span");
+        stats.textContent = `${trace.budget.used.futures} futures · ${trace.complexity.level} · ${trace.timing.modeledLatencyMs.toFixed(1)} ms`;
+        const replay = document.createElement("button");
+        replay.type = "button";
+        replay.className = "decision-audit-btn pf-inspector__replay";
+        replay.textContent = "Replay";
+        replay.onclick = () => {
+          globalThis.dispatchEvent?.(new CustomEvent("pf:replay", { detail: { traceId: event.traceId, kind: event.kind } }));
+        };
+        row.append(title, stats, replay);
         return row;
       }),
     );

@@ -5,6 +5,7 @@
 @import "./pursuit.css";
 @import "./neural-network.css";
 @import "./director.css";
+@import "./parallel-futures.css";
 
 :root {
   --bg-void: #0b0c0f;

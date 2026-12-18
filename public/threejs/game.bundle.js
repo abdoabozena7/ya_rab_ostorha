@@ -5078,20 +5078,20 @@
   function useDevices(world2) {
     const { pursuit, tick } = world2, { survival: a } = pursuit;
     for (let i = a.devices.length - 1; i >= 0; i--) {
-      const device = a.devices[i], pulse = device.kind === "pulse";
+      const device = a.devices[i], pulse2 = device.kind === "pulse";
       if (tick >= device.until) {
         a.devices.splice(i, 1);
         continue;
       }
       if (tick < device.armedAt) continue;
       const x = device.x, z = device.z;
-      const distanceM = pulse ? 31 * STEP : 0;
+      const distanceM = pulse2 ? 31 * STEP : 0;
       let hit = null, blocked = false;
-      for (const fraction of pulse ? [0, 0.5, 1] : [1]) {
+      for (const fraction of pulse2 ? [0, 0.5, 1] : [1]) {
         device.x = x + Math.sin(device.heading) * distanceM * fraction;
         device.z = z + Math.cos(device.heading) * distanceM * fraction;
-        const shape2 = token(device.x, device.z, pulse ? 0.52 : 1.6);
-        blocked = pulse && (!pointOnRoad(shape2, world2.roads, 0.18) || world2.staticIndex.near(shape2, 16).some((body2) => overlaps(shape2, body2)));
+        const shape2 = token(device.x, device.z, pulse2 ? 0.52 : 1.6);
+        blocked = pulse2 && (!pointOnRoad(shape2, world2.roads, 0.18) || world2.staticIndex.near(shape2, 16).some((body2) => overlaps(shape2, body2)));
         if (blocked) break;
         for (const car2 of pursuit.patrols) if (overlaps(shape2, car2)) {
           hit = car2;
@@ -5171,8 +5171,8 @@
       GIANT_SCALE = 1.45;
       SURVIVAL_GIANT_PHYSICS = "scaled-v1";
       SURVIVAL_REVIEW_TICKS = ticks(0.46);
-      isSurvival = (variant) => variant === "survival";
-      isCityHunt = (variant) => variant === "hunt" || isSurvival(variant);
+      isSurvival = (variant2) => variant2 === "survival";
+      isCityHunt = (variant2) => variant2 === "hunt" || isSurvival(variant2);
       token = (x, z, radius) => ({ type: "pedestrian", x, z, radius });
     }
   });
@@ -7828,10 +7828,10 @@
     person.walkDirection ??= person.phase < 0.5 ? -1 : 1;
     if (position3 < lower + 2) person.walkDirection = 1;
     if (position3 > upper - 2) person.walkDirection = -1;
-    const draw = world2.rng.next();
+    const draw2 = world2.rng.next();
     let pattern = HUMAN_PATTERNS[Math.min(
       HUMAN_PATTERNS.length - 1,
-      Math.floor(draw * HUMAN_PATTERNS.length)
+      Math.floor(draw2 * HUMAN_PATTERNS.length)
     )];
     const naturalCrowd = isNaturalCrowd(world2, person);
     const onDrivingAsphalt = naturalCrowd && pointOnRoad(person, world2.district?.drivingRoads ?? world2.roads ?? []);
@@ -9867,9 +9867,9 @@
       storageActors = [];
       storageStatics = [];
       storagePose = { type: "vehicle", length: 0, width: 0, x: 0, z: 0, heading: 0 };
-      isPackPursuit = (variant) => variant === "pack" || variant === "hunt" || variant === "survival";
-      isRushPack = (variant) => isPackPursuit(variant) || variant === "arcade";
-      usesRushPace = (variant) => variant === "rush" || variant === "cinematic" || isRushPack(variant);
+      isPackPursuit = (variant2) => variant2 === "pack" || variant2 === "hunt" || variant2 === "survival";
+      isRushPack = (variant2) => isPackPursuit(variant2) || variant2 === "arcade";
+      usesRushPace = (variant2) => variant2 === "rush" || variant2 === "cinematic" || isRushPack(variant2);
       excludedZoneProfileCache = /* @__PURE__ */ new WeakMap();
       zoneRowGridCache = /* @__PURE__ */ new WeakMap();
       ZONE_GRID_M = 48;
@@ -25657,14 +25657,14 @@
     return null;
   }
   function createAlWarraqScenarioPlan(variantId, seed, options2 = {}) {
-    const variant = resolveAlWarraqVariant(variantId);
-    if (!variant) throw new Error(`Unknown Al-Warraq variant: ${variantId}`);
-    const defaults = { ...AL_WARRAQ_PLAN_DEFAULTS, salt: variant.shortId };
-    if (variant.shortId === "C") return buildCounterfactualC(seed, options2, defaults);
-    const draft = new ScenarioDraft(variant.familyId, seed, options2, defaults);
-    if (variant.shortId === "A") buildReconstructionA(draft, options2.params);
+    const variant2 = resolveAlWarraqVariant(variantId);
+    if (!variant2) throw new Error(`Unknown Al-Warraq variant: ${variantId}`);
+    const defaults = { ...AL_WARRAQ_PLAN_DEFAULTS, salt: variant2.shortId };
+    if (variant2.shortId === "C") return buildCounterfactualC(seed, options2, defaults);
+    const draft = new ScenarioDraft(variant2.familyId, seed, options2, defaults);
+    if (variant2.shortId === "A") buildReconstructionA(draft, options2.params);
     else buildMultiThreatB(draft, options2.params);
-    return draft.build(variant.variantId);
+    return draft.build(variant2.variantId);
   }
   var EMERGENCY_PLAN_SCHEMA, AL_WARRAQ_SAFETY_RESEARCH_NOTICE, AL_WARRAQ_REFERENCE_FACTS, AL_WARRAQ_VARIANT_IDS, AL_WARRAQ_FAMILY_ID, AL_WARRAQ_MULTI_THREAT_FAMILY_ID, AL_WARRAQ_VARIANTS, AL_WARRAQ_COUNTERFACTUAL_AXES, presetRow, SCENARIO_VEHICLE_PRESETS, EGO_MODELS, rangeOf, STATIC_BEHAVIOR, PLAN_META, round2, sideName, DEFAULT_SENSOR_CONDITIONS, ScenarioDraft, TANKER_STABILITY_MARK, DENSITY_COUNTS, TANKER_STABILITY_DEFAULTS, AL_WARRAQ_PLAN_DEFAULTS;
   var init_al_warraq_scenarios = __esm({
@@ -26055,8 +26055,8 @@
   function resolveEmergencyScenarioKey(id2) {
     const key3 = String(id2 ?? "").trim().replace(/^ai-survive:/, "");
     if (!key3) return null;
-    const variant = resolveAlWarraqVariant(key3);
-    if (variant) return { familyId: variant.familyId, variantId: variant.variantId, shortId: variant.shortId, catalogId: variant.variantId };
+    const variant2 = resolveAlWarraqVariant(key3);
+    if (variant2) return { familyId: variant2.familyId, variantId: variant2.variantId, shortId: variant2.shortId, catalogId: variant2.variantId };
     if (EMERGENCY_SCENARIO_FAMILY_IDS.includes(key3)) return { familyId: key3, variantId: null, shortId: null, catalogId: key3 };
     return null;
   }
@@ -28442,7 +28442,7 @@
     else world2.input = { targetSpeed: heldInput.targetSpeed, steer: heldInput.steer };
     sim.lastInput = world2.input;
     updateMetrics(sim, snapshotLocals(sim), STEP);
-    const variant = resolveAlWarraqVariant(key3.catalogId);
+    const variant2 = resolveAlWarraqVariant(key3.catalogId);
     const descriptor = EMERGENCY_SURVIVE_SCENARIO_CATALOG.find((e) => e.id === key3.catalogId) ?? null;
     return {
       ok: true,
@@ -28461,7 +28461,7 @@
       sensorConditions: sim.run.sensorConditions,
       title: descriptor?.title ?? null,
       titleAr: descriptor?.titleAr ?? null,
-      disclaimer: variant ? AL_WARRAQ_SAFETY_RESEARCH_NOTICE : null,
+      disclaimer: variant2 ? AL_WARRAQ_SAFETY_RESEARCH_NOTICE : null,
       barriers: { physical: Boolean(options2.physicalBarriers), halfWidthM: plan.road.widthM / 2, frame: { x: frame2.x0, z: frame2.z0, heading: frame2.h0 }, lengthM: [-behindLimit, aheadLimit] }
     };
   }
@@ -28923,13 +28923,13 @@
     const boundRightM = ego.roadLatM - rightEdgeM;
     const known = Number.isFinite(r.laneCount) || halfWidthM !== null;
     const laneCount = Number.isFinite(r.laneCount) ? Math.max(1, Math.round(r.laneCount)) : Math.max(1, Math.round((boundLeftM - boundRightM) / laneWidthM));
-    const centres = [];
+    const centres2 = [];
     if (known) {
       const w = (boundLeftM - boundRightM) / laneCount;
-      for (let k = 0; k < laneCount; k++) centres.push(boundRightM + (k + 0.5) * w);
+      for (let k = 0; k < laneCount; k++) centres2.push(boundRightM + (k + 0.5) * w);
     } else {
       const anchor = ego.roadLatM - finite3(e.lateralOffsetM, 0);
-      for (let k = -4; k <= 4; k++) centres.push(anchor + k * laneWidthM);
+      for (let k = -4; k <= 4; k++) centres2.push(anchor + k * laneWidthM);
     }
     const road4 = {
       halfWidthM: halfWidthM ?? (boundLeftM - boundRightM) / 2,
@@ -28939,7 +28939,7 @@
       rightEdgeM,
       boundLeftM,
       boundRightM,
-      centres,
+      centres: centres2,
       mapped: known
     };
     ego.lateralOffsetM = ego.roadLatM - nearestCentre(road4, ego.roadLatM);
@@ -34771,6 +34771,83 @@
     if (typeof ref === "string") return STRATEGY_BY_ID.get(ref) ?? null;
     return null;
   }
+  function finalLateralTargetOf(strategy) {
+    if (Number.isFinite(strategy?.secondOffsetM)) return strategy.secondOffsetM;
+    return fin2(strategy?.lateralOffsetM);
+  }
+  function createSequenceStrategy(segments, meta = {}) {
+    if (!Array.isArray(segments) || segments.length < 2) throw new TypeError("A sequence strategy needs at least two segments");
+    const resolved = segments.map((seg, i) => {
+      const strategy = resolveStrategy(seg.strategy);
+      if (!strategy || strategy.family === SEQUENCE_FAMILY || strategy.family === "human-continue") {
+        throw new TypeError(`Invalid sequence segment ${i}: ${String(seg?.strategy?.id ?? seg?.strategy)}`);
+      }
+      const startS = i === 0 ? 0 : fin2(seg.startS, NaN);
+      if (!Number.isFinite(startS)) throw new TypeError(`Sequence segment ${i} needs a finite startS`);
+      return Object.freeze({ strategy, startS, params: Object.freeze({ ...seg.params ?? {} }) });
+    });
+    for (let i = 1; i < resolved.length; i++) {
+      if (!(resolved[i].startS > resolved[i - 1].startS)) throw new TypeError("Sequence segment start times must increase");
+    }
+    const first = resolved[0].strategy;
+    let directional = resolved[resolved.length - 1].strategy;
+    for (let i = resolved.length - 1; i >= 0; i--) {
+      if (Math.abs(finalLateralTargetOf(resolved[i].strategy)) > 0.2) {
+        directional = resolved[i].strategy;
+        break;
+      }
+    }
+    const finalLat = Math.abs(finalLateralTargetOf(directional)) > 0.2 ? finalLateralTargetOf(directional) : 0;
+    return Object.freeze({
+      index: directional.index,
+      id: meta.id ?? `SEQ[${resolved.map((s) => `${s.strategy.id}@${s.startS.toFixed(2)}`).join(">")}]`,
+      label: meta.label ?? resolved.map((s) => s.strategy.label).join(" \u2192 "),
+      family: SEQUENCE_FAMILY,
+      lateralOffsetM: finalLat,
+      phase1: first.phase1,
+      phase2: resolved[resolved.length - 1].strategy.phase2,
+      phase3: resolved[resolved.length - 1].strategy.phase3,
+      segments: Object.freeze(resolved),
+      primaryIndex: first.index,
+      variantOf: meta.variantOf ?? directional.index
+    });
+  }
+  function sequenceHasFamily(strategy, family) {
+    return strategy?.family === SEQUENCE_FAMILY && strategy.segments.some((s) => s.strategy.family === family);
+  }
+  function lastSegmentFamily(strategy) {
+    return strategy?.family === SEQUENCE_FAMILY ? strategy.segments[strategy.segments.length - 1].strategy.family : strategy?.family;
+  }
+  function freshCmdBuffers() {
+    return {
+      cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
+    };
+  }
+  function computeSequenceCommand(strategy, ctx, probe, dt, tPlanS) {
+    const seq = ctx.seq;
+    const segs = strategy.segments;
+    const tRoot = tPlanS + ctx.timeOffsetS;
+    let i = seq.active < 0 ? 0 : seq.active;
+    while (i + 1 < segs.length && tRoot + 1e-9 >= segs[i + 1].startS) i++;
+    const sub = seq.subs[i];
+    if (i !== seq.active) {
+      sub.v0 = probe.speed;
+      sub.holdM = void 0;
+      sub.capturedM = void 0;
+      sub.steerSaturatedSteps = 0;
+      seq.active = i;
+    }
+    sub.normSteer = ctx.normSteer;
+    sub.gripNow = ctx.gripNow;
+    sub.timeOffsetS = 0;
+    if ((ctx.rearMatchSpeedMps ?? 0) > (sub.rearMatchSpeedMps ?? 0)) sub.rearMatchSpeedMps = ctx.rearMatchSpeedMps;
+    const cmd = computeEmergencyStrategyCommand(segs[i].strategy, sub, probe, dt, Math.max(0, tRoot - segs[i].startS));
+    ctx.normSteer = sub.normSteer;
+    if (Math.abs(sub.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
+    cmd.segmentIndex = i;
+    return cmd;
+  }
   function stageIndexAt(tS) {
     return tS < PHASE_BOUNDS_S[0] ? 0 : tS < PHASE_BOUNDS_S[1] ? 1 : 2;
   }
@@ -34816,7 +34893,7 @@
     const clampLoss = Math.abs(requested1) > 0.2 ? sat012(1 - Math.abs(target1) / Math.abs(requested1)) : 0;
     const humanSteerRad = clamp2(fin2(worldState.humanIntent?.steerNorm, ego.steer), -1, 1) * ego.maxSteerRad;
     const params = options2.params ?? {};
-    return {
+    const ctx = {
       startX: ego.x,
       startZ: ego.z,
       refHeading,
@@ -34842,8 +34919,17 @@
       timeOffsetS: fin2(options2.timeOffsetS),
       steerSaturatedSteps: 0,
       cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
-      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
+      seq: null
     };
+    if (strategy.family === SEQUENCE_FAMILY) {
+      const subs = strategy.segments.map(
+        (seg) => createStrategyContext(worldState, seg.strategy, { params: seg.params, refHeading, timeOffsetS: 0 })
+      );
+      for (const sub of subs) if (sub.clampLoss > ctx.clampLoss) ctx.clampLoss = sub.clampLoss;
+      ctx.seq = { active: -1, subs };
+    }
+    return ctx;
   }
   function freerSide(worldState) {
     const byId = /* @__PURE__ */ Object.create(null);
@@ -34854,6 +34940,7 @@
     return (worldState.road?.lateralOffsetM ?? 0) <= 0 ? 1 : -1;
   }
   function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS) {
+    if (strategy.family === SEQUENCE_FAMILY) return computeSequenceCommand(strategy, ctx, probe, dt, tPlanS);
     const t = tPlanS + ctx.timeOffsetS;
     const stage = stageIndexAt(t);
     const phase = stage === 0 ? strategy.phase1 : stage === 1 ? strategy.phase2 : strategy.phase3;
@@ -35527,6 +35614,24 @@
         feasibility = 1;
         feasReasons.push("reverse-requires-sealed-forward-corridor");
       }
+    } else if (sequenceHasFamily(strategy, "reverse")) {
+      for (const seg of strategy.segments) {
+        if (seg.strategy.family !== "reverse") continue;
+        const kStart = Math.min(H, Math.max(0, Math.round(seg.startS / dt)));
+        if (ego.speed[kStart] > 4.2) {
+          feasibility = 1;
+          feasReasons.push("reverse-above-speed-limit");
+        }
+      }
+      if (hz.forbidReverse) {
+        feasibility = 1;
+        feasReasons.push("reverse-forbidden-closing-rear-traffic");
+      }
+      const centerFree = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+      if (!(hz.allForwardSealed || centerFree < 9)) {
+        feasibility = 1;
+        feasReasons.push("reverse-requires-sealed-forward-corridor");
+      }
     }
     if (roll.ctx.clampLoss > 0.62) {
       feasibility = 1;
@@ -35539,7 +35644,8 @@
     const tail = tailState(pred, roll, worldState);
     const aMax = worldState.ego.maxBrakeMps2;
     const marginEnd = worldState.road.known ? Math.min(worldState.road.leftMarginM - lateralShiftM, worldState.road.rightMarginM + lateralShiftM) : 3;
-    const stopFamily = strategy.family === "brake" || strategy.family === "minimum-risk" || strategy.family === "reactive";
+    const lastFamily = lastSegmentFamily(strategy);
+    const stopFamily = lastFamily === "brake" || lastFamily === "minimum-risk" || lastFamily === "reactive";
     const speedScore = endSpeed >= 4.5 || endSpeed >= 0.45 * v0 || stopFamily ? 1 : 0.6;
     const tailClear = tail.frontGapM === null ? 1 : sat012(tail.frontGapM / (stopDistance(endSpeed, aMax) + 3));
     const recoveryQuality = road4.offRoadSteps > MAX_OFFROAD_STEPS ? 0 : sat012(
@@ -35757,6 +35863,8 @@
     };
     Object.defineProperty(result, "_roll", { value: roll, enumerable: false, configurable: true });
     Object.defineProperty(result, "_pred", { value: pred, enumerable: false, configurable: true });
+    Object.defineProperty(result, "_scenarioRisk", { value: cumulative, enumerable: false, configurable: true });
+    Object.defineProperty(result, "_scenarioWeights", { value: scenWeights, enumerable: false, configurable: true });
     if (options2.includePrediction) result.prediction = pred;
     return result;
   }
@@ -35808,6 +35916,61 @@
       rearGapM: rearGap,
       rearClosingMps: rearClosing,
       lateralShiftM: (ego.x[H] - roll.ctx.startX) * roll.ctx.refCos - (ego.z[H] - roll.ctx.startZ) * roll.ctx.refSin
+    };
+  }
+  function prefixFeasibilityCheck(worldState, strategyRef, options2 = {}) {
+    const strategy = resolveStrategy(strategyRef);
+    if (!strategy) throw new TypeError(`Unknown recovery strategy: ${String(strategyRef)}`);
+    assertLegalWorldState(worldState, options2);
+    const dt = options2.dt ?? DEFAULT_STEP_DT;
+    const H = Math.max(2, Math.round((options2.horizonS ?? 0.6) / dt));
+    const roll = rolloutEgoStrategy(worldState, strategy, { dt, horizonSteps: H, params: options2.params });
+    const road4 = evaluateStaticsAndRoad(roll, worldState);
+    const reasons3 = [];
+    if (road4.staticImpact) reasons3.push("static-impact");
+    if (road4.offRoadSteps > MAX_OFFROAD_STEPS) reasons3.push("leaves-drivable-road");
+    const ego = roll.ego;
+    let overlapTrackId = null;
+    for (const p of worldState.participants ?? []) {
+      if (fin2(p.confidence) < 0.6 || fin2(p.positionStdM, 1) > 0.8 || p.observed === false) continue;
+      const ped = p.kind === "pedestrian";
+      for (let k = 1; k <= H && overlapTrackId === null; k++) {
+        const t = k * dt;
+        const px2 = p.x + fin2(p.vx) * t;
+        const pz2 = p.z + fin2(p.vz) * t;
+        if (Math.abs(px2 - ego.x[k]) > 9 || Math.abs(pz2 - ego.z[k]) > 9) continue;
+        _eb.x = ego.x[k];
+        _eb.z = ego.z[k];
+        _eb.heading = ego.heading[k];
+        _eb.width = ego.width;
+        _eb.length = ego.length;
+        let gap;
+        if (ped) {
+          _pd.x = px2;
+          _pd.z = pz2;
+          _pd.radius = fin2(p.radius, WORLD_MODEL_CONSTANTS.pedestrianRadiusM);
+          gap = pedestrianGapM(_eb, _pd);
+        } else {
+          _pb.x = px2;
+          _pb.z = pz2;
+          _pb.heading = fin2(p.heading, ego.heading[k]);
+          _pb.width = fin2(p.width, 1.9);
+          _pb.length = fin2(p.length, 4.5);
+          gap = obbSeparationGapM2(_eb, _pb);
+        }
+        if (gap <= -0.1) overlapTrackId = p.trackId;
+      }
+      if (overlapTrackId !== null) break;
+    }
+    return {
+      feasible: reasons3.length === 0 && overlapTrackId === null,
+      guaranteedHardViolation: reasons3.length > 0,
+      likelyHardViolation: overlapTrackId !== null,
+      reasons: overlapTrackId !== null ? reasons3.concat("constant-velocity-early-overlap") : reasons3,
+      overlapTrackId,
+      horizonS: H * dt,
+      offRoadSteps: road4.offRoadSteps,
+      staticImpact: road4.staticImpact
     };
   }
   function intrusiveness(r) {
@@ -36390,8 +36553,8 @@
         const baseStrategy = RECOVERY_STRATEGY_CATALOG[tIdx];
         const trimParams = trimToParams(pc.current.continuousTrim, baseStrategy);
         if (!trimParams) continue;
-        const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
-        const r = rolloutCandidateStrategy(worldState, variant, {
+        const variant2 = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
+        const r = rolloutCandidateStrategy(worldState, variant2, {
           predictor: plannerOptions.predictor ?? "probabilistic",
           residualModel: plannerOptions.residualModel ?? null,
           horizonS: plannerOptions.horizonS,
@@ -36483,7 +36646,7 @@
     return (hz.frontTtcS ?? 6) >= 3.8 && (hz.rearTtcS ?? 6) >= 2.8 && !hz.cutInThreat && !hz.vruInPath && (hz.criticalHazardScore ?? 0) < 0.12 && (hz.emergingHazardScore ?? 0) < 0.16 && (hz.conflictScore ?? 0) < 0.15 && !hz.centerBlocked && !hz.allForwardSealed && (hz.occlusionMaxProb ?? 0) < HIGH_RISK_ZONE_PROB;
   }
   function cloneCtx(ctx, worldState, ageS) {
-    return {
+    const out = {
       ...ctx,
       targets: ctx.targets.slice(),
       normSteer: clamp2(worldState.ego.steer, -1, 1),
@@ -36493,6 +36656,19 @@
       cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
       cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
     };
+    if (ctx.seq) {
+      out.seq = {
+        active: ctx.seq.active,
+        subs: ctx.seq.subs.map((s) => ({
+          ...s,
+          targets: s.targets.slice(),
+          urgentFront: out.urgentFront,
+          steerSaturatedSteps: 0,
+          ...freshCmdBuffers()
+        }))
+      };
+    }
+    return out;
   }
   function lerpTrack(arr, dt, t) {
     const f = clamp2(t / dt, 0, arr.length - 1);
@@ -36503,6 +36679,9 @@
     const side = Math.sign(strategy.lateralOffsetM ?? 0);
     if (side > 0) return ["SLIGHT_LEFT", "MID_LEFT"];
     if (side < 0) return ["SLIGHT_RIGHT", "MID_RIGHT"];
+    if (strategy.family === SEQUENCE_FAMILY) {
+      return strategy.segments.every((s) => s.strategy.family === "maintain" || s.strategy.family === "decelerate") ? ["CENTER"] : [];
+    }
     return strategy.family === "maintain" || strategy.family === "decelerate" ? ["CENTER"] : [];
   }
   function corridorPassableMask(ws) {
@@ -36535,7 +36714,7 @@
       lastRiskScanTick: -999,
       deviationStreak: 0
     };
-    const corridorMap = (ws) => {
+    const corridorMap2 = (ws) => {
       const m = /* @__PURE__ */ Object.create(null);
       for (const c of ws.corridors) m[c.id] = c;
       return m;
@@ -36563,7 +36742,7 @@
       if (pred) {
         for (const part of pred.participants) predicted.set(part.trackId, { x: part.branches[0].x, z: part.branches[0].z, dt: pred.stepDt });
       }
-      const byId = corridorMap(ws);
+      const byId = corridorMap2(ws);
       const ids = plannedCorridorIds(strategy);
       st.plan = {
         strategy,
@@ -36584,6 +36763,12 @@
         committedPassable: ids.some((id2) => byId[id2]?.passable),
         initiallyAccepted: Boolean(rollout2.accepted),
         hadInitialHardViolation: (rollout2.hardViolations?.length ?? 0) > 0,
+        // Parallel Futures: a contingent plan executes only its shared trunk until the branch point, then
+        // re-decides with the newly observed state; PF plans also re-observe periodically.
+        reconsiderAtS: Number.isFinite(decision2.reconsiderAtS) ? decision2.reconsiderAtS : null,
+        branchPointHandled: false,
+        periodicReplanS: Number.isFinite(decision2.periodicReplanS) ? decision2.periodicReplanS : null,
+        lastPeriodicAgeS: 0,
         decision: decision2
       };
       st.deviationStreak = 0;
@@ -36597,12 +36782,20 @@
     function detectTrigger(ws, tS) {
       const plan = st.plan;
       const age = tS - plan.startTS;
+      if (plan.reconsiderAtS !== null && !plan.branchPointHandled && age >= plan.reconsiderAtS) {
+        plan.branchPointHandled = true;
+        return "contingency-branch-point";
+      }
+      if (plan.periodicReplanS !== null && age - plan.lastPeriodicAgeS >= plan.periodicReplanS) {
+        plan.lastPeriodicAgeS = age;
+        return "periodic-reobserve";
+      }
       if (age >= 0.36) {
         const shift2 = (ws.ego.x - plan.ctx.startX) * plan.ctx.refCos - (ws.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
         const target3 = plan.ctx.targets[0] ?? 0;
         const headToward = angleDelta(ws.ego.heading, plan.ctx.refHeading) * Math.sign(target3 || 1);
         const enRoute = Math.abs(target3) < 0.2 || Math.abs(shift2) < 0.78 * Math.abs(target3);
-        const byId = corridorMap(ws);
+        const byId = corridorMap2(ws);
         const sameSideMergeClosing = Boolean(ws.hazards?.cutInThreat) && (ws.hazards?.cutInSide ?? 0) * target3 > 0;
         const noseAimedOpen = headToward > 0.08 && Math.abs(shift2) > 0.55 && Boolean(byId.CENTER?.passable) && (byId.CENTER?.freeDistanceM ?? 0) >= 24 && !sameSideMergeClosing;
         const corridorSafe = (id2) => {
@@ -36797,11 +36990,11 @@
             st.deviationStreak = 0;
           }
           const sameScanAlreadyChecked = !fastCooldown && scanTick >= 0 && scanTick === st.lastReplanCheckScanTick && !worldState.sources?.camera && tS - st.lastReplanCheckTS < 0.11;
-          if (reason && reason !== "plan-horizon-complete" && sameScanAlreadyChecked) {
+          if (reason && reason !== "plan-horizon-complete" && reason !== "contingency-branch-point" && sameScanAlreadyChecked) {
             reason = null;
           }
           const inLaneBrakePlan = plan2.strategy.family === "brake";
-          if (inLaneBrakePlan && reason && reason !== "plan-horizon-complete" && !hzNow.hasLateralEscape && tS - st.lastRejectedReplanTS < 0.45) {
+          if (inLaneBrakePlan && reason && reason !== "plan-horizon-complete" && reason !== "contingency-branch-point" && !hzNow.hasLateralEscape && tS - st.lastRejectedReplanTS < 0.45) {
             const curMask = corridorPassableMask(worldState);
             if ((curMask & ~st.lastRejectedCorridorMask) === 0 && (!hzNow.cutInThreat || st.lastRejectedCutIn) && (!hzNow.vruInPath || st.lastRejectedVru)) {
               reason = null;
@@ -36841,11 +37034,13 @@
             const signFlip = curLat * nextLat < 0;
             const worsensOverlap = Boolean(nextRoll?.physicalOverlap) && !curRoll?.physicalOverlap;
             const cutInFromOpposite = Boolean(worldState.hazards?.cutInThreat) && (worldState.hazards?.cutInSide ?? 0) * curLat <= 0;
-            const abandoningLateralMidCutIn = plan2.planAgeS < 1.25 && Math.abs(curLat) > 1.5 && Math.abs(nextLat) < 0.2 && reason !== "corridor-closed" && (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
-            const unsafeSignFlip = plan2.planAgeS < 1.45 && signFlip && reason !== "corridor-closed" && !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
+            const planShiftM = (worldState.ego.x - plan2.ctx.startX) * plan2.ctx.refCos - (worldState.ego.z - plan2.ctx.startZ) * plan2.ctx.refSin;
+            const openBranchPoint = reason === "contingency-branch-point" && Math.abs(planShiftM) < 0.6;
+            const abandoningLateralMidCutIn = plan2.planAgeS < 1.25 && Math.abs(curLat) > 1.5 && Math.abs(nextLat) < 0.2 && reason !== "corridor-closed" && !openBranchPoint && (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
+            const unsafeSignFlip = plan2.planAgeS < 1.45 && signFlip && reason !== "corridor-closed" && !openBranchPoint && !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
             const blockedTransition = worsensOverlap || abandoningLateralMidCutIn || unsafeSignFlip;
             const shouldCommitReplan = Boolean(nextRoll) && (reason === "plan-horizon-complete" || // Explicit physical corridor closure or captured-lane blockage -> immediately switch to safe alternative!
-            (reason === "corridor-closed" || reason === "captured-lane-blocked") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
+            (reason === "corridor-closed" || reason === "captured-lane-blocked" || reason === "contingency-branch-point") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
             (reason === "prediction-deviation" || reason === "risk-spike") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy && nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.08 || // Current plan now collides / violates a hard rule -> must replan if next is better or safer!
             curHard > 0 && !blockedTransition && (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05) || // Current plan has soft-only violation -> upgrade if next is fully accepted without worse hard violations
             !curRoll?.accepted && nextRoll.accepted && nextHard <= curHard && !blockedTransition || // Current plan is still safe -> only refine in same direction with substantial risk reduction
@@ -36909,7 +37104,7 @@
       }
     };
   }
-  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, _pairPool, _nearRollStatics, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, OBS_NAME_TO_INDEX, _tailFlatScratch, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, _tailVecScratch, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
+  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, SEQUENCE_FAMILY, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, _pairPool, _nearRollStatics, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, OBS_NAME_TO_INDEX, _tailFlatScratch, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, _tailVecScratch, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
   var init_emergency_decision_candidates = __esm({
     "src/reinforcement/emergency-decision-candidates.js"() {
       init_config();
@@ -36972,6 +37167,7 @@
         "minimum-risk": 0.07,
         reverse: 0.09
       });
+      SEQUENCE_FAMILY = "sequence";
       _surfaceScratch = {};
       _constSurface = { surfaceKind: "custom", gripMultiplier: 1, gradeSin: 0, rollingDragMps2: 0, hydroDragCoeff: 0 };
       RISK_DIMENSION_WEIGHTS = Object.freeze({
@@ -37945,7 +38141,3467 @@
     }
   });
 
+  // src/reinforcement/parallel-futures-contracts.js
+  function uncertaintyLabel(spread, std) {
+    const s = Number.isFinite(spread) ? spread : 0;
+    const d = Number.isFinite(std) ? std : 0;
+    if (s >= PF_UNCERTAINTY_THRESHOLDS.highlyUncertainSpread) return "highly-uncertain";
+    if (s >= PF_UNCERTAINTY_THRESHOLDS.uncertainSpread || d >= PF_UNCERTAINTY_THRESHOLDS.uncertainStd) return "uncertain";
+    return "certain";
+  }
+  function classifyCandidateVerdict(candidate2, selectedId = null) {
+    if (selectedId !== null && candidate2.id === selectedId) return "selected";
+    if (candidate2.status === "pruned-prefix" || candidate2.status === "pruned-dominated") return "pruned";
+    if (candidate2.status === "unexplored" || !candidate2.evaluation) return "unexplored";
+    const ev = candidate2.evaluation;
+    if ((ev.hardViolations?.length ?? 0) > 0) return "rejected";
+    const unc = ev.uncertainty?.label ?? "certain";
+    if ((ev.softViolations?.length ?? 0) > 0 || unc !== "certain" || ev.uncertainty?.contactInSomeScenario === true) {
+      return "uncertain";
+    }
+    return "accepted";
+  }
+  function checkPoints(points, label, errors, { requireSegment = false } = {}) {
+    if (!Array.isArray(points) || points.length < 2) {
+      errors.push(`${label}: needs >= 2 points`);
+      return;
+    }
+    let lastT = -Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (!p || !isFiniteNum(p.t) || !isFiniteNum(p.x) || !isFiniteNum(p.z)) {
+        errors.push(`${label}[${i}]: t/x/z must be finite`);
+        return;
+      }
+      if (p.t < lastT - 1e-9) {
+        errors.push(`${label}[${i}]: time must be non-decreasing`);
+        return;
+      }
+      if (requireSegment && !Number.isInteger(p.segment)) {
+        errors.push(`${label}[${i}]: segment index required`);
+        return;
+      }
+      lastT = p.t;
+    }
+  }
+  function validatePlanningTrace(trace) {
+    const errors = [];
+    if (!trace || typeof trace !== "object") return { ok: false, errors: ["trace must be an object"] };
+    if (trace.schema !== PF_TRACE_SCHEMA) errors.push(`schema must be ${PF_TRACE_SCHEMA}`);
+    if (trace.version !== PARALLEL_FUTURES_VERSION) errors.push(`version must be ${PARALLEL_FUTURES_VERSION}`);
+    if (typeof trace.traceId !== "string" || !trace.traceId) errors.push("traceId required");
+    if (!Number.isInteger(trace.tick)) errors.push("tick (simulation domain) must be an integer");
+    if (!isFiniteNum(trace.tS)) errors.push("tS (simulation seconds) must be finite");
+    const timing = trace.timing;
+    if (!timing || !isFiniteNum(timing.planningWallMs) || !isFiniteNum(timing.modeledLatencyMs) || !isFiniteNum(timing.deadlineMs)) {
+      errors.push("timing.planningWallMs / modeledLatencyMs / deadlineMs required (planning domain)");
+    }
+    if (trace.legalSensorOnly !== true && trace.oracle !== true) errors.push("non-oracle traces must be legalSensorOnly");
+    if (trace.oracle === true && !String(trace.oracleLabel ?? "").includes("ORACLE")) errors.push("oracle traces must carry an ORACLE label");
+    const init = trace.initialState;
+    if (!init?.ego || !isFiniteNum(init.ego.x) || !isFiniteNum(init.ego.z) || !isFiniteNum(init.ego.heading) || !isFiniteNum(init.ego.speed)) {
+      errors.push("initialState.ego pose/speed required");
+    }
+    if (!Array.isArray(init?.participants)) errors.push("initialState.participants must be an array");
+    const cx = trace.complexity;
+    if (!cx || !isFiniteNum(cx.score) || !PF_COMPLEXITY_LEVELS.includes(cx.level)) errors.push("complexity.score/level required");
+    const budget = trace.budget;
+    if (!budget || !Number.isInteger(budget.maxFutures) || !budget.used || !Number.isInteger(budget.used.futures)) {
+      errors.push("budget.maxFutures and budget.used.futures required");
+    } else {
+      if (budget.used.futures > budget.maxFutures) errors.push("budget exceeded: used.futures > maxFutures");
+      if (!PF_STOP_REASONS.includes(budget.stopReason)) errors.push(`budget.stopReason must be one of ${PF_STOP_REASONS.join(",")}`);
+    }
+    const candidates2 = trace.candidates;
+    if (!Array.isArray(candidates2) || candidates2.length === 0) {
+      errors.push("candidates must be a non-empty array");
+      return { ok: errors.length === 0, errors };
+    }
+    const ids = /* @__PURE__ */ new Set();
+    const orders = /* @__PURE__ */ new Set();
+    let evaluated = 0;
+    let selectedCount = 0;
+    for (const c of candidates2) {
+      const label = `candidate ${c?.id ?? "?"}`;
+      if (typeof c?.id !== "string" || !c.id) {
+        errors.push("candidate id required");
+        continue;
+      }
+      if (ids.has(c.id)) errors.push(`${label}: duplicate id`);
+      ids.add(c.id);
+      if (!PF_CANDIDATE_ORIGINS.includes(c.origin)) errors.push(`${label}: unknown origin ${c.origin}`);
+      if (!PF_CANDIDATE_STATUS.includes(c.status)) errors.push(`${label}: unknown status ${c.status}`);
+      if (!PF_VERDICTS.includes(c.verdict)) errors.push(`${label}: unknown verdict ${c.verdict}`);
+      if (!Number.isInteger(c.depth) || c.depth < 0) errors.push(`${label}: depth must be a non-negative integer`);
+      if (!Array.isArray(c.segments) || c.segments.length === 0) errors.push(`${label}: action sequence (segments) required`);
+      else {
+        let lastStart = -Infinity;
+        for (const s of c.segments) {
+          if (typeof s.strategyId !== "string" || !isFiniteNum(s.startS) || !isFiniteNum(s.endS) || s.endS <= s.startS) {
+            errors.push(`${label}: invalid segment`);
+            break;
+          }
+          if (s.startS < lastStart) errors.push(`${label}: segments must be ordered`);
+          lastStart = s.startS;
+        }
+      }
+      if (c.verdict === "selected") selectedCount++;
+      if (c.status === "evaluated") {
+        evaluated++;
+        if (!Number.isInteger(c.evaluationOrder)) errors.push(`${label}: evaluated candidates need evaluationOrder`);
+        else if (orders.has(c.evaluationOrder)) errors.push(`${label}: duplicate evaluationOrder`);
+        else orders.add(c.evaluationOrder);
+        const ev = c.evaluation;
+        if (!ev) errors.push(`${label}: evaluated candidate without evaluation`);
+        else {
+          if (!isFiniteNum(ev.cumulativeRisk) || !isFiniteNum(ev.cvar90Risk) || !isFiniteNum(ev.score)) errors.push(`${label}: risk/score must be finite`);
+          if (!ev.risks || PF_RISK_KEYS.some((k) => !isFiniteNum(ev.risks[k]))) errors.push(`${label}: all risk dimensions required`);
+          if (!Array.isArray(ev.hardViolations) || !Array.isArray(ev.softViolations) || !Array.isArray(ev.rejectionReasons)) errors.push(`${label}: violation arrays required`);
+          if ((ev.hardViolations?.length ?? 0) > 0 && (ev.rejectionReasons?.length ?? 0) === 0) errors.push(`${label}: rejected without reason`);
+          if (!ev.uncertainty || !["certain", "uncertain", "highly-uncertain"].includes(ev.uncertainty.label)) errors.push(`${label}: uncertainty label required`);
+          if (!isFiniteNum(ev.horizonS) || ev.horizonS < 2 - 1e-9) errors.push(`${label}: horizon must be >= 2.0 s`);
+        }
+        checkPoints(c.predictedEgo, `${label}.predictedEgo`, errors, { requireSegment: true });
+        if (Array.isArray(c.predictedEgo) && c.predictedEgo.length && init?.ego) {
+          const p0 = c.predictedEgo[0];
+          if (Math.hypot(p0.x - init.ego.x, p0.z - init.ego.z) > 0.05 || Math.abs(p0.t) > 1e-9) {
+            errors.push(`${label}: predicted ego trajectory must start at the shared initial state`);
+          }
+        }
+        if (c.predictedParticipants !== null && c.predictedParticipants !== void 0) {
+          if (!Array.isArray(c.predictedParticipants)) errors.push(`${label}: predictedParticipants must be an array or null`);
+          else {
+            for (const pp of c.predictedParticipants) {
+              if (typeof pp.trackId !== "string" && typeof pp.trackId !== "number") errors.push(`${label}: participant trackId required`);
+              for (const br of pp.branches ?? []) checkPoints(br.points, `${label}.participant ${pp.trackId}.${br.id}`, errors);
+            }
+          }
+        }
+      } else if (c.status === "pruned-prefix" || c.status === "pruned-dominated") {
+        if (typeof c.pruneReason !== "string" || !c.pruneReason) errors.push(`${label}: pruned candidates need pruneReason`);
+      }
+      const expected = classifyCandidateVerdict(c, trace.selectedId);
+      if (c.verdict !== expected) errors.push(`${label}: verdict ${c.verdict} inconsistent with evaluation (${expected})`);
+    }
+    for (const c of candidates2) {
+      if (c.parentId !== null && c.parentId !== void 0 && !ids.has(c.parentId)) errors.push(`candidate ${c.id}: unknown parentId ${c.parentId}`);
+      if ((c.parentId === null || c.parentId === void 0) && c.depth !== 0) errors.push(`candidate ${c.id}: roots must have depth 0`);
+    }
+    if (budget?.used && Number.isInteger(budget.used.futures) && budget.used.futures !== evaluated) {
+      errors.push(`budget.used.futures (${budget.used.futures}) must equal evaluated candidates (${evaluated})`);
+    }
+    if (selectedCount !== 1) errors.push(`exactly one selected candidate required (found ${selectedCount})`);
+    const sel = candidates2.find((c) => c.id === trace.selectedId);
+    if (!sel) errors.push("selectedId must reference a candidate");
+    else if (sel.status !== "evaluated") errors.push("selected candidate must have been evaluated");
+    if (orders.size && (Math.min(...orders) !== 0 || Math.max(...orders) !== orders.size - 1)) {
+      errors.push("evaluationOrder must be a permutation of 0..n-1");
+    }
+    return { ok: errors.length === 0, errors };
+  }
+  function pfRound(v3, d = 3) {
+    if (!Number.isFinite(v3)) return 0;
+    const f = 10 ** d;
+    return Math.round(v3 * f) / f;
+  }
+  var PARALLEL_FUTURES_VERSION, PF_TRACE_SCHEMA, PF_SYSTEM_IDS, PF_CANDIDATE_ORIGINS, PF_CANDIDATE_STATUS, PF_VERDICTS, PF_COMPLEXITY_LEVELS, PF_STOP_REASONS, PF_MAJOR_REASONS, PF_RISK_KEYS, PF_UNCERTAINTY_THRESHOLDS, PF_TRACE_SAMPLE_S, isFiniteNum;
+  var init_parallel_futures_contracts = __esm({
+    "src/reinforcement/parallel-futures-contracts.js"() {
+      PARALLEL_FUTURES_VERSION = "parallel-futures-v1";
+      PF_TRACE_SCHEMA = "parallel-futures-trace-v1";
+      PF_SYSTEM_IDS = Object.freeze(["parallel-futures-v1", "parallel-futures-fixed", "parallel-futures-no-learning"]);
+      PF_CANDIDATE_ORIGINS = Object.freeze([
+        "rl-prior",
+        // proposed by the temporal GRU actor-critic prior
+        "rl-trim",
+        // the actor-critic's own continuous trim applied to a strategy
+        "learned-prior",
+        // proposed by the Futures Prior Network (expert iteration)
+        "coverage",
+        // structural direction coverage (brake / left / right / maintain ...)
+        "warm-start",
+        // continuation of the previously committed plan
+        "refine",
+        // local continuous refinement around a promising candidate
+        "sample",
+        // sampling-based optimiser draw
+        "branch",
+        // contingency continuation after an uncertainty branch point
+        "tree-expansion",
+        // tree-search child
+        "fallback"
+        // minimum-risk fallback guarantee
+      ]);
+      PF_CANDIDATE_STATUS = Object.freeze(["evaluated", "pruned-prefix", "pruned-dominated", "unexplored"]);
+      PF_VERDICTS = Object.freeze(["selected", "accepted", "uncertain", "rejected", "pruned", "unexplored"]);
+      PF_COMPLEXITY_LEVELS = Object.freeze(["simple", "moderate", "complex", "extreme"]);
+      PF_STOP_REASONS = Object.freeze([
+        "voi-converged",
+        "budget-exhausted",
+        "work-budget-exhausted",
+        "trivial-safe",
+        "no-candidates",
+        "max-iterations",
+        "tree-converged"
+      ]);
+      PF_MAJOR_REASONS = Object.freeze([
+        "initial-commit",
+        "strategy-switch",
+        "minimum-risk-fallback",
+        "committed-plan-unsafe"
+      ]);
+      PF_RISK_KEYS = Object.freeze([
+        "frontal",
+        "rear",
+        "lateral",
+        "vru",
+        "heavy",
+        "boundary",
+        "stability",
+        "feasibility",
+        "uncertainty",
+        "secondary"
+      ]);
+      PF_UNCERTAINTY_THRESHOLDS = Object.freeze({
+        uncertainSpread: 0.25,
+        // max - min cumulative risk across likely scenarios
+        highlyUncertainSpread: 0.5,
+        uncertainStd: 0.12
+      });
+      PF_TRACE_SAMPLE_S = 0.1;
+      isFiniteNum = (v3) => typeof v3 === "number" && Number.isFinite(v3);
+    }
+  });
+
+  // src/reinforcement/parallel-futures-core.js
+  function resolvePfConfig(overrides = {}) {
+    const base = PF_DEFAULT_CONFIG;
+    return {
+      ...base,
+      ...overrides,
+      costModel: { ...base.costModel, ...overrides.costModel ?? {} },
+      budgets: { ...base.budgets, ...overrides.budgets ?? {} },
+      branching: { ...base.branching, ...overrides.branching ?? {} },
+      learning: { ...base.learning, ...overrides.learning ?? {} }
+    };
+  }
+  function directionClass(strategyRef) {
+    const s = resolveStrategy(strategyRef);
+    if (!s) return "maintain";
+    if (s.family === SEQUENCE_FAMILY) {
+      const lat2 = s.lateralOffsetM ?? 0;
+      if (lat2 > 0.2) return "left";
+      if (lat2 < -0.2) return "right";
+      const last = s.segments[s.segments.length - 1].strategy;
+      return DIRECTION_OF_INDEX[last.index] ?? "maintain";
+    }
+    if (Number.isInteger(s.index) && s.index >= 0 && s.variantOf == null && s.lateralOffsetM === RECOVERY_STRATEGY_CATALOG[s.index]?.lateralOffsetM) {
+      return DIRECTION_OF_INDEX[s.index];
+    }
+    const lat = s.lateralOffsetM ?? 0;
+    if (lat > 0.2) return "left";
+    if (lat < -0.2) return "right";
+    return DIRECTION_OF_INDEX[s.variantOf ?? s.index] ?? "maintain";
+  }
+  function corridorMap(ws) {
+    const m = /* @__PURE__ */ Object.create(null);
+    for (const c of ws.corridors ?? []) m[c.id] = c;
+    return m;
+  }
+  function assessSituationComplexity(worldState) {
+    const hz = worldState.hazards ?? {};
+    const ego = worldState.ego;
+    const road4 = worldState.road ?? {};
+    const parts = worldState.participants ?? [];
+    const byId = corridorMap(worldState);
+    let interacting = 0;
+    let multiModal = 0;
+    let vru = 0;
+    let heavy = 0;
+    let posStdSum = 0;
+    for (const p of parts) {
+      const fwd = fin3(p.relForwardM);
+      const right = fin3(p.relRightM);
+      const near2 = Math.abs(fwd) < 45 && Math.abs(right) < 9;
+      const closing = fin3(p.ttcS, 6) < 6;
+      if (!(near2 && (closing || Math.abs(fwd) < 30 && Math.abs(right) < 6))) continue;
+      interacting++;
+      posStdSum += fin3(p.positionStdM, 0.3);
+      if (p.kind === "pedestrian" || p.isVru) vru++;
+      if (p.isHeavyVehicle) heavy++;
+      const moving = fin3(p.speed) > 1.5;
+      if (p.kind !== "pedestrian" && moving && (Math.abs(right) > 1.4 && Math.abs(right) < 6.5 || fwd > 2 && Math.abs(right) <= 1.6)) multiModal++;
+    }
+    const occlusion = (worldState.occlusionZones ?? []).filter((z) => fin3(z.phantomEntryProb) >= 0.12).length;
+    const hazardFlags = [
+      fin3(hz.frontTtcS, 6) < 3.5,
+      fin3(hz.rearTtcS, 6) < 3,
+      Boolean(hz.cutInThreat),
+      Boolean(hz.vruInPath),
+      Boolean(hz.centerBlocked),
+      fin3(hz.heavyVehicleProximity) > 0.4,
+      occlusion > 0,
+      Boolean(hz.driverWeaveConflict),
+      Boolean(hz.curbPinched),
+      Boolean(hz.pincerActive),
+      Boolean(hz.allForwardSealed),
+      fin3(hz.rearLaneClosingMps) > 2
+    ];
+    const hazardCount = hazardFlags.reduce((n, f) => n + (f ? 1 : 0), 0);
+    const minTtc = Math.min(
+      fin3(hz.frontTtcS, 6),
+      fin3(hz.rearTtcS, 6) * 1.2,
+      hz.cutInThreat ? fin3(hz.cutInTtcS, 6) : 6,
+      hz.driverWeaveConflict ? fin3(hz.driverProjectedTtcS, 6) : 6,
+      6
+    );
+    const urgency = sat013((3.2 - minTtc) / 2.6);
+    const sensorUnc = fin3(worldState.sensorHealth?.overallUncertainty);
+    const trackUnc = interacting ? sat013(posStdSum / interacting / 1.5) : 0;
+    const uncertainty = sat013(Math.max(sensorUnc, trackUnc, worldState.sensorHealth?.dropoutActive ? 0.6 : 0, occlusion ? 0.35 : 0));
+    const modeAmbiguity = interacting ? sat013(multiModal / Math.max(2, interacting)) : 0;
+    let feasibleDirections = 1;
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, fin3(worldState.surface?.gripFactor, 1)));
+    const leftRoom = road4.known ? fin3(road4.leftMarginM) - curb : 6;
+    const rightRoom = road4.known ? fin3(road4.rightMarginM) - curb : 6;
+    if (leftRoom > 1.6 && (byId.SLIGHT_LEFT?.passable || byId.MID_LEFT?.passable || byId.HARD_LEFT?.passable)) feasibleDirections++;
+    if (rightRoom > 1.6 && (byId.SLIGHT_RIGHT?.passable || byId.MID_RIGHT?.passable || byId.HARD_RIGHT?.passable)) feasibleDirections++;
+    if (byId.CENTER?.passable) feasibleDirections++;
+    const diversity = sat013((feasibleDirections - 1) / 3);
+    const score2 = sat013(
+      0.3 * Math.min(1, hazardCount / 4) + 0.18 * Math.min(1, interacting / 6) + 0.17 * uncertainty + 0.15 * modeAmbiguity + 0.1 * diversity + 0.1 * urgency
+    );
+    const level = score2 < 0.2 ? "simple" : score2 < 0.4 ? "moderate" : score2 < 0.62 ? "complex" : "extreme";
+    return {
+      score: pfRound(score2, 4),
+      level,
+      hazardCount,
+      interactingParticipants: interacting,
+      vruCount: vru,
+      heavyCount: heavy,
+      occludedZones: occlusion,
+      urgency: pfRound(urgency, 4),
+      minTtcS: pfRound(minTtc, 3),
+      timeAvailableS: pfRound(minTtc, 3),
+      uncertainty: pfRound(uncertainty, 4),
+      modeAmbiguity: pfRound(modeAmbiguity, 4),
+      feasibleDirections,
+      diversity: pfRound(diversity, 4),
+      participantCount: parts.length
+    };
+  }
+  function modeledRolloutMs(worldState, config = PF_DEFAULT_CONFIG) {
+    const n = Math.min(12, (worldState.participants ?? []).length + (worldState.occlusionZones ?? []).length);
+    return config.costModel.rolloutBaseMs + config.costModel.rolloutPerParticipantMs * n;
+  }
+  function computeExplorationBudget(complexity, worldState, config = PF_DEFAULT_CONFIG) {
+    const perRollout = modeledRolloutMs(worldState, config);
+    const reserveMs = config.costModel.overheadMs + perRollout;
+    const deadlineMs = isNum3(config.availableComputeMs) ? Math.min(config.deadlineMs, config.availableComputeMs) : config.deadlineMs;
+    const valueReserveMs = config.learning?.useValue === false ? 0 : Math.max(0, fin3(config.valueCallReserve, 0)) * config.costModel.valueMs;
+    const affordable = Math.max(2, Math.floor((deadlineMs - reserveMs - valueReserveMs) / perRollout));
+    const satisficeRisk = 0.02 + 0.1 * sat013(complexity.urgency);
+    if (Number.isInteger(config.fixedFutures) && config.fixedFutures > 0) {
+      const n = config.fixedFutures;
+      return {
+        fixed: true,
+        minFutures: n,
+        initialFutures: n,
+        maxFutures: n,
+        maxDepth: 1,
+        branchingAllowed: false,
+        deadlineMs,
+        // Fixed-count comparison: room for exactly n evaluations (each with a prefix check and a value call).
+        workBudgetMs: Math.max(deadlineMs, reserveMs + n * (perRollout + config.costModel.prefixMs + config.costModel.valueMs)),
+        modeledRolloutMs: perRollout,
+        affordableFutures: affordable,
+        satisficeRisk
+      };
+    }
+    const base = config.budgets[complexity.level] ?? config.budgets.moderate;
+    let max = base.max;
+    if (complexity.uncertainty > 0.35 || complexity.modeAmbiguity > 0.3) max += config.uncertaintyBonusFutures;
+    if (complexity.diversity >= 0.66) max += config.diversityBonusFutures;
+    max = Math.min(Math.max(base.min, max), affordable);
+    const initial = Math.min(base.initial, max);
+    const branchingAllowed = (complexity.level === "complex" || complexity.level === "extreme") && (complexity.modeAmbiguity > 0.2 || complexity.uncertainty > 0.3 || complexity.hazardCount >= 3) && max >= base.min + 3;
+    return {
+      fixed: false,
+      minFutures: Math.min(base.min, max),
+      initialFutures: initial,
+      maxFutures: max,
+      maxDepth: branchingAllowed ? 2 : 1,
+      branchingAllowed,
+      deadlineMs,
+      workBudgetMs: deadlineMs,
+      modeledRolloutMs: perRollout,
+      affordableFutures: affordable,
+      satisficeRisk
+    };
+  }
+  function entropyOf(p) {
+    if (!p) return null;
+    let h = 0;
+    for (let i = 0; i < p.length; i++) if (p[i] > 0) h -= p[i] * Math.log(p[i]);
+    return h;
+  }
+  function temporalPolicyGuidance(worldState, context = {}) {
+    if (!context.temporalPolicy) return { available: false, probs: null, value: null, trims: null, topIndex: null, entropy: null, pc: null };
+    const pc = mappedPolicyContext(worldState, context);
+    const probs = pc.current?.probs ? Float64Array.from(pc.current.probs) : null;
+    let top = null;
+    if (probs) {
+      top = 0;
+      for (let i = 1; i < probs.length; i++) if (probs[i] > probs[top]) top = i;
+    }
+    return {
+      available: Boolean(pc.current),
+      probs,
+      value: isNum3(pc.current?.value) ? pc.current.value : null,
+      trims: pc.current?.continuousTrim ?? null,
+      topIndex: top,
+      entropy: entropyOf(probs),
+      pc
+    };
+  }
+  function buildFuturesPriorFeatures(worldState, complexity, gru, out = new Float32Array(PF_PRIOR_FEATURE_DIM)) {
+    out.fill(0);
+    const obs = worldState.observationVector;
+    if (obs) for (let i = 0; i < 48 && i < obs.length; i++) out[i] = clamp2(fin3(obs[i]), -1, 1);
+    let o = 48;
+    out[o++] = complexity.score;
+    out[o++] = Math.min(1, complexity.hazardCount / 6);
+    out[o++] = Math.min(1, complexity.interactingParticipants / 8);
+    out[o++] = Math.min(1, complexity.vruCount / 3);
+    out[o++] = Math.min(1, complexity.heavyCount / 2);
+    out[o++] = Math.min(1, complexity.occludedZones / 3);
+    out[o++] = complexity.urgency;
+    out[o++] = Math.min(1, complexity.timeAvailableS / 6);
+    out[o++] = complexity.uncertainty;
+    out[o++] = complexity.modeAmbiguity;
+    out[o++] = complexity.diversity;
+    out[o++] = Math.min(1, complexity.participantCount / 12);
+    for (let i = 0; i < STRATEGY_COUNT; i++) out[o++] = gru?.probs ? gru.probs[i] : 1 / STRATEGY_COUNT;
+    out[o++] = gru?.value !== null && gru?.value !== void 0 ? clamp2(gru.value / 50, -1, 1) : 0;
+    return out;
+  }
+  function futuresPriorGuidance(worldState, complexity, gru, context = {}, config = PF_DEFAULT_CONFIG) {
+    const net = context.futuresPrior;
+    if (!net || config.learning.useLearnedPrior === false || typeof net.infer !== "function") return null;
+    const res = net.infer(buildFuturesPriorFeatures(worldState, complexity, gru));
+    if (!res || !res.probs || res.probs.length !== STRATEGY_COUNT) return null;
+    return {
+      probs: Float64Array.from(res.probs),
+      value: isNum3(res.value) ? res.value : null,
+      deepSearchProb: isNum3(res.deepSearchProb) ? sat013(res.deepSearchProb) : null,
+      source: net.id ?? "futures-prior-net"
+    };
+  }
+  function combineProposalPrior(gru, learned, config = PF_DEFAULT_CONFIG) {
+    const useLearned = config.learning.useLearnedPrior !== false && learned?.probs;
+    const mix2 = useLearned ? clamp2(fin3(config.rlPriorMix, 0), 0, 1) : 1;
+    const useRl = config.learning.useRlPrior !== false && gru?.probs && mix2 > 0;
+    const out = new Float64Array(STRATEGY_COUNT);
+    if (!useRl && !useLearned) {
+      out.fill(1 / STRATEGY_COUNT);
+      return { probs: out, source: "uniform", entropy: entropyOf(out) };
+    }
+    const wRl = useRl ? useLearned ? mix2 : 1 : 0;
+    const wL = useLearned ? 1 - wRl : 0;
+    let sum = 0;
+    for (let i = 0; i < STRATEGY_COUNT; i++) {
+      out[i] = 0.02 / STRATEGY_COUNT + wRl * (useRl ? gru.probs[i] : 0) + wL * (useLearned ? learned.probs[i] : 0);
+      sum += out[i];
+    }
+    for (let i = 0; i < STRATEGY_COUNT; i++) out[i] /= sum;
+    return { probs: out, source: useRl && useLearned ? "gru+futures-prior" : useRl ? "gru-ppo" : "futures-prior", entropy: entropyOf(out) };
+  }
+  function createFuture(strategy, meta = {}) {
+    const s = resolveStrategy(strategy);
+    if (!s) throw new TypeError(`Unknown strategy for future: ${String(strategy)}`);
+    return {
+      id: meta.id ?? null,
+      parentId: meta.parentId ?? null,
+      depth: meta.depth ?? (meta.parentId ? 1 : 0),
+      origin: meta.origin ?? "coverage",
+      strategy: s,
+      params: meta.params ? { ...meta.params } : {},
+      prior: isNum3(meta.prior) ? meta.prior : null,
+      priority: isNum3(meta.priority) ? meta.priority : 0,
+      status: "pending",
+      pruneReason: null,
+      evaluationOrder: null,
+      rollout: null,
+      prefix: null,
+      rlValue: null,
+      contingency: null,
+      branchTimeS: isNum3(meta.branchTimeS) ? meta.branchTimeS : null,
+      note: meta.note ?? null
+    };
+  }
+  function catalogFuture(index, meta = {}) {
+    return createFuture(RECOVERY_STRATEGY_CATALOG[index], meta);
+  }
+  function variantFuture(index, { lateralDeltaM = 0, steerScale = 1, brakeScale = 1 } = {}, meta = {}) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const lat = fin3(base.lateralOffsetM);
+    const side = Math.sign(lat);
+    const newLat = Math.abs(lat) > 0.2 ? side * Math.max(0.8, Math.abs(lat) + side * side * lateralDeltaM) : lat;
+    const tag = `${lateralDeltaM ? `lat${lateralDeltaM > 0 ? "+" : ""}${pfRound(lateralDeltaM, 2)}` : ""}${steerScale !== 1 ? `s${pfRound(steerScale, 2)}` : ""}${brakeScale !== 1 ? `b${pfRound(brakeScale, 2)}` : ""}` || "base";
+    const strategy = { ...base, lateralOffsetM: newLat, variantOf: base.index, id: `${base.id}~${tag}` };
+    const params = {};
+    if (steerScale !== 1) params.steerScale = steerScale;
+    if (brakeScale !== 1) params.brakeScale = brakeScale;
+    return createFuture(strategy, { origin: "refine", ...meta, params: { ...params, ...meta.params ?? {} } });
+  }
+  function sequenceFuture(segments, meta = {}) {
+    const strategy = createSequenceStrategy(
+      segments.map((s) => ({ strategy: s.strategy ?? RECOVERY_STRATEGY_CATALOG[s.index], startS: s.startS, params: s.params ?? {} })),
+      { id: meta.programId }
+    );
+    return createFuture(strategy, { origin: "sample", ...meta });
+  }
+  function branchFutures(trunk, branchTimeS, continuationIndices, meta = {}) {
+    const trunkStrategy = trunk.strategy;
+    const head2 = trunkStrategy.family === SEQUENCE_FAMILY ? trunkStrategy.segments[0].strategy : trunkStrategy;
+    const headParams = trunkStrategy.family === SEQUENCE_FAMILY ? trunkStrategy.segments[0].params : trunk.params;
+    const out = [];
+    for (const idx of continuationIndices) {
+      const cont = RECOVERY_STRATEGY_CATALOG[idx];
+      if (!cont) continue;
+      try {
+        const f = sequenceFuture(
+          [
+            { strategy: head2, startS: 0, params: headParams },
+            { strategy: cont, startS: branchTimeS, params: {} }
+          ],
+          { origin: "branch", parentId: trunk.id, depth: (trunk.depth ?? 0) + 1, branchTimeS, ...meta }
+        );
+        out.push(f);
+      } catch {
+      }
+    }
+    return out;
+  }
+  function assignFutureId(future, state) {
+    if (future.id) return future.id;
+    state.nextId = (state.nextId ?? 0) + 1;
+    future.id = future.parentId ? `${future.parentId}.${state.nextId}` : `F${String(state.nextId).padStart(2, "0")}`;
+    return future.id;
+  }
+  function scenarioStatistics(rollout2) {
+    const risk = rollout2?._scenarioRisk;
+    const w = rollout2?._scenarioWeights;
+    const pred = rollout2?._pred;
+    if (!risk || !w || !pred) return { std: 0, min: rollout2?.cumulativeRisk ?? 0, max: rollout2?.cumulativeRisk ?? 0, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    let mean = 0;
+    let wSum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    let worst = null;
+    let count2 = 0;
+    for (let s = 0; s < risk.length; s++) {
+      if (pred.scenarios[s]?.phantom) continue;
+      count2++;
+      mean += w[s] * risk[s];
+      wSum += w[s];
+      if (risk[s] < min) min = risk[s];
+      if (risk[s] > max) {
+        max = risk[s];
+        worst = pred.scenarios[s]?.id ?? null;
+      }
+    }
+    if (!count2) return { std: 0, min: rollout2.cumulativeRisk, max: rollout2.cumulativeRisk, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    mean /= Math.max(1e-9, wSum);
+    let varSum = 0;
+    for (let s = 0; s < risk.length; s++) {
+      if (pred.scenarios[s]?.phantom) continue;
+      varSum += w[s] * (risk[s] - mean) ** 2;
+    }
+    const std = Math.sqrt(varSum / Math.max(1e-9, wSum));
+    return {
+      std,
+      min,
+      max,
+      spread: max - min,
+      count: count2,
+      worstScenarioId: worst,
+      // A likely alternative scenario predicts (near) contact while the nominal one does not.
+      contactInSomeScenario: max >= 0.85 && rollout2.hardViolations.length === 0
+    };
+  }
+  function createFuturesEvaluator(worldState, context = {}, config = PF_DEFAULT_CONFIG, budget = null) {
+    const perRollout = modeledRolloutMs(worldState, config);
+    const evalOptions = {
+      predictor: config.predictor === "learned" && context.residualModel ? "learned" : "probabilistic",
+      residualModel: config.predictor === "learned" ? context.residualModel ?? null : null,
+      includeTrajectory: true,
+      predictorOptions: { maxAlternateParticipants: config.maxAlternateParticipants },
+      allowGroundTruthOracle: context.allowGroundTruthOracle === true
+    };
+    const scoreOpts = { egoSpeedMps: worldState.ego.speed, previousStrategyIndex: context.previousStrategyIndex };
+    const state = {
+      evaluated: [],
+      order: 0,
+      prefixChecks: 0,
+      valueCalls: 0,
+      modeledMs: config.costModel.overheadMs,
+      incumbent: null,
+      incumbentScore: Infinity,
+      humanContinue: null,
+      nextId: 0
+    };
+    const ev = {
+      worldState,
+      config,
+      budget,
+      evalOptions,
+      state,
+      get usedFutures() {
+        return state.evaluated.length;
+      },
+      get modeledLatencyMs() {
+        return state.modeledMs;
+      },
+      get incumbent() {
+        return state.incumbent;
+      },
+      /** True when no further full evaluation fits the futures or modelled-latency budget. */
+      exhausted() {
+        if (!budget) return false;
+        const reserve = state.humanContinue ? 0 : perRollout;
+        return state.evaluated.length >= budget.maxFutures || state.modeledMs + perRollout + reserve > budget.workBudgetMs + 1e-9;
+      },
+      assignId(future) {
+        return assignFutureId(future, state);
+      },
+      /** Full plant + world-model evaluation of one future. */
+      evaluate(future) {
+        if (future.status === "evaluated") return future.rollout;
+        if (budget && state.evaluated.length >= budget.maxFutures) throw new Error("Parallel Futures budget exceeded");
+        assignFutureId(future, state);
+        const r = rolloutCandidateStrategy(worldState, future.strategy, { ...evalOptions, params: future.params });
+        r.params = future.params;
+        future.rollout = r;
+        future.status = "evaluated";
+        future.evaluationOrder = state.order++;
+        future.scenarioStats = scenarioStatistics(r);
+        state.evaluated.push(future);
+        state.modeledMs += perRollout;
+        const score2 = strategySelectionScore(r, scoreOpts);
+        future.baseScore = score2;
+        const better = !state.incumbent || r.hardViolations.length === 0 && state.incumbent.rollout.hardViolations.length > 0 || r.hardViolations.length === 0 === (state.incumbent.rollout.hardViolations.length === 0) && score2 < state.incumbentScore;
+        if (better) {
+          state.incumbent = future;
+          state.incumbentScore = score2;
+        }
+        return r;
+      },
+      /** Cheap ego-only prefix check (static impact, road departure, certain early overlap). */
+      prefix(future) {
+        assignFutureId(future, state);
+        state.prefixChecks++;
+        state.modeledMs += config.costModel.prefixMs;
+        future.prefix = prefixFeasibilityCheck(worldState, future.strategy, { params: future.params, horizonS: config.prefixHorizonS });
+        return future.prefix;
+      },
+      /**
+       * Dominance pruning: only once an incumbent without hard violations exists can a future whose
+       * prefix already guarantees a hard violation never be selected (tiered objective). With
+       * `allowLikely`, a confident constant-velocity early overlap is also pruned (labelled as dominated).
+       */
+      pruneIfDominated(future, { allowLikely = false } = {}) {
+        if (!future.prefix) this.prefix(future);
+        const p = future.prefix;
+        const safeIncumbent = state.incumbent && state.incumbent.rollout.hardViolations.length === 0;
+        if (!safeIncumbent) return false;
+        if (p.guaranteedHardViolation) {
+          future.status = "pruned-prefix";
+          future.pruneReason = `prefix-${p.reasons.filter((r) => r !== "constant-velocity-early-overlap").join("+")}`;
+          return true;
+        }
+        if (allowLikely && p.likelyHardViolation) {
+          future.status = "pruned-dominated";
+          future.pruneReason = `prefix-constant-velocity-overlap-${p.overlapTrackId}`;
+          return true;
+        }
+        return false;
+      },
+      markDominated(future, reason) {
+        assignFutureId(future, state);
+        future.status = "pruned-dominated";
+        future.pruneReason = reason;
+      },
+      /** Counterfactual of not intervening (driver continues); separate from candidate futures. */
+      humanContinue() {
+        if (!state.humanContinue) {
+          state.humanContinue = rolloutCandidateStrategy(worldState, HUMAN_CONTINUE_STRATEGY, { ...evalOptions, includeTrajectory: true });
+          state.modeledMs += perRollout;
+        }
+        return state.humanContinue;
+      },
+      /**
+       * RL critic value at the rollout tail (long-term recovery value beyond the horizon). Charged against the
+       * work budget (skipped when it no longer fits) and evaluated without touching the policy's recurrent state.
+       */
+      tailValue(future, gru) {
+        if (!gru?.pc?.policy || !future.rollout || config.learning.useValue === false) return null;
+        if (future.rlValue !== null) return future.rlValue;
+        if (budget && state.modeledMs + config.costModel.valueMs > budget.workBudgetMs + 1e-9) return null;
+        state.valueCalls++;
+        state.modeledMs += config.costModel.valueMs;
+        const win = gru.pc.window;
+        const flat = Float32Array.from(win.flatten());
+        const dim = worldState.observationVector.length;
+        const tail = projectObservationAtTail(worldState, future.rollout);
+        flat.set(tail, flat.length - dim);
+        const hiddenState = gru.pc.current?.hiddenState ?? null;
+        const policy = gru.pc.policy;
+        const statelessPolicy = typeof policy.evaluateStateless === "function" ? { weights: policy.weights, forward: (stack, h) => policy.evaluateStateless(stack, h) } : policy;
+        const res = invokeTemporalPolicy(statelessPolicy, flat, tail, { worldState, context, tail: true, hiddenState });
+        future.rlValue = res && isNum3(res.value) ? res.value : null;
+        return future.rlValue;
+      }
+    };
+    return ev;
+  }
+  function contingencyRisk(members) {
+    const valid = members.filter((m) => m.rollout?._scenarioRisk && m.rollout?._scenarioWeights);
+    if (valid.length < 2) return null;
+    const ref = valid[0].rollout;
+    const n = ref._scenarioRisk.length;
+    if (valid.some((m) => m.rollout._scenarioRisk.length !== n)) return null;
+    let expected = 0;
+    const mins = new Float64Array(n);
+    const chooser = new Array(n);
+    for (let s = 0; s < n; s++) {
+      let best = Infinity;
+      let who = null;
+      for (const m of valid) {
+        const r = m.rollout._scenarioRisk[s];
+        if (r < best) {
+          best = r;
+          who = m.id;
+        }
+      }
+      mins[s] = best;
+      chooser[s] = who;
+      expected += ref._scenarioWeights[s] * best;
+    }
+    return { expectedRisk: expected, perScenarioMin: mins, chooser };
+  }
+  function sequenceIntrusiveness(strategy) {
+    if (strategy?.family !== SEQUENCE_FAMILY) return null;
+    let m = 0;
+    for (const seg of strategy.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[seg.strategy.family] ?? 0.05);
+    return m;
+  }
+  function selectionPriorPenalty(probs, pMax, idx, config = PF_DEFAULT_CONFIG) {
+    if (config.learning?.selectionTerms === false) return 0;
+    const logRatio = Math.log(pMax / Math.max(probs[idx], 1e-3));
+    return config.priorWeight * (isNum3(config.priorLogCap) ? Math.min(config.priorLogCap, logRatio) : logRatio);
+  }
+  function selectFuture(evaluator, futures, guidance = {}, options2 = {}) {
+    const config = evaluator.config;
+    const evaluated = futures.filter((f) => f.status === "evaluated");
+    if (!evaluated.length) throw new Error("Parallel Futures selection needs at least one evaluated future");
+    const prior = guidance.prior?.probs ?? null;
+    const pMax = prior ? Math.max(...prior) : 1;
+    const priorActive = prior && guidance.prior.source !== "uniform";
+    const values = /* @__PURE__ */ new Map();
+    for (const f of evaluated) if (isNum3(f.rlValue)) values.set(f.id, f.rlValue);
+    let vMean = 0;
+    let vRange = 0;
+    if (values.size > 1) {
+      const vals = [...values.values()];
+      vMean = vals.reduce((s, v3) => s + v3, 0) / vals.length;
+      vRange = Math.max(...vals) - Math.min(...vals);
+    }
+    const byRollout = new Map(evaluated.map((f) => [f.rollout, f]));
+    const adjust = (r) => {
+      const f = byRollout.get(r);
+      const parts = { sequence: 0, prior: 0, value: 0, contingency: 0 };
+      const seqIntr = sequenceIntrusiveness(r.strategyDef);
+      if (seqIntr !== null) parts.sequence = seqIntr - (STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05);
+      const idx = r.strategyDef?.family === SEQUENCE_FAMILY ? r.strategyDef.primaryIndex : r.variantOf ?? r.strategyIndex;
+      if (priorActive && idx >= 0 && idx < prior.length) parts.prior = selectionPriorPenalty(prior, pMax, idx, config);
+      const v3 = f ? values.get(f.id) : null;
+      if (isNum3(v3) && vRange > 1e-6 && config.learning.selectionTerms !== false) parts.value = -config.valueWeight * clamp2((v3 - vMean) / vRange * 2, -1, 1);
+      if (f?.contingency && isNum3(f.contingency.expectedRisk)) {
+        parts.contingency = 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+      }
+      if (f) f.scoreParts = parts;
+      return parts.sequence + parts.prior + parts.value + parts.contingency;
+    };
+    const rollouts = evaluated.map((f) => f.rollout);
+    const sel = selectBestRollout(rollouts, {
+      egoSpeedMps: evaluator.worldState.ego.speed,
+      previousStrategyIndex: options2.previousStrategyIndex,
+      scoreAdjust: adjust
+    });
+    const scoreOf = new Map(sel.ranking.map((x) => [x.r, x.score]));
+    for (const f of evaluated) f.score = scoreOf.get(f.rollout) ?? f.baseScore;
+    const selected = byRollout.get(sel.selected);
+    const selectionContext = {
+      previousStrategyIndex: Number.isInteger(options2.previousStrategyIndex) ? options2.previousStrategyIndex : null,
+      egoSpeedMps: evaluator.worldState.ego.speed,
+      priorActive: Boolean(priorActive),
+      selectionTerms: config.learning.selectionTerms !== false,
+      priorProbs: prior ? Array.from(prior, (p) => pfRound(p, 6)) : null,
+      priorWeight: config.priorWeight,
+      priorLogCap: isNum3(config.priorLogCap) ? config.priorLogCap : null,
+      valueWeight: config.valueWeight,
+      valueMean: vMean,
+      valueRange: vRange
+    };
+    return { ...sel, selectedFuture: selected, scoreOf, selectionContext };
+  }
+  function scenarioCvar90(riskVec, weights, scenarios) {
+    const vals = [];
+    const ws = [];
+    for (let s = 0; s < riskVec.length; s++) {
+      if (scenarios?.[s]?.phantom) continue;
+      vals.push(riskVec[s]);
+      ws.push(weights[s]);
+    }
+    if (!vals.length) return 0;
+    const idx = vals.map((_, i) => i).sort((a, b) => vals[b] - vals[a]);
+    let remaining = 0.1;
+    let acc = 0;
+    for (const i of idx) {
+      if (remaining <= 1e-12) break;
+      const take = Math.min(ws[i], remaining);
+      acc += take * vals[i];
+      remaining -= take;
+    }
+    return acc / Math.max(1e-9, 0.1 - remaining);
+  }
+  function annotateContingency(members) {
+    const c = contingencyRisk(members);
+    if (!c) return null;
+    const ref = members.find((m) => m.rollout)?.rollout;
+    const cvar = scenarioCvar90(c.perScenarioMin, ref._scenarioWeights, ref._pred?.scenarios);
+    const branchTimeS = members.find((m) => isNum3(m.branchTimeS))?.branchTimeS ?? null;
+    const info = { expectedRisk: c.expectedRisk, cvar90: cvar, chooser: c.chooser, members: members.map((m) => m.id), branchTimeS };
+    for (const m of members) if (m.status === "evaluated") m.contingency = info;
+    return info;
+  }
+  function describePhase(strategy, phaseIndex) {
+    const ph = phaseIndex === 0 ? strategy.phase1 : phaseIndex === 1 ? strategy.phase2 : strategy.phase3;
+    if (!ph) return strategy.label;
+    if (phaseIndex === 0) {
+      const steer = fin3(ph.steerBias);
+      const parts = [];
+      if (ph.gear === -1) parts.push("reverse");
+      if (fin3(ph.brake) > 0.05) parts.push(`brake ${Math.round(100 * ph.brake)}%`);
+      else if (fin3(ph.throttle) > 0.05) parts.push(`throttle ${Math.round(100 * ph.throttle)}%`);
+      if (Math.abs(steer) > 0.02) parts.push(`steer ${steer > 0 ? "left" : "right"} ${Math.abs(steer).toFixed(2)}`);
+      return parts.join(" + ") || "hold";
+    }
+    const speed = isNum3(ph.speedFactor) ? ` @${Math.round(100 * ph.speedFactor)}% speed` : "";
+    return `${ph.mode ?? "hold"}${speed}${fin3(ph.brake) > 0.05 ? ` brake ${Math.round(100 * ph.brake)}%` : ""}`;
+  }
+  function actionSequenceOf(strategy, horizonS) {
+    const out = [];
+    const pushPhases = (s, t0, t1, lateralTargetM, params) => {
+      const bounds2 = [0, PHASE_BOUNDS_S[0], PHASE_BOUNDS_S[1], Infinity];
+      for (let p = 0; p < 3; p++) {
+        const a = t0 + bounds2[p];
+        const b = Math.min(t1, t0 + bounds2[p + 1]);
+        if (b <= a + 1e-6) continue;
+        out.push({
+          strategyId: s.id,
+          label: `${s.label} \xB7 ${PHASE_NAMES[p]}: ${describePhase(s, p)}`,
+          family: s.family,
+          phase: PHASE_NAMES[p],
+          startS: pfRound(a, 3),
+          endS: pfRound(b, 3),
+          lateralTargetM: pfRound(lateralTargetM, 2),
+          steerScale: pfRound(fin3(params?.steerScale, 1), 3),
+          brakeScale: pfRound(fin3(params?.brakeScale, 1), 3)
+        });
+      }
+    };
+    if (strategy.family === SEQUENCE_FAMILY) {
+      const segs = strategy.segments;
+      for (let i = 0; i < segs.length; i++) {
+        const t0 = segs[i].startS;
+        const t1 = i + 1 < segs.length ? segs[i + 1].startS : horizonS;
+        if (t1 <= t0) continue;
+        const lat = isNum3(segs[i].strategy.secondOffsetM) ? segs[i].strategy.secondOffsetM : fin3(segs[i].strategy.lateralOffsetM);
+        pushPhases(segs[i].strategy, t0, t1, lat, segs[i].params);
+      }
+    } else {
+      pushPhases(strategy, 0, horizonS, fin3(strategy.lateralOffsetM), null);
+    }
+    return out;
+  }
+  function segmentIndexAt(actions, t) {
+    let idx = 0;
+    for (let i = 0; i < actions.length; i++) if (t + 1e-9 >= actions[i].startS) idx = i;
+    return idx;
+  }
+  function sampleTrajectory(rollout2, actions) {
+    const roll = rollout2._roll;
+    if (!roll) return [];
+    const stride = Math.max(1, Math.round(PF_TRACE_SAMPLE_S / roll.dt));
+    const out = [];
+    for (let k = 0; k <= roll.H; k += stride) {
+      const t = k * roll.dt;
+      out.push({
+        t: pfRound(t, 3),
+        x: pfRound(roll.ego.x[k], 3),
+        z: pfRound(roll.ego.z[k], 3),
+        heading: pfRound(roll.ego.heading[k], 4),
+        speed: pfRound(roll.ego.speed[k], 3),
+        segment: segmentIndexAt(actions, t)
+      });
+    }
+    if (roll.H % stride !== 0) {
+      const k = roll.H;
+      const t = k * roll.dt;
+      out.push({ t: pfRound(t, 3), x: pfRound(roll.ego.x[k], 3), z: pfRound(roll.ego.z[k], 3), heading: pfRound(roll.ego.heading[k], 4), speed: pfRound(roll.ego.speed[k], 3), segment: segmentIndexAt(actions, t) });
+    }
+    return out;
+  }
+  function predictedParticipantsOf(rollout2, egoX, egoZ, limit = 8) {
+    const pred = rollout2._pred;
+    if (!pred) return null;
+    const dt = pred.stepDt;
+    const H = pred.horizonSteps;
+    const stride = Math.max(1, Math.round(0.2 / dt));
+    const parts = pred.participants.map((p) => ({ p, d: Math.hypot(p.branches[0].x[0] - egoX, p.branches[0].z[0] - egoZ) })).sort((a, b) => a.d - b.d).slice(0, limit);
+    return parts.map(({ p }) => ({
+      trackId: String(p.trackId),
+      kind: p.kind,
+      width: pfRound(p.width ?? 1.9, 2),
+      length: pfRound(p.length ?? 4.5, 2),
+      isVru: Boolean(p.isVru),
+      isHeavy: Boolean(p.isHeavy),
+      branches: p.branches.filter((br) => !br.phantom).map((br) => {
+        const pts = [];
+        for (let k = 0; k <= H; k += stride) pts.push({ t: pfRound(k * dt, 3), x: pfRound(br.x[k], 2), z: pfRound(br.z[k], 2), heading: pfRound(br.heading?.[k] ?? 0, 3) });
+        if (H % stride !== 0) pts.push({ t: pfRound(H * dt, 3), x: pfRound(br.x[H], 2), z: pfRound(br.z[H], 2), heading: pfRound(br.heading?.[H] ?? 0, 3) });
+        return { id: String(br.id ?? "keep"), weight: pfRound(br.weight ?? 1, 3), altType: br.altType ?? null, points: pts, sigmaEndM: pfRound(br.sigma ? br.sigma[H] : 0.5, 2) };
+      })
+    }));
+  }
+  function predictedCollisionOf(rollout2) {
+    const impacts = rollout2?.harm?.impacts ?? [];
+    if (!impacts.length || !rollout2._roll) return null;
+    let first = impacts[0];
+    for (const im of impacts) if ((im.step ?? 999) < (first.step ?? 999)) first = im;
+    const roll = rollout2._roll;
+    const k = Math.min(roll.H, Math.max(0, first.step ?? 0));
+    let px2 = roll.ego.x[k];
+    let pz2 = roll.ego.z[k];
+    const part = rollout2._pred?.participants.find((p) => p.trackId === first.trackId);
+    if (part) {
+      px2 = (px2 + part.branches[0].x[k]) * 0.5;
+      pz2 = (pz2 + part.branches[0].z[k]) * 0.5;
+    }
+    return { t: pfRound(k * roll.dt, 3), x: pfRound(px2, 2), z: pfRound(pz2, 2), trackId: String(first.trackId), role: first.role ?? "front", relSpeedMps: pfRound(first.relSpeedMps ?? 0, 2) };
+  }
+  function evaluationRecord(f) {
+    const r = f.rollout;
+    const st = f.scenarioStats ?? { std: 0, min: r.cumulativeRisk, max: r.cumulativeRisk, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    return {
+      accepted: r.accepted,
+      rejectionReasons: r.rejectionReasons.slice(),
+      hardViolations: r.hardViolations.slice(),
+      softViolations: r.softViolations.slice(),
+      cumulativeRisk: pfRound(r.cumulativeRisk, 4),
+      cvar90Risk: pfRound(r.cvar90Risk, 4),
+      score: pfRound(f.score ?? f.baseScore ?? 0, 4),
+      // Selection objective = baseScore (risk, intrusiveness, speed loss, continuity) + scoreParts (unrounded sum).
+      baseScore: isNum3(f.baseScore) ? pfRound(f.baseScore, 6) : null,
+      scoreParts: f.scoreParts ? { sequence: pfRound(f.scoreParts.sequence, 6), prior: pfRound(f.scoreParts.prior, 6), value: pfRound(f.scoreParts.value, 6), contingency: pfRound(f.scoreParts.contingency, 6) } : null,
+      physicalOverlap: Boolean(r.physicalOverlap),
+      unavoidableCollision: Boolean(r.unavoidableCollision),
+      contingencyRisk: f.contingency ? pfRound(f.contingency.expectedRisk, 4) : null,
+      risks: {
+        frontal: r.frontalRisk,
+        rear: r.rearRisk,
+        lateral: r.lateralRisk,
+        vru: r.vruRisk,
+        heavy: r.heavyVehicleChainRisk,
+        boundary: r.roadBoundaryRisk,
+        stability: r.stabilityRisk,
+        feasibility: r.feasibilityViolation,
+        uncertainty: r.uncertaintyPenalty,
+        secondary: r.secondaryCollisionRisk
+      },
+      recoveryQuality: r.recoveryQuality,
+      harm: { societal: r.harm.societal, vru: r.harm.vru, tanker: r.harm.tanker, egoDeltaVMps: r.harm.egoDeltaVMps },
+      metrics: {
+        minVehicleGapM: pfRound(Math.min(r.metrics.minVehicleGapM, 99), 3),
+        minVruGapM: pfRound(Math.min(r.metrics.minVruGapM, 99), 3),
+        minStaticGapM: pfRound(Math.min(r.metrics.minStaticGapM, 99), 3),
+        endSpeedMps: r.metrics.endSpeedMps,
+        lateralShiftM: r.metrics.lateralShiftM,
+        forwardProgressM: r.metrics.forwardProgressM,
+        maxLateralAccelMps2: r.metrics.maxLateralAccelMps2,
+        lateralAccelUtilization: r.metrics.lateralAccelUtilization,
+        offRoadSteps: r.metrics.offRoadSteps
+      },
+      uncertainty: {
+        label: uncertaintyLabel(st.spread, st.std),
+        scenarioRiskStd: pfRound(st.std, 4),
+        scenarioRiskMin: pfRound(isNum3(st.min) ? st.min : 0, 4),
+        scenarioRiskMax: pfRound(isNum3(st.max) ? st.max : 0, 4),
+        scenarioCount: st.count,
+        worstScenarioId: st.worstScenarioId,
+        contactInSomeScenario: Boolean(st.contactInSomeScenario)
+      },
+      rlValue: isNum3(f.rlValue) ? pfRound(f.rlValue, 4) : null,
+      predictor: r.predictor,
+      horizonS: pfRound(r.horizonS, 3)
+    };
+  }
+  function snapshotInitialState(ws) {
+    const e = ws.ego;
+    const parts = (ws.participants ?? []).map((p) => ({ p, d: Math.hypot(fin3(p.relForwardM), fin3(p.relRightM)) })).sort((a, b) => a.d - b.d).slice(0, 16).map(({ p }) => ({
+      trackId: String(p.trackId),
+      kind: p.kind,
+      x: pfRound(p.x, 3),
+      z: pfRound(p.z, 3),
+      heading: pfRound(fin3(p.heading), 4),
+      speed: pfRound(fin3(p.speed), 3),
+      vx: pfRound(fin3(p.vx), 3),
+      vz: pfRound(fin3(p.vz), 3),
+      width: pfRound(fin3(p.width, 1.9), 2),
+      length: pfRound(fin3(p.length, 4.5), 2),
+      isVru: p.kind === "pedestrian",
+      isHeavy: Boolean(p.isHeavyVehicle),
+      positionStdM: pfRound(fin3(p.positionStdM, 0.3), 3),
+      observed: p.observed !== false,
+      source: p.source ?? null
+    }));
+    const hz = ws.hazards ?? {};
+    return {
+      ego: {
+        x: pfRound(e.x, 3),
+        z: pfRound(e.z, 3),
+        heading: pfRound(e.heading, 4),
+        speed: pfRound(e.speed, 3),
+        steer: pfRound(fin3(e.steer), 4),
+        width: pfRound(fin3(e.width, 1.85), 2),
+        length: pfRound(fin3(e.length, 4.2), 2),
+        vehicleModel: e.isMicrobus ? "king-long-microbus" : "suv"
+      },
+      road: {
+        known: Boolean(ws.road?.known),
+        referenceHeading: pfRound(fin3(ws.road?.referenceHeading, e.heading), 4),
+        leftMarginM: pfRound(fin3(ws.road?.leftMarginM), 3),
+        rightMarginM: pfRound(fin3(ws.road?.rightMarginM), 3),
+        widthM: pfRound(fin3(ws.road?.roadWidthM), 3)
+      },
+      participants: parts,
+      occlusionZones: (ws.occlusionZones ?? []).slice(0, 6).map((z) => ({
+        id: String(z.id),
+        x: pfRound(fin3(z.anchorX), 2),
+        z: pfRound(fin3(z.anchorZ), 2),
+        phantomEntryProb: pfRound(fin3(z.phantomEntryProb), 3)
+      })),
+      hazards: {
+        frontTtcS: pfRound(fin3(hz.frontTtcS, 6), 3),
+        rearTtcS: pfRound(fin3(hz.rearTtcS, 6), 3),
+        cutInThreat: Boolean(hz.cutInThreat),
+        vruInPath: Boolean(hz.vruInPath),
+        centerBlocked: Boolean(hz.centerBlocked),
+        criticalHazardScore: pfRound(fin3(hz.criticalHazardScore), 3),
+        emergingHazardScore: pfRound(fin3(hz.emergingHazardScore), 3)
+      },
+      sensorHealth: {
+        overallUncertainty: pfRound(fin3(ws.sensorHealth?.overallUncertainty), 3),
+        dropoutActive: Boolean(ws.sensorHealth?.dropoutActive),
+        visibilityRangeM: pfRound(fin3(ws.sensorHealth?.visibilityRangeM, 96), 2)
+      }
+    };
+  }
+  function finalizeParallelFuturesDecision({
+    worldState,
+    evaluator,
+    futures,
+    selection,
+    complexity,
+    budget,
+    guidance,
+    engine,
+    stopReason: stopReason2,
+    searchLog = [],
+    planningWallMs = 0,
+    extras = {}
+  }) {
+    const humanContinue = evaluator.humanContinue();
+    const selected = selection.selectedFuture;
+    if (!selected.rollout.predictedTrajectory) {
+    }
+    selected.rollout.prediction = selected.rollout._pred;
+    const plan = {
+      selected: selected.rollout,
+      ranking: selection.ranking,
+      unavoidableEmergency: selection.unavoidableEmergency,
+      relaxedConstraints: selection.relaxedConstraints,
+      tier: selection.tier,
+      rollouts: futures.filter((f) => f.status === "evaluated").map((f) => f.rollout),
+      humanContinue,
+      refinedFrom: selected.origin === "refine" || selected.origin === "branch" ? selected.parentId ?? null : null,
+      computeMs: planningWallMs
+    };
+    const decision2 = decisionFromPlan(PF_ARCHITECTURE_ID, worldState, plan, {
+      candidateName: `Parallel Futures \u2014 adaptive counterfactual search (${engine})`,
+      worldModel: { kind: evaluator.evalOptions.predictor, residualModelTrained: Boolean(evaluator.evalOptions.residualModel) },
+      rl: {
+        used: Boolean(guidance.gru?.available || guidance.learned),
+        priorSource: guidance.prior?.source ?? "uniform",
+        gruAvailable: Boolean(guidance.gru?.available),
+        learnedPriorAvailable: Boolean(guidance.learned),
+        stateValue: guidance.gru?.value ?? null,
+        deepSearchProb: guidance.learned?.deepSearchProb ?? null
+      },
+      ...extras
+    });
+    const contingent = selected.contingency && isNum3(selected.contingency.branchTimeS) ? selected.contingency.branchTimeS : null;
+    decision2.reconsiderAtS = contingent;
+    decision2.periodicReplanS = isNum3(evaluator.config.periodicReplanS) ? evaluator.config.periodicReplanS : null;
+    const horizon = selected.rollout.horizonS;
+    const candidates2 = [];
+    const informative = /* @__PURE__ */ new Set();
+    const evaluated = futures.filter((f) => f.status === "evaluated");
+    const byScore = evaluated.slice().sort((a, b) => (a.score ?? 9) - (b.score ?? 9));
+    const cap = evaluator.config.traceParticipantCandidates;
+    informative.add(selected.id);
+    const collided = byScore.filter((f) => f.rollout.hardViolations.length && f.rollout.harm.impacts.length);
+    const spread = byScore.filter((f) => (f.scenarioStats?.spread ?? 0) >= evaluator.config.branching.minSpread);
+    for (const f of collided.slice(0, 2)) if (informative.size < cap) informative.add(f.id);
+    for (const f of spread.slice(0, 2)) if (informative.size < cap) informative.add(f.id);
+    for (const f of byScore) {
+      if (informative.size >= cap) break;
+      informative.add(f.id);
+    }
+    const e0 = worldState.ego;
+    for (const f of futures) {
+      if (!f.id) continue;
+      const actions = actionSequenceOf(f.strategy, horizon);
+      const rec = {
+        id: f.id,
+        parentId: f.parentId ?? null,
+        depth: f.depth ?? 0,
+        origin: f.origin,
+        status: f.status === "pending" ? "unexplored" : f.status,
+        verdict: "unexplored",
+        evaluationOrder: f.status === "evaluated" ? f.evaluationOrder : null,
+        strategyId: f.strategy.id,
+        label: f.strategy.label,
+        family: f.strategy.family,
+        direction: directionClass(f.strategy),
+        segments: actions,
+        branchTimeS: f.branchTimeS,
+        prior: isNum3(f.prior) ? pfRound(f.prior, 4) : null,
+        priority: pfRound(fin3(f.priority), 4),
+        pruneReason: f.pruneReason ?? null,
+        evaluation: f.status === "evaluated" ? evaluationRecord(f) : null,
+        predictedEgo: f.status === "evaluated" ? sampleTrajectory(f.rollout, actions) : null,
+        predictedCollision: f.status === "evaluated" ? predictedCollisionOf(f.rollout) : null,
+        predictedParticipants: f.status === "evaluated" && informative.has(f.id) ? predictedParticipantsOf(f.rollout, e0.x, e0.z, evaluator.config.traceParticipantsPerCandidate ?? 6) : null
+      };
+      candidates2.push(rec);
+    }
+    for (const c of candidates2) c.verdict = classifyCandidateVerdict(c, selected.id);
+    const timing = {
+      planningWallMs: pfRound(planningWallMs, 3),
+      modeledLatencyMs: pfRound(evaluator.modeledLatencyMs, 3),
+      deadlineMs: pfRound(budget.deadlineMs, 3),
+      deadlineMet: evaluator.modeledLatencyMs <= budget.workBudgetMs + 1e-9
+    };
+    const oracle = worldState.provenance === OBSERVATION_PROVENANCE.GROUND_TRUTH_ORACLE;
+    const trace = {
+      schema: PF_TRACE_SCHEMA,
+      version: PARALLEL_FUTURES_VERSION,
+      traceId: `pf-${worldState.tick ?? 0}-${++_traceSerial}`,
+      tick: Number.isInteger(worldState.tick) ? worldState.tick : Math.round(fin3(worldState.tick)),
+      tS: pfRound(fin3(worldState.tS), 4),
+      timing,
+      engine,
+      provenance: worldState.provenance ?? null,
+      legalSensorOnly: worldState.legalSensorOnly !== false && !oracle,
+      oracle,
+      oracleLabel: oracle ? "ORACLE-GROUND-TRUTH-SNAPSHOT (offline experiment, not deployable)" : null,
+      initialState: snapshotInitialState(worldState),
+      complexity,
+      budget: {
+        fixed: budget.fixed,
+        minFutures: budget.minFutures,
+        initialFutures: budget.initialFutures,
+        maxFutures: budget.maxFutures,
+        maxDepth: budget.maxDepth,
+        branchingAllowed: budget.branchingAllowed,
+        workBudgetMs: pfRound(budget.workBudgetMs, 3),
+        used: {
+          futures: evaluated.length,
+          prefixChecks: evaluator.state.prefixChecks,
+          valueCalls: evaluator.state.valueCalls,
+          maxDepthReached: evaluated.reduce((m, f) => Math.max(m, f.depth ?? 0), 0),
+          pruned: futures.filter((f) => f.status === "pruned-prefix" || f.status === "pruned-dominated").length,
+          unexplored: futures.filter((f) => f.status === "pending" || f.status === "unexplored").length
+        },
+        stopReason: stopReason2
+      },
+      rl: {
+        guidanceUsed: Boolean(guidance.prior && guidance.prior.source !== "uniform"),
+        priorSource: guidance.prior?.source ?? "uniform",
+        priorEntropy: guidance.prior?.entropy !== null && guidance.prior?.entropy !== void 0 ? pfRound(guidance.prior.entropy, 4) : null,
+        priorTopStrategy: guidance.prior?.probs ? RECOVERY_STRATEGY_CATALOG[topIndexOf(guidance.prior.probs)].id : null,
+        gruStateValue: guidance.gru?.value !== null && guidance.gru?.value !== void 0 ? pfRound(guidance.gru.value, 4) : null,
+        deepSearchProb: guidance.learned?.deepSearchProb !== null && guidance.learned?.deepSearchProb !== void 0 ? pfRound(guidance.learned.deepSearchProb, 4) : null,
+        learnedPriorSource: guidance.learned?.source ?? null
+      },
+      candidates: candidates2,
+      selectedId: selected.id,
+      selectionTier: selection.tier,
+      selectionContext: selection.selectionContext ?? null,
+      unavoidable: Boolean(selection.unavoidableEmergency),
+      minimumRisk: Boolean(decision2.minimumRiskMitigation),
+      intervene: Boolean(decision2.intervene),
+      interventionReason: decision2.interventionReason,
+      contingency: selected.contingency ? { branchTimeS: selected.contingency.branchTimeS, expectedRisk: pfRound(selected.contingency.expectedRisk, 4), members: selected.contingency.members.slice() } : null,
+      noIntervention: {
+        cumulativeRisk: pfRound(humanContinue.cumulativeRisk, 4),
+        rejectionReasons: humanContinue.rejectionReasons.slice(),
+        harm: { societal: humanContinue.harm.societal, vru: humanContinue.harm.vru, tanker: humanContinue.harm.tanker },
+        predictedEgo: sampleTrajectory(humanContinue, [{ startS: 0 }]),
+        predictedCollision: predictedCollisionOf(humanContinue)
+      },
+      searchLog: searchLog.slice(0, 400),
+      major: false,
+      majorReason: null,
+      replan: null
+    };
+    decision2.parallelFutures = trace;
+    return { decision: decision2, trace };
+  }
+  function topIndexOf(p) {
+    let t = 0;
+    for (let i = 1; i < p.length; i++) if (p[i] > p[t]) t = i;
+    return t;
+  }
+  function rankByPrior(probs, indices = null) {
+    const idx = indices ? indices.slice() : Array.from({ length: STRATEGY_COUNT }, (_, i) => i);
+    return idx.sort((a, b) => probs[b] - probs[a] || a - b);
+  }
+  function coverageIndices(worldState, probs) {
+    const classes = /* @__PURE__ */ new Map();
+    for (const i of rankByPrior(probs)) {
+      const c = DIRECTION_OF_INDEX[i];
+      if (c === "reverse") {
+        const hz = worldState.hazards ?? {};
+        const centerFree = (worldState.corridors ?? []).find((x) => x.id === "CENTER")?.freeDistanceM ?? 99;
+        if (worldState.ego.speed > 4.2 || hz.forbidReverse || !(hz.allForwardSealed || centerFree < 9)) continue;
+      }
+      if (!classes.has(c)) classes.set(c, i);
+    }
+    return [...classes.values()];
+  }
+  var isNum3, fin3, sat013, PF_ARCHITECTURE_ID, PF_DEFAULT_CONFIG, DIRECTION_OF_INDEX, PF_PRIOR_FEATURE_DIM, PHASE_NAMES, _traceSerial;
+  var init_parallel_futures_core = __esm({
+    "src/reinforcement/parallel-futures-core.js"() {
+      init_config();
+      init_geometry();
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_contracts();
+      isNum3 = Number.isFinite;
+      fin3 = (v3, d = 0) => isNum3(v3) ? v3 : d;
+      sat013 = (v3) => isNum3(v3) ? v3 < 0 ? 0 : v3 > 1 ? 1 : v3 : 0;
+      PF_ARCHITECTURE_ID = "parallel-futures-adaptive";
+      PF_DEFAULT_CONFIG = Object.freeze({
+        predictor: "learned",
+        maxAlternateParticipants: 4,
+        // Modelled planning cost (deterministic; reported next to measured wall time). Calibrated on development
+        // frames: ~0.22 ms + 0.06 ms per tracked participant/occlusion zone per full rollout, plus the GRU
+        // guidance, selection, no-intervention counterfactual bookkeeping and trace construction overhead. A critic
+        // tail value runs the mirror-equivariant GRU twice (~0.75 ms; regression over sequential decisions gave
+        // ~3.2-3.5 rollout units per value call); `valueCallReserve` calls are kept inside the deadline.
+        costModel: Object.freeze({ overheadMs: 2.2, rolloutBaseMs: 0.22, rolloutPerParticipantMs: 0.06, prefixMs: 0.05, valueMs: 0.75 }),
+        valueCallReserve: 3,
+        deadlineMs: 1e3 / 60,
+        budgets: Object.freeze({
+          simple: Object.freeze({ min: 2, initial: 3, max: 5 }),
+          moderate: Object.freeze({ min: 3, initial: 5, max: 12 }),
+          complex: Object.freeze({ min: 6, initial: 8, max: 22 }),
+          extreme: Object.freeze({ min: 8, initial: 10, max: 30 })
+        }),
+        uncertaintyBonusFutures: 4,
+        diversityBonusFutures: 2,
+        branching: Object.freeze({ minSpread: PF_UNCERTAINTY_THRESHOLDS.uncertainSpread, branchTimesS: Object.freeze([0.45, 0.65]), maxBranchesPerTrunk: 3 }),
+        prefixHorizonS: 0.6,
+        fixedFutures: null,
+        learning: Object.freeze({ useRlPrior: true, useLearnedPrior: true, useValue: true, useDepthHead: true, selectionTerms: true }),
+        priorWeight: 0.03,
+        // The prior is a selection tie-breaker, never a risk override: the penalty is capped at priorWeight * priorLogCap.
+        priorLogCap: 1,
+        // Weight of the PPO policy prior in the proposal mixture when the Futures Prior Network is loaded. The
+        // network already receives the PPO probabilities as input features; on development seeds its own prior
+        // matched the large-budget reference better than the 0.4/0.6 mixture (see docs/PARALLEL_FUTURES.md).
+        rlPriorMix: 0,
+        valueWeight: 0.05,
+        traceParticipantCandidates: 6,
+        traceParticipantsPerCandidate: 6,
+        // Optional periodic re-observation of a committed Parallel Futures plan (s); null keeps trigger-only replanning.
+        // 0.25 s (4 Hz) re-plans from the latest legal estimate so that a betrayed promise is answered without
+        // waiting for an imminent-violation trigger; calibrated on development seeds only.
+        periodicReplanS: 0.25
+      });
+      DIRECTION_OF_INDEX = Object.freeze(
+        RECOVERY_STRATEGY_CATALOG.map((s) => {
+          if (s.family === "reverse") return "reverse";
+          if (s.family === "minimum-risk") return "min-risk";
+          const lat = s.lateralOffsetM ?? 0;
+          if (lat > 0.2) return "left";
+          if (lat < -0.2) return "right";
+          if (s.family === "brake") return "brake";
+          if (s.family === "decelerate") return "decelerate";
+          return "maintain";
+        })
+      );
+      PF_PRIOR_FEATURE_DIM = 48 + 12 + STRATEGY_COUNT + 1;
+      PHASE_NAMES = ["immediate", "capture", "stabilize"];
+      _traceSerial = 0;
+    }
+  });
+
+  // src/reinforcement/parallel-futures.js
+  function createParallelFuturesCandidate(engine, options2 = {}) {
+    if (!engine || typeof engine.searchFutures !== "function") throw new TypeError("Parallel Futures needs an engine with searchFutures()");
+    const config = resolvePfConfig(options2.config ?? {});
+    const id2 = options2.id ?? `parallel-futures-${engine.ENGINE_ID}`;
+    return Object.freeze({
+      id: id2,
+      name: `Parallel Futures \u2014 adaptive counterfactual search (${engine.ENGINE_ID})`,
+      usesRolloutSearch: true,
+      engineId: engine.ENGINE_ID,
+      config,
+      decide(worldState, context = {}) {
+        const t0 = now3();
+        const ctx = options2.futuresPrior && !context.futuresPrior ? { ...context, futuresPrior: options2.futuresPrior } : context;
+        const res = engine.searchFutures(worldState, ctx, config);
+        const selection = selectFuture(res.evaluator, res.futures, res.guidance, { previousStrategyIndex: context.previousStrategyIndex });
+        const { decision: decision2, trace } = finalizeParallelFuturesDecision({
+          worldState,
+          evaluator: res.evaluator,
+          futures: res.futures,
+          selection,
+          complexity: res.complexity,
+          budget: res.budget,
+          guidance: res.guidance,
+          engine: engine.ENGINE_ID,
+          stopReason: res.stopReason,
+          searchLog: res.searchLog ?? [],
+          planningWallMs: 0
+        });
+        const wall2 = now3() - t0;
+        trace.timing.planningWallMs = pfRound(wall2, 3);
+        decision2.computeMs = pfRound(wall2, 2);
+        decision2.candidateId = id2;
+        if (typeof options2.onTrace === "function") options2.onTrace(trace, decision2);
+        return decision2;
+      }
+    });
+  }
+  var now3;
+  var init_parallel_futures = __esm({
+    "src/reinforcement/parallel-futures.js"() {
+      init_parallel_futures_core();
+      init_parallel_futures_contracts();
+      now3 = () => typeof performance !== "undefined" ? performance.now() : Date.now();
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-cem.js
+  var parallel_futures_search_cem_exports = {};
+  __export(parallel_futures_search_cem_exports, {
+    ENGINE_ID: () => ENGINE_ID,
+    searchFutures: () => searchFutures
+  });
+  function sampler({ tick, ego }) {
+    let state = tick | 0;
+    for (const v3 of [ego.x, ego.z, ego.heading]) {
+      state = Math.imul(state ^ Math.round(v3 * 1e4), 2654435761);
+      state ^= state >>> 16;
+    }
+    if (!state) state = 1831565813;
+    return () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 4294967296;
+    };
+  }
+  function draw(modes2, random3) {
+    let u = random3();
+    for (const m of modes2) {
+      u -= m.p;
+      if (u < 0) return m;
+    }
+    return modes2[modes2.length - 1];
+  }
+  function roadBounds({ road: road4, surface: surface2, ego }) {
+    const grip = clamp2(surface2?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2);
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - grip);
+    return road4?.known ? [Math.max(0, road4.leftMarginM - curb), Math.max(0, road4.rightMarginM - curb)] : [6.5, 6.5];
+  }
+  function anchorOrder(world2, context, prior, ranked, coverage, complexity) {
+    const hz = world2.hazards ?? {};
+    const front = (hz.frontTtcS ?? 6) < 2.8 || hz.centerBlocked || hz.vruInPath;
+    const lane2 = front && !hz.forbidHardBrake ? EMERGENCY_BRAKING_STRATEGY_INDEX : front || complexity.occludedZones ? DECEL : MAINTAIN_STRATEGY_INDEX;
+    const allowed = new Set(ranked);
+    const order = /* @__PURE__ */ new Map();
+    const priorOrigin = prior.source === "uniform" ? "coverage" : prior.source === "futures-prior" ? "learned-prior" : "rl-prior";
+    const add = (i, origin = "coverage") => {
+      if (allowed.has(i) && !order.has(i)) order.set(i, { index: i, origin });
+    };
+    add(lane2);
+    if (prior.source === "futures-prior" || prior.source === "gru+futures-prior") {
+      for (const i of ranked.slice(0, LEARNED_LEAD_ANCHORS)) add(i, priorOrigin);
+    }
+    add(ranked[0], priorOrigin);
+    if (complexity.level === "simple") add(front ? DECEL : MAINTAIN_STRATEGY_INDEX);
+    if (ranked[0] === lane2) add(front ? MAINTAIN_STRATEGY_INDEX : DECEL);
+    for (const i of coverage) if (Math.abs(RECOVERY_STRATEGY_CATALOG[i].lateralOffsetM) > 0.2) add(i);
+    add(DECEL);
+    if (front) for (const i of rankByPrior(prior.probs, COMBINED)) add(i);
+    add(context.previousStrategyIndex, "warm-start");
+    add(MAINTAIN_STRATEGY_INDEX);
+    add(EMERGENCY_BRAKING_STRATEGY_INDEX);
+    add(MINIMUM_RISK_STRATEGY_INDEX, "fallback");
+    if (coverage.includes(REVERSE_STRATEGY_INDEX)) add(REVERSE_STRATEGY_INDEX);
+    for (const i of ranked) add(i, priorOrigin);
+    return [...order.values()];
+  }
+  function mixture(indices, probs, centre) {
+    const sum = indices.reduce((s, i) => s + probs[i], 0);
+    return indices.map((index) => {
+      const p0 = 0.45 / indices.length + 0.55 * (sum > 0 ? probs[index] / sum : 1 / indices.length);
+      return { index, p0, p: p0, ...centre?.(index) };
+    });
+  }
+  function centres(index, bounds2, switchS = 0.6) {
+    return [switchS, Math.min(Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM), roomFor(index, bounds2)), 1, 1, 1];
+  }
+  function lateralPrimitive(index, shift2, bounds2) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    if (base.lateralOffsetM === 0) return base;
+    const target3 = Math.sign(base.lateralOffsetM) * shift2;
+    const second = isNum4(base.secondOffsetM) ? clamp2(base.secondOffsetM, -bounds2[1], bounds2[0]) : void 0;
+    if (target3 === base.lateralOffsetM && second === base.secondOffsetM) return base;
+    return { ...base, lateralOffsetM: target3, secondOffsetM: second, variantOf: index, id: `${base.id}~cem${target3.toFixed(2)}` };
+  }
+  function primitiveKey(strategy, params) {
+    const noBrakeTrim = strategy.index === MAINTAIN_STRATEGY_INDEX || strategy.index === REVERSE_STRATEGY_INDEX;
+    const steer = strategy.phase1.steerBias === 0 || strategy.index === REVERSE_STRATEGY_INDEX ? 1 : params.steerScale ?? 1;
+    return `${strategy.index}/${strategy.lateralOffsetM}/${strategy.secondOffsetM ?? ""}/${steer}/${noBrakeTrim ? 1 : params.brakeScale ?? 1}`;
+  }
+  function programKey(f) {
+    const segments = f.strategy.segments;
+    if (!segments) return primitiveKey(f.strategy, f.params);
+    return segments.map((s) => `${s.startS}:${primitiveKey(s.strategy, s.params)}`).join("|");
+  }
+  function variant(mode, bounds2, brakeScale, steerScale, shift2, prior) {
+    const { index } = mode;
+    const offset3 = Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM);
+    const room = roomFor(index, bounds2);
+    const lateralDeltaM = offset3 > 0 && room >= 0.8 ? Math.max(0.8, shift2) - offset3 : 0;
+    const f = variantFuture(index, { lateralDeltaM, steerScale, brakeScale }, { origin: "sample", prior: prior.probs[index], priority: mode.p });
+    return { f, x: [mode.mean[0], Math.min(Math.abs(f.strategy.lateralOffsetM), room), brakeScale, steerScale, 1], index, head: null };
+  }
+  function makeSample(mode, heads2, bounds2, random3, minSwitchS, prior, urgentRear) {
+    const { index, mean, sigma, sequenceP } = mode;
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const room = roomFor(index, bounds2);
+    const lateral2 = base.lateralOffsetM !== 0;
+    const isSequence = index !== REVERSE_STRATEGY_INDEX && (!lateral2 || room > 0.2) && random3() < sequenceP;
+    const noise = (i) => mean[i] + sigma[i] * ((random3() + random3() + random3()) * 2 - 3);
+    const brakeScale = clamp2(hundredth(noise(2)), 0.48, 1.45);
+    const steerScale = lateral2 ? clamp2(hundredth(noise(3)), 0.65, 1.3) : 1;
+    const shift2 = lateral2 ? clamp2(hundredth(noise(1)), Math.min(room, isSequence ? 0.25 : 0.8), room) : 0;
+    const meta = { origin: "sample", prior: prior.probs[index], priority: mode.p };
+    if (!isSequence) return variant(mode, bounds2, brakeScale, steerScale, shift2, prior);
+    const drawnHead = draw(heads2, random3).index;
+    const head2 = urgentRear && lateral2 && Math.abs(RECOVERY_STRATEGY_CATALOG[drawnHead].lateralOffsetM) <= 0.2 ? COMBINED[base.lateralOffsetM > 0 ? 0 : 1] : drawnHead;
+    const switchS = clamp2(Math.round(noise(0) * 20) / 20, minSwitchS, 1.1);
+    const headBrake = head2 === MAINTAIN_STRATEGY_INDEX ? 1 : clamp2(hundredth(noise(4)), 0.45, 1.45);
+    const headStrategy = lateralPrimitive(head2, Math.min(Math.abs(RECOVERY_STRATEGY_CATALOG[head2].lateralOffsetM), roomFor(head2, bounds2)), bounds2);
+    const tailStrategy = lateralPrimitive(index, shift2, bounds2);
+    const f = sequenceFuture([
+      { strategy: headStrategy, startS: 0, params: { brakeScale: headBrake } },
+      { strategy: tailStrategy, startS: switchS, params: { brakeScale, steerScale } }
+    ], meta);
+    return { f, x: [switchS, shift2, brakeScale, steerScale, headBrake], index, head: head2 };
+  }
+  function refit(modes2, heads2, elites, samples) {
+    const total = elites.length * (elites.length + 1) / 2;
+    const adapted = [];
+    for (let i = 0; i < elites.length; i++) {
+      const sample = samples.get(elites[i]);
+      if (sample) adapted.push({ ...sample, w: (elites.length - i) / total });
+    }
+    const headTotal = adapted.reduce((s, a) => s + (heads2.some((h) => h.index === a.head) ? a.w : 0), 0);
+    for (const h of heads2) {
+      let w = 0;
+      for (const a of adapted) if (a.head === h.index) w += a.w;
+      h.p = headTotal > 0 ? 0.38 * h.p0 + 0.62 * w / headTotal : h.p0;
+    }
+    const mass2 = adapted.reduce((s, a) => s + a.w, 0);
+    for (const m of modes2) {
+      const hits = adapted.filter((a) => a.index === m.index);
+      const w = hits.reduce((s, a) => s + a.w, 0);
+      m.p = mass2 > 0 ? 0.4 * m.p0 + 0.6 * w / mass2 : m.p0;
+      if (!w) continue;
+      const ws = hits.reduce((s, a) => s + (a.head === null ? 0 : a.w), 0);
+      m.sequenceP = clamp2(0.65 * m.sequenceP + 0.35 * ws / w, 0.3, 0.78);
+      for (let j = 0; j < m.mean.length; j++) {
+        const seqOnly = j === 0 || j === 4;
+        const wDim = seqOnly ? ws : w;
+        if (!wDim) continue;
+        let mean = 0;
+        for (const a of hits) if (!seqOnly || a.head !== null) mean += a.w * a.x[j] / wDim;
+        let variance = 0;
+        for (const a of hits) if (!seqOnly || a.head !== null) variance += a.w * (a.x[j] - mean) ** 2 / wDim;
+        m.mean[j] += 0.7 * (mean - m.mean[j]);
+        m.sigma[j] = clamp2(0.64 * m.sigma[j] + 0.36 * Math.sqrt(variance), MIN_SIGMA[j], SIGMA[j]);
+      }
+    }
+  }
+  function selectElites(evaluator, guidance, previousStrategyIndex) {
+    const evaluated = evaluator.state.evaluated;
+    const selection = selectFuture(evaluator, evaluated, guidance, { previousStrategyIndex });
+    const best = selection.selectedFuture;
+    const limit = Math.min(4, Math.max(2, Math.ceil(evaluated.length * 0.3)));
+    const elites = [best];
+    if (selection.tier === 3) {
+      const rest = evaluated.filter((f) => f !== best);
+      while (rest.length && elites.length < limit) {
+        const { selected } = selectBestRollout(rest.map((f) => f.rollout));
+        const i = rest.findIndex((f) => f.rollout === selected);
+        elites.push(rest[i]);
+        rest.splice(i, 1);
+      }
+    } else {
+      const positions = evaluated.slice().sort((a, b) => a.score - b.score || a.evaluationOrder - b.evaluationOrder);
+      for (const f of positions) {
+        if (elites.length >= limit) break;
+        if (f !== best && (selection.tier === 1 ? f.rollout.accepted : f.rollout.hardViolations.length === 0)) elites.push(f);
+      }
+    }
+    return elites;
+  }
+  function searchFutures(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const guidance = { gru, learned, prior };
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    const futures = [];
+    const searchLog = [];
+    const visited = /* @__PURE__ */ new Map();
+    const log2 = (op, f, detail) => {
+      if (searchLog.length < (op === "stop" ? 200 : 199)) {
+        searchLog.push({ step: searchLog.length, op, candidateId: f?.id ?? null, detail });
+      }
+    };
+    const cap = Math.max(40, budget.maxFutures);
+    const fits2 = (extra, evaluations) => evaluator.modeledLatencyMs + extra + (1 + evaluations) * budget.modeledRolloutMs <= budget.workBudgetMs + 1e-9;
+    const consider = (f) => {
+      evaluator.assignId(f);
+      futures.push(f);
+      log2("propose", f, f.strategy.id);
+      if (evaluator.exhausted()) return false;
+      const key3 = !budget.fixed && f.origin !== "branch" ? programKey(f) : null;
+      const safeIncumbent = evaluator.incumbent?.rollout.hardViolations.length === 0;
+      const needed = Math.max(1, budget.minFutures - evaluator.usedFutures);
+      const equivalent = key3 !== null && visited.get(key3);
+      if (safeIncumbent && equivalent) {
+        evaluator.markDominated(f, `duplicate-program-${equivalent}`);
+        log2("prune", f, f.pruneReason);
+        return false;
+      }
+      if (!budget.fixed && safeIncumbent && fits2(config.costModel.prefixMs, needed)) {
+        const pruned = evaluator.pruneIfDominated(f);
+        log2("prefix", f, f.prefix.guaranteedHardViolation ? "hard-violation" : "no-exact-dominance");
+        if (pruned) {
+          log2("prune", f, f.pruneReason);
+          return false;
+        }
+      }
+      if (evaluator.exhausted()) return false;
+      evaluator.evaluate(f);
+      if (key3 !== null) visited.set(key3, f.id);
+      log2("evaluate", f, `${f.strategy.id} (${f.rollout.accepted ? "accepted" : "rejected"})`);
+      return true;
+    };
+    const coverage = coverageIndices(worldState, prior.probs);
+    const ranked = rankByPrior(prior.probs).filter((i) => i !== REVERSE_STRATEGY_INDEX || coverage.includes(i));
+    const anchors = anchorOrder(worldState, context, prior, ranked, coverage, complexity);
+    const bounds2 = roadBounds(worldState);
+    const hz = worldState.hazards ?? {};
+    const frontTtc = hz.frontTtcS ?? 6;
+    const rearTtc = hz.rearTtcS ?? 6;
+    const frontPressure = frontTtc < 2.8 || hz.vruInPath || hz.cutInThreat;
+    const rearPressure = rearTtc < 2 || hz.forbidHardBrake;
+    const urgentRear = rearTtc < Math.min(1.35, frontTtc - 0.2);
+    const deep = config.learning.useDepthHead === false ? null : learned?.deepSearchProb ?? null;
+    const branchTimes = config.branching.branchTimesS.filter((t) => isNum4(t) && t > 0 && t < DEFAULT_HORIZON_S).sort((a, b) => a - b);
+    const minSwitchS = budget.branchingAllowed && branchTimes[0] <= 1.1 ? Math.max(0.3, branchTimes[0]) : 0.3;
+    const random3 = sampler(worldState);
+    const samples = /* @__PURE__ */ new Map();
+    const valueChecked = /* @__PURE__ */ new Set();
+    let modes2;
+    let heads2;
+    let anchor = 0;
+    let branchDone = false;
+    let round = 0;
+    let lastBest = null;
+    let lastRisk = Infinity;
+    let stagnant = 0;
+    let stopReason2 = "no-candidates";
+    const extraDepth = deep !== null && deep >= 0.65 ? 1 : 0;
+    const branchLimit = Math.min(config.branching.maxBranchesPerTrunk, deep !== null && deep < 0.25 ? 1 : 2 + extraDepth);
+    const maxRounds = MAX_ROUNDS[complexity.level] + extraDepth + (complexity.uncertainty >= 0.45 ? 1 : 0);
+    const initial = Math.min(budget.maxFutures, budget.fixed ? STRATIFIED_BATCH[complexity.level] : complexity.level === "simple" ? budget.minFutures : budget.initialFutures);
+    const addAnchor = () => {
+      const { index, origin } = anchors[anchor++];
+      const f = catalogFuture(index, { origin, prior: prior.probs[index] });
+      if (consider(f)) samples.set(f, { x: centres(index, bounds2), index, head: null });
+    };
+    const elitesWithValue = () => {
+      const elites = selectElites(evaluator, guidance, context.previousStrategyIndex);
+      let hasValue = false;
+      if (config.learning.useValue !== false && gru.pc?.policy) {
+        const need = Math.max(0, budget.minFutures - evaluator.usedFutures);
+        for (const f of elites.slice(0, 3)) {
+          if (valueChecked.has(f) || !fits2(config.costModel.valueMs, need)) continue;
+          valueChecked.add(f);
+          hasValue = isNum4(evaluator.tailValue(f, gru)) || hasValue;
+        }
+      }
+      return hasValue ? selectElites(evaluator, guidance, context.previousStrategyIndex) : elites;
+    };
+    const branch = (elites) => {
+      if (!budget.branchingAllowed || branchDone || branchLimit < 1 || evaluator.exhausted() || futures.length >= cap) return false;
+      for (const trunk of elites) {
+        if (trunk.scenarioStats.spread < config.branching.minSpread) continue;
+        const switchS = trunk.strategy.segments?.[1]?.startS ?? Infinity;
+        const available = branchTimes.filter((t) => t <= switchS + 1e-9);
+        if (!available.length) continue;
+        const time = complexity.urgency > 0.55 ? available[0] : available[available.length - 1];
+        const trunkDir = directionClass(trunk.strategy);
+        const alternates = [];
+        const dirs = /* @__PURE__ */ new Set([trunkDir]);
+        const order = rearPressure ? [...rankByPrior(prior.probs, COMBINED), ...coverage, ...ranked] : [...elites.map((f) => f.strategy.index), ...coverage, ...ranked];
+        for (const i of order) {
+          if (i === trunk.strategy.index || i === REVERSE_STRATEGY_INDEX || dirs.has(DIRECTION_OF_INDEX[i])) continue;
+          dirs.add(DIRECTION_OF_INDEX[i]);
+          alternates.push(i);
+          if (alternates.length >= Math.min(cap - futures.length, branchLimit)) break;
+        }
+        if (!alternates.length) continue;
+        const children = branchFutures(trunk, time, alternates);
+        if (!children.length) continue;
+        log2("branch", trunk, `scenario spread ${trunk.scenarioStats.spread.toFixed(3)} at ${time}s`);
+        branchDone = true;
+        for (const f of children) consider(f);
+        const info = annotateContingency([trunk, ...children]);
+        if (info) trunk.branchTimeS = time;
+        return Boolean(info);
+      }
+      return false;
+    };
+    while (evaluator.usedFutures < initial && anchor < anchors.length && !evaluator.exhausted() && futures.length < cap) {
+      addAnchor();
+    }
+    while (evaluator.usedFutures > 0) {
+      let elites = elitesWithValue();
+      if (branch(elites)) elites = elitesWithValue();
+      const best = elites[0];
+      const risk = physicalRisk(best);
+      const enough = evaluator.usedFutures >= budget.minFutures;
+      const stable = best.id === lastBest || best.rollout.accepted && Math.abs(risk - lastRisk) < 5e-3;
+      stagnant = stable ? stagnant + 1 : 0;
+      lastBest = best.id;
+      lastRisk = risk;
+      if (evaluator.usedFutures >= budget.maxFutures) {
+        stopReason2 = "budget-exhausted";
+        break;
+      }
+      if (evaluator.exhausted()) {
+        stopReason2 = "work-budget-exhausted";
+        break;
+      }
+      if (futures.length >= cap) break;
+      if (!budget.fixed && enough) {
+        const satisfices = best.rollout.accepted && risk <= budget.satisficeRisk;
+        if (satisfices && (round >= extraDepth || complexity.urgency >= 0.65)) {
+          stopReason2 = complexity.level === "simple" && round === 0 ? "trivial-safe" : "voi-converged";
+          break;
+        }
+        if (best.rollout.accepted && stagnant >= 1 + extraDepth && risk <= budget.satisficeRisk + 0.035) {
+          stopReason2 = "voi-converged";
+          break;
+        }
+        if (round >= maxRounds) {
+          stopReason2 = "max-iterations";
+          break;
+        }
+      }
+      if (!modes2) {
+        modes2 = mixture(ranked, prior.probs, (i) => ({
+          mean: centres(i, bounds2, Math.max(0.6, minSwitchS)),
+          sigma: SIGMA.slice(),
+          sequenceP: 0.55
+        }));
+        const headModes = frontPressure ? [...HEADS2.filter((i) => i !== MAINTAIN_STRATEGY_INDEX), ...COMBINED] : HEADS2;
+        heads2 = mixture(headModes.filter((i) => !RECOVERY_STRATEGY_CATALOG[i].lateralOffsetM || roomFor(i, bounds2) > 0.25), prior.probs);
+      }
+      refit(modes2, heads2, elites, samples);
+      round++;
+      const batch = Math.max(2, Math.round(2 + 5 * complexity.score + complexity.uncertainty + (deep === null ? 0 : deep - 0.5)));
+      log2("refine", best, `CEM generation ${round}, ${elites.length} elites, population ${batch}`);
+      const target3 = evaluator.usedFutures + batch;
+      if (anchor < anchors.length && (!best.rollout.accepted || budget.fixed)) addAnchor();
+      if (round === 1 && (frontPressure || urgentRear)) {
+        const axis = urgentRear ? COMBINED.find((i) => DIRECTION_OF_INDEX[i] === directionClass(best.strategy)) ?? rankByPrior(prior.probs, COMBINED).find((i) => roomFor(i, bounds2) >= 0.8) : best.strategy.index;
+        const mode = modes2.find((m) => m.index === axis);
+        const phase = RECOVERY_STRATEGY_CATALOG[mode?.index]?.phase1;
+        if (phase?.brake > 0.05 && !evaluator.exhausted() && futures.length < cap) {
+          const probe = variant(mode, bounds2, urgentRear ? 0.7 : 1.3, 1, mode.mean[1], prior);
+          if (consider(probe.f)) samples.set(probe.f, probe);
+        }
+      }
+      if (round === 1 && urgentRear && frontPressure) {
+        for (const index of rankByPrior(prior.probs, MOMENTUM)) {
+          if (evaluator.exhausted() || futures.length >= cap) break;
+          const room = roomFor(index, bounds2);
+          if (room < 1.8) continue;
+          const head2 = COMBINED[RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM > 0 ? 0 : 1];
+          const switchS = Math.max(0.35, minSwitchS);
+          const shift2 = Math.min(room, Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM));
+          const headStrategy = lateralPrimitive(head2, Math.min(shift2, Math.abs(RECOVERY_STRATEGY_CATALOG[head2].lateralOffsetM)), bounds2);
+          const tailStrategy = lateralPrimitive(index, shift2, bounds2);
+          const f = sequenceFuture([
+            { strategy: headStrategy, startS: 0, params: { brakeScale: 0.85 } },
+            { strategy: tailStrategy, startS: switchS }
+          ], { origin: "sample", prior: prior.probs[index] });
+          if (consider(f)) samples.set(f, { f, x: [switchS, shift2, 1, 1, 0.85], index, head: head2 });
+        }
+      }
+      let attempts = 0;
+      while (evaluator.usedFutures < target3 && !evaluator.exhausted() && futures.length < cap && attempts++ < 2 * batch) {
+        const sample = makeSample(draw(modes2, random3), heads2, bounds2, random3, minSwitchS, prior, urgentRear);
+        if (consider(sample.f)) samples.set(sample.f, sample);
+      }
+    }
+    if (!evaluator.usedFutures && evaluator.exhausted()) stopReason2 = "work-budget-exhausted";
+    log2("stop", null, stopReason2);
+    return { futures, stopReason: stopReason2, searchLog, evaluator, complexity, budget, guidance };
+  }
+  var ENGINE_ID, indexOf, DECEL, WAIT_LEFT, WAIT_RIGHT, COMBINED_LEFT, COMBINED_RIGHT, COMBINED, MOMENTUM, HEADS2, STRATIFIED_BATCH, MAX_ROUNDS, LEARNED_LEAD_ANCHORS, SIGMA, MIN_SIGMA, isNum4, roomFor, hundredth, physicalRisk;
+  var init_parallel_futures_search_cem = __esm({
+    "src/reinforcement/parallel-futures-search-cem.js"() {
+      init_config();
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID = "cem";
+      indexOf = (id2) => RECOVERY_STRATEGY_CATALOG.findIndex((s) => s.id === id2);
+      DECEL = indexOf("CONTROLLED_DECELERATION");
+      WAIT_LEFT = indexOf("STAGED_DELAYED_BYPASS_LEFT");
+      WAIT_RIGHT = indexOf("STAGED_DELAYED_BYPASS_RIGHT");
+      COMBINED_LEFT = indexOf("COMBINED_BRAKE_STEER_LEFT");
+      COMBINED_RIGHT = indexOf("COMBINED_BRAKE_STEER_RIGHT");
+      COMBINED = [COMBINED_LEFT, COMBINED_RIGHT];
+      MOMENTUM = [indexOf("VERIFIED_ESCAPE_LEFT_MOMENTUM"), indexOf("VERIFIED_ESCAPE_RIGHT_MOMENTUM")];
+      HEADS2 = [MAINTAIN_STRATEGY_INDEX, DECEL, EMERGENCY_BRAKING_STRATEGY_INDEX, WAIT_LEFT, WAIT_RIGHT, MINIMUM_RISK_STRATEGY_INDEX];
+      STRATIFIED_BATCH = { simple: 2, moderate: 5, complex: 8, extreme: 10 };
+      MAX_ROUNDS = { simple: 2, moderate: 3, complex: 4, extreme: 5 };
+      LEARNED_LEAD_ANCHORS = 3;
+      SIGMA = [0.22, 1.15, 0.23, 0.18, 0.25];
+      MIN_SIGMA = [0.06, 0.18, 0.07, 0.05, 0.08];
+      isNum4 = Number.isFinite;
+      roomFor = (index, bounds2) => bounds2[(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM ?? 0) < 0 ? 1 : 0];
+      hundredth = (v3) => Math.round(v3 * 100) / 100;
+      physicalRisk = (f) => Math.max(f.rollout.cumulativeRisk, f.rollout.cvar90Risk);
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-fixed.js
+  var parallel_futures_search_fixed_exports = {};
+  __export(parallel_futures_search_fixed_exports, {
+    ENGINE_ID: () => ENGINE_ID2,
+    searchFutures: () => searchFutures2
+  });
+  function searchFutures2(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    const futures = [];
+    const searchLog = [];
+    const evaluate3 = (f) => {
+      futures.push(f);
+      evaluator.evaluate(f);
+      searchLog.push({ step: searchLog.length, op: "evaluate", candidateId: f.id, detail: f.strategy.id });
+    };
+    for (const i of rankByPrior(prior.probs)) {
+      if (evaluator.usedFutures >= budget.maxFutures) break;
+      evaluate3(catalogFuture(i, { origin: prior.source === "uniform" ? "coverage" : "rl-prior", prior: prior.probs[i] }));
+    }
+    let round = 0;
+    while (evaluator.usedFutures < budget.maxFutures && round < 6) {
+      const ranked = futures.filter((f) => f.status === "evaluated" && f.depth === 0 && Math.abs(RECOVERY_STRATEGY_CATALOG[f.strategy.index]?.lateralOffsetM ?? 0) >= 0).sort((a, b) => a.rollout.hardViolations.length - b.rollout.hardViolations.length || a.baseScore - b.baseScore);
+      let added = 0;
+      for (const base of ranked.slice(0, 3)) {
+        for (const r of REFINEMENTS) {
+          if (evaluator.usedFutures >= budget.maxFutures) break;
+          const idx = base.strategy.index;
+          if (!(idx >= 0)) continue;
+          const lateral2 = Math.abs(RECOVERY_STRATEGY_CATALOG[idx].lateralOffsetM ?? 0) > 0.2;
+          if (r.lateralDeltaM && !lateral2) continue;
+          const key3 = `${idx}:${JSON.stringify(r)}:${round}`;
+          if (futures.some((f2) => f2.note === key3)) continue;
+          const scale = 1 + 0.5 * round;
+          const spec = r.lateralDeltaM ? { lateralDeltaM: r.lateralDeltaM * scale } : r.steerScale ? { steerScale: 1 + (r.steerScale - 1) * scale } : { brakeScale: 1 + (r.brakeScale - 1) * scale };
+          const f = variantFuture(idx, spec, { parentId: base.id, depth: 1, note: key3, origin: "refine" });
+          evaluate3(f);
+          added++;
+        }
+      }
+      if (!added) break;
+      round++;
+    }
+    return { futures, stopReason: "budget-exhausted", searchLog, evaluator, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID2, REFINEMENTS;
+  var init_parallel_futures_search_fixed = __esm({
+    "src/reinforcement/parallel-futures-search-fixed.js"() {
+      init_parallel_futures_core();
+      init_emergency_contracts();
+      ENGINE_ID2 = "fixed";
+      REFINEMENTS = Object.freeze([
+        { lateralDeltaM: -0.7 },
+        { lateralDeltaM: 0.7 },
+        { steerScale: 0.85 },
+        { steerScale: 1.12 },
+        { brakeScale: 0.7 },
+        { brakeScale: 1.3 }
+      ]);
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-tree.js
+  var parallel_futures_search_tree_exports = {};
+  __export(parallel_futures_search_tree_exports, {
+    ENGINE_ID: () => ENGINE_ID3,
+    TREE_DEFAULTS: () => TREE_DEFAULTS,
+    resolveTreeConfig: () => resolveTreeConfig,
+    runTreeSearch: () => runTreeSearch,
+    searchFutures: () => searchFutures3
+  });
+  function resolveTreeConfig(config = {}) {
+    const o = config.tree ?? {};
+    return {
+      ...TREE_DEFAULTS,
+      ...o,
+      widening: { ...TREE_DEFAULTS.widening, ...o.widening ?? {} },
+      stop: { ...TREE_DEFAULTS.stop, ...o.stop ?? {} }
+    };
+  }
+  function hardCost(r) {
+    const h = r.harm;
+    return (h.vru > 0 ? 0.4 : 0) + (r.physicalOverlap ? 0.25 : 0) + (h.tanker > 0 ? 0.1 : 0) + 0.15 * Math.min(1, h.societal / 60) + 0.1 * Math.min(1, r.cumulativeRisk);
+  }
+  function intrusivenessOf(strategy) {
+    if (strategy.family === SEQUENCE_FAMILY) {
+      let m = 0;
+      for (const s of strategy.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[s.strategy.family] ?? 0.05);
+      return m;
+    }
+    return STRATEGY_INTRUSIVENESS[strategy.family] ?? 0.05;
+  }
+  function reverseGate(ws, index) {
+    if (index !== REVERSE_STRATEGY_INDEX) return null;
+    const hz = ws.hazards ?? {};
+    if (ws.ego.speed > 4.2) return "reverse-above-speed-limit";
+    if (hz.forbidReverse) return "reverse-forbidden-closing-rear-traffic";
+    const centerFree = (ws.corridors ?? []).find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+    if (!(hz.allForwardSealed || centerFree < 9)) return "reverse-requires-sealed-forward-corridor";
+    return null;
+  }
+  function roadRoom(ws, side) {
+    const road4 = ws.road ?? {};
+    if (!road4.known) return 6.5;
+    const grip = clamp5(ws.surface?.gripFactor ?? ws.ego.gripFactor ?? 1, 0.3, 1.2);
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+    return Math.max(0, (side > 0 ? road4.leftMarginM : road4.rightMarginM) - curb);
+  }
+  function refinementSpecs(ws, index, rollout2) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const lat = base.lateralOffsetM ?? 0;
+    const lateral2 = Math.abs(lat) > 0.2;
+    const hasBrake = (base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05;
+    const room = lateral2 ? roadRoom(ws, Math.sign(lat)) : 0;
+    const lateralOk = (delta) => {
+      const target3 = Math.abs(lat) + delta;
+      return target3 >= 0.8 && target3 <= room + 0.35;
+    };
+    const gentle = (rollout2.stabilityRisk ?? 0) > 0.1;
+    const specs = [];
+    if (lateral2 && lateralOk(-0.7)) specs.push({ lateralDeltaM: -0.7 });
+    if (hasBrake) specs.push({ brakeScale: 1.3 });
+    if (lateral2 && gentle) specs.push({ steerScale: 0.85 });
+    if (lateral2) specs.push({ steerScale: 1.12 });
+    if (lateral2 && lateralOk(0.7)) specs.push({ lateralDeltaM: 0.7 });
+    if (lateral2 && !gentle) specs.push({ steerScale: 0.85 });
+    if (hasBrake) specs.push({ brakeScale: 0.7 });
+    return specs;
+  }
+  function trimSpec(trims, index) {
+    if (!trims) return null;
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const sideSign = Math.sign((base.lateralOffsetM ?? 0) || (base.phase1?.steerBias ?? 0)) || 1;
+    const steerScale = clamp5(1 + 0.3 * trims[0] * sideSign, 0.7, 1.3);
+    const brakeScale = clamp5(1 + 0.4 * trims[1], 0.6, 1.4);
+    return Math.abs(steerScale - 1) < 0.03 && Math.abs(brakeScale - 1) < 0.03 ? null : { steerScale, brakeScale };
+  }
+  function searchFutures3(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    return runTreeSearch({ worldState, context, config, complexity, budget, gru, learned, prior, evaluator });
+  }
+  function runTreeSearch(P) {
+    const { worldState: ws, context, config, complexity, budget, gru, learned, prior, evaluator: ev } = P;
+    const T = resolveTreeConfig(config);
+    const fixed = Boolean(budget.fixed);
+    const probs = prior.probs;
+    const priorActive = prior.source !== "uniform";
+    const prev = Number.isInteger(context.previousStrategyIndex) && context.previousStrategyIndex >= 0 ? context.previousStrategyIndex : null;
+    const deep = isNum5(learned?.deepSearchProb) ? learned.deepSearchProb : null;
+    const perRolloutMs = budget.modeledRolloutMs;
+    const valueInPlay = Boolean(gru?.pc?.policy) && config.learning.useValue !== false;
+    const valueReserveMs = valueInPlay ? T.maxValued * config.costModel.valueMs : 0;
+    const valueSlack = valueInPlay ? config.valueWeight : 0;
+    const minSpread = config.branching.minSpread * (deep === null ? 1 : deep >= 0.6 ? 0.6 : deep <= 0.2 ? 1.2 : 1);
+    const futures = [];
+    const log2 = [];
+    const logOp = (op, f, detail) => {
+      if (log2.length >= 199 && op !== "stop") return;
+      log2.push({ step: log2.length, op, candidateId: f?.id ?? null, detail });
+    };
+    let pMax = 0;
+    let topIndex = 0;
+    for (let i = 0; i < STRATEGY_COUNT; i++) {
+      if (probs[i] > pMax) {
+        pMax = probs[i];
+        topIndex = i;
+      }
+    }
+    const penaltyOfIndex = (idx) => priorActive && idx >= 0 && idx < STRATEGY_COUNT ? selectionPriorPenalty(probs, pMax, idx, config) : 0;
+    const pt = new Float64Array(STRATEGY_COUNT);
+    {
+      let sum = 0;
+      for (let i = 0; i < STRATEGY_COUNT; i++) {
+        pt[i] = priorActive ? Math.pow(Math.max(probs[i], 1e-9), 1 / T.priorTemperature) : 1;
+        if (i === prev) pt[i] *= T.warmStartBoost;
+        sum += pt[i];
+      }
+      for (let i = 0; i < STRATEGY_COUNT; i++) pt[i] /= sum;
+    }
+    let valueMean = 0;
+    let valueRange = 0;
+    const refreshValueStats = () => {
+      let n = 0;
+      let lo = Infinity;
+      let hi = -Infinity;
+      let sum = 0;
+      for (const f of futures) {
+        if (f.status !== "evaluated" || !isNum5(f.rlValue)) continue;
+        n++;
+        sum += f.rlValue;
+        if (f.rlValue < lo) lo = f.rlValue;
+        if (f.rlValue > hi) hi = f.rlValue;
+      }
+      valueMean = n > 1 ? sum / n : 0;
+      valueRange = n > 1 ? hi - lo : 0;
+    };
+    const objective = (f, withContingency = true) => {
+      const r = f.rollout;
+      let j = f.baseScore;
+      if (f.strategy.family === SEQUENCE_FAMILY) j += intrusivenessOf(f.strategy) - SEQUENCE_INTRUSIVENESS;
+      j += penaltyOfIndex(primaryIndexOf(f.strategy));
+      if (valueRange > 1e-6 && isNum5(f.rlValue) && config.learning.selectionTerms !== false) j -= config.valueWeight * clamp5((f.rlValue - valueMean) / valueRange * 2, -1, 1);
+      if (withContingency && f.contingency && isNum5(f.contingency.expectedRisk)) {
+        j += 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+      }
+      const t = tierOf(r);
+      return t === 0 ? j : t === 1 ? 1 + j : 2 + hardCost(r) + j;
+    };
+    const pool = [];
+    for (let i = 0; i < STRATEGY_COUNT; i++) pool.push({ index: i, p: pt[i], penalty: penaltyOfIndex(i), gate: reverseGate(ws, i), done: false });
+    pool.sort((a, b) => b.p - a.p || a.index - b.index);
+    const nodes = [];
+    let created = 0;
+    let rootVisits = 0;
+    let best = null;
+    let bestJ = Infinity;
+    let bestPenalty = 0;
+    const classSeen = /* @__PURE__ */ new Set();
+    const wideK = (T.widening.base + T.widening.perComplexity * complexity.score) * (deep === null ? 1 : 1 + T.widening.deepGain * (deep - 0.5) * 2);
+    const wideningLimit = (n) => Math.ceil(wideK * Math.pow(n + 1, T.widening.exponent));
+    const poolUndone = () => pool.reduce((k, e) => k + (e.done ? 0 : 1), 0);
+    const hasSafeIncumbent = () => Boolean(ev.incumbent) && ev.incumbent.rollout.hardViolations.length === 0;
+    const canEvaluate = () => {
+      if (ev.exhausted()) return false;
+      if (fixed) return true;
+      const reserve = ev.usedFutures >= budget.minFutures && best !== null && tierOf(best.rollout) <= 1 ? valueReserveMs : 0;
+      const hcReserve = ev.state.humanContinue ? 0 : perRolloutMs;
+      return ev.modeledLatencyMs + perRolloutMs + hcReserve + reserve <= budget.workBudgetMs + 1e-9;
+    };
+    const canValue = () => ev.modeledLatencyMs + config.costModel.valueMs + (ev.state.humanContinue ? 0 : perRolloutMs) <= budget.workBudgetMs + 1e-9;
+    const refreshObjective = () => {
+      refreshValueStats();
+      best = null;
+      bestJ = Infinity;
+      for (const f of futures) {
+        if (f.status !== "evaluated") continue;
+        f.J = objective(f);
+        if (f.J < bestJ - 1e-12) {
+          bestJ = f.J;
+          best = f;
+        }
+      }
+      bestPenalty = best ? penaltyOfIndex(primaryIndexOf(best.strategy)) : 0;
+      for (const n of nodes) n.J = n.future.J;
+    };
+    const addValue = (f) => {
+      if (!valueInPlay || isNum5(f.rlValue) || !canValue()) return;
+      ev.tailValue(f, gru);
+      refreshValueStats();
+    };
+    const afterEvaluate = (f) => {
+      refreshObjective();
+      if (valueInPlay && tierOf(f.rollout) === 0 && f.J <= bestJ + T.valueMargin) {
+        let valued = 0;
+        for (const x of futures) if (x.status === "evaluated" && isNum5(x.rlValue)) valued++;
+        if (valued < T.maxValued) {
+          addValue(f);
+          if (best && !isNum5(best.rlValue)) addValue(best);
+          refreshObjective();
+        }
+      }
+    };
+    const originFor = (idx) => idx === prev ? "warm-start" : prior.source === "uniform" ? "coverage" : learned ? "learned-prior" : "rl-prior";
+    const describe2 = (f) => `${tierOf(f.rollout) === 0 ? "accepted" : tierOf(f.rollout) === 1 ? "soft-only" : "hard"} risk=${f.rollout.cumulativeRisk.toFixed(3)} spread=${f.scenarioStats.spread.toFixed(2)}`;
+    const evaluateFuture = (f, op, label) => {
+      ev.assignId(f);
+      futures.push(f);
+      ev.evaluate(f);
+      rootVisits++;
+      logOp(op, f, `${label} -> ${describe2(f)}`);
+    };
+    let prefixTried = 0;
+    let prefixFlagged = 0;
+    const tryPrune = (f, mayPrune = true) => {
+      if (fixed || !mayPrune || !hasSafeIncumbent() || prefixFlagged === 0 && prefixTried >= T.prefixProbes) return false;
+      ev.assignId(f);
+      futures.push(f);
+      const p = ev.prefix(f);
+      prefixTried++;
+      if (!p.feasible) prefixFlagged++;
+      logOp("prefix", f, `${p.reasons.join("+") || "clear"} (${p.horizonS.toFixed(2)} s)`);
+      if (ev.pruneIfDominated(f, { allowLikely: T.allowLikelyPrefix })) {
+        logOp("prune", f, f.pruneReason);
+        return true;
+      }
+      futures.pop();
+      return false;
+    };
+    for (const e of pool) {
+      if (!e.gate) continue;
+      e.done = true;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: e.p });
+      ev.markDominated(f, `infeasible-${e.gate}`);
+      futures.push(f);
+      logOp("prune", f, f.pruneReason);
+    }
+    const expandProgram = (e, score2) => {
+      e.done = true;
+      created++;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: score2 });
+      if (tryPrune(f, ev.usedFutures + poolUndone() >= budget.minFutures)) return null;
+      if (!canEvaluate()) {
+        ev.assignId(f);
+        futures.push(f);
+        return "unaffordable";
+      }
+      ev.assignId(f);
+      logOp("propose", f, `${f.strategy.id} P=${e.p.toFixed(3)} score=${score2.toFixed(3)}`);
+      evaluateFuture(f, "evaluate", f.strategy.id);
+      classSeen.add(DIRECTION_OF_INDEX[e.index]);
+      nodes.push({ index: e.index, future: f, p: e.p, N: 1, J: f.J ?? 0, children: [], mode: null, tb: null, variantsUsed: 0, variantSpecs: null });
+      afterEvaluate(f);
+      return f;
+    };
+    const branchTimes = config.branching.branchTimesS;
+    const uncertaintyBranchTime = () => complexity.minTtcS < T.earlyBranchTtcS ? branchTimes[0] : branchTimes[branchTimes.length - 1];
+    const rescueBranchTime = branchTimes[0];
+    const unsafeIncumbent = () => !best || tierOf(best.rollout) === 2;
+    const contCount = (n) => n.children.reduce((k, c) => k + (c.kind === "cont" ? 1 : 0), 0);
+    const rescueGapS = (n) => {
+      const r = n.future.rollout;
+      let first = Infinity;
+      for (const im of r.harm.impacts ?? []) first = Math.min(first, (im.step ?? 999) * (r.dt ?? 0.05));
+      return Number.isFinite(first) ? first - rescueBranchTime : 1;
+    };
+    const rescueRank = (n) => {
+      const gap = rescueGapS(n);
+      return nodes.reduce((k, m) => {
+        if (m === n || tierOf(m.future.rollout) !== 2) return k;
+        const g = rescueGapS(m);
+        return k + (g > gap + 1e-9 || Math.abs(g - gap) <= 1e-9 && m.future.J < n.future.J - 1e-12 ? 1 : 0);
+      }, 0);
+    };
+    const branchMode = (n) => {
+      if (fixed || !budget.branchingAllowed || budget.maxDepth < 2) return null;
+      if (contCount(n) >= config.branching.maxBranchesPerTrunk) return null;
+      if (tierOf(n.future.rollout) <= 1) {
+        if (n.future.scenarioStats.spread < minSpread || n.future.J > bestJ + T.branchMargin) return null;
+        return "uncertainty";
+      }
+      if (!unsafeIncumbent() || rescueGapS(n) < RESCUE_MIN_GAP_S || rescueRank(n) >= T.rescueTrunks) return null;
+      return "rescue";
+    };
+    const estimateCont = (n, c) => {
+      const rt = n.future.rollout;
+      const rc = c.future.rollout;
+      if (n.mode === "uncertainty") {
+        if (!rt._scenarioRisk || !rc._scenarioRisk || rc._scenarioRisk.length !== rt._scenarioRisk.length) return n.future.J;
+        const w = rt._scenarioWeights;
+        let exp = 0;
+        for (let s = 0; s < rt._scenarioRisk.length; s++) {
+          let m = rt._scenarioRisk[s];
+          if (rc._scenarioRisk[s] < m) m = rc._scenarioRisk[s];
+          for (const k of n.children) if (k.kind === "cont" && k.future.status === "evaluated" && k.future.rollout._scenarioRisk[s] < m) m = k.future.rollout._scenarioRisk[s];
+          exp += w[s] * m;
+        }
+        const shrink = exp / Math.max(rt.cumulativeRisk, 1e-6);
+        return objective(n.future, false) + 0.5 * (exp - rt.cumulativeRisk) + 0.5 * (rt.cvar90Risk * shrink - rt.cvar90Risk) + Math.max(0, intrusivenessOf(c.future.strategy) - intrusivenessOf(n.future.strategy));
+      }
+      const pi = Math.min(0.5, rescueProbability(rescueGapS(n)) * (c.future.strategy.family === "brake" ? 2.5 : 0.8));
+      return pi * Math.min(0.35, n.future.J) + (1 - pi) * n.future.J;
+    };
+    const incumbentUnsatisfied = () => best !== null && tierOf(best.rollout) === 0 && riskPartOf(best.rollout) > budget.satisficeRisk;
+    const ensureVariantSpecs = (n) => {
+      if (n.variantSpecs !== null) return n.variantSpecs;
+      n.variantSpecs = [];
+      const trim = priorActive && n.index === topIndex ? trimSpec(gru?.trims, n.index) : null;
+      if (trim) n.variantSpecs.push({ ...trim, rlTrim: true });
+      for (const s of refinementSpecs(ws, n.index, n.future.rollout)) n.variantSpecs.push(s);
+      return n.variantSpecs;
+    };
+    const refinable = (n, forced) => {
+      if (n.variantsUsed >= (fixed || forced ? 99 : T.maxVariantsPerNode)) return false;
+      const t = tierOf(n.future.rollout);
+      let wanted = fixed || forced;
+      if (!wanted && t === 0 && incumbentUnsatisfied()) {
+        wanted = n.future.J - T.variantPotential * riskPartOf(n.future.rollout) <= bestJ + T.variantMargin;
+      }
+      if (!wanted && t > 0) wanted = n.future.J <= bestJ + 0.02;
+      return wanted && ensureVariantSpecs(n).length > 0;
+    };
+    const bestChild = (n, forced) => {
+      let out = null;
+      const mode = branchMode(n);
+      if (mode) {
+        n.mode = mode;
+        if (n.tb === null) n.tb = mode === "uncertainty" ? uncertaintyBranchTime() : rescueBranchTime;
+        const used = /* @__PURE__ */ new Set();
+        for (const c of n.children) if (c.kind === "cont") used.add(c.index);
+        for (const c of nodes) {
+          if (c === n || c.index === n.index || used.has(c.index) || c.index === REVERSE_STRATEGY_INDEX) continue;
+          if (mode === "uncertainty" && tierOf(c.future.rollout) === 2) continue;
+          const j = estimateCont(n, c);
+          if (!out || j < out.j - 1e-12) out = { kind: "cont", index: c.index, j, node: n };
+        }
+      }
+      if (refinable(n, forced)) {
+        const j = n.future.J - T.variantGain;
+        if (!out || j < out.j - 1e-12) out = { kind: "variant", spec: n.variantSpecs[0], j, node: n };
+      }
+      return out;
+    };
+    const annotateGroup = (n) => {
+      const kids = n.children.filter((k) => k.kind === "cont" && k.future.status === "evaluated").map((k) => k.future);
+      const first = annotateContingency([n.future, ...kids]);
+      if (!first) return;
+      const used = new Set(first.chooser.filter((id2) => id2 !== null));
+      const retained = kids.filter((k) => used.has(k.id));
+      for (const k of kids) if (!used.has(k.id)) k.contingency = null;
+      if (retained.length === kids.length) return;
+      if (retained.length === 0) n.future.contingency = null;
+      else annotateContingency([n.future, ...retained]);
+    };
+    const expandChild = (n, child, score2) => {
+      let f;
+      if (child.kind === "cont") {
+        [f] = branchFutures(n.future, n.tb, [child.index], { origin: n.mode === "uncertainty" ? "branch" : "tree-expansion", prior: probs[child.index], priority: score2 });
+        if (!f) {
+          n.children.push({ kind: "cont", index: child.index, future: { status: "pruned" } });
+          return null;
+        }
+      } else {
+        const { rlTrim, ...params } = n.variantSpecs.shift();
+        n.variantsUsed++;
+        f = variantFuture(n.index, params, { parentId: n.future.id, depth: (n.future.depth ?? 0) + 1, origin: rlTrim ? "rl-trim" : "refine", prior: probs[n.index], priority: score2 });
+      }
+      const entry2 = { kind: child.kind, index: child.index ?? n.index, future: f };
+      if (tryPrune(f)) {
+        n.children.push(entry2);
+        return null;
+      }
+      if (!canEvaluate()) {
+        ev.assignId(f);
+        futures.push(f);
+        return "unaffordable";
+      }
+      ev.assignId(f);
+      logOp("propose", f, `${child.kind} ${f.strategy.id} est=${child.j.toFixed(3)} score=${score2.toFixed(3)}`);
+      evaluateFuture(f, child.kind === "cont" ? "branch" : "refine", f.strategy.id);
+      n.N++;
+      n.children.push(entry2);
+      if (child.kind === "cont" && n.mode === "uncertainty") annotateGroup(n);
+      afterEvaluate(f);
+      return f;
+    };
+    const newProgramEstimate = (e) => {
+      if (!best) return 0;
+      const t = tierOf(best.rollout);
+      if (t === 0) {
+        const optimism = clamp5(T.fpuSlope * (riskPartOf(best.rollout) - budget.satisficeRisk), -T.fpuAccepted, T.fpuMax);
+        return bestJ + (e.penalty - bestPenalty) - optimism;
+      }
+      return bestJ - (t === 1 ? T.fpuSoft : T.fpuHard);
+    };
+    const selectSlot = (forced) => {
+      const sqrtN = Math.sqrt(rootVisits + 1);
+      let slot = null;
+      let bestScore = -Infinity;
+      const allowed = Math.max(1, wideningLimit(rootVisits) - created);
+      let taken = 0;
+      for (const e of pool) {
+        if (e.done) continue;
+        if (taken++ >= allowed) break;
+        const s = -newProgramEstimate(e) + T.cPuct * e.p * sqrtN + (classSeen.has(DIRECTION_OF_INDEX[e.index]) ? 0 : T.diversityBonus);
+        if (s > bestScore + 1e-12) {
+          bestScore = s;
+          slot = { type: "new", entry: e, score: s };
+        }
+      }
+      for (const n of nodes) {
+        const c = bestChild(n, forced);
+        if (!c) continue;
+        const s = -c.j + T.cPuct * n.p * T.childShare * sqrtN / (1 + n.N);
+        if (s > bestScore + 1e-12) {
+          bestScore = s;
+          slot = { type: "child", node: n, child: c, score: s };
+        }
+      }
+      return slot;
+    };
+    const programBound = (e) => (STRATEGY_INTRUSIVENESS[RECOVERY_STRATEGY_CATALOG[e.index].family] ?? 0.05) + e.penalty - (e.index === prev ? CONTINUITY_CREDIT : 0) - valueSlack;
+    const dominated = (e) => programBound(e) >= bestJ + valueSlack + T.boundMargin;
+    const heuristicFloor = deep === null ? budget.initialFutures : clamp5(Math.round(budget.initialFutures * (0.6 + 0.8 * deep)), budget.minFutures, budget.maxFutures);
+    const deepNeed = () => deep !== null && deep >= 0.6 && ev.usedFutures < heuristicFloor;
+    const stopCheck = () => {
+      const used = ev.usedFutures;
+      if (used < budget.minFutures || !best || tierOf(best.rollout) !== 0) return null;
+      const r = best.rollout;
+      const riskPart = riskPartOf(r);
+      const certain = best.scenarioStats.spread < minSpread;
+      const structural = nodes.some((n) => branchMode(n) !== null);
+      const label = complexity.level === "simple" && riskPart <= budget.satisficeRisk ? "trivial-safe" : "tree-converged";
+      let allBounded = true;
+      for (const e of pool) {
+        if (!e.done && !dominated(e)) {
+          allBounded = false;
+          break;
+        }
+      }
+      if (allBounded && !structural && !nodes.some((n) => refinable(n, deepNeed()))) {
+        return { reason: label, detail: `bound: ${poolUndone()} unexpanded programs cannot beat J=${bestJ.toFixed(3)}` };
+      }
+      if (used < heuristicFloor) return null;
+      if (riskPart <= T.stop.floorRisk && certain) return { reason: label, detail: `risk floor ${riskPart.toFixed(4)}` };
+      if (!certain && structural) return null;
+      if (r.cumulativeRisk <= budget.satisficeRisk * T.stop.cumMult && r.cvar90Risk <= budget.satisficeRisk * T.stop.cvarMult) {
+        return { reason: label, detail: `satisficed: risk ${r.cumulativeRisk.toFixed(3)} <= ${(budget.satisficeRisk * T.stop.cumMult).toFixed(3)}` };
+      }
+      return null;
+    };
+    let stopReason2 = null;
+    let stopDetail = "";
+    for (let iter = 0; iter < T.maxIterations; iter++) {
+      if (!canEvaluate()) {
+        stopReason2 = ev.usedFutures >= budget.maxFutures ? "budget-exhausted" : "work-budget-exhausted";
+        break;
+      }
+      if (!fixed) {
+        const s = stopCheck();
+        if (s) {
+          stopReason2 = s.reason;
+          stopDetail = s.detail;
+          break;
+        }
+      }
+      const slot = selectSlot(ev.usedFutures < budget.minFutures || deepNeed());
+      if (!slot) {
+        stopReason2 = ev.usedFutures > 0 ? "tree-converged" : "no-candidates";
+        stopDetail = "no expandable child left";
+        break;
+      }
+      const res = slot.type === "new" ? expandProgram(slot.entry, slot.score) : expandChild(slot.node, slot.child, slot.score);
+      if (res === "unaffordable") {
+        stopReason2 = "work-budget-exhausted";
+        break;
+      }
+    }
+    if (stopReason2 === null) stopReason2 = "max-iterations";
+    if (valueInPlay && best && tierOf(best.rollout) <= 1) {
+      const bestTier = tierOf(best.rollout);
+      const ranked = futures.filter((f) => f.status === "evaluated" && tierOf(f.rollout) === bestTier).sort((a, b) => a.J - b.J);
+      for (const f of ranked.slice(0, T.maxValued)) addValue(f);
+      refreshObjective();
+    }
+    const incumbentSafe = best !== null && tierOf(best.rollout) === 0;
+    for (const e of pool) {
+      if (e.done) continue;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: e.p });
+      if (!fixed && incumbentSafe && dominated(e)) {
+        ev.markDominated(f, `selection-bound: lower bound ${(programBound(e) + valueSlack).toFixed(3)} >= incumbent ${bestJ.toFixed(3)}`);
+        logOp("prune", f, f.pruneReason);
+      } else {
+        ev.assignId(f);
+      }
+      futures.push(f);
+    }
+    if (futures.length > MAX_FUTURES_LISTED) {
+      const dropped = new Set(
+        futures.filter((f) => f.status !== "evaluated").sort((a, b) => (b.prior ?? 0) - (a.prior ?? 0)).slice(Math.max(0, MAX_FUTURES_LISTED - ev.usedFutures))
+      );
+      for (let i = futures.length - 1; i >= 0; i--) if (dropped.has(futures[i])) futures.splice(i, 1);
+    }
+    logOp("stop", best, `${stopReason2}${stopDetail ? ` (${stopDetail})` : ""}; ${ev.usedFutures} evaluated, modelled ${ev.modeledLatencyMs.toFixed(2)} ms`);
+    return { futures, stopReason: stopReason2, searchLog: log2, evaluator: ev, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID3, isNum5, clamp5, SEQUENCE_INTRUSIVENESS, CONTINUITY_CREDIT, MAX_FUTURES_LISTED, RESCUE_MIN_GAP_S, rescueProbability, TREE_DEFAULTS, tierOf, riskPartOf, primaryIndexOf;
+  var init_parallel_futures_search_tree = __esm({
+    "src/reinforcement/parallel-futures-search-tree.js"() {
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID3 = "tree";
+      isNum5 = Number.isFinite;
+      clamp5 = (v3, lo, hi) => v3 < lo ? lo : v3 > hi ? hi : v3;
+      SEQUENCE_INTRUSIVENESS = STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05;
+      CONTINUITY_CREDIT = 0.04;
+      MAX_FUTURES_LISTED = 40;
+      RESCUE_MIN_GAP_S = 0.3;
+      rescueProbability = (gapS) => gapS >= 0.8 ? 0.084 : gapS >= RESCUE_MIN_GAP_S ? 0.02 : 0;
+      TREE_DEFAULTS = Object.freeze({
+        cPuct: 0.2,
+        priorTemperature: 2,
+        warmStartBoost: 2,
+        widening: Object.freeze({ base: 2, perComplexity: 6, exponent: 0.5, deepGain: 0.5 }),
+        fpuAccepted: 0.03,
+        fpuSlope: 0.6,
+        fpuMax: 0.4,
+        fpuSoft: 0.5,
+        fpuHard: 1,
+        childShare: 0.3,
+        variantGain: 0.01,
+        variantMargin: 0.08,
+        variantPotential: 0,
+        maxVariantsPerNode: 3,
+        branchMargin: 0.25,
+        rescueTrunks: 2,
+        earlyBranchTtcS: 1.6,
+        allowLikelyPrefix: true,
+        prefixProbes: 3,
+        maxValued: 5,
+        valueMargin: 0.2,
+        boundMargin: 0,
+        diversityBonus: 0.08,
+        stop: Object.freeze({ floorRisk: 0.012, cumMult: 1, cvarMult: 2 }),
+        maxIterations: 120
+      });
+      tierOf = (r) => r.hardViolations.length ? 2 : r.softViolations.length ? 1 : 0;
+      riskPartOf = (r) => 0.5 * r.cumulativeRisk + 0.5 * r.cvar90Risk;
+      primaryIndexOf = (strategy) => strategy.family === SEQUENCE_FAMILY ? strategy.primaryIndex : strategy.variantOf ?? strategy.index;
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-voi.js
+  var parallel_futures_search_voi_exports = {};
+  __export(parallel_futures_search_voi_exports, {
+    ENGINE_ID: () => ENGINE_ID4,
+    searchFutures: () => searchFutures4
+  });
+  function laplaceLower(c, m, b) {
+    const d = c - m;
+    return d <= 0 ? 0.5 * b * Math.exp(d / b) : d + 0.5 * b * Math.exp(-d / b);
+  }
+  function truncatedImprovement(a, f, m, b) {
+    return a > f ? Math.max(0, laplaceLower(a, m, b) - laplaceLower(f, m, b)) : 0;
+  }
+  function intrusivenessOf2(s) {
+    if (s.family !== SEQUENCE_FAMILY) return STRATEGY_INTRUSIVENESS[s.family] ?? 0.05;
+    let m = 0;
+    for (const seg of s.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[seg.strategy.family] ?? 0.05);
+    return m;
+  }
+  function sequenceAdjustOf(s) {
+    return s.family === SEQUENCE_FAMILY ? intrusivenessOf2(s) - (STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05) : 0;
+  }
+  function speedDropOf(s) {
+    const last = s.family === SEQUENCE_FAMILY ? s.segments[s.segments.length - 1].strategy : s;
+    if (last.family === "brake" || last.family === "reverse") return 1;
+    if (last.family === "minimum-risk") return 0.8;
+    const sf = last.phase3?.speedFactor;
+    return isNum6(sf) ? clamp6(1 - sf, 0, 1) : 0;
+  }
+  function priorIndexOf(s) {
+    return s.family === SEQUENCE_FAMILY ? s.primaryIndex : s.variantOf ?? s.index;
+  }
+  function verdictOf(f) {
+    const r = f.rollout;
+    if (r.hardViolations.length) return `rejected:${r.hardViolations[0]}`;
+    if (!r.accepted) return `soft:${r.softViolations[0] ?? "violation"}`;
+    return (f.scenarioStats?.spread ?? 0) >= 0.25 ? "accepted-uncertain" : "accepted";
+  }
+  function fin4(v3, d = 0) {
+    return isNum6(v3) ? v3 : d;
+  }
+  function specKey(idx, sp) {
+    return `v${idx}:${sp.lat.toFixed(2)}:${sp.steer.toFixed(3)}:${sp.brake.toFixed(3)}`;
+  }
+  function searchFutures4(worldState, context = {}, config = null) {
+    const cfg = config ?? resolvePfConfig();
+    const ctx = context ?? {};
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, cfg);
+    const gru = temporalPolicyGuidance(worldState, ctx);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, ctx, cfg);
+    const prior = combineProposalPrior(gru, learned, cfg);
+    const evaluator = createFuturesEvaluator(worldState, ctx, cfg, budget);
+    const search = new VoiSearch(worldState, ctx, cfg, complexity, budget, { gru, learned, prior }, evaluator);
+    const stopReason2 = search.run();
+    const futures = search.traceFutures();
+    return { futures, stopReason: stopReason2, searchLog: search.log, evaluator, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID4, CATALOG, DECEL_INDEX, BRAKE_INDEX, HARD_PENALTY, SOFT_PENALTY, BATCH_BONUS, PROMISING_MARGIN, CLAMP_INFEASIBLE, REFINEMENT_EFFECT, SEQUENCE_FREE_RATE, SEQUENCE_ALL_HARD_FACTOR, GEOMETRIC_VIOLATIONS, BRANCH_FREE_RATE, CLASS_SCALE, CLASS_EVIDENCE_LOGIT, PRIOR_FREE_LOGIT, VOI_COST_FACTOR, SATISFICE_VOI_FACTOR, MAX_STAKES, MAX_TRACE_FUTURES, MAX_LOG, MAX_ITERATIONS, SEQUENCE_TAILS, isNum6, clamp6, sigmoid4, logit, fmt, INDEX_META, VoiSearch;
+  var init_parallel_futures_search_voi = __esm({
+    "src/reinforcement/parallel-futures-search-voi.js"() {
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID4 = "voi";
+      CATALOG = RECOVERY_STRATEGY_CATALOG;
+      DECEL_INDEX = CATALOG.findIndex((s) => s.id === "CONTROLLED_DECELERATION");
+      BRAKE_INDEX = EMERGENCY_BRAKING_STRATEGY_INDEX;
+      HARD_PENALTY = 2;
+      SOFT_PENALTY = 0.5;
+      BATCH_BONUS = 0.05;
+      PROMISING_MARGIN = 0.2;
+      CLAMP_INFEASIBLE = 0.62;
+      REFINEMENT_EFFECT = Object.freeze({
+        "lat-": Object.freeze({ mu: 5e-3, b: 0.06, repair: 0.01, breaks: 0.04 }),
+        "lat+": Object.freeze({ mu: 0.03, b: 0.04, repair: 6e-3, breaks: 0.08 }),
+        "brake+": Object.freeze({ mu: 0, b: 0.021, repair: 3e-3, breaks: 0.03 }),
+        "brake-": Object.freeze({ mu: 3e-3, b: 0.018, repair: 2e-3, breaks: 0.04 }),
+        "steer+brake+": Object.freeze({ mu: 0, b: 0.018, repair: 2e-3, breaks: 0.03 }),
+        "steer-": Object.freeze({ mu: 0, b: 9e-3, repair: 2e-3, breaks: 0.03 }),
+        "steer+": Object.freeze({ mu: 3e-3, b: 5e-3, repair: 1e-3, breaks: 0.03 }),
+        trim: Object.freeze({ mu: 0, b: 0.02, repair: 3e-3, breaks: 0.04 }),
+        step2: Object.freeze({ mu: -5e-3, b: 0.02, repair: 5e-3, breaks: 0.05 })
+      });
+      SEQUENCE_FREE_RATE = Object.freeze({
+        FF: 0.92,
+        FH: 0.27,
+        FU: 0.43,
+        HF: 0.45,
+        HH: 0.07,
+        HU: 0.02,
+        UF: 0.5,
+        UH: 0.05,
+        UU: 0.3
+      });
+      SEQUENCE_ALL_HARD_FACTOR = 0.1;
+      GEOMETRIC_VIOLATIONS = /* @__PURE__ */ new Set(["leaves-drivable-road", "static-impact", "infeasible-strategy"]);
+      BRANCH_FREE_RATE = Object.freeze({ free: 0.8, hard: 0.03 });
+      CLASS_SCALE = 0.13;
+      CLASS_EVIDENCE_LOGIT = 2;
+      PRIOR_FREE_LOGIT = 0.2;
+      VOI_COST_FACTOR = 0.15;
+      SATISFICE_VOI_FACTOR = 0.25;
+      MAX_STAKES = 4;
+      MAX_TRACE_FUTURES = 40;
+      MAX_LOG = 200;
+      MAX_ITERATIONS = 240;
+      SEQUENCE_TAILS = Object.freeze({ left: Object.freeze([5, 3]), right: Object.freeze([6, 4]) });
+      isNum6 = Number.isFinite;
+      clamp6 = (v3, lo, hi) => v3 < lo ? lo : v3 > hi ? hi : v3;
+      sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
+      logit = (p) => Math.log(p / (1 - p));
+      fmt = (v3, d = 3) => isNum6(v3) ? v3.toFixed(d) : "-";
+      INDEX_META = Object.freeze(
+        CATALOG.map((s) => {
+          const lat = s.lateralOffsetM ?? 0;
+          return Object.freeze({
+            lateral: Math.abs(lat) > 0.2,
+            brakes: (s.phase1?.brake ?? 0) > 0.05 || (s.phase2?.brake ?? 0) > 0.05 || (s.phase3?.brake ?? 0) > 0.05
+          });
+        })
+      );
+      VoiSearch = class {
+        constructor(ws, context, cfg, complexity, budget, guidance, evaluator) {
+          this.ws = ws;
+          this.cfg = cfg;
+          this.cx = complexity;
+          this.budget = budget;
+          this.gru = guidance.gru;
+          this.learned = guidance.learned;
+          this.ev = evaluator;
+          const probs = guidance.prior.probs;
+          this.probs = probs;
+          this.priorActive = guidance.prior.source !== "uniform";
+          let pMax = 0;
+          for (let i = 0; i < probs.length; i++) if (probs[i] > pMax) pMax = probs[i];
+          this.pMax = pMax;
+          this.priorOrigin = guidance.prior.source === "gru-ppo" ? "rl-prior" : this.priorActive ? "learned-prior" : "coverage";
+          this.useValue = cfg.learning.useValue !== false && Boolean(guidance.gru?.pc?.policy);
+          this.dsp = cfg.learning.useDepthHead !== false && isNum6(guidance.learned?.deepSearchProb) ? guidance.learned.deepSearchProb : null;
+          const prev = context.previousStrategyIndex;
+          this.prevIndex = Number.isInteger(prev) && prev >= 0 && prev < STRATEGY_COUNT ? prev : null;
+          this.perRollout = budget.modeledRolloutMs;
+          this.speedTerm = ws.ego.speed > 5;
+          const road4 = ws.road ?? {};
+          const grip = clamp6(ws.surface?.gripFactor ?? ws.ego.gripFactor ?? 1, 0.3, 1.2);
+          const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+          this.leftClamp = road4.known ? Math.max(0.35, road4.leftMarginM - curb) : 6.5;
+          this.rightClamp = road4.known ? Math.max(0.35, road4.rightMarginM - curb) : 6.5;
+          const hz = ws.hazards ?? {};
+          const centerFree = (ws.corridors ?? []).find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+          this.reverseInfeasible = ws.ego.speed > 4.2 || Boolean(hz.forbidReverse) || !(hz.allForwardSealed || centerFree < 9);
+          const reach = Math.max(0, ws.ego.speed) * 0.6 + 6;
+          this.mappedUnknownRoad = !road4.known && (ws.map?.roads?.length ?? 0) > 0;
+          this.staticNearby = false;
+          for (const st of ws.map?.statics ?? ws.staticObstacles ?? []) {
+            if (Math.hypot(fin4(st.x) - ws.ego.x, fin4(st.z) - ws.ego.z) <= reach + fin4(st.halfExtent, 4)) {
+              this.staticNearby = true;
+              break;
+            }
+          }
+          this.trackNearby = false;
+          for (const q of ws.participants ?? []) {
+            if (fin4(q.confidence) < 0.6 || fin4(q.positionStdM, 1) > 0.8 || q.observed === false) continue;
+            if (Math.hypot(fin4(q.relForwardM), fin4(q.relRightM)) <= reach + 0.6 * Math.abs(fin4(q.speed)) + 4) {
+              this.trackNearby = true;
+              break;
+            }
+          }
+          const costScale = clamp6(this.perRollout / 0.5, 0.6, 1.8);
+          const dspFactor = this.dsp === null ? 1 : 1.6 - 1.2 * this.dsp;
+          this.tau = VOI_COST_FACTOR * budget.satisficeRisk * costScale * dspFactor;
+          this.shrink = clamp6(1 - 0.35 * complexity.uncertainty - 0.25 * complexity.modeAmbiguity, 0.45, 1);
+          this.maxTrunks = this.dsp !== null && this.dsp >= 0.6 ? 2 : complexity.level === "extreme" ? 2 : 1;
+          this.proposals = [];
+          this.pool = [];
+          this.evaluated = [];
+          this.futures = [];
+          this.keys = /* @__PURE__ */ new Set();
+          this.catalog = new Array(STRATEGY_COUNT);
+          this.initialBatch = [];
+          this.log = [];
+          this.seq = 0;
+          this.classStats = /* @__PURE__ */ new Map();
+          this.inc = null;
+          this.incKey = Infinity;
+          this.incHard = false;
+          this.incAccepted = false;
+          this.nEval = 0;
+          this.nFree = 0;
+          this.meanRiskFree = 0;
+          this.incRiskPart = 1;
+          this._pred = new Float64Array(3);
+          this.hardMean = HARD_PENALTY + 1;
+          this.hardSd = 0.2;
+          this.vMean = 0;
+          this.vRange = 0;
+          this.maxEi = 0;
+          this.valueCalls = 0;
+          this.branchedTrunks = 0;
+          this.sequencesProposed = false;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Bookkeeping
+        // ------------------------------------------------------------------------------------------
+        logOp(op, candidateId, detail) {
+          if (this.log.length < MAX_LOG) this.log.push({ step: this.log.length, op, candidateId: candidateId ?? null, detail });
+        }
+        get used() {
+          return this.ev.usedFutures;
+        }
+        canAfford(ms) {
+          return this.ev.modeledLatencyMs + ms + this.perRollout <= this.budget.workBudgetMs + 1e-9;
+        }
+        clampLossOf(lat) {
+          if (!(Math.abs(lat) > 0.2)) return 0;
+          const t = clamp6(lat, -this.rightClamp, this.leftClamp);
+          return clamp6(1 - Math.abs(t) / Math.abs(lat), 0, 1);
+        }
+        gateOf(s) {
+          if (s.family === "reverse" && this.reverseInfeasible) return "gate-reverse-infeasible";
+          let loss = this.clampLossOf(s.lateralOffsetM ?? 0);
+          if (s.family === SEQUENCE_FAMILY) for (const seg of s.segments) loss = Math.max(loss, this.clampLossOf(seg.strategy.lateralOffsetM ?? 0));
+          return loss > CLAMP_INFEASIBLE ? "gate-lateral-target-clamped-by-road" : null;
+        }
+        priorAdjOf(idx) {
+          if (!this.priorActive || !(idx >= 0 && idx < STRATEGY_COUNT)) return 0;
+          return selectionPriorPenalty(this.probs, this.pMax, idx, this.cfg);
+        }
+        /**
+         * Expected selection key of a program apart from its predicted risk: intrusiveness, lateral and speed
+         * terms, continuity with the committed plan and the prior term of the selection.
+         */
+        baseKeyOf(s) {
+          let base = intrusivenessOf2(s) + 8e-3 * Math.min(1, Math.abs(s.lateralOffsetM ?? 0) / 5);
+          if (this.speedTerm) base += 0.016 * speedDropOf(s);
+          const prev = this.prevIndex;
+          if (prev !== null) {
+            const si = s.index;
+            const vo = s.variantOf ?? null;
+            if (si === prev || vo === prev) base -= 0.04;
+            else {
+              const a = CATALOG[prev].lateralOffsetM ?? 0;
+              const b = s.family === "maintain" ? 0 : CATALOG[vo ?? si]?.lateralOffsetM ?? 0;
+              if (a * b < 0) base += 0.03;
+            }
+          }
+          return base + this.priorAdjOf(priorIndexOf(s));
+        }
+        addProposal(f, kind, extra = {}) {
+          const base = this.baseKeyOf(f.strategy);
+          const p = {
+            f,
+            kind,
+            seq: this.seq++,
+            key: null,
+            idx: extra.idx ?? priorIndexOf(f.strategy),
+            cls: directionClass(f.strategy),
+            prior: isNum6(f.prior) ? f.prior : 1 / STRATEGY_COUNT,
+            base,
+            // Lowest key reachable with zero predicted risk (VOI improvement bound).
+            floor: base - 6e-3 - (this.useValue ? this.cfg.valueWeight : 0),
+            gate: this.gateOf(f.strategy),
+            parent: extra.parent ?? null,
+            components: extra.components ?? null,
+            spec: extra.spec ?? null,
+            effect: extra.effect ?? null,
+            round: extra.round ?? 0,
+            bonus: 0,
+            twin: null,
+            children: null,
+            ei: null,
+            q: null,
+            evaluated: false,
+            hard: false,
+            riskPart: 0,
+            refined: false,
+            branched: false,
+            rechecked: false
+          };
+          this.proposals.push(p);
+          this.pool.push(p);
+          return p;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Proposals
+        // ------------------------------------------------------------------------------------------
+        proposeInitial() {
+          const probs = this.probs;
+          for (let i = 0; i < STRATEGY_COUNT; i++) {
+            this.keys.add(`c${i}`);
+            this.catalog[i] = this.addProposal(catalogFuture(i, { origin: this.priorOrigin, prior: probs[i] }), "catalog", { idx: i });
+          }
+          const ranked = rankByPrior(probs);
+          const n0 = Math.max(1, this.budget.initialFutures);
+          const batch = [];
+          const take = (p, origin) => {
+            if (!p || p.gate || batch.includes(p) || batch.length >= n0) return;
+            p.f.origin = origin;
+            batch.push(p);
+          };
+          if (this.prevIndex !== null) take(this.catalog[this.prevIndex], "warm-start");
+          if (this.priorActive) take(this.catalog[ranked[0]], this.priorOrigin);
+          const trim = this.proposeTrim();
+          const covered = new Set(batch.map((p) => p.cls));
+          const coverage = [];
+          for (const i of coverageIndices(this.ws, probs)) {
+            let pick2 = this.catalog[i];
+            if (pick2.gate) {
+              pick2 = null;
+              for (const j of ranked) {
+                if (DIRECTION_OF_INDEX[j] === DIRECTION_OF_INDEX[i] && !this.catalog[j].gate) {
+                  pick2 = this.catalog[j];
+                  break;
+                }
+              }
+            }
+            if (pick2) coverage.push(pick2);
+          }
+          for (const p of coverage) if (!covered.has(p.cls)) take(p, "coverage");
+          if (trim) take(trim, "rl-trim");
+          for (const p of coverage) take(p, "coverage");
+          for (const i of ranked) take(this.catalog[i], this.priorOrigin);
+          this.initialBatch = batch;
+          for (const p of this.initialBatch) p.bonus = BATCH_BONUS;
+          for (const p of this.catalog) if (!this.initialBatch.includes(p)) p.f.origin = this.priorOrigin;
+          this.logOp(
+            "propose",
+            null,
+            `batch ${this.initialBatch.map((p) => p.f.strategy.id).join(",")} | ${STRATEGY_COUNT} catalogue programs, prior=${this.priorActive ? this.priorOrigin : "uniform"}`
+          );
+        }
+        /** The actor-critic's own continuous action (trims) applied to its preferred program. */
+        proposeTrim() {
+          const g = this.gru;
+          if (this.cfg.learning.useRlPrior === false || !g?.available || !g.trims || !Number.isInteger(g.topIndex)) return null;
+          const idx = g.topIndex;
+          if (idx === MAINTAIN_STRATEGY_INDEX || idx === REVERSE_STRATEGY_INDEX) return null;
+          const base = CATALOG[idx];
+          const side = Math.sign((base.lateralOffsetM ?? 0) || (base.phase1?.steerBias ?? 0));
+          const steerScale = clamp6(1 + 0.3 * fin4(g.trims[0]) * side, 0.7, 1.3);
+          const brakeScale = clamp6(1 + 0.4 * fin4(g.trims[1]), 0.6, 1.4);
+          if (Math.abs(steerScale - 1) < 1e-3 && Math.abs(brakeScale - 1) < 1e-3) return null;
+          const spec = { lat: 0, steer: steerScale, brake: brakeScale };
+          const key3 = specKey(idx, spec);
+          if (this.keys.has(key3)) return null;
+          this.keys.add(key3);
+          const f = variantFuture(idx, { steerScale, brakeScale }, { origin: "rl-trim", prior: this.probs[idx] });
+          const p = this.addProposal(f, "trim", { idx, spec, effect: "trim" });
+          p.twin = this.catalog[idx];
+          return p;
+        }
+        /** Local refinements around an evaluated program (lateral target, steering and braking scales). */
+        proposeRefinements(base) {
+          base.refined = true;
+          const idx = base.idx;
+          if (base.kind === "sequence" || base.kind === "branch" || !(idx >= 0) || idx === REVERSE_STRATEGY_INDEX) return 0;
+          const depth = (base.f.depth ?? 0) + 1;
+          if (depth > this.budget.maxDepth) return 0;
+          const meta = INDEX_META[idx];
+          const s0 = base.spec ?? { lat: 0, steer: 1, brake: 1 };
+          const specs = [];
+          if (base.kind === "variant" && base.parent) {
+            const ps = base.parent.spec ?? { lat: 0, steer: 1, brake: 1 };
+            if (base.key < base.parent.key) {
+              specs.push({ lat: s0.lat + (s0.lat - ps.lat), steer: s0.steer * (s0.steer / ps.steer), brake: s0.brake * (s0.brake / ps.brake), effect: "step2" });
+            }
+          } else {
+            if (meta.lateral) {
+              specs.push({ lat: s0.lat - 0.7, steer: s0.steer, brake: s0.brake, effect: "lat-" });
+              specs.push({ lat: s0.lat + 0.7, steer: s0.steer, brake: s0.brake, effect: "lat+" });
+              if (meta.brakes) specs.push({ lat: s0.lat, steer: s0.steer * 1.22, brake: s0.brake * 1.25, effect: "steer+brake+" });
+              specs.push({ lat: s0.lat, steer: s0.steer * 0.85, brake: s0.brake, effect: "steer-" });
+              specs.push({ lat: s0.lat, steer: s0.steer * 1.12, brake: s0.brake, effect: "steer+" });
+            }
+            if (meta.brakes) {
+              specs.push({ lat: s0.lat, steer: s0.steer, brake: s0.brake * 1.3, effect: "brake+" });
+              specs.push({ lat: s0.lat, steer: s0.steer, brake: s0.brake * 0.7, effect: "brake-" });
+            }
+          }
+          let added = 0;
+          for (const sp of specs) {
+            sp.steer = clamp6(sp.steer, 0.6, 1.5);
+            sp.brake = clamp6(sp.brake, 0.5, 1.6);
+            if (!meta.lateral) sp.lat = 0;
+            const key3 = specKey(idx, sp);
+            if (this.keys.has(key3) || key3 === specKey(idx, { lat: 0, steer: 1, brake: 1 })) continue;
+            this.keys.add(key3);
+            const f = variantFuture(
+              idx,
+              { lateralDeltaM: sp.lat, steerScale: sp.steer, brakeScale: sp.brake },
+              { origin: "refine", parentId: base.f.id, depth, prior: this.probs[idx], note: key3 }
+            );
+            this.addProposal(f, "variant", { idx, parent: base, spec: sp, effect: sp.effect, round: base.round + 1 });
+            added++;
+          }
+          if (added) this.logOp("refine", base.f.id, `${added} local refinements of ${base.f.strategy.id}`);
+          return added;
+        }
+        /** Lateral side preference: evaluated lateral outcomes first, otherwise free corridor distance. */
+        sideOrder() {
+          const sides = [];
+          for (const side of ["left", "right"]) {
+            let best = null;
+            for (const p of this.evaluated) {
+              if (p.cls !== side || p.kind === "sequence" || p.kind === "branch") continue;
+              if (!best || p.key < best.key) best = p;
+            }
+            let free = 0;
+            for (const c of this.ws.corridors ?? []) {
+              const s = c.id === "HARD_LEFT" || c.id === "MID_LEFT" || c.id === "SLIGHT_LEFT" ? "left" : c.id === "HARD_RIGHT" || c.id === "MID_RIGHT" || c.id === "SLIGHT_RIGHT" ? "right" : null;
+              if (s === side && isNum6(c.freeDistanceM)) free = Math.max(free, c.freeDistanceM);
+            }
+            sides.push({ side, best, free });
+          }
+          sides.sort((a, b) => {
+            if (a.best && b.best) return a.best.key - b.best.key;
+            if (a.best || b.best) return a.best ? -1 : 1;
+            return b.free - a.free || (a.side === "left" ? -1 : 1);
+          });
+          return sides;
+        }
+        /** Multi-segment programs: brake or decelerate in lane first, then capture the freer lane. */
+        proposeSequences() {
+          this.sequencesProposed = true;
+          const times = this.cfg.branching.branchTimesS?.length ? this.cfg.branching.branchTimesS : [0.45, 0.65];
+          const tEarly = times[0];
+          const tLate = times[times.length - 1];
+          let added = 0;
+          const sides = this.sideOrder();
+          for (let si = 0; si < sides.length; si++) {
+            const { side, best } = sides[si];
+            let tailIdx = null;
+            if (best && best.idx >= 0 && !CATALOG[best.idx].secondOffsetM && !best.gate) tailIdx = best.idx;
+            if (tailIdx === null) {
+              for (const i of SEQUENCE_TAILS[side]) {
+                if (!this.catalog[i].gate) {
+                  tailIdx = i;
+                  break;
+                }
+              }
+            }
+            if (tailIdx === null) continue;
+            const combos = si === 0 ? [[BRAKE_INDEX, tEarly], [BRAKE_INDEX, tLate], [DECEL_INDEX, tEarly], [DECEL_INDEX, tLate]] : [[BRAKE_INDEX, tLate], [DECEL_INDEX, tEarly]];
+            const parent = best && !best.gate ? best : null;
+            for (const [headIdx, t] of combos) {
+              const key3 = `s${headIdx}@${t}>${tailIdx}`;
+              if (this.keys.has(key3)) continue;
+              this.keys.add(key3);
+              const depth = parent ? (parent.f.depth ?? 0) + 1 : 0;
+              const linked = parent && depth <= this.budget.maxDepth;
+              let f;
+              try {
+                f = sequenceFuture([{ index: headIdx, startS: 0 }, { index: tailIdx, startS: t }], {
+                  origin: "refine",
+                  parentId: linked ? parent.f.id : null,
+                  depth: linked ? depth : 0,
+                  prior: Math.sqrt(this.probs[headIdx] * this.probs[tailIdx]),
+                  note: key3
+                });
+              } catch {
+                continue;
+              }
+              const p = this.addProposal(f, "sequence", { idx: headIdx, parent: linked ? parent : null, components: [this.catalog[headIdx], this.catalog[tailIdx]] });
+              if (p.gate) {
+                this.pool.pop();
+                this.proposals.pop();
+                continue;
+              }
+              added++;
+            }
+          }
+          if (added) this.logOp("refine", sides[0]?.best?.f.id ?? null, `${added} multi-segment programs (brake/decelerate, then capture the ${sides[0]?.side ?? "free"} lane)`);
+          return added;
+        }
+        /**
+         * Generate refinements / sequences when the incumbent is unsatisfying (or when forced: fixed-count
+         * mode and an exhausted pool). Returns the number of new proposals.
+         */
+        expand(force) {
+          if (!this.inc) return 0;
+          if (!force && (!this.unsatisfying() || this.used < this.budget.minFutures)) return 0;
+          let added = 0;
+          const ranked = this.evaluated.filter((p) => p.kind !== "sequence" && p.kind !== "branch").sort((a, b) => a.key - b.key || a.seq - b.seq);
+          let bases = 0;
+          for (const p of ranked) {
+            if (bases >= 2) break;
+            if (!force && p.hard && !this.incHard) continue;
+            bases++;
+            if (!p.refined) added += this.proposeRefinements(p);
+          }
+          if (!this.sequencesProposed && (force || this.incHard || !this.incAccepted || this.incRiskPart > 2 * this.budget.satisficeRisk)) {
+            added += this.proposeSequences();
+          }
+          if (!added && force) {
+            for (const p of ranked) {
+              if (!p.refined) {
+                added += this.proposeRefinements(p);
+                if (added) break;
+              }
+            }
+          }
+          return added;
+        }
+        unsatisfying() {
+          if (!this.inc) return true;
+          if (this.incHard || !this.incAccepted) return true;
+          const st = this.inc.f.scenarioStats;
+          if (st?.contactInSomeScenario || (st?.spread ?? 0) >= this.cfg.branching.minSpread) return true;
+          return this.incRiskPart > this.budget.satisficeRisk;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Surrogate and value of information
+        // ------------------------------------------------------------------------------------------
+        keyOf(p) {
+          const f = p.f;
+          const r = f.rollout;
+          let k = f.baseScore + sequenceAdjustOf(f.strategy) + this.priorAdjOf(priorIndexOf(f.strategy));
+          if (r.hardViolations.length) k += HARD_PENALTY;
+          else if (!r.accepted) k += SOFT_PENALTY;
+          if (f.contingency && isNum6(f.contingency.expectedRisk)) {
+            k += 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+          }
+          if (isNum6(f.rlValue) && this.vRange > 1e-6 && this.cfg.learning.selectionTerms !== false) k -= this.cfg.valueWeight * clamp6((f.rlValue - this.vMean) / this.vRange * 2, -1, 1);
+          return k;
+        }
+        refreshStats() {
+          let vn = 0;
+          let vSum = 0;
+          let vMin = Infinity;
+          let vMax = -Infinity;
+          for (const p of this.evaluated) {
+            const v3 = p.f.rlValue;
+            if (!isNum6(v3)) continue;
+            vn++;
+            vSum += v3;
+            if (v3 < vMin) vMin = v3;
+            if (v3 > vMax) vMax = v3;
+          }
+          this.vMean = vn > 1 ? vSum / vn : 0;
+          this.vRange = vn > 1 ? vMax - vMin : 0;
+          let inc = null;
+          let incKey = Infinity;
+          let nCat = 0;
+          let nFree = 0;
+          let sumR = 0;
+          let nHard = 0;
+          let sumH = 0;
+          let sumH2 = 0;
+          const cls = this.classStats;
+          cls.clear();
+          for (const p of this.evaluated) {
+            p.key = this.keyOf(p);
+            if (p.key < incKey - 1e-12) {
+              inc = p;
+              incKey = p.key;
+            }
+            if (p.hard) {
+              nHard++;
+              sumH += p.key;
+              sumH2 += p.key * p.key;
+            }
+            if (p.kind !== "catalog") continue;
+            nCat++;
+            let c = cls.get(p.cls);
+            if (!c) {
+              c = { n: 0, free: 0, minRisk: Infinity };
+              cls.set(p.cls, c);
+            }
+            c.n++;
+            if (!p.hard) {
+              nFree++;
+              sumR += p.riskPart;
+              c.free++;
+              if (p.riskPart < c.minRisk) c.minRisk = p.riskPart;
+            }
+          }
+          this.nEval = nCat;
+          this.nFree = nFree;
+          this.meanRiskFree = nFree ? sumR / nFree : 0;
+          if (nHard) {
+            this.hardMean = sumH / nHard;
+            this.hardSd = 0.08 + (nHard > 1 ? Math.sqrt(Math.max(0, sumH2 / nHard - this.hardMean * this.hardMean)) : 0.12);
+          }
+          this.inc = inc;
+          this.incKey = incKey;
+          this.incHard = Boolean(inc && inc.hard);
+          this.incAccepted = Boolean(inc && inc.f.rollout.accepted);
+          this.incRiskPart = inc ? inc.riskPart : 1;
+        }
+        /** Evaluated program a proposal modifies (its parent, or the base program of the actor-critic trim). */
+        relativeOf(p) {
+          if (p.parent) return p.parent;
+          return p.twin && p.twin.evaluated ? p.twin : null;
+        }
+        /**
+         * Surrogate prediction for a pending proposal: [P(free of hard violations), median selection key if
+         * free, Laplace scale].
+         */
+        predict(p) {
+          const out = this._pred;
+          out[0] = 0;
+          out[1] = 0;
+          out[2] = 0.01;
+          if (p.gate) return out;
+          const pre = p.f.prefix;
+          if (pre?.guaranteedHardViolation) return out;
+          const cx = this.cx.score;
+          const rel = this.relativeOf(p);
+          let q;
+          let mu;
+          let b;
+          if (rel && (p.kind === "variant" || p.kind === "trim")) {
+            const eff = REFINEMENT_EFFECT[p.effect] ?? REFINEMENT_EFFECT.trim;
+            if (rel.hard) {
+              q = eff.repair;
+              mu = rel.key - HARD_PENALTY;
+              b = 0.12;
+            } else {
+              q = 1 - eff.breaks;
+              mu = rel.key + eff.mu;
+              b = eff.b;
+            }
+          } else if (rel && p.kind === "branch") {
+            q = rel.hard ? BRANCH_FREE_RATE.hard : BRANCH_FREE_RATE.free;
+            mu = rel.hard ? rel.key - HARD_PENALTY : rel.key;
+            b = 0.08;
+          } else if (p.kind === "sequence") {
+            const st = (c) => c && c.evaluated ? c.hard ? "H" : "F" : "U";
+            const [head2, tail] = p.components ?? [null, null];
+            q = SEQUENCE_FREE_RATE[st(head2) + st(tail)] * (this.incHard ? SEQUENCE_ALL_HARD_FACTOR : 1);
+            if (tail?.evaluated && tail.hard && tail.f.rollout.hardViolations.every((h) => GEOMETRIC_VIOLATIONS.has(h))) q *= 0.1;
+            let r = Infinity;
+            for (const c of p.components ?? []) if (c && c.evaluated && !c.hard && c.riskPart < r) r = c.riskPart;
+            mu = p.base + (isNum6(r) ? r - 0.03 : this.nFree ? this.meanRiskFree : 0.06 + 0.25 * cx);
+            b = 0.1;
+          } else {
+            let lg = logit((this.nFree + 1) / (this.nEval + 2));
+            if (this.priorActive) lg += PRIOR_FREE_LOGIT * clamp6(Math.log(p.prior * STRATEGY_COUNT), -2.5, 2.5);
+            const c = this.classStats.get(p.cls);
+            if (c) lg += clamp6(CLASS_EVIDENCE_LOGIT * (2 * c.free - c.n), -3.5, 3.5);
+            q = sigmoid4(lg * this.shrink);
+            if (c && c.free) {
+              mu = p.base + c.minRisk;
+              b = CLASS_SCALE;
+            } else {
+              mu = p.base + (this.nFree ? this.meanRiskFree : 0.06 + 0.25 * cx);
+              b = 0.18;
+            }
+          }
+          if (pre?.likelyHardViolation) q *= 0.2;
+          out[0] = q;
+          out[1] = mu;
+          out[2] = Math.max(3e-3, b);
+          return out;
+        }
+        /** Expected improvement of the incumbent's selection key from evaluating `p`. */
+        eiOf(p) {
+          if (!this.inc) return Infinity;
+          const a = this.incKey;
+          const pr = this.predict(p);
+          const q = pr[0];
+          p.q = q;
+          let ei = 0;
+          if (q > 0 && a > p.floor) ei = q * truncatedImprovement(a, p.floor, pr[1], pr[2]);
+          if (this.incHard && !p.gate) {
+            ei += (1 - q) * 0.3 * laplaceLower(a, this.hardMean, this.hardSd);
+            if (p.cls === "min-risk" || p.cls === "brake") ei += 0.02;
+          }
+          return ei;
+        }
+        /**
+         * Stakes of further search: improvements matter more while the incumbent's risk is far above what is
+         * acceptable to stop on under the current urgency (budget.satisficeRisk).
+         */
+        stakes() {
+          return clamp6(this.incRiskPart / Math.max(1e-3, this.budget.satisficeRisk), 1, MAX_STAKES);
+        }
+        pickBest(allowGated = false) {
+          let best = null;
+          let bestPr = -Infinity;
+          let maxEi = 0;
+          let w = 0;
+          for (let i = 0; i < this.pool.length; i++) {
+            const p = this.pool[i];
+            if (p.f.status !== "pending") continue;
+            this.pool[w++] = p;
+            if (p.gate && !allowGated) continue;
+            const ei = this.eiOf(p);
+            p.ei = ei;
+            if (ei > maxEi) maxEi = ei;
+            const pr = p.gate ? -1 : ei + p.bonus;
+            p.f.priority = isNum6(pr) ? pr : 1;
+            if (!best || pr > bestPr + 1e-12 || Math.abs(pr - bestPr) <= 1e-12 && (p.prior > best.prior + 1e-12 || Math.abs(p.prior - best.prior) <= 1e-12 && p.seq < best.seq)) {
+              best = p;
+              bestPr = pr;
+            }
+          }
+          this.pool.length = w;
+          this.maxEi = maxEi;
+          return best;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Evaluation, RL value, pruning, branching
+        // ------------------------------------------------------------------------------------------
+        evaluate(p, why) {
+          const f = p.f;
+          if (why === "best-first" && this.incHard && p.kind === "catalog" && p.cls === "min-risk" && !this.initialBatch.includes(p)) f.origin = "fallback";
+          this.ev.evaluate(f);
+          p.evaluated = true;
+          p.hard = f.rollout.hardViolations.length > 0;
+          p.riskPart = 0.5 * f.rollout.cumulativeRisk + 0.5 * f.rollout.cvar90Risk;
+          this.evaluated.push(p);
+          this.futures.push(f);
+          if (p.kind === "branch" && p.parent) annotateContingency([p.parent.f, ...p.parent.children.filter((c) => c.evaluated).map((c) => c.f)]);
+          this.refreshStats();
+          this.logOp(
+            "evaluate",
+            f.id,
+            `${why} ${f.strategy.id} ei=${p.ei === null ? "init" : fmt(p.ei, 4)} q=${p.q === null ? "-" : fmt(p.q, 2)} risk=${fmt(f.rollout.cumulativeRisk)} spread=${fmt(f.scenarioStats?.spread ?? 0, 2)} ${verdictOf(f)}`
+          );
+          this.updateValues();
+          this.pruneGated();
+        }
+        /** Exact gates: once a hard-violation-free incumbent exists a gated program can never be selected. */
+        pruneGated() {
+          if (this.budget.fixed || !this.inc || this.incHard) return;
+          for (const p of this.pool) {
+            if (!p.gate || p.f.status !== "pending") continue;
+            this.ev.markDominated(p.f, p.gate);
+            this.futures.push(p.f);
+            this.logOp("prune", p.f.id, `${p.f.strategy.id} ${p.gate} (exact infeasible-strategy rule)`);
+          }
+        }
+        /** RL critic value at the rollout tail for the most promising hard-violation-free futures. */
+        updateValues() {
+          if (!this.useValue) return;
+          const top = this.evaluated.filter((p) => !p.hard).sort((a, b) => a.key - b.key || a.seq - b.seq);
+          let changed = false;
+          const reserve = this.used < this.budget.minFutures ? (this.budget.minFutures - this.used) * this.perRollout : 0;
+          for (let i = 0; i < top.length && i < 3; i++) {
+            const f = top[i].f;
+            if (f.rlValue !== null) continue;
+            if (!this.canAfford(this.cfg.costModel.valueMs + reserve)) break;
+            this.ev.tailValue(f, this.gru);
+            this.valueCalls++;
+            changed = true;
+          }
+          if (changed) this.refreshStats();
+        }
+        isWeak(p) {
+          if (p.kind === "variant" && p.parent && !p.parent.hard) return false;
+          if ((p.q ?? 0.5) < 0.5) return true;
+          if (this.priorActive && p.prior < 1 / STRATEGY_COUNT) return true;
+          const c = this.classStats.get(p.cls);
+          return Boolean(c && c.n > c.free);
+        }
+        /**
+         * A 0.6 s prefix can only prove a violation when the geometry is tight: a lateral target near the
+         * drivable edge, an unknown lane frame over mapped roads, a static obstacle within reach, or (for the
+         * likely-overlap rule) a confidently tracked participant close by. On the development scenarios the
+         * check never pruned outside these cases, so it is skipped there to save modelled latency.
+         */
+        prefixWorthwhile(p, allowLikely) {
+          const s = p.f.strategy;
+          let lat = s.lateralOffsetM ?? 0;
+          if (s.family === SEQUENCE_FAMILY) {
+            for (const seg of s.segments) if (Math.abs(seg.strategy.lateralOffsetM ?? 0) > Math.abs(lat)) lat = seg.strategy.lateralOffsetM ?? 0;
+          }
+          if (Math.abs(lat) > 0.2) {
+            const room = lat > 0 ? this.leftClamp : this.rightClamp;
+            if (Math.abs(lat) > room - 0.4 || this.mappedUnknownRoad) return true;
+          }
+          return this.staticNearby || allowLikely && this.trackNearby;
+        }
+        /** Exact prefix dominance of weak proposals, only once a hard-violation-free incumbent exists. */
+        tryPrune(p) {
+          if (this.budget.fixed || !this.inc || this.incHard || p.gate) return false;
+          const f = p.f;
+          if (f.prefix || !this.isWeak(p)) return false;
+          const allowLikely = this.incAccepted && this.inc.f.rollout.cvar90Risk <= 2 * this.budget.satisficeRisk;
+          if (!this.prefixWorthwhile(p, allowLikely)) return false;
+          const minLeft = Math.max(0, this.budget.minFutures - this.used);
+          if (!this.canAfford(this.cfg.costModel.prefixMs + (1 + minLeft) * this.perRollout)) return false;
+          const pruned = this.ev.pruneIfDominated(f, { allowLikely });
+          if (pruned) {
+            this.futures.push(f);
+            this.logOp("prune", f.id, `${f.strategy.id} ${f.pruneReason}`);
+            return true;
+          }
+          this.logOp("prefix", f.id, `${f.strategy.id} prefix ${f.prefix.feasible ? "feasible" : f.prefix.reasons.join("+")}`);
+          return false;
+        }
+        /** Contingency branching of promising futures (near the incumbent's tier and key) with a large cross-scenario risk spread. */
+        maybeBranch() {
+          if (this.budget.fixed || !this.budget.branchingAllowed || this.branchedTrunks >= this.maxTrunks || !this.inc) return;
+          const minSpread = this.cfg.branching.minSpread;
+          const ranked = this.evaluated.filter((p) => !p.branched && p.kind !== "branch" && p.kind !== "sequence").sort((a, b) => a.key - b.key || a.seq - b.seq);
+          for (const trunk of ranked) {
+            if (trunk.key > this.incKey + PROMISING_MARGIN) break;
+            if (trunk.hard && !this.incHard) continue;
+            if ((trunk.f.scenarioStats?.spread ?? 0) < minSpread) continue;
+            if ((trunk.f.depth ?? 0) + 1 > this.budget.maxDepth) continue;
+            this.branch(trunk);
+            if (this.branchedTrunks >= this.maxTrunks) return;
+          }
+        }
+        continuationsFor(trunk, k) {
+          const tCls = trunk.cls;
+          const cands = [];
+          for (let i = 0; i < STRATEGY_COUNT; i++) {
+            if (i === trunk.idx || i === REVERSE_STRATEGY_INDEX || this.catalog[i].gate) continue;
+            const cp = this.catalog[i];
+            cands.push({ i, cls: DIRECTION_OF_INDEX[i], rank: cp.evaluated ? cp.key : HARD_PENALTY + 2 - cp.prior, seq: cp.seq });
+          }
+          cands.sort((a, b) => a.rank - b.rank || a.seq - b.seq);
+          const out = [];
+          const usedCls = /* @__PURE__ */ new Set([tCls]);
+          if (tCls !== "brake" && !this.catalog[BRAKE_INDEX].gate && trunk.idx !== BRAKE_INDEX) {
+            out.push(BRAKE_INDEX);
+            usedCls.add("brake");
+          }
+          for (const c of cands) {
+            if (out.length >= k) break;
+            if (usedCls.has(c.cls) || out.includes(c.i)) continue;
+            out.push(c.i);
+            usedCls.add(c.cls);
+          }
+          for (const c of cands) {
+            if (out.length >= k) break;
+            if (!out.includes(c.i)) out.push(c.i);
+          }
+          return out;
+        }
+        branch(trunk) {
+          trunk.branched = true;
+          const remaining = this.budget.maxFutures - this.used;
+          if (remaining < 2 || this.ev.exhausted()) return;
+          const maxK = this.cfg.branching.maxBranchesPerTrunk ?? 3;
+          const k = Math.max(1, Math.min(maxK, remaining >= 5 ? maxK : 2, remaining));
+          const times = this.cfg.branching.branchTimesS?.length ? this.cfg.branching.branchTimesS : [0.45, 0.65];
+          const tb = this.cx.minTtcS < 2.2 ? times[0] : times[times.length - 1];
+          const conts = this.continuationsFor(trunk, k);
+          const childProps = [];
+          for (const ci of conts) {
+            const key3 = `b${trunk.seq}@${tb}>${ci}`;
+            if (this.keys.has(key3)) continue;
+            const [f] = branchFutures(trunk.f, tb, [ci], { prior: this.probs[ci] });
+            if (!f) continue;
+            this.keys.add(key3);
+            childProps.push(this.addProposal(f, "branch", { parent: trunk }));
+          }
+          if (!childProps.length) return;
+          trunk.children = childProps;
+          this.branchedTrunks++;
+          const members = [trunk.f];
+          let evaluatedChildren = 0;
+          for (const p of childProps) {
+            if (p.gate || this.ev.exhausted()) continue;
+            this.ev.evaluate(p.f);
+            p.evaluated = true;
+            p.hard = p.f.rollout.hardViolations.length > 0;
+            p.riskPart = 0.5 * p.f.rollout.cumulativeRisk + 0.5 * p.f.rollout.cvar90Risk;
+            this.evaluated.push(p);
+            this.futures.push(p.f);
+            members.push(p.f);
+            evaluatedChildren++;
+            this.logOp("evaluate", p.f.id, `branch ${p.f.strategy.id} risk=${fmt(p.f.rollout.cumulativeRisk)} spread=${fmt(p.f.scenarioStats?.spread ?? 0, 2)} ${verdictOf(p.f)}`);
+          }
+          const info = evaluatedChildren ? annotateContingency(members) : null;
+          this.refreshStats();
+          this.logOp(
+            "branch",
+            trunk.f.id,
+            `t=${tb}s spread=${fmt(trunk.f.scenarioStats?.spread ?? 0, 2)} continuations=${conts.map((i) => CATALOG[i].id).join(",")} evaluated=${evaluatedChildren} contingencyRisk=${info ? fmt(info.expectedRisk) : "n/a"} trunkRisk=${fmt(trunk.f.rollout.cumulativeRisk)}`
+          );
+          this.updateValues();
+          this.pruneGated();
+        }
+        // ------------------------------------------------------------------------------------------
+        // Search loops
+        // ------------------------------------------------------------------------------------------
+        exhaustReason() {
+          return this.used >= this.budget.maxFutures ? "budget-exhausted" : "work-budget-exhausted";
+        }
+        stop(reason) {
+          this.logOp(
+            "stop",
+            this.inc?.f.id ?? null,
+            `${reason} voi=${fmt(this.maxEi, 4)} stakes=${fmt(this.inc ? this.stakes() : 1, 2)} tau=${fmt(this.tau, 4)} used=${this.used}/${this.budget.maxFutures} incumbent=${this.inc ? `${this.inc.f.strategy.id} key=${fmt(this.incKey)}` : "none"}`
+          );
+          return reason;
+        }
+        /**
+         * Satisficing under urgency: an accepted, certain incumbent whose CVaR is within budget.satisficeRisk
+         * stops on a relaxed value-of-information test (remaining gains are mostly comfort/intrusiveness).
+         */
+        satisficed() {
+          if (!this.inc || !this.incAccepted) return false;
+          const st = this.inc.f.scenarioStats;
+          if (st?.contactInSomeScenario || (st?.spread ?? 0) >= this.cfg.branching.minSpread) return false;
+          const sat = this.budget.satisficeRisk;
+          return this.inc.f.rollout.cvar90Risk <= sat && this.maxEi < SATISFICE_VOI_FACTOR * sat;
+        }
+        run() {
+          this.proposeInitial();
+          return this.budget.fixed ? this.runFixed() : this.runAdaptive();
+        }
+        runAdaptive() {
+          const b = this.budget;
+          for (const p of this.initialBatch) {
+            if (this.used >= b.minFutures) break;
+            if (p.f.status !== "pending") continue;
+            if (this.ev.exhausted()) return this.stop(this.exhaustReason());
+            this.evaluate(p, "initial");
+            this.maybeBranch();
+          }
+          for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
+            if (this.ev.exhausted()) return this.stop(this.exhaustReason());
+            this.expand(false);
+            let pick2 = this.pickBest();
+            if (this.used >= b.minFutures && this.inc && !this.incHard) {
+              if (this.satisficed()) return this.stop(this.cx.level === "simple" ? "trivial-safe" : "voi-converged");
+              if (this.maxEi * this.stakes() < this.tau) return this.stop("voi-converged");
+            }
+            if (!pick2) {
+              if (this.expand(true)) pick2 = this.pickBest();
+              if (!pick2) return this.stop("no-candidates");
+            }
+            if (this.tryPrune(pick2)) continue;
+            if (pick2.f.prefix?.likelyHardViolation && !pick2.rechecked) {
+              pick2.rechecked = true;
+              continue;
+            }
+            this.evaluate(pick2, pick2.bonus > 0 ? "batch" : "best-first");
+            this.maybeBranch();
+          }
+          return this.stop("max-iterations");
+        }
+        /** Fixed-count ablation: the same ordering, exactly budget.maxFutures, no early stop / branching / pruning. */
+        runFixed() {
+          const n = this.budget.maxFutures;
+          for (const p of this.initialBatch) {
+            if (this.used >= n || this.ev.exhausted()) break;
+            if (p.f.status === "pending") this.evaluate(p, "initial");
+          }
+          for (let iter = 0; iter < MAX_ITERATIONS && this.used < n; iter++) {
+            if (this.ev.exhausted()) break;
+            let pick2 = this.pickBest(true);
+            if (!pick2 || this.pool.length < 3) {
+              if (this.expand(true)) pick2 = this.pickBest(true);
+              if (!pick2) return this.stop("no-candidates");
+            }
+            this.evaluate(pick2, "best-first");
+          }
+          return this.stop(this.exhaustReason());
+        }
+        /** Evaluated and pruned futures in order, then the best unexplored proposals (bounded list). */
+        traceFutures() {
+          const out = this.futures.slice();
+          const pending = this.pool.filter((p) => p.f.status === "pending");
+          for (const p of pending) if (p.ei === null) p.ei = this.inc ? this.eiOf(p) : 0;
+          pending.sort((a, b) => b.ei + b.bonus - (a.ei + a.bonus) || b.prior - a.prior || a.seq - b.seq);
+          for (const p of pending) {
+            if (out.length >= MAX_TRACE_FUTURES) break;
+            if (p.f.parentId && !p.parent?.f.id) continue;
+            p.f.priority = isNum6(p.ei) ? p.ei + p.bonus : 0;
+            this.ev.assignId(p.f);
+            out.push(p.f);
+          }
+          return out;
+        }
+      };
+    }
+  });
+
+  // src/reinforcement/parallel-futures-engines.js
+  function resolvePfEngine(id2) {
+    return PF_ENGINES[id2] ?? PF_ENGINES[PF_DEFAULT_ENGINE_ID];
+  }
+  var PF_ENGINES, PF_DEFAULT_ENGINE_ID;
+  var init_parallel_futures_engines = __esm({
+    "src/reinforcement/parallel-futures-engines.js"() {
+      init_parallel_futures_search_cem();
+      init_parallel_futures_search_fixed();
+      init_parallel_futures_search_tree();
+      init_parallel_futures_search_voi();
+      PF_ENGINES = Object.freeze({
+        [ENGINE_ID]: parallel_futures_search_cem_exports,
+        [ENGINE_ID4]: parallel_futures_search_voi_exports,
+        [ENGINE_ID3]: parallel_futures_search_tree_exports,
+        [ENGINE_ID2]: parallel_futures_search_fixed_exports
+      });
+      PF_DEFAULT_ENGINE_ID = ENGINE_ID;
+    }
+  });
+
   // src/reinforcement/emergency-integrated-controller.js
+  function createParallelFuturesFeedRecorder({ traceCapacity = 24, commitCapacity = 120, executionCapacity = 900 } = {}) {
+    const feed = {
+      traces: [],
+      commits: [],
+      executions: [],
+      lastTrace: null,
+      traceSerial: 0,
+      lastCommittedStrategyId: null,
+      lastCommitTraceId: null,
+      onTrace(trace) {
+        feed.traceSerial++;
+        feed.lastTrace = trace;
+        feed.traces.push(trace);
+        if (feed.traces.length > traceCapacity) feed.traces.shift();
+      },
+      recordCommit(trace, { tick, tS, reason, strategyId, minimumRisk }) {
+        const switched = strategyId !== feed.lastCommittedStrategyId;
+        let majorReason = null;
+        if (reason === "initial-commit") majorReason = "initial-commit";
+        else if (switched && minimumRisk) majorReason = "minimum-risk-fallback";
+        else if (switched && reason === "committed-plan-unsafe") majorReason = "committed-plan-unsafe";
+        else if (switched) majorReason = "strategy-switch";
+        trace.major = Boolean(majorReason);
+        trace.majorReason = majorReason;
+        trace.replan = { reason, previousStrategyId: feed.lastCommittedStrategyId, previousTraceId: feed.lastCommitTraceId };
+        const commit = { traceId: trace.traceId, tick, tS, reason, strategyId, selectedId: trace.selectedId, major: Boolean(majorReason), majorReason };
+        feed.commits.push(commit);
+        if (feed.commits.length > commitCapacity) feed.commits.shift();
+        feed.lastCommittedStrategyId = strategyId;
+        feed.lastCommitTraceId = trace.traceId;
+        return commit;
+      },
+      recordExecution(entry2) {
+        feed.executions.push(entry2);
+        if (feed.executions.length > executionCapacity) feed.executions.shift();
+      },
+      reset() {
+        feed.traces.length = 0;
+        feed.commits.length = 0;
+        feed.executions.length = 0;
+        feed.lastTrace = null;
+        feed.lastCommittedStrategyId = null;
+        feed.lastCommitTraceId = null;
+      }
+    };
+    return feed;
+  }
   function mirrorStrategyIndex(idx) {
     for (const [a, b] of MIRROR_SWAP_STRATEGY_PAIRS) {
       if (idx === a) return b;
@@ -37977,6 +41633,18 @@
       optimizerSteps: basePolicy.optimizerSteps,
       resetEquivariantState() {
         mirrorHidden = null;
+      },
+      /**
+       * Same output as forward() without advancing the mirror branch's recurrent memory, for hypothetical
+       * observations (Parallel Futures tail values) that must never change the policy's state for real ticks.
+       */
+      evaluateStateless(obsStack, hiddenState = null) {
+        const saved = mirrorHidden;
+        try {
+          return this.forward(obsStack, hiddenState);
+        } finally {
+          mirrorHidden = saved;
+        }
       },
       forward(obsStack, hiddenState = null) {
         const fwd = basePolicy.forward(obsStack, hiddenState);
@@ -38043,7 +41711,7 @@
       }
     };
   }
-  function setDefaultEmergencyModels({ temporalPolicy = null, residualWorldModel = null } = {}) {
+  function setDefaultEmergencyModels({ temporalPolicy = null, residualWorldModel = null, futuresPrior = void 0 } = {}) {
     if (temporalPolicy instanceof EmergencyTemporalActorCritic) {
       defaultTemporalPolicy = temporalPolicy;
     } else if (temporalPolicy && typeof temporalPolicy === "object" && Array.isArray(temporalPolicy.weights)) {
@@ -38054,11 +41722,15 @@
     } else if (residualWorldModel && typeof residualWorldModel === "object" && residualWorldModel.schema === "learned-residual-world-model-v1") {
       defaultResidualWorldModel = LearnedResidualWorldModel.fromJSON(residualWorldModel);
     }
+    if (futuresPrior !== void 0) {
+      defaultFuturesPrior = futuresPrior && typeof futuresPrior.infer === "function" ? futuresPrior : null;
+    }
   }
   function getDefaultEmergencyModels() {
     return {
       temporalPolicy: defaultTemporalPolicy,
-      residualWorldModel: defaultResidualWorldModel
+      residualWorldModel: defaultResidualWorldModel,
+      futuresPrior: defaultFuturesPrior
     };
   }
   function adaptEstimatedToSafetyWorldState(estimated, evalTruth = null) {
@@ -38405,6 +42077,33 @@
           refineTopK: 3,
           worldModelMode: "probabilistic"
         };
+      case "parallel-futures-v1":
+      case "parallel-futures-fixed":
+      case "parallel-futures-no-learning": {
+        const hasWm = Boolean(options2.residualWorldModel ?? defaultResidualWorldModel);
+        const pfConfig = { ...options2.pfConfig ?? {} };
+        if (systemId === "parallel-futures-fixed" && !Number.isInteger(pfConfig.fixedFutures)) pfConfig.fixedFutures = 15;
+        if (systemId === "parallel-futures-no-learning") {
+          pfConfig.learning = { useRlPrior: false, useLearnedPrior: false, useValue: false, useDepthHead: false };
+        }
+        if (!hasWm) pfConfig.predictor = "probabilistic";
+        return {
+          kind: "candidate",
+          candidate: null,
+          pf: {
+            engineId: systemId === "parallel-futures-fixed" ? "fixed" : options2.pfEngine ?? null,
+            config: pfConfig,
+            useFuturesPrior: systemId !== "parallel-futures-no-learning"
+          },
+          useFsm: true,
+          useSafetyLayer: true,
+          useRlGuidance: systemId !== "parallel-futures-no-learning",
+          rawBeamObservationOnly: false,
+          predictor: hasWm ? "learned" : "probabilistic",
+          refineTopK: 3,
+          worldModelMode: hasWm ? "learned-residual" : "probabilistic"
+        };
+      }
       case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_E_LEARNED_WORLD_MODEL_PLANNER:
       case "selected-multistep-decision-model":
       case "full-architecture-with-safety":
@@ -38424,7 +42123,17 @@
   }
   function createIntegratedEmergencyController(options2 = {}) {
     const systemId = options2.systemId ?? options2.mode ?? "selected-multistep-decision-model";
-    const modeCfg = mapSystemToModeConfig(systemId, options2);
+    const baseModeCfg = mapSystemToModeConfig(systemId, options2);
+    const pfFeed = createParallelFuturesFeedRecorder();
+    let pfCandidate = null;
+    if (baseModeCfg.pf) {
+      pfCandidate = createParallelFuturesCandidate(resolvePfEngine(baseModeCfg.pf.engineId ?? PF_DEFAULT_ENGINE_ID), {
+        config: baseModeCfg.pf.config,
+        futuresPrior: baseModeCfg.pf.useFuturesPrior ? options2.futuresPrior ?? defaultFuturesPrior : null,
+        onTrace: (trace) => pfFeed.onTrace(trace)
+      });
+    }
+    const modeCfg = options2.candidateOverride && typeof options2.candidateOverride.decide === "function" ? { ...baseModeCfg, kind: "candidate", candidate: options2.candidateOverride } : pfCandidate ? { ...baseModeCfg, candidate: pfCandidate } : baseModeCfg;
     const rawTemporalPolicy = modeCfg.useRlGuidance === false ? null : options2.temporalPolicy ?? defaultTemporalPolicy ?? null;
     const rawResidualWorldModel = modeCfg.worldModelMode === "learned-residual" ? options2.residualWorldModel ?? defaultResidualWorldModel ?? null : null;
     const temporalPolicy = wrapMirrorEquivariantPolicy(rawTemporalPolicy);
@@ -38615,7 +42324,8 @@
           ...lastLiveStepOut,
           replanned: false,
           replanReason: null,
-          decisionLatencyMs: latencyMs2
+          decisionLatencyMs: latencyMs2,
+          parallelFutures: lastLiveStepOut.parallelFutures ? { freshTraceId: null, commit: null } : null
         };
       }
       if (options2.passiveMonitoringMode === true && options2.recordTrace !== true && fsm.state === "MANUAL_DRIVING" && (fsm.authority ?? 0) === 0 && lastPassiveCalmState && latestEstimatedState && candidateScan && Number.isFinite(activeScan.tick) && activeScan.tick === lastPassiveCalmScanTick && tick >= lastPassiveCalmScanTick && tick - lastPassiveCalmScanTick < PURSUIT_SCAN_TICKS && Math.hypot((ego.x ?? 0) - lastPassiveCalmX, (ego.z ?? 0) - lastPassiveCalmZ) <= Math.max(2, Math.abs(lastPassiveCalmSpeed) * PURSUIT_SCAN_TICKS * dt * 1.35) && Math.abs(angleDelta(ego.heading ?? 0, lastPassiveCalmHeading)) <= 0.045 && Math.abs((ego.speed ?? 0) - lastPassiveCalmSpeed) <= 1.4 && !hasActiveCameraInput(worldObj) && Math.abs((humanCmd.steer ?? 0) - lastPassiveHumanSteer) <= 0.05 && (humanCmd.brake ?? 0) <= 0.08) {
@@ -38784,12 +42494,24 @@
         };
       }
       const safetyWs = adaptEstimatedToSafetyWorldState(estimated, options2.evalTruth ?? null);
+      const pfSerialBefore = pfFeed.traceSerial;
       const fsmStep = fsm.step({
         worldState: safetyWs,
         humanCommand: humanCmd,
         dt,
         tS: estimated.tS ?? tick * dt
       });
+      let pfCommit = null;
+      const pfFreshTrace = pfFeed.traceSerial !== pfSerialBefore ? pfFeed.lastTrace : null;
+      if (pfFreshTrace && fsmStep.replanned) {
+        pfCommit = pfFeed.recordCommit(pfFreshTrace, {
+          tick,
+          tS: estimated.tS ?? tick * dt,
+          reason: fsmStep.replanReason ?? "initial-commit",
+          strategyId: latestDecisionRecord?.strategyId ?? fsmStep.strategyId ?? null,
+          minimumRisk: Boolean(latestDecisionRecord?.minimumRiskMitigation)
+        });
+      }
       if (options2.passiveMonitoringMode === true && fsmStep.state === "MANUAL_DRIVING" && (fsmStep.authority ?? 0) === 0 && candidateScan && !estimated.sensorHealth?.dropoutActive && (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 && Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 && (fsmStep.humanPrediction?.risk ?? fsmStep.risk?.predictedHumanRisk ?? 0) < 0.08 && isWorldStateCalmForMonitoring(estimated)) {
         lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
         lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
@@ -38882,6 +42604,23 @@
           decisionLatencyMs: latencyMs
         });
       }
+      const pfActive = Boolean(modeCfg.candidate?.engineId);
+      if (pfActive && takeover && pfFeed.lastCommitTraceId) {
+        pfFeed.recordExecution({
+          tick,
+          tS: Number((estimated.tS ?? tick * dt).toFixed(3)),
+          steer: Number((appliedCmd?.steer ?? 0).toFixed(4)),
+          targetSpeed: Number((appliedCmd?.targetSpeed ?? 0).toFixed(3)),
+          decelerationMps2: Number.isFinite(appliedCmd?.decelerationMps2) ? Number(appliedCmd.decelerationMps2.toFixed(3)) : null,
+          fsmState: fsmStep.state,
+          authority: Number((fsmStep.authority ?? 0).toFixed(3)),
+          traceId: pfFeed.lastCommitTraceId,
+          strategyId: dec?.strategyId ?? fsmStep.strategyId ?? null,
+          safetyOverride: Boolean(fsmStep.attribution?.safetyLayerOverrode),
+          x: Number((ego.x ?? 0).toFixed(3)),
+          z: Number((ego.z ?? 0).toFixed(3))
+        });
+      }
       const finalOut = {
         systemId,
         provenance: estimated.provenance,
@@ -38900,7 +42639,8 @@
         attribution: fsmStep.attribution ?? null,
         estimatedWorldState: estimated,
         decisionRecord: dec,
-        decisionLatencyMs: latencyMs
+        decisionLatencyMs: latencyMs,
+        parallelFutures: pfActive ? { freshTraceId: pfFreshTrace?.traceId ?? null, commit: pfCommit } : null
       };
       if (options2.liveUiShadow === true && options2.passiveMonitoringMode !== true) {
         lastLiveScanRef = activeScan;
@@ -38925,6 +42665,7 @@
         replanner.reset();
         fsm.reset();
         traceRecorder.reset();
+        pfFeed.reset();
         latestDecisionRecord = null;
         latestEstimatedState = null;
         lastNonFsmEvalTick = -999;
@@ -38941,6 +42682,8 @@
       },
       getFsmSummary: () => fsm.getSummary(),
       getAttributionSummary: () => fsm.getAttributionSummary(),
+      getParallelFuturesFeed: () => pfFeed,
+      isParallelFutures: () => Boolean(modeCfg.candidate?.engineId),
       getTraceRecorder: () => traceRecorder,
       getLatestTraceFrame: () => traceRecorder.getFrame(-1),
       getTraceFrame: (idx) => traceRecorder.getFrame(idx),
@@ -38957,7 +42700,7 @@
       }
     };
   }
-  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, _mirrorStackBuf192, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, EmergencyDecisionTraceRecorder;
+  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, _mirrorStackBuf192, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, defaultFuturesPrior, EmergencyDecisionTraceRecorder;
   var init_emergency_integrated_controller = __esm({
     "src/reinforcement/emergency-integrated-controller.js"() {
       init_config();
@@ -38969,6 +42712,8 @@
       init_emergency_decision_candidates();
       init_emergency_temporal_ppo();
       init_emergency_world_state();
+      init_parallel_futures();
+      init_parallel_futures_engines();
       MIRROR_NEGATE_OBS_INDICES = Object.freeze([2, 3, 7, 10, 35, 47]);
       MIRROR_SWAP_OBS_PAIRS = Object.freeze([
         [8, 9],
@@ -38991,6 +42736,7 @@
       MIRROR_NEGATE_RES_INDICES = Object.freeze([1, 3, 5, 7, 14, 19]);
       defaultResidualWorldModel = null;
       defaultTemporalPolicy = null;
+      defaultFuturesPrior = null;
       EmergencyDecisionTraceRecorder = class {
         constructor(capacity = 720) {
           this.capacity = Math.max(32, capacity);
@@ -52460,7 +56206,7 @@
   var fragment = "uniform sampler2D shadow_pass;\nuniform vec2 resolution;\nuniform float radius;\n#include <packing>\nvoid main() {\n	const float samples = float( VSM_SAMPLES );\n	float mean = 0.0;\n	float squared_mean = 0.0;\n	float uvStride = samples <= 1.0 ? 0.0 : 2.0 / ( samples - 1.0 );\n	float uvStart = samples <= 1.0 ? 0.0 : - 1.0;\n	for ( float i = 0.0; i < samples; i ++ ) {\n		float uvOffset = uvStart + i * uvStride;\n		#ifdef HORIZONTAL_PASS\n			vec2 distribution = unpackRGBATo2Half( texture2D( shadow_pass, ( gl_FragCoord.xy + vec2( uvOffset, 0.0 ) * radius ) / resolution ) );\n			mean += distribution.x;\n			squared_mean += distribution.y * distribution.y + distribution.x * distribution.x;\n		#else\n			float depth = unpackRGBAToDepth( texture2D( shadow_pass, ( gl_FragCoord.xy + vec2( 0.0, uvOffset ) * radius ) / resolution ) );\n			mean += depth;\n			squared_mean += depth * depth;\n		#endif\n	}\n	mean = mean / samples;\n	squared_mean = squared_mean / samples;\n	float std_dev = sqrt( squared_mean - mean * mean );\n	gl_FragColor = pack2HalfToRGBA( vec2( mean, std_dev ) );\n}";
   function WebGLShadowMap(_renderer, _objects, _capabilities) {
     let _frustum = new Frustum();
-    const _shadowMapSize = new Vector2(), _viewportSize = new Vector2(), _viewport = new Vector4(), _depthMaterial = new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), _distanceMaterial = new MeshDistanceMaterial(), _materialCache = {}, _maxTextureSize = _capabilities.maxTextureSize;
+    const _shadowMapSize = new Vector2(), _viewportSize = new Vector2(), _viewport2 = new Vector4(), _depthMaterial = new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), _distanceMaterial = new MeshDistanceMaterial(), _materialCache = {}, _maxTextureSize = _capabilities.maxTextureSize;
     const shadowSide = { [FrontSide]: BackSide, [BackSide]: FrontSide, [DoubleSide]: DoubleSide };
     const shadowMaterialVertical = new ShaderMaterial({
       defines: {
@@ -52543,13 +56289,13 @@
         const viewportCount = shadow.getViewportCount();
         for (let vp = 0; vp < viewportCount; vp++) {
           const viewport = shadow.getViewport(vp);
-          _viewport.set(
+          _viewport2.set(
             _viewportSize.x * viewport.x,
             _viewportSize.y * viewport.y,
             _viewportSize.x * viewport.z,
             _viewportSize.y * viewport.w
           );
-          _state.viewport(_viewport);
+          _state.viewport(_viewport2);
           shadow.updateMatrices(light, vp);
           _frustum = shadow.getFrustum();
           renderObject(scene, camera2, shadow.camera, light, this.type);
@@ -55800,7 +59546,7 @@
       let _pixelRatio = 1;
       let _opaqueSort = null;
       let _transparentSort = null;
-      const _viewport = new Vector4(0, 0, _width, _height);
+      const _viewport2 = new Vector4(0, 0, _width, _height);
       const _scissor = new Vector4(0, 0, _width, _height);
       let _scissorTest = false;
       const _frustum = new Frustum();
@@ -55958,15 +59704,15 @@
         return target3.copy(_currentViewport);
       };
       this.getViewport = function(target3) {
-        return target3.copy(_viewport);
+        return target3.copy(_viewport2);
       };
       this.setViewport = function(x, y, width, height) {
         if (x.isVector4) {
-          _viewport.set(x.x, x.y, x.z, x.w);
+          _viewport2.set(x.x, x.y, x.z, x.w);
         } else {
-          _viewport.set(x, y, width, height);
+          _viewport2.set(x, y, width, height);
         }
-        state.viewport(_currentViewport.copy(_viewport).multiplyScalar(_pixelRatio).floor());
+        state.viewport(_currentViewport.copy(_viewport2).multiplyScalar(_pixelRatio).floor());
       };
       this.getScissor = function(target3) {
         return target3.copy(_scissor);
@@ -56756,7 +60502,7 @@
           _currentScissor.copy(renderTarget.scissor);
           _currentScissorTest = renderTarget.scissorTest;
         } else {
-          _currentViewport.copy(_viewport).multiplyScalar(_pixelRatio).floor();
+          _currentViewport.copy(_viewport2).multiplyScalar(_pixelRatio).floor();
           _currentScissor.copy(_scissor).multiplyScalar(_pixelRatio).floor();
           _currentScissorTest = _scissorTest;
         }
@@ -59072,9 +62818,9 @@
     }
     closePath() {
       const startPoint = this.curves[0].getPoint(0);
-      const endPoint = this.curves[this.curves.length - 1].getPoint(1);
-      if (!startPoint.equals(endPoint)) {
-        this.curves.push(new LineCurve(endPoint, startPoint));
+      const endPoint2 = this.curves[this.curves.length - 1].getPoint(1);
+      if (!startPoint.equals(endPoint2)) {
+        this.curves.push(new LineCurve(endPoint2, startPoint));
       }
     }
     // To get accurate point with reference to
@@ -66467,15 +70213,15 @@
       return this.warp(this._effectiveTimeScale, 0, duration);
     }
     warp(startTimeScale, endTimeScale, duration) {
-      const mixer = this._mixer, now4 = mixer.time, timeScale = this.timeScale;
+      const mixer = this._mixer, now5 = mixer.time, timeScale = this.timeScale;
       let interpolant = this._timeScaleInterpolant;
       if (interpolant === null) {
         interpolant = mixer._lendControlInterpolant();
         this._timeScaleInterpolant = interpolant;
       }
       const times = interpolant.parameterPositions, values = interpolant.sampleValues;
-      times[0] = now4;
-      times[1] = now4 + duration;
+      times[0] = now5;
+      times[1] = now5 + duration;
       values[0] = startTimeScale / timeScale;
       values[1] = endTimeScale / timeScale;
       return this;
@@ -66676,16 +70422,16 @@
       }
     }
     _scheduleFading(duration, weightNow, weightThen) {
-      const mixer = this._mixer, now4 = mixer.time;
+      const mixer = this._mixer, now5 = mixer.time;
       let interpolant = this._weightInterpolant;
       if (interpolant === null) {
         interpolant = mixer._lendControlInterpolant();
         this._weightInterpolant = interpolant;
       }
       const times = interpolant.parameterPositions, values = interpolant.sampleValues;
-      times[0] = now4;
+      times[0] = now5;
       values[0] = weightNow;
-      times[1] = now4 + duration;
+      times[1] = now5 + duration;
       values[1] = weightThen;
       return this;
     }
@@ -72567,7 +76313,7 @@
     return candidates2.map((candidate2) => ({ candidate: candidate2, order: rng.next() })).sort((a, b) => a.order - b.order).map((result) => result.candidate);
   }
   function vehicleEvent(kind, world2, lead, road4, follower = null) {
-    const now4 = world2.tick, rng = world2.cityEncounters.rng;
+    const now5 = world2.tick, rng = world2.cityEncounters.rng;
     const hold = kind === "side-street-tuktuk" ? rng.range(0.65, 1.4) : rng.range(2.4, 3.8) + world2.config.difficulty * 0.18;
     const landing = kind === "traffic-wave" ? rng.range(0.45, 1.35) : 0;
     return {
@@ -72580,8 +76326,8 @@
       followerSpeed: follower?.speed ?? 0,
       leadMin: lead.speed,
       followerMin: follower?.speed ?? 0,
-      capUntil: now4 + seconds(hold),
-      endTick: now4 + seconds(hold + 7)
+      capUntil: now5 + seconds(hold),
+      endTick: now5 + seconds(hold + 7)
     };
   }
   function chooseVehicle(kind, world2, nearby) {
@@ -74975,16 +78721,16 @@
     }
   }
   var streetCitySpecs = /* @__PURE__ */ new WeakMap();
-  function beginStreetPursuit(world2, level = 1, variant = "legacy", config) {
-    if (variant !== "gta" && config) {
+  function beginStreetPursuit(world2, level = 1, variant2 = "legacy", config) {
+    if (variant2 !== "gta" && config) {
       for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode", "chaseWeavingProfile", "chasePaceProfile", "pursuitAggression", "surviveMode", "surviveSeed"])
         if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
     }
-    const rawGtaConfig = variant === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world2.district?.surveillanceZones) ? { ...config, surveillanceZones: world2.district.surveillanceZones } : config : null;
+    const rawGtaConfig = variant2 === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world2.district?.surveillanceZones) ? { ...config, surveillanceZones: world2.district.surveillanceZones } : config : null;
     const gtaConfig = rawGtaConfig !== null ? resolveGtaChaseConfig(rawGtaConfig, level) : null;
     if (gtaConfig) level = gtaConfig.wantedLevelStart;
     else validateLevel(level);
-    if (!["legacy", "rush", "cinematic", "arcade", "pack", "hunt", "survival", "gta"].includes(variant))
+    if (!["legacy", "rush", "cinematic", "arcade", "pack", "hunt", "survival", "gta"].includes(variant2))
       throw new Error("Unsupported street pursuit variant");
     if (world2.environment !== "metro" || !world2.district?.pursuitExits?.length)
       throw new Error("Street pursuit requires a metro district with pursuit exits");
@@ -75006,9 +78752,9 @@
     const occupiedIds = [...world2.actors, ...world2.statics].map((body2) => body2.id);
     let run = (world2.pursuit?.run ?? 0) + 1;
     while (occupiedIds.some((id2) => id2.startsWith(`street-pursuit-${run}-`))) run++;
-    const rush = usesRushPace(variant);
-    const arcade = isRushPack(variant), pack = isPackPursuit(variant);
-    const rng = new Random(`${world2.config.seed}:street-pursuit-${gtaConfig || arcade ? variant : rush ? "rush" : "v1"}:${world2.tick}:${run}:${level}`);
+    const rush = usesRushPace(variant2);
+    const arcade = isRushPack(variant2), pack = isPackPursuit(variant2);
+    const rng = new Random(`${world2.config.seed}:street-pursuit-${gtaConfig || arcade ? variant2 : rush ? "rush" : "v1"}:${world2.tick}:${run}:${level}`);
     const state = {
       street: true,
       run,
@@ -75130,16 +78876,16 @@
         player.cursor = 0;
       } else if (rush) {
         const [initial, target3] = (arcade ? ARCADE_WAVES : RUSH_WAVES)[level - 1];
-        state.variant = variant;
+        state.variant = variant2;
         if (pack) {
           initializePack(state, "running");
-          state.variant = variant;
-          if (isCityHunt(variant)) Object.assign(state.metrics, { pedestrianCost: 0, pedestrianDanger: 0 });
-        } else if (arcade || variant === "cinematic") state.response = createPursuitResponse();
+          state.variant = variant2;
+          if (isCityHunt(variant2)) Object.assign(state.metrics, { pedestrianCost: 0, pedestrianDanger: 0 });
+        } else if (arcade || variant2 === "cinematic") state.response = createPursuitResponse();
         state.targetPatrols = target3;
         state.nextDispatchTick = world2.tick + (arcade ? ARCADE_BACKUP_TICKS : ticks3(rng.range(2.4, 3.1)));
         if (arcade) state.wantedLevel = level;
-        if (isSurvival(variant)) {
+        if (isSurvival(variant2)) {
           state.survival = createSurvival(player, world2.tick, config?.giantPhysics);
           state.wantedLevel = 1;
           state.manualAction = { steer: 0, throttle: 1, brake: 0, gear: 1 };
@@ -75497,7 +79243,7 @@
     return true;
   }
   function chooseBarrier(world2, kind, player = world2.player) {
-    const { rng, eventSerial, street, run, variant } = world2.pursuit;
+    const { rng, eventSerial, street, run, variant: variant2 } = world2.pursuit;
     const candidates2 = [];
     for (const r of world2.drivingRoads) {
       if (street && (r.supportApron || r.parkingBay)) continue;
@@ -75509,7 +79255,7 @@
         if (d < (street ? 12 : 7) || d > 45 || world2.drivingRoads.some((other) => other !== r && (other.axis !== r.axis || isDiagonalRoad(r)) && pointOnRoad(point5, [other], -2)) || world2.pursuit.exits.some((goal) => distance(point5, goal) < 6))
           continue;
         const forward3 = Math.sin(player.heading) * (point5.x - player.x) + Math.cos(player.heading) * (point5.z - player.z);
-        if (usesRushPace(variant)) {
+        if (usesRushPace(variant2)) {
           const speed = Math.abs(player.speed);
           const reactionRoom = player.length + speed * 0.55 + speed ** 2 / (2 * 4.2);
           if (d < Math.max(17, reactionRoom)) continue;
@@ -75818,15 +79564,15 @@
   }
   function frontHazards(world2, a, targetSpeed) {
     const sin = Math.sin(a.heading), cos = Math.cos(a.heading);
-    const { variant, response } = world2.pursuit;
+    const { variant: variant2, response } = world2.pursuit;
     const police = a.pursuitRole === "police";
     let cap = targetSpeed, lead = null, blockedBy = null;
     for (const b of nearbyForHazards(world2, a, 21, 23)) {
       if (b === a) continue;
       const target3 = b === world2.player && police;
-      if (target3 && isRushPack(variant)) continue;
+      if (target3 && isRushPack(variant2)) continue;
       if (police && world2.pursuit.survival && world2.pursuit.patrols.has(b)) continue;
-      if (target3 && !(response ? response.sightedBy.has(a) : variant === "rush")) continue;
+      if (target3 && !(response ? response.sightedBy.has(a) : variant2 === "rush")) continue;
       const measured2 = target3 && response ? response.lastSeen : b;
       const dx = measured2.x - a.x, dz = measured2.z - a.z;
       const front = dx * sin + dz * cos, side = dx * cos - dz * sin;
@@ -75840,7 +79586,7 @@
         continue;
       const gap = front - a.length / 2 - extent(b, sin, cos);
       if (crossingAt && gap > Math.max(3, a.speed) * (crossingAt + 1.1)) continue;
-      const floor = b.type === "pedestrian" ? 1.7 : b === world2.player && usesRushPace(variant) ? 1.4 : 0.8;
+      const floor = b.type === "pedestrian" ? 1.7 : b === world2.player && usesRushPace(variant2) ? 1.4 : 0.8;
       const desired = Math.max(0, otherAlong + (gap - floor) / (b.type === "pedestrian" ? 2 : 1.35));
       if (desired < cap) {
         cap = desired;
@@ -75913,10 +79659,10 @@
     return { x: end.x + Math.cos(heading2) * shift2, z: end.z - Math.sin(heading2) * shift2, heading: heading2 };
   }
   function updateLane(world2, a, lead) {
-    const drive = a.pursuitDrive, now4 = world2.tick;
-    if (now4 >= drive.laneUntil) drive.laneBiasM = 0;
-    if (!lead || now4 < drive.laneProbeAt || drive.laneBiasM) return;
-    drive.laneProbeAt = now4 + 30;
+    const drive = a.pursuitDrive, now5 = world2.tick;
+    if (now5 >= drive.laneUntil) drive.laneBiasM = 0;
+    if (!lead || now5 < drive.laneProbeAt || drive.laneBiasM) return;
+    drive.laneProbeAt = now5 + 30;
     const close = nearbyForHazards(world2, a, 18, 19);
     const side = a.phase < 0.5 ? -1 : 1;
     for (const shift2 of [side * 2.85, -side * 2.85]) {
@@ -75925,7 +79671,7 @@
       const next = { ...a, ...target3 };
       if (sweepSafe(a, next, close, world2.drivingRoads).safe) {
         drive.laneBiasM = shift2;
-        drive.laneUntil = now4 + ticks3(2.6);
+        drive.laneUntil = now5 + ticks3(2.6);
         return;
       }
     }
@@ -77246,6 +80992,7 @@
       const nitroMaxSpeed = actor === world2.player ? command.maxSpeed : void 0;
       const nitroAccelMult = actor === world2.player ? command.accelMultiplier : void 0;
       if (survival && actor === world2.player && world2.mode === "manual") command.arcadeDrift = true;
+      if (actor === world2.player && world2.config?.emergencyPursuitProtection === true) command = world2.protectManualCommand(actor, command);
       if (streetHooks) command = streetHooks.vehicleCommand(actor, command);
       else if (pack && actor === world2.player) command = world2.safeSpeed(actor, command, false);
       let pedSuppressedNitro = false;
@@ -80345,8 +84092,8 @@
     const opts = { minPlayerDistance: 22, actorGap: 1.4, zoneMargin: 0, roadMargin: 0.2 };
     search: for (const zoneMargin of ACCIDENT_ZONE_MARGINS) {
       opts.zoneMargin = zoneMargin;
-      for (const variant of WRECK_VARIANTS) {
-        const latW = wreckLat[variant];
+      for (const variant2 of WRECK_VARIANTS) {
+        const latW = wreckLat[variant2];
         for (const ahead2 of ACCIDENT_AHEAD_M) {
           const sL = ef.s + ahead2;
           const sF = sL - (2.1 + 2.1 + gapM);
@@ -80390,19 +84137,19 @@
             rejected.region = (rejected.region ?? 0) + 1;
             continue;
           }
-          const bypassMin = variant === "inner" ? -ef.halfW : latW + 1.2;
-          const bypassMax = variant === "inner" ? latW - 1.2 : -0.2;
+          const bypassMin = variant2 === "inner" ? -ef.halfW : latW + 1.2;
+          const bypassMax = variant2 === "inner" ? latW - 1.2 : -0.2;
           if (!staticsClear(world2, ef, sF - 1, sL + 9, latW - 1.6, latW + 1.6) || !staticsClear(world2, ef, sF - 28, sL + 12, bypassMin, bypassMax)) {
             rejected.wreck_statics = (rejected.wreck_statics ?? 0) + 1;
             continue;
           }
-          site = { sL, sF, latW, variant };
+          site = { sL, sF, latW, variant: variant2 };
           break search;
         }
       }
     }
     if (site) {
-      const { sL, sF, latW, variant } = site;
+      const { sL, sF, latW, variant: variant2 } = site;
       const leadCar = makeEventVehicle(world2, state, leadKind, ef, sL, latW, speedL, 260);
       const followCar = makeEventVehicle(world2, state, followKind, ef, sF, latW, speedF, 260);
       addActor(world2, leadCar);
@@ -80411,7 +84158,7 @@
       event2.tempIds.push(leadCar.id, followCar.id);
       state.accident = {
         eventId: event2.id,
-        variant,
+        variant: variant2,
         road: ef.road,
         d: ef.d,
         latW,
@@ -80437,7 +84184,7 @@
         phaseTick: world2.tick,
         latW,
         skewTarget: state.rng.range(0.31, 0.42),
-        skewSign: variant === "inner" ? 1 : -1,
+        skewSign: variant2 === "inner" ? 1 : -1,
         done: false
       });
       registerManeuver(state, followCar, {
@@ -82935,7 +86682,11 @@
   init_emergency_scenario_library();
   init_emergency_contracts();
   init_emergency_integrated_controller();
+  init_parallel_futures_contracts();
   var SYSTEM_DISPLAY_LABELS = Object.freeze({
+    "parallel-futures-v1": "Parallel Futures \xB7 Adaptive Counterfactual Search + Safety",
+    "parallel-futures-fixed": "Parallel Futures \xB7 Fixed 15 Futures (comparison)",
+    "parallel-futures-no-learning": "Parallel Futures \xB7 Search Without Learning (ablation)",
     "selected-multistep-decision-model": "Selected \xB7 Multi-Step AI + Safety",
     "no-intervention": "Baseline 1 \xB7 No Intervention",
     "reactive-aeb": "Baseline 2 \xB7 Reactive AEB",
@@ -82943,7 +86694,109 @@
     "existing-yarab-baseline": "Baseline 4 \xB7 Existing Ya Rab v1",
     "temporal-model-free-rl": "Baseline 5 \xB7 Temporal RL (Model-Free)"
   });
+  var LIVE_DEFAULT_EMERGENCY_SYSTEM_ID = "parallel-futures-v1";
+  var LIVE_SYSTEM_IDS = Object.freeze([...BENCHMARK_SYSTEM_IDS, ...PF_SYSTEM_IDS]);
   var worldSessions = /* @__PURE__ */ new WeakMap();
+  var DEVELOPING_STATES = /* @__PURE__ */ new Set(["EMERGING_HAZARD", "CRITICAL_HAZARD"]);
+  var ACTIVE_EMERGENCY_STATES = /* @__PURE__ */ new Set(["EMERGING_HAZARD", "CRITICAL_HAZARD", "AUTONOMOUS_INTERVENTION", "ACTIVE_RECOVERY", "STABILIZATION", "SAFE_HANDOVER"]);
+  var EMERGENCY_CALM_RESET_TICKS = 120;
+  var liveEmergencyIdSerial = 0;
+  var nextLiveEmergencyId = () => `emg-${++liveEmergencyIdSerial}`;
+  function createPfLiveState() {
+    return { emergencySerial: 0, emergencyId: null, calmTicks: 0, majorEvents: [], majorSerial: 0, predictionChecks: [], openCheck: null, eventsInEmergency: 0 };
+  }
+  function getLiveParallelFuturesMajorSerial(world2) {
+    const session = world2 ? worldSessions.get(world2) : null;
+    return session?.pf?.majorSerial ?? 0;
+  }
+  function trackParallelFuturesTick(world2, session, stepOut) {
+    if (!session.controller?.isParallelFutures?.()) return;
+    const pf = session.pf ??= createPfLiveState();
+    const tick = world2.tick ?? 0;
+    const state = stepOut?.fsmState ?? "MANUAL_DRIVING";
+    if (ACTIVE_EMERGENCY_STATES.has(state)) {
+      if (!pf.emergencyId || pf.calmTicks >= EMERGENCY_CALM_RESET_TICKS) {
+        pf.emergencySerial++;
+        pf.emergencyId = nextLiveEmergencyId();
+        pf.eventsInEmergency = 0;
+      }
+      pf.calmTicks = 0;
+    } else if (pf.emergencyId) {
+      pf.calmTicks++;
+    }
+    const commit = stepOut?.parallelFutures?.commit ?? null;
+    if (commit?.major) {
+      const feed = session.controller.getParallelFuturesFeed();
+      const trace = feed.traces.find((t) => t.traceId === commit.traceId) ?? null;
+      if (trace) {
+        if (!pf.emergencyId) {
+          pf.emergencySerial++;
+          pf.emergencyId = nextLiveEmergencyId();
+          pf.eventsInEmergency = 0;
+        }
+        const kind = pf.eventsInEmergency === 0 ? "long" : "short";
+        pf.eventsInEmergency++;
+        pf.majorEvents.push({ traceId: trace.traceId, tick: commit.tick, reason: commit.majorReason, kind, emergencyId: pf.emergencyId, trace });
+        pf.majorSerial++;
+        if (pf.majorEvents.length > 16) pf.majorEvents.shift();
+        if (pf.openCheck) closePredictionCheck(pf);
+        const sel = trace.candidates.find((c) => c.id === trace.selectedId);
+        if (sel?.predictedEgo?.length) {
+          pf.openCheck = { traceId: trace.traceId, tick: commit.tick, predicted: sel.predictedEgo, actual: [] };
+        }
+      }
+    }
+    const p = world2.player;
+    if (pf.openCheck && p) {
+      const t = (tick - pf.openCheck.tick) / 60;
+      pf.openCheck.actual.push({ t, x: p.x, z: p.z });
+      if (t >= pf.openCheck.predicted[pf.openCheck.predicted.length - 1].t) closePredictionCheck(pf);
+    }
+  }
+  function closePredictionCheck(pf) {
+    const chk = pf.openCheck;
+    pf.openCheck = null;
+    if (!chk || chk.actual.length < 2) return;
+    let sum = 0;
+    let n = 0;
+    let last = null;
+    for (const pr of chk.predicted) {
+      const a = chk.actual.reduce((best, q) => Math.abs(q.t - pr.t) < Math.abs(best.t - pr.t) ? q : best, chk.actual[0]);
+      if (Math.abs(a.t - pr.t) > 0.05) continue;
+      const d = Math.hypot(a.x - pr.x, a.z - pr.z);
+      sum += d;
+      n++;
+      last = d;
+    }
+    if (!n) return;
+    pf.predictionChecks.push({ traceId: chk.traceId, matchedPoints: n, egoAdeM: Number((sum / n).toFixed(3)), egoFdeM: Number(last.toFixed(3)), horizonCoveredS: Number(chk.actual[chk.actual.length - 1].t.toFixed(2)) });
+    if (pf.predictionChecks.length > 20) pf.predictionChecks.shift();
+  }
+  function getLiveParallelFuturesFeed(world2) {
+    const session = worldSessions.get(world2);
+    if (!session || !session.controller?.isParallelFutures?.()) return null;
+    const out = session.lastStepOut;
+    const feed = session.controller.getParallelFuturesFeed();
+    const pf = session.pf ?? createPfLiveState();
+    const hz = out?.estimatedWorldState?.hazards ?? null;
+    const hazardLevel = hz ? Math.max(hz.criticalHazardScore ?? 0, 0.8 * (hz.emergingHazardScore ?? 0)) : 0;
+    return {
+      active: Boolean(session.active),
+      systemId: session.systemId,
+      emergencyId: pf.emergencyId,
+      tick: world2.tick ?? 0,
+      fsmState: out?.fsmState ?? "MANUAL_DRIVING",
+      authority: out?.authority ?? 0,
+      hazardLevel,
+      developing: DEVELOPING_STATES.has(out?.fsmState) || hazardLevel >= 0.35,
+      latestTrace: feed.lastTrace,
+      majorEvents: pf.majorEvents.slice(),
+      commits: feed.commits.slice(-24),
+      executions: feed.executions.slice(-180),
+      predictionChecks: pf.predictionChecks.slice(),
+      traceCount: feed.traceSerial
+    };
+  }
   function hasActiveLiveCameraAlert(world2) {
     const vs = world2?.visualState;
     const vd = world2?.visualDecision;
@@ -82982,7 +86835,7 @@
     stopLiveEmergencyScenario(world2);
     const scenarioId = typeof options2.scenarioId === "string" && isEmergencyScenarioId(options2.scenarioId) ? options2.scenarioId : AL_WARRAQ_SCENARIO_META.id;
     const seed = typeof options2.seed === "string" && options2.seed.trim() ? options2.seed.trim().slice(0, 64) : typeof options2.seed === "number" ? String(options2.seed) : `${world2.config?.seed ?? "cairo-42"}:emg:1`;
-    const systemId = BENCHMARK_SYSTEM_IDS.includes(options2.systemId) ? options2.systemId : "selected-multistep-decision-model";
+    const systemId = LIVE_SYSTEM_IDS.includes(options2.systemId) ? options2.systemId : LIVE_DEFAULT_EMERGENCY_SYSTEM_ID;
     const initialWeaveInput = options2.initialWeaveInput !== false;
     const staged = stageEmergencyScenarioInCity(world2, {
       id: scenarioId,
@@ -83015,7 +86868,8 @@
       playerManualOverrideTicks: 0,
       scrubFrameIndex: -1,
       // -1 means live latest frame
-      replayHistory: [...worldSessions.get(world2)?.replayHistory ?? []]
+      replayHistory: [...worldSessions.get(world2)?.replayHistory ?? []],
+      pf: createPfLiveState()
     };
     worldSessions.set(world2, session);
     return {
@@ -83062,6 +86916,7 @@
       sampleLiveWorldRangeSensor(world2, session);
       const stepOut = session.controller.step(world2, manualCommand);
       session.lastStepOut = stepOut;
+      trackParallelFuturesTick(world2, session, stepOut);
       if (stepOut.fsmState === "STABILIZATION" || stepOut.fsmState === "SAFE_HANDOVER") {
         notifyEmergencyDriverAlerted(world2);
       }
@@ -83080,6 +86935,7 @@
     if (world2.config?.emergencyIntelligenceProfile === EMERGENCY_INTELLIGENCE_VERSION) {
       let passive = worldSessions.get(world2);
       if (!passive) {
+        const passiveSystemId = LIVE_SYSTEM_IDS.includes(world2.config?.emergencyPassiveSystemId) ? world2.config.emergencyPassiveSystemId : "selected-multistep-decision-model";
         passive = {
           active: false,
           scenarioId: null,
@@ -83087,12 +86943,12 @@
           titleAr: "\u062D\u0645\u0627\u064A\u0629 \u0627\u0644\u0642\u064A\u0627\u062F\u0629 \u0627\u0644\u064A\u062F\u0648\u064A\u0629 \u0627\u0644\u0630\u0643\u064A\u0629",
           disclaimer: AL_WARRAQ_SCENARIO_META.disclaimer,
           seed: world2.config?.seed ?? "cairo-42",
-          systemId: "selected-multistep-decision-model",
+          systemId: passiveSystemId,
           initialWeaveInput: false,
           stagedRun: null,
           startedTick: world2.tick ?? 0,
           controller: createIntegratedEmergencyController({
-            systemId: "selected-multistep-decision-model",
+            systemId: passiveSystemId,
             liveUiShadow: false,
             recordTrace: false,
             passiveMonitoringMode: true,
@@ -83118,6 +86974,7 @@
         sampleLiveWorldRangeSensor(world2, passive);
         const stepOut = passive.controller.step(world2, manualCommand);
         passive.lastStepOut = stepOut;
+        trackParallelFuturesTick(world2, passive, stepOut);
         passive.lastCalmSteer = manualCommand.steer ?? 0;
         passive.lastCalmX = player.x ?? 0;
         passive.lastCalmZ = player.z ?? 0;
@@ -83306,7 +87163,13 @@
         severityProxy: Number((outcome.severityProxy ?? 0).toFixed(2)),
         safeRecovery: outcome.safeRecovery
       } : null,
-      replayHistory: [...session.replayHistory]
+      replayHistory: [...session.replayHistory],
+      parallelFutures: session.controller.isParallelFutures?.() ? {
+        traceCount: session.controller.getParallelFuturesFeed().traceSerial,
+        lastTraceId: session.controller.getParallelFuturesFeed().lastTrace?.traceId ?? null,
+        majorEvents: (session.pf?.majorEvents ?? []).map((e) => ({ traceId: e.traceId, tick: e.tick, reason: e.reason, kind: e.kind, emergencyId: e.emergencyId })),
+        predictionChecks: (session.pf?.predictionChecks ?? []).slice()
+      } : null
     };
   }
   function buildEmergencyGruNetworkFrame(world2) {
@@ -87325,6 +91188,16 @@
     // inflated circle around everything, including traffic in the opposite lane.
     safeSpeed(car2, command, usePlannedPath = true) {
       return safeSpeed(this, car2, command, usePlannedPath);
+    }
+    /**
+     * Passive emergency protection of the human-driven player for paths that own the player's physics
+     * themselves (pursuits). Only active with the emergency-intelligence profile; otherwise the command is unchanged.
+     */
+    protectManualCommand(actor, command) {
+      if (actor !== this.player || this.mode !== "manual" || this.config?.emergencyIntelligenceProfile !== EMERGENCY_INTELLIGENCE_VERSION) {
+        return command;
+      }
+      return stepLiveWorldEmergencySession(this, actor, command);
     }
     pedestrianMotion(p) {
       return pedestrianMotion(this, p);
@@ -92109,11 +95982,11 @@
           texture.name = sourceDef.uri;
         }
         const samplers = json.samplers || {};
-        const sampler = samplers[textureDef.sampler] || {};
-        texture.magFilter = WEBGL_FILTERS[sampler.magFilter] || LinearFilter;
-        texture.minFilter = WEBGL_FILTERS[sampler.minFilter] || LinearMipmapLinearFilter;
-        texture.wrapS = WEBGL_WRAPPINGS[sampler.wrapS] || RepeatWrapping;
-        texture.wrapT = WEBGL_WRAPPINGS[sampler.wrapT] || RepeatWrapping;
+        const sampler2 = samplers[textureDef.sampler] || {};
+        texture.magFilter = WEBGL_FILTERS[sampler2.magFilter] || LinearFilter;
+        texture.minFilter = WEBGL_FILTERS[sampler2.minFilter] || LinearMipmapLinearFilter;
+        texture.wrapS = WEBGL_WRAPPINGS[sampler2.wrapS] || RepeatWrapping;
+        texture.wrapT = WEBGL_WRAPPINGS[sampler2.wrapT] || RepeatWrapping;
         parser.associations.set(texture, { textures: textureIndex });
         return texture;
       }).catch(function() {
@@ -92540,16 +96413,16 @@
       const pendingTargets = [];
       for (let i = 0, il = animationDef.channels.length; i < il; i++) {
         const channel = animationDef.channels[i];
-        const sampler = animationDef.samplers[channel.sampler];
+        const sampler2 = animationDef.samplers[channel.sampler];
         const target3 = channel.target;
         const name = target3.node;
-        const input2 = animationDef.parameters !== void 0 ? animationDef.parameters[sampler.input] : sampler.input;
-        const output = animationDef.parameters !== void 0 ? animationDef.parameters[sampler.output] : sampler.output;
+        const input2 = animationDef.parameters !== void 0 ? animationDef.parameters[sampler2.input] : sampler2.input;
+        const output = animationDef.parameters !== void 0 ? animationDef.parameters[sampler2.output] : sampler2.output;
         if (target3.node === void 0) continue;
         pendingNodes.push(this.getDependency("node", name));
         pendingInputAccessors.push(this.getDependency("accessor", input2));
         pendingOutputAccessors.push(this.getDependency("accessor", output));
-        pendingSamplers.push(sampler);
+        pendingSamplers.push(sampler2);
         pendingTargets.push(target3);
       }
       return Promise.all([
@@ -92569,7 +96442,7 @@
           const node5 = nodes[i];
           const inputAccessor = inputAccessors[i];
           const outputAccessor = outputAccessors[i];
-          const sampler = samplers[i];
+          const sampler2 = samplers[i];
           const target3 = targets[i];
           if (node5 === void 0) continue;
           node5.updateMatrix();
@@ -92588,7 +96461,7 @@
               break;
           }
           const targetName = node5.name ? node5.name : node5.uuid;
-          const interpolation = sampler.interpolation !== void 0 ? INTERPOLATION[sampler.interpolation] : InterpolateLinear;
+          const interpolation = sampler2.interpolation !== void 0 ? INTERPOLATION[sampler2.interpolation] : InterpolateLinear;
           const targetNames = [];
           if (PATH_PROPERTIES[target3.path] === PATH_PROPERTIES.weights) {
             node5.traverse(function(object2) {
@@ -92615,7 +96488,7 @@
               outputArray,
               interpolation
             );
-            if (sampler.interpolation === "CUBICSPLINE") {
+            if (sampler2.interpolation === "CUBICSPLINE") {
               track2.createInterpolant = function InterpolantFactoryMethodGLTFCubicSpline(result) {
                 const interpolantType = this instanceof QuaternionKeyframeTrack ? GLTFCubicSplineQuaternionInterpolant : GLTFCubicSplineInterpolant;
                 return new interpolantType(this.times, this.values, this.getValueSize() / 3, result);
@@ -95360,7 +99233,7 @@ ${CEL_PARS_CHUNK}`
   var UP = new Vector3(0, 1, 0);
   var v = (p) => new Vector3(...p);
   var mix = MathUtils.lerp;
-  var clamp5 = MathUtils.clamp;
+  var clamp7 = MathUtils.clamp;
   var smoothstep2 = MathUtils.smoothstep;
   var ACROSS = [-1, -0.93, -0.83, -0.69, -0.49, -0.24, 0, 0.24, 0.49, 0.69, 0.83, 0.93, 1];
   var sorted = (a) => [...new Set(a)].sort((x, y) => x - y);
@@ -95368,7 +99241,7 @@ ${CEL_PARS_CHUNK}`
     for (let i = 1; i < rows.length; i++) {
       if (y <= rows[i][0]) {
         const a = rows[i - 1], b = rows[i];
-        return mix(a[field], b[field], clamp5((y - a[0]) / (b[0] - a[0]), 0, 1));
+        return mix(a[field], b[field], clamp7((y - a[0]) / (b[0] - a[0]), 0, 1));
       }
     }
     return rows.at(-1)[field];
@@ -95563,14 +99436,14 @@ ${CEL_PARS_CHUNK}`
     }
     return merged(parts);
   }
-  function makeCanvasTexture(width, height, draw) {
+  function makeCanvasTexture(width, height, draw2) {
     if (typeof document === "undefined") return null;
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    draw(ctx, width, height);
+    draw2(ctx, width, height);
     const tex = new CanvasTexture(canvas);
     tex.colorSpace = SRGBColorSpace;
     tex.anisotropy = 4;
@@ -95689,8 +99562,8 @@ ${CEL_PARS_CHUNK}`
     const mainStops = HEADLIGHT_PROFILE.filter(([u]) => u <= CORNER_SPLIT_U + 1e-3);
     const rows = [0.06, 0.24, 0.5, 0.76, 0.92];
     return grid2(mainStops, rows, ([u, low, high, bottom, top], row) => {
-      const uNorm = clamp5(u / CORNER_SPLIT_U, 0, 1);
-      const vNorm = clamp5((row - 0.06) / 0.86, 0, 1);
+      const uNorm = clamp7(u / CORNER_SPLIT_U, 0, 1);
+      const vNorm = clamp7((row - 0.06) / 0.86, 0, 1);
       const dish = Math.sin(Math.PI * uNorm) * Math.sin(Math.PI * vNorm);
       const facet = 2e-3 * Math.abs(Math.sin(uNorm * Math.PI * 5)) * dish;
       const zOffset = -0.012 - 0.02 * dish + facet;
@@ -95701,7 +99574,7 @@ ${CEL_PARS_CHUNK}`
     const cornerStops = HEADLIGHT_PROFILE.filter(([u]) => u >= CORNER_SPLIT_U - 1e-3);
     const rows = [rowLo, mix(rowLo, rowHi, 0.34), mix(rowLo, rowHi, 0.68), rowHi];
     return grid2(cornerStops, rows, ([u, low, high, bottom, top], row) => {
-      const uLocal = clamp5((u - CORNER_SPLIT_U) / (1 - CORNER_SPLIT_U), 0, 1);
+      const uLocal = clamp7((u - CORNER_SPLIT_U) / (1 - CORNER_SPLIT_U), 0, 1);
       const flute = 2e-3 * Math.sin(uLocal * Math.PI * 6);
       return sampleHeadlightPoint(
         front,
@@ -95794,7 +99667,7 @@ ${CEL_PARS_CHUNK}`
       return part;
     };
     const linkDirection = new Vector3();
-    const between = (part, a, b) => {
+    const between2 = (part, a, b) => {
       part.position.copy(a).lerp(b, 0.5);
       linkDirection.subVectors(b, a);
       part.scale.y = linkDirection.length();
@@ -95804,7 +99677,7 @@ ${CEL_PARS_CHUNK}`
     const rod = (parent, name, radius, m, top, bottom) => {
       const part = mesh(unitRod, m, parent, name);
       part.scale.set(radius, 1, radius);
-      if (top) between(part, v(top), v(bottom));
+      if (top) between2(part, v(top), v(bottom));
       return part;
     };
     const ENAMEL_WHITE_HEX = 16184559;
@@ -96045,8 +99918,8 @@ ${CEL_PARS_CHUNK}`
           return [Math.cos(a) * scaleU * reach, Math.sin(a) * scaleV * reach];
         });
         const clampPoint = (du, dv, t) => [
-          clamp5(cu + du * t, -0.92, 0.92),
-          clamp5(cv + dv * t, 0.06, 0.94)
+          clamp7(cu + du * t, -0.92, 0.92),
+          clamp7(cv + dv * t, 0.06, 0.94)
         ];
         for (let i = 0; i < rays; i++) {
           const [du, dv] = dirs[i];
@@ -96087,7 +99960,7 @@ ${CEL_PARS_CHUNK}`
         const { position: position3, normal: normal3 } = geometry.attributes;
         const mobility = Float32Array.from(
           { length: position3.count },
-          (_, i) => clamp5((belt - position3.getY(i)) / 0.23, 0, 1)
+          (_, i) => clamp7((belt - position3.getY(i)) / 0.23, 0, 1)
         );
         bodyPanels.push({ part, pristine: position3.array.slice(), normals: normal3.array.slice(), mobility });
       }
@@ -96130,7 +100003,7 @@ ${CEL_PARS_CHUNK}`
       const rows = rear2 ? rearRows : frontRows, sign2 = rear2 ? -1 : 1;
       const wFn = rear2 ? widthAt : frontWidthAt;
       return (u, y, lift = 0) => {
-        const t = clamp5((y - belt) / (shoulder - belt), 0, 1);
+        const t = clamp7((y - belt) / (shoulder - belt), 0, 1);
         const setback = t ? mix(rows.at(-1)[2], rear2 ? 0.158 : 0.78, t) : interpolate2(rows, y, 2);
         const wrap = t ? rows.at(-1)[3] : interpolate2(rows, y, 3);
         const au = Math.abs(u);
@@ -96188,7 +100061,7 @@ ${CEL_PARS_CHUNK}`
     const headlampTopArch = (au) => au <= HEADLIGHT_ARCH_ROWS[0][0] ? HEADLIGHT_ARCH_ROWS[0][1] : interpolate2(HEADLIGHT_ARCH_ROWS, au, 1);
     const frontFasciaSkin = (u, y, lift = 0) => {
       const au = Math.abs(u);
-      const gHalf = mix(0.455, 0.505, clamp5((y - 0.748) / 0.216, 0, 1));
+      const gHalf = mix(0.455, 0.505, clamp7((y - 0.748) / 0.216, 0, 1));
       const grilleWell = (1 - smoothstep2(au, gHalf - 0.025, gHalf + 0.01)) * smoothstep2(y, 0.748, 0.768) * (1 - smoothstep2(y, 0.942, 0.962));
       const hlTop = headlampTopArch(au);
       const hlWell = smoothstep2(au, 0.52, 0.546) * (1 - smoothstep2(au, 0.968, 0.998)) * smoothstep2(y, 0.748, 0.76) * (1 - smoothstep2(y, hlTop - 0.014, hlTop + 2e-3));
@@ -96196,7 +100069,7 @@ ${CEL_PARS_CHUNK}`
     };
     const frontBumperSkin = (u, y, lift = 0) => {
       const au = Math.abs(u);
-      const intakeHalf = mix(0.515, 0.575, clamp5((y - 0.472) / 0.124, 0, 1));
+      const intakeHalf = mix(0.515, 0.575, clamp7((y - 0.472) / 0.124, 0, 1));
       const centerPadMask = y < 0.538 ? smoothstep2(au, 0.138, 0.158) : 1;
       const intakeWell = centerPadMask * (1 - smoothstep2(au, intakeHalf - 0.022, intakeHalf + 0.012)) * smoothstep2(y, 0.47, 0.486) * (1 - smoothstep2(y, 0.582, 0.596));
       const fogWell = smoothstep2(au, 0.665, 0.684) * (1 - smoothstep2(au, 0.806, 0.825)) * smoothstep2(y, 0.51, 0.522) * (1 - smoothstep2(y, 0.578, 0.59));
@@ -96702,7 +100575,7 @@ ${CEL_PARS_CHUNK}`
     const grilleOuter = panelShape(0, 0.858, 0.988, 0.214, 0.078, 0.048);
     const grilleInner = panelShape(0, 0.853, 0.914, 0.168, 0.062, 0.036);
     const grilleFace = (u, y, lift) => {
-      const t = clamp5((y - grilleOuter.lo) / (grilleOuter.hi - grilleOuter.lo), 0, 1);
+      const t = clamp7((y - grilleOuter.lo) / (grilleOuter.hi - grilleOuter.lo), 0, 1);
       const smile = -6e-3 * (1 - t) * (1 - Math.min(1, (2 * u) ** 2));
       return front(u * mix(0.9, 1.03, t), y + smile, lift);
     };
@@ -96743,7 +100616,7 @@ ${CEL_PARS_CHUNK}`
     const grilleRibsMesh = panel("king-long-grille-inner-ribs", merged(grilleRibs), dash2, true, grilleGroup);
     const grilleRecord = capturePose(grilleGroup, [grilleGroup, grilleSurroundMesh, slimGrilleMesh, grilleSlatsMesh, grilleRibsMesh]);
     const lowerIntakeFace = (u, y, lift) => {
-      const t = clamp5((y - 0.472) / 0.124, 0, 1);
+      const t = clamp7((y - 0.472) / 0.124, 0, 1);
       return front(u * mix(0.9, 1, t), y, lift);
     };
     const lowerIntakeMesh = patch(
@@ -97531,7 +101404,7 @@ ${CEL_PARS_CHUNK}`
       }
     };
     function updateLights(states = {}, brake2 = 0, reverse = false) {
-      const b = clamp5(Number.isFinite(brake2) ? brake2 : 0, 0, 1);
+      const b = clamp7(Number.isFinite(brake2) ? brake2 : 0, 0, 1);
       for (const [key3, lamp] of lamps.head) {
         const state = states?.[key3];
         lamp.color.setHex(state === "shattered" ? 2764082 : state === "cracked" ? 10787982 : 16775920);
@@ -97578,7 +101451,7 @@ ${CEL_PARS_CHUNK}`
       cockpit: { steering, dashboard, displayMaterial },
       sensors: { ranges, cameras, telemetry },
       resources: { geometries, materials, textures },
-      kit: { mesh, ownGeometry, ownMaterial, between }
+      kit: { mesh, ownGeometry, ownMaterial, between: between2 }
     };
   }
 
@@ -98070,7 +101943,7 @@ ${CEL_PARS_CHUNK}`
     };
     const box7 = (parent, name, dimensions, position3, m, cut) => mesh(bevelBox(...dimensions, cut), m, parent, name, position3);
     const rod = (parent, name, radius2, m) => mesh(new CylinderGeometry(radius2, radius2, 1, 6), m, parent, name);
-    const between = (part, a, b) => {
+    const between2 = (part, a, b) => {
       part.position.copy(a).add(b).multiplyScalar(0.5);
       const direction3 = b.clone().sub(a);
       part.scale.y = direction3.length();
@@ -98078,7 +101951,7 @@ ${CEL_PARS_CHUNK}`
     };
     const beam = (parent, name, radius2, a, b, m = palette2.trim) => {
       const part = rod(parent, name, radius2, m);
-      between(part, v2(a), v2(b));
+      between2(part, v2(a), v2(b));
       return part;
     };
     const section = (part) => {
@@ -99085,7 +102958,7 @@ ${CEL_PARS_CHUNK}`
       cockpit: { steering, steeringMount, dashboard, displayMaterial },
       sensors: { mounts: mounts2, ranges: sensorRecords, cameras: cameraRecords, telemetry },
       resources: { geometries, materials, textures },
-      kit: { mesh, box: box7, material: material2, ownGeometry, ownMaterial, between }
+      kit: { mesh, box: box7, material: material2, ownGeometry, ownMaterial, between: between2 }
     };
   }
 
@@ -100575,7 +104448,7 @@ ${CEL_PARS_CHUNK}`
 
   // src/render/player-vehicle.js
   var finite5 = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
-  var clamp6 = (n, a, b) => Math.max(a, Math.min(b, n));
+  var clamp8 = (n, a, b) => Math.max(a, Math.min(b, n));
   var vector = (p) => new Vector3(p.x, p.y, p.z);
   var point2 = (p) => ({ x: p.x, y: p.y, z: p.z });
   var copyPoint = (dst, src) => {
@@ -100606,10 +104479,10 @@ ${CEL_PARS_CHUNK}`
         const qx = Math.max(0, Math.abs(u) - (0.64 - cornerR));
         const qy = Math.max(0, Math.abs(v3) - (0.72 - cornerR));
         const dist = Math.hypot(qx, qy) - cornerR;
-        const outer = 1 - clamp6((dist + 0.26) / 0.56, 0, 1);
+        const outer = 1 - clamp8((dist + 0.26) / 0.56, 0, 1);
         const smooth4 = outer * outer * (3 - 2 * outer);
-        const core = 0.72 + 0.28 * (1 - clamp6(Math.hypot(u * 0.85, v3 * 0.78), 0, 1));
-        const alpha = Math.round(clamp6(smooth4 * core, 0, 1) * 255);
+        const core = 0.72 + 0.28 * (1 - clamp8(Math.hypot(u * 0.85, v3 * 0.78), 0, 1));
+        const alpha = Math.round(clamp8(smooth4 * core, 0, 1) * 255);
         const idx = (y * width + x) * 4;
         data[idx] = 255;
         data[idx + 1] = 255;
@@ -100747,7 +104620,7 @@ ${CEL_PARS_CHUNK}`
       const raw = parts[key3];
       if (raw == null) continue;
       if (typeof raw === "number") {
-        const level = clamp6(finite5(raw), 0, 1);
+        const level = clamp8(finite5(raw), 0, 1);
         return { active: coreAuthoritative || level > 0, level, tag: null, raw };
       }
       if (typeof raw === "string") {
@@ -100771,7 +104644,7 @@ ${CEL_PARS_CHUNK}`
         return { active: true, level: 0.25, tag, raw };
       }
       if (typeof raw === "object") {
-        const numeric = Number.isFinite(raw.damage) ? clamp6(raw.damage, 0, 1) : Number.isFinite(raw.integrity) ? clamp6(1 - raw.integrity, 0, 1) : 0;
+        const numeric = Number.isFinite(raw.damage) ? clamp8(raw.damage, 0, 1) : Number.isFinite(raw.integrity) ? clamp8(1 - raw.integrity, 0, 1) : 0;
         const state = typeof raw.state === "string" ? raw.state.toLowerCase() : null;
         if (raw.detached || state === "detached") return { active: true, level: Math.max(0.95, numeric), tag: "detached", raw };
         if (raw.shattered || state === "shattered") return { active: true, level: Math.max(0.75, numeric), tag: "shattered", raw };
@@ -100796,8 +104669,8 @@ ${CEL_PARS_CHUNK}`
     );
     const impactSide = damage2.lastImpact?.side ?? null;
     const rawLat = finite5(damage2.lastImpact?.lateralOffsetM, finite5(damage2.lastImpact?.localX, 0));
-    const frontLat = impactSide === "front" || !impactSide && front > 0 ? clamp6(rawLat / 0.65, -1, 1) : 0;
-    const rearLat = impactSide === "rear" || !impactSide && rear > 0 ? clamp6(rawLat / 0.65, -1, 1) : 0;
+    const frontLat = impactSide === "front" || !impactSide && front > 0 ? clamp8(rawLat / 0.65, -1, 1) : 0;
+    const rearLat = impactSide === "rear" || !impactSide && rear > 0 ? clamp8(rawLat / 0.65, -1, 1) : 0;
     const pick2 = (...keys2) => resolvePartInput(parts, keys2, coreAuthoritative);
     const hoodIn = pick2("hood");
     const hoodLvl = hoodIn.active ? hoodIn.level : front;
@@ -100989,8 +104862,8 @@ ${CEL_PARS_CHUNK}`
       kernel[j + 4] = 0.9 + 0.1 * Math.cos(x * 23 + y * 17 + z * 11);
       kernel[j + 5] = 0.5 + 0.5 * Math.sin(x * 31 - y * 23 + z * 19);
       kernel[j + 6] = isHood ? m * Math.exp(-(((z - 1.45) / 0.28) ** 2)) * 0.092 : 0;
-      kernel[j + 7] = isHood ? m * clamp6((z - 0.88) / 1.16, 0, 1) * 0.075 : 0;
-      kernel[j + 8] = bumper && Math.abs(x) >= 0.48 ? m * clamp6((Math.abs(x) - 0.46) / 0.38, 0, 1) : 0;
+      kernel[j + 7] = isHood ? m * clamp8((z - 0.88) / 1.16, 0, 1) * 0.075 : 0;
+      kernel[j + 8] = bumper && Math.abs(x) >= 0.48 ? m * clamp8((Math.abs(x) - 0.46) / 0.38, 0, 1) : 0;
       kernel[j + 9] = Math.sign(x);
     }
     const xs = Float64Array.from(xSlots.keys());
@@ -101531,12 +105404,12 @@ ${CEL_PARS_CHUNK}`
         return;
       }
       const absSpeed = Math.abs(finite5(actor.speed));
-      const moveFactor = absSpeed > 1 ? clamp6((absSpeed - 1) / 11, 0, 1) : 0;
+      const moveFactor = absSpeed > 1 ? clamp8((absSpeed - 1) / 11, 0, 1) : 0;
       const dist = finite5(actor.distance);
       if (cp.hood) {
         restoreAssembly(cp.hood, crash.states.hood !== "detached" && !cutaway2);
         if (crash.states.hood === "unlatched") {
-          const open2 = clamp6((crash.levels.hood - 0.16) / 0.62, 0.12, 1);
+          const open2 = clamp8((crash.levels.hood - 0.16) / 0.62, 0.12, 1);
           const flutter = moveFactor * Math.abs(Math.sin(dist * 3.7)) * 0.038;
           cp.hood.target.rotation.x = -(0.09 + 0.25 * open2 + flutter);
           cp.hood.target.rotation.z = crash.frontLat * 0.055 * open2;
@@ -101545,7 +105418,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.radiator) restoreAssembly(cp.radiator);
       if (cp.crashBar) restoreAssembly(cp.crashBar);
       if ((cp.radiator || cp.crashBar) && (crash.levels.hood > 0.05 || crash.levels.grille > 0.05)) {
-        const crush = clamp6(Math.max(crash.levels.hood, crash.levels.grille), 0, 1);
+        const crush = clamp8(Math.max(crash.levels.hood, crash.levels.grille), 0, 1);
         if (cp.radiator) {
           cp.radiator.target.position.z = cp.radiator.pristinePos.z - 0.2 * crush;
           cp.radiator.target.rotation.x = -0.14 * crush;
@@ -101564,7 +105437,7 @@ ${CEL_PARS_CHUNK}`
         const st = crash.states[key3];
         restoreAssembly(rec, st !== "detached" && (rec.cutaway ? !cutaway2 : true));
         if (st === "dangling") {
-          const d = clamp6((crash.levels[key3] - 0.2) / 0.52, 0.2, 1);
+          const d = clamp8((crash.levels[key3] - 0.2) / 0.52, 0.2, 1);
           const rattle = moveFactor * Math.abs(Math.sin(dist * 6.3 + side)) * 0.055;
           rec.target.rotation.z = -side * (0.36 + 0.54 * d + rattle);
           rec.target.rotation.y = side * (0.24 + 0.34 * d);
@@ -101574,7 +105447,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.grille) {
         restoreAssembly(cp.grille, crash.states.grille !== "detached");
         if (crash.states.grille === "broken") {
-          const g = clamp6((crash.levels.grille - 0.18) / 0.7, 0.1, 1);
+          const g = clamp8((crash.levels.grille - 0.18) / 0.7, 0.1, 1);
           cp.grille.target.position.z = cp.grille.pristinePos.z - (microbus ? 0.042 : 0.058) * g;
           if (microbus) {
             cp.grille.target.position.y = cp.grille.pristinePos.y - 0.022 * g;
@@ -101588,7 +105461,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.frontBumper) {
         restoreAssembly(cp.frontBumper, crash.states.frontBumper !== "detached");
         if (crash.states.frontBumper === "sagging") {
-          const fb = clamp6((crash.levels.frontBumper - 0.24) / 0.62, 0.15, 1);
+          const fb = clamp8((crash.levels.frontBumper - 0.24) / 0.62, 0.15, 1);
           cp.frontBumper.target.position.y = cp.frontBumper.pristinePos.y - 0.036 * fb;
           cp.frontBumper.target.position.z = cp.frontBumper.pristinePos.z - 0.024 * fb;
           cp.frontBumper.target.rotation.z = (crash.frontLat || 0.45) * 0.042 * fb;
@@ -101597,7 +105470,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.rearBumper) {
         restoreAssembly(cp.rearBumper, crash.states.rearBumper !== "detached");
         if (crash.states.rearBumper === "sagging") {
-          const rb = clamp6((crash.levels.rearBumper - 0.24) / 0.62, 0.15, 1);
+          const rb = clamp8((crash.levels.rearBumper - 0.24) / 0.62, 0.15, 1);
           cp.rearBumper.target.position.y = cp.rearBumper.pristinePos.y - 0.038 * rb;
           cp.rearBumper.target.position.z = cp.rearBumper.pristinePos.z + 0.022 * rb;
           cp.rearBumper.target.rotation.z = (crash.rearLat || -0.45) * 0.042 * rb;
@@ -101606,7 +105479,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.frontPlate) {
         restoreAssembly(cp.frontPlate, crash.states.frontPlate !== "detached");
         if (crash.states.frontPlate === "dangling") {
-          const fp = clamp6((crash.levels.frontPlate - 0.16) / 0.62, 0.15, 1);
+          const fp = clamp8((crash.levels.frontPlate - 0.16) / 0.62, 0.15, 1);
           const rattle = moveFactor * Math.sin(dist * 7.1) * 0.04;
           cp.frontPlate.target.position.z = cp.frontPlate.pristinePos.z - (microbus ? 0.028 : 0.045) * fp;
           cp.frontPlate.target.position.y = cp.frontPlate.pristinePos.y - 0.028 * fp;
@@ -101621,7 +105494,7 @@ ${CEL_PARS_CHUNK}`
         if (!rec) continue;
         restoreAssembly(rec);
         if (crash.states[key3] === "loose") {
-          const cl = clamp6((crash.levels[key3] - 0.22) / 0.65, 0.15, 1);
+          const cl = clamp8((crash.levels[key3] - 0.22) / 0.65, 0.15, 1);
           rec.target.position.x = rec.pristinePos.x + side * 0.024 * cl;
           rec.target.position.y = rec.pristinePos.y - 0.025 * cl;
           rec.target.rotation.z = -side * 0.068 * cl;
@@ -101636,7 +105509,7 @@ ${CEL_PARS_CHUNK}`
         if (!rec) continue;
         restoreAssembly(rec);
         if (crash.states[key3] === "ajar") {
-          const dl = clamp6((crash.levels[key3] - 0.3) / 0.65, 0.2, 1);
+          const dl = clamp8((crash.levels[key3] - 0.3) / 0.65, 0.2, 1);
           const flutter = moveFactor * Math.abs(Math.sin(dist * 4.9 + side)) * 0.03;
           rec.target.rotation.y = -side * (0.12 + 0.16 * dl + flutter);
           rec.target.rotation.z = -side * 0.025 * dl;
@@ -101645,7 +105518,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.spareCover) {
         restoreAssembly(cp.spareCover, crash.states.spareCover !== "detached");
         if (crash.states.spareCover === "tilted") {
-          const sc = clamp6((crash.levels.spareCover - 0.22) / 0.52, 0.18, 1);
+          const sc = clamp8((crash.levels.spareCover - 0.22) / 0.52, 0.18, 1);
           cp.spareCover.target.position.y = cp.spareCover.pristinePos.y - 0.036 * sc;
           cp.spareCover.target.position.z = cp.spareCover.pristinePos.z - 0.018 * sc;
           cp.spareCover.target.rotation.z = (crash.rearLat || 0.72) * 0.35 * sc;
@@ -101655,7 +105528,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.exhaust) {
         restoreAssembly(cp.exhaust, crash.states.exhaust !== "detached");
         if (crash.states.exhaust === "sagging") {
-          const ex = clamp6((crash.levels.exhaust - 0.2) / 0.68, 0.18, 1);
+          const ex = clamp8((crash.levels.exhaust - 0.2) / 0.68, 0.18, 1);
           const rattle = moveFactor * Math.abs(Math.sin(dist * 8.1)) * 0.035;
           if (microbus) {
             cp.exhaust.target.position.y = cp.exhaust.pristinePos.y - (0.035 + 0.045 * ex + rattle * 0.5);
@@ -101669,7 +105542,7 @@ ${CEL_PARS_CHUNK}`
       if (cp.rearPlate) {
         restoreAssembly(cp.rearPlate, crash.states.rearPlate !== "detached");
         if (crash.states.rearPlate === "dangling") {
-          const rp = clamp6((crash.levels.rearPlate - 0.2) / 0.62, 0.15, 1);
+          const rp = clamp8((crash.levels.rearPlate - 0.2) / 0.62, 0.15, 1);
           cp.rearPlate.target.position.y = cp.rearPlate.pristinePos.y - 0.024 * rp;
           cp.rearPlate.target.rotation.z = -0.28 * rp;
           cp.rearPlate.target.rotation.x = -0.15 * rp;
@@ -101683,11 +105556,11 @@ ${CEL_PARS_CHUNK}`
       syncLightPools(crash.states, brake2, reverse);
       if (cp.cracks?.windshield?.line) {
         cp.cracks.windshield.line.visible = !cutaway2 && crash.windshieldCracked;
-        cp.cracks.windshield.material.opacity = clamp6(0.46 + (crash.levels.windshield - 0.42) * 0.85, 0.46, 0.92);
+        cp.cracks.windshield.material.opacity = clamp8(0.46 + (crash.levels.windshield - 0.42) * 0.85, 0.46, 0.92);
       }
       if (cp.cracks?.rearWindow?.line) {
         cp.cracks.rearWindow.line.visible = !cutaway2 && crash.rearWindowCracked;
-        cp.cracks.rearWindow.material.opacity = clamp6(0.46 + (crash.levels.rearWindow - 0.42) * 0.85, 0.46, 0.92);
+        cp.cracks.rearWindow.material.opacity = clamp8(0.46 + (crash.levels.rearWindow - 0.42) * 0.85, 0.46, 0.92);
       }
     }
     function damagePanels(vehicle2, actor, brake2, reverse = false) {
@@ -101701,13 +105574,13 @@ ${CEL_PARS_CHUNK}`
         diagnostics.damage.lastImpact = null;
         return;
       }
-      const sides = ["front", "rear", "left", "right"].map((side) => clamp6(finite5(damage2[side]), 0, 1));
+      const sides = ["front", "rear", "left", "right"].map((side) => clamp8(finite5(damage2[side]), 0, 1));
       const crash = resolveCrashStates(damage2, sides);
       latestCrash = crash;
       const impactSide = damage2.lastImpact?.side ?? null;
       const rawLat = finite5(damage2.lastImpact?.lateralOffsetM, finite5(damage2.lastImpact?.localX, 0));
-      const frontBiasX = impactSide === "front" || !impactSide && sides[0] > 0 ? clamp6(rawLat, -0.85, 0.85) : 0;
-      const rearBiasX = impactSide === "rear" || !impactSide && sides[1] > 0 ? clamp6(rawLat, -0.85, 0.85) : 0;
+      const frontBiasX = impactSide === "front" || !impactSide && sides[0] > 0 ? clamp8(rawLat, -0.85, 0.85) : 0;
+      const rearBiasX = impactSide === "rear" || !impactSide && sides[1] > 0 ? clamp8(rawLat, -0.85, 0.85) : 0;
       const partsKey = Object.values(crash.states).join(",");
       const signature = `${sides.join(":")}:${frontBiasX.toFixed(4)}:${rearBiasX.toFixed(4)}:${partsKey}`;
       const metadata = {
@@ -101725,7 +105598,7 @@ ${CEL_PARS_CHUNK}`
       let count2 = 0, maximum = 0;
       const anySide = sides.some(Boolean);
       const [front, rear, left, right] = sides;
-      const tent = clamp6((front - 0.15) / 0.75, 0, 1);
+      const tent = clamp8((front - 0.15) / 0.75, 0, 1);
       for (const panel of panels) {
         const { part, pristine, normalRest: normalRest2, restColors, kernel, xIndex, xs, baseAcross, biasedBase, hoodAcross, isHood, bumper } = panel;
         const { geometry } = part;
@@ -101749,7 +105622,7 @@ ${CEL_PARS_CHUNK}`
         const hoodWeight = isHood && frontBiasX ? panel.hoodBiased : hoodAcross;
         if (isHood && tent && frontBiasX) for (let i = 0; i < xs.length; i++)
           hoodWeight[i] = 0.62 + 0.38 * Math.exp(-(((xs[i] - frontBiasX * 0.55) / 0.65) ** 2));
-        const sag = bumper === 1 ? clamp6((front - 0.25) / 0.65, 0, 1) : bumper === -1 ? clamp6((rear - 0.25) / 0.65, 0, 1) : 0;
+        const sag = bumper === 1 ? clamp8((front - 0.25) / 0.65, 0, 1) : bumper === -1 ? clamp8((rear - 0.25) / 0.65, 0, 1) : 0;
         const sagSign = Math.sign(bumper === 1 ? frontBiasX : rearBiasX);
         for (let i = 0, j = 0, k = 0; i < xIndex.length; i++, j += 10, k += 3) {
           const xi = xIndex[i];
@@ -101779,11 +105652,11 @@ ${CEL_PARS_CHUNK}`
           if (distance4 > 1e-4) count2++;
           maximum = Math.max(maximum, distance4);
           const strain = Math.max(weight, distance4 * 3.6);
-          const scuff = clamp6((strain - 0.03) * 3.1, 0, 0.88);
-          const primer = clamp6((strain - 0.16) * 2.4, 0, 1) * kernel[j + 5];
-          c[k] = clamp6(1 - scuff * 0.61 - primer * 0.12, 0.18, 1);
-          c[k + 1] = clamp6(1 - scuff * 0.63 - primer * 0.1, 0.18, 1);
-          c[k + 2] = clamp6(1 - scuff * 0.58 - primer * 0.06, 0.2, 1);
+          const scuff = clamp8((strain - 0.03) * 3.1, 0, 0.88);
+          const primer = clamp8((strain - 0.16) * 2.4, 0, 1) * kernel[j + 5];
+          c[k] = clamp8(1 - scuff * 0.61 - primer * 0.12, 0.18, 1);
+          c[k + 1] = clamp8(1 - scuff * 0.63 - primer * 0.1, 0.18, 1);
+          c[k + 2] = clamp8(1 - scuff * 0.58 - primer * 0.06, 0.2, 1);
         }
         position3.needsUpdate = color.needsUpdate = true;
         refreshCrashNormals(part.geometry, pristine, normalRest2);
@@ -101804,7 +105677,7 @@ ${CEL_PARS_CHUNK}`
       const nitroActive = Boolean(
         actor?.nitroActive ?? stateWrapper?.player?.nitroActive ?? actor?.vehicle?.nitroActive ?? actor?.vehicle?.controls?.nitro
       );
-      const nitroIntensity = clamp6(
+      const nitroIntensity = clamp8(
         Number.isFinite(rawIntensity) ? rawIntensity : nitroActive ? 1 : 0,
         0,
         1.5
@@ -101820,7 +105693,7 @@ ${CEL_PARS_CHUNK}`
       const phase = finite5(actor?.distance) * 3.9 + nitroAnimStep * 0.67;
       const flickerL = 0.88 + 0.24 * Math.abs(Math.sin(phase * 13.7));
       const flickerR = 0.88 + 0.24 * Math.abs(Math.cos(phase * 15.3 + 0.9));
-      const norm = clamp6(nitroIntensity, 0, 1.25);
+      const norm = clamp8(nitroIntensity, 0, 1.25);
       const lenScale = 0.46 + 0.94 * norm;
       const radScale = 0.74 + 0.4 * norm;
       nitroPlumeLeft.scale.set(radScale, radScale, lenScale * flickerL);
@@ -101829,7 +105702,7 @@ ${CEL_PARS_CHUNK}`
         nitroPlumeRight.scale.set(radScale, radScale, lenScale * flickerR);
         nitroPlumeRight.rotation.z = -(phase * 2.1 + 0.6) % (Math.PI * 2);
       }
-      const gain2 = clamp6(nitroIntensity, 0, 1);
+      const gain2 = clamp8(nitroIntensity, 0, 1);
       nitroCoreMat.opacity = 0.62 + 0.36 * gain2;
       nitroGoldCoreMat.opacity = 0.48 + 0.4 * gain2 * ((flickerL + flickerR) * 0.5);
       nitroMidMat.opacity = 0.42 + 0.42 * gain2;
@@ -101844,7 +105717,7 @@ ${CEL_PARS_CHUNK}`
       const hasWrappedPlayer = actorOrState && typeof actorOrState === "object" && actorOrState.player && typeof actorOrState.player === "object" && actorOrState.id !== "player";
       const actor = hasWrappedPlayer ? actorOrState.player : actorOrState ?? currentActor ?? EMPTY;
       currentActor = actor;
-      const t = clamp6(finite5(alpha, 1), 0, 1);
+      const t = clamp8(finite5(alpha, 1), 0, 1);
       const vehicle2 = actor.vehicle ?? EMPTY;
       const prevVehicle = actor.previous?.vehicle ?? null;
       const prevSusp = prevVehicle?.suspension ?? null;
@@ -101855,19 +105728,19 @@ ${CEL_PARS_CHUNK}`
       const heaveM = prevSusp ? lerpNum(finite5(prevSusp.heaveM, currHeave), currHeave, t) : currHeave;
       const pitchRad = prevSusp ? lerpNum(finite5(prevSusp.pitchRad, currPitch), currPitch, t) : currPitch;
       const rollRad = prevSusp ? lerpNum(finite5(prevSusp.rollRad, currRoll), currRoll, t) : currRoll;
-      chassis.position.y = clamp6(heaveM, -0.055, 0.055);
+      chassis.position.y = clamp8(heaveM, -0.055, 0.055);
       const rollLimit = dimensions.rollLimitRad ?? 0.115;
       chassis.rotation.set(
-        clamp6(pitchRad, -0.115, 0.115),
+        clamp8(pitchRad, -0.115, 0.115),
         0,
-        clamp6(rollRad, -rollLimit, rollLimit)
+        clamp8(rollRad, -rollLimit, rollLimit)
       );
       chassis.updateMatrix();
       const currSpin = finite5(vehicle2.wheelSpinRad);
       const prevSpin = prevVehicle ? finite5(prevVehicle.wheelSpinRad, currSpin) : currSpin;
       const interpSpin = prevVehicle && Math.abs(currSpin - prevSpin) < Math.PI ? lerpNum(prevSpin, currSpin, t) : currSpin;
       const activeScrape = vehicle2.interaction?.scraping;
-      const scrapeFlutter = activeScrape?.active && Math.abs(finite5(actor.speed)) > 0.5 ? Math.sin(finite5(actor.distance) * 19.5) * 0.032 * clamp6(finite5(activeScrape.intensity), 0, 1) : 0;
+      const scrapeFlutter = activeScrape?.active && Math.abs(finite5(actor.speed)) > 0.5 ? Math.sin(finite5(actor.distance) * 19.5) * 0.032 * clamp8(finite5(activeScrape.intensity), 0, 1) : 0;
       for (const wheel of model.wheels) {
         const currSteer = wheel.axle > 0 ? finite5(vehicle2.wheelAngles?.[wheel.key]) : 0;
         const prevSteer = wheel.axle > 0 && prevVehicle ? finite5(prevVehicle.wheelAngles?.[wheel.key], currSteer) : currSteer;
@@ -101902,7 +105775,7 @@ ${CEL_PARS_CHUNK}`
       applySteeringWheelRotation(vehicle2);
       const speed = finite5(actor.speed) * 3.6;
       const gear = vehicle2.controls?.gear ?? "N";
-      const brake2 = clamp6(finite5(vehicle2.controls?.brake), 0, 1);
+      const brake2 = clamp8(finite5(vehicle2.controls?.brake), 0, 1);
       const reverse = gear === "R" || (Number.isFinite(actor.signedSpeed) ? actor.signedSpeed : finite5(actor.speed)) < -0.15;
       drawDashboard?.(speed, gear, brake2);
       dashboardReading.speedKmh = diagnostics.cockpit.speedKmh = speed;
@@ -104449,10 +108322,10 @@ ${CEL_PARS_CHUNK}`
     atlas2.feature = 0;
     wall2(start, edge, bottom, top);
   }
-  function metroGlazing(atlas2, solid, face, bay, variant, shutter = false, grand = false) {
+  function metroGlazing(atlas2, solid, face, bay, variant2, shutter = false, grand = false) {
     const { l, r, b, t, d, feature } = bay;
     const w = r - l, h = t - b, m = (l + r) / 2, trim = Math.min(0.065, w * 0.11);
-    const frame2 = variant % 3 === 1 ? 7694167 : 6707788;
+    const frame2 = variant2 % 3 === 1 ? 7694167 : 6707788;
     atlas2.feature = solid.feature = feature;
     metroPanel(solid, face, l, r, b, t, d, 0, frame2);
     if (shutter) {
@@ -104461,7 +108334,7 @@ ${CEL_PARS_CHUNK}`
     }
     if (grand) {
       if (feature === 3 && bay.shop) {
-        const warm = variant % 5 !== 0;
+        const warm = variant2 % 5 !== 0;
         metroPanel(
           solid,
           face,
@@ -104489,7 +108362,7 @@ ${CEL_PARS_CHUNK}`
         metroPanel(solid, face, l, r, transom, transom + 0.048, d + 0.018, 0, frame2);
         return;
       }
-      const lit = variant % 3 === 0;
+      const lit = variant2 % 3 === 0;
       metroPanel(
         solid,
         face,
@@ -104518,7 +108391,7 @@ ${CEL_PARS_CHUNK}`
       }
       return;
     }
-    const light = variant % 4 === 1;
+    const light = variant2 % 4 === 1;
     metroPanel(
       solid,
       face,
@@ -104675,7 +108548,7 @@ ${CEL_PARS_CHUNK}`
         n < 4 ? 4542539 : 3357753
       );
   }
-  function metroEntryFittings(solid, face, bay, variant, boulevard) {
+  function metroEntryFittings(solid, face, bay, variant2, boulevard) {
     const { l, r, b, t, d, w } = bay, front = face.out - 8e-3;
     solid.feature = ENTRY;
     const sill = b + 0.084;
@@ -104692,7 +108565,7 @@ ${CEL_PARS_CHUNK}`
       h + (boulevard ? 0.205 : 0.13),
       d + 0.028,
       0,
-      variant % 2 ? 13875844 : 11120291
+      variant2 % 2 ? 13875844 : 11120291
     );
   }
   function metroMarketAwning(solid, face, bay, y, color, grand = false) {
@@ -106496,7 +110369,7 @@ ${CEL_PARS_CHUNK}`
       }
     }
   }
-  function roadBounds(road4) {
+  function roadBounds2(road4) {
     return roadRect(road4);
   }
   var intersects3 = (a, b) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
@@ -106654,7 +110527,7 @@ ${CEL_PARS_CHUNK}`
   }
   function buildStreetSurfaces(roads, patches, curbs, counts, metro = false, elevationAt = null) {
     const hasDiag = roads.some((r) => r.axis === "diag");
-    const bounds2 = hasDiag ? null : roads.map(roadBounds);
+    const bounds2 = hasDiag ? null : roads.map(roadBounds2);
     const polys = hasDiag ? roads.map((r) => roadPoly(r, 0)) : null;
     for (let index = 0; index < roads.length; index++) {
       const road4 = roads[index];
@@ -107347,7 +111220,7 @@ ${CEL_PARS_CHUNK}`
       const length = road4.axis === "diag" ? diagRoadFrame(road4).length : road4.max - road4.min;
       const start = road4.axis === "diag" ? 0 : road4.min;
       for (const side of [-1, 1]) {
-        const rng = random(hash(`infill|${road4.id ?? roadBounds(road4).minX}|${side}`));
+        const rng = random(hash(`infill|${road4.id ?? roadBounds2(road4).minX}|${side}`));
         let along2 = start + 9 + rng() * 6;
         while (along2 < start + length - 9) {
           const probe = infillRoadFrame(road4, along2, side);
@@ -110262,7 +114135,7 @@ ${CEL_PARS_CHUNK}`
     const palette2 = CEL_PALETTE.trafficPaletteHex;
     const bodyHex = site.vehicleKind === "van" ? CEL_PALETTE.microbusWhiteEnamel : palette2[siteSeed(site.id) % palette2.length];
     const paintSpec = { rimStrength: 0.12, creaseInk: 0, shadowDepth: 0.3 };
-    const trimSpec = { rimStrength: 0.06, creaseInk: 0, shadowDepth: 0.26 };
+    const trimSpec2 = { rimStrength: 0.06, creaseInk: 0, shadowDepth: 0.26 };
     const paint = applyCelMaterial(
       new MeshStandardMaterial({
         color: bodyHex,
@@ -110277,7 +114150,7 @@ ${CEL_PARS_CHUNK}`
         roughness: 0.28,
         metalness: 0.08
       }),
-      trimSpec
+      trimSpec2
     );
     const tireMat = applyCelMaterial(
       new MeshStandardMaterial({
@@ -110285,7 +114158,7 @@ ${CEL_PARS_CHUNK}`
         roughness: DRIVE_MATERIAL_PROFILES.matteTrim.roughness,
         metalness: 0.04
       }),
-      trimSpec
+      trimSpec2
     );
     const trimMat = applyCelMaterial(
       new MeshStandardMaterial({
@@ -110293,7 +114166,7 @@ ${CEL_PARS_CHUNK}`
         roughness: DRIVE_MATERIAL_PROFILES.matteTrim.roughness,
         metalness: 0.08
       }),
-      trimSpec
+      trimSpec2
     );
     const lampIvoryMat = applyCelMaterial(
       new MeshStandardMaterial({
@@ -110301,7 +114174,7 @@ ${CEL_PARS_CHUNK}`
         roughness: 0.36,
         metalness: 0.06
       }),
-      trimSpec
+      trimSpec2
     );
     const lampRedMat = applyCelMaterial(
       new MeshStandardMaterial({
@@ -110309,7 +114182,7 @@ ${CEL_PARS_CHUNK}`
         roughness: 0.38,
         metalness: 0.06
       }),
-      trimSpec
+      trimSpec2
     );
     materials.add(paint);
     materials.add(glazing2);
@@ -110736,10 +114609,10 @@ ${CEL_PARS_CHUNK}`
         put(spark, p.x, y + 0.76, p.z, 0.2, 0.22, 0.2, calm ? Math.PI / 4 : -time * 2.8, WARM_IVORY_HEX);
       }
       for (const d of a.devices) {
-        const pulse = d.kind === "pulse";
+        const pulse2 = d.kind === "pulse";
         const devColor = colors[d.kind] ?? SIGNAL_ORANGE_HEX;
-        put(marker, d.x, 0.45, d.z, 0.38, 0.32, pulse ? 1.18 : 0.38, d.heading, devColor);
-        if (pulse || tick >= d.armedAt) {
+        put(marker, d.x, 0.45, d.z, 0.38, 0.32, pulse2 ? 1.18 : 0.38, d.heading, devColor);
+        if (pulse2 || tick >= d.armedAt) {
           const armWave = calm ? 0.72 : 0.68 + 0.12 * (0.5 + 0.5 * Math.sin(time * 7.5));
           put(ring, d.x, 0.16, d.z, armWave, 1, armWave, time * 1.8, devColor);
         }
@@ -110753,8 +114626,8 @@ ${CEL_PARS_CHUNK}`
         const age = (tick - event2.tick) / 60;
         const evColor = colors[event2.kind] ?? (event2.type === "wreck" ? SIGNAL_ORANGE_HEX : RALLY_AMBER_HEX);
         if (event2.type === "pickup" && age >= 0 && age < 0.34) {
-          const ease = 1 - Math.pow(1 - age / 0.34, 3);
-          const rad = 1.15 + ease * 2.45;
+          const ease2 = 1 - Math.pow(1 - age / 0.34, 3);
+          const rad = 1.15 + ease2 * 2.45;
           put(ring, event2.x, 0.157, event2.z, rad, 1, rad, age * 3.2, evColor);
         }
         if (age < 0 || age > 1.3 || !["wreck", "impact", "burst"].includes(event2.type)) continue;
@@ -111853,11 +115726,11 @@ ${CEL_PARS_CHUNK}`
     "trim-cladding"
   ]);
   var CANONICAL_PARTS = new Set(CRASH_PART_KINDS);
-  function clamp7(v3, lo, hi) {
+  function clamp9(v3, lo, hi) {
     return Number.isFinite(v3) ? Math.max(lo, Math.min(hi, v3)) : lo;
   }
   function smoothstep3(edge0, edge1, x) {
-    const t = clamp7((x - edge0) / (edge1 - edge0 || 1), 0, 1);
+    const t = clamp9((x - edge0) / (edge1 - edge0 || 1), 0, 1);
     return t * t * (3 - 2 * t);
   }
   function wrapAngleDelta(nextRad, prevRad) {
@@ -111982,7 +115855,7 @@ ${CEL_PARS_CHUNK}`
           }
         }
         const fbmEdge = (fbm5(u * 4.4, v3 * 4.4, 4, 23) - 0.5) * 0.28 + (billowTurbulence(u * 6.8, v3 * 6.8, 3, 59) - 0.5) * 0.14;
-        const cloudNorm = bestNorm + fbmEdge * (0.32 + 0.68 * clamp7(bestNorm, 0, 1.2));
+        const cloudNorm = bestNorm + fbmEdge * (0.32 + 0.68 * clamp9(bestNorm, 0, 1.2));
         if (cloudNorm >= 0.99) {
           data[out] = 216;
           data[out + 1] = 203;
@@ -111992,26 +115865,26 @@ ${CEL_PARS_CHUNK}`
         }
         const radialEnvelope = 1 - smoothstep3(0.68, 0.94, r);
         const puffDensity = 1 - smoothstep3(0.16, 0.98, cloudNorm);
-        const softAlpha = clamp7(Math.pow(puffDensity, 1.22) * radialEnvelope * 0.95, 0, 0.95);
+        const softAlpha = clamp9(Math.pow(puffDensity, 1.22) * radialEnvelope * 0.95, 0, 0.95);
         const lobeSun = bestNx * sunDx + bestNy * sunDy;
         const globalSun = (cx * sunDx + cy * sunDy) * 0.46;
         const fbmRelief = (fbm5(u * 3.6 + 1.7, v3 * 3.6 - 0.9, 4, 71) - 0.5) * 0.22;
-        const coreGlow = (1 - clamp7(bestNorm, 0, 1)) * 0.18;
+        const coreGlow = (1 - clamp9(bestNorm, 0, 1)) * 0.18;
         const shade = smoothstep3(
           -0.44,
           0.66,
           lobeSun * 0.36 + globalSun + bestLift * 0.88 + coreGlow + fbmRelief
         );
-        const lowerMix = clamp7(shade * 1.55, 0, 1);
-        const upperMix = clamp7((shade - 0.55) / 0.45, 0, 1);
+        const lowerMix = clamp9(shade * 1.55, 0, 1);
+        const upperMix = clamp9((shade - 0.55) / 0.45, 0, 1);
         const cr = 181 + (232 - 181) * lowerMix + (250 - 232) * upperMix;
         const cg = 164 + (220 - 164) * lowerMix + (242 - 220) * upperMix;
         const cb = 142 + (200 - 142) * lowerMix + (228 - 200) * upperMix;
-        data[out] = Math.round(clamp7(cr, 175, 255));
-        data[out + 1] = Math.round(clamp7(cg, 158, 255));
-        data[out + 2] = Math.round(clamp7(cb, 136, 255));
+        data[out] = Math.round(clamp9(cr, 175, 255));
+        data[out + 1] = Math.round(clamp9(cg, 158, 255));
+        data[out + 2] = Math.round(clamp9(cb, 136, 255));
         const isPerimeter = px2 === 0 || px2 === S2 - 1 || py2 === 0 || py2 === S2 - 1;
-        data[out + 3] = isPerimeter ? 0 : Math.round(clamp7(softAlpha * 255, 0, 255));
+        data[out + 3] = isPerimeter ? 0 : Math.round(clamp9(softAlpha * 255, 0, 255));
       }
     }
     return data;
@@ -112268,13 +116141,13 @@ ${CEL_PARS_CHUNK}`
         const g1 = Math.exp(-(((u - 0.28) / 0.042) ** 2));
         const g2 = Math.exp(-(((u - 0.5) / 0.038) ** 2));
         const g3 = Math.exp(-(((u - 0.72) / 0.042) ** 2));
-        const groove = clamp7(g1 + g2 + g3, 0, 1);
+        const groove = clamp9(g1 + g2 + g3, 0, 1);
         const grit = sampleLatticeNoise(x * 0.45, y * 0.32, 19);
         const sheen = (1 - groove * 0.62) * (0.78 + 0.22 * grit);
         data[idx] = Math.round(22 + 10 * sheen);
         data[idx + 1] = Math.round(24 + 10 * sheen);
         data[idx + 2] = Math.round(28 + 11 * sheen);
-        data[idx + 3] = x === 0 || x === S2 - 1 ? 0 : Math.round(clamp7(feather * (0.86 - 0.22 * groove), 0, 1) * 255);
+        data[idx + 3] = x === 0 || x === S2 - 1 ? 0 : Math.round(clamp9(feather * (0.86 - 0.22 * groove), 0, 1) * 255);
       }
     }
     return data;
@@ -112878,12 +116751,12 @@ ${CEL_PARS_CHUNK}`
       for (let i = 0; i < MAX_SMOKE_PUFFS; i++) {
         const s = smokeSlots[i];
         if (!s.active) continue;
-        const u = clamp7(s.ageS / s.ttlS, 0, 1);
+        const u = clamp9(s.ageS / s.ttlS, 0, 1);
         const expandEase = 1 - Math.pow(1 - u, 2.35);
         let scale = s.startScale + (s.endScale - s.startScale) * expandEase;
         const fadeIn = smoothstep3(0, 0.15, u);
         const fadeOut = Math.pow(Math.max(0, 1 - smoothstep3(0.28, 1, u)), 1.5);
-        let alpha = clamp7(fadeIn * fadeOut * s.baseOpacity, 0, 1);
+        let alpha = clamp9(fadeIn * fadeOut * s.baseOpacity, 0, 1);
         if (useCamSpaceCull) {
           const dx = s.x - camPos.x;
           const dy = s.y - camPos.y;
@@ -113057,7 +116930,7 @@ ${CEL_PARS_CHUNK}`
     }
     function spawnScrapeSparks(origin, tangentBackDir, normalDir, speedMps, intensity, count2, owner = "player") {
       if (count2 > 0) sparkStepId++;
-      const baseJet = clamp7(4.2 + speedMps * 0.56, 4.6, 13.8) * (0.78 + 0.45 * intensity);
+      const baseJet = clamp9(4.2 + speedMps * 0.56, 4.6, 13.8) * (0.78 + 0.45 * intensity);
       for (let i = 0; i < count2; i++) {
         const slot = allocSlot(sparkSlots, "spark");
         const spread = randRange2(-0.36, 0.36);
@@ -113141,7 +117014,7 @@ ${CEL_PARS_CHUNK}`
       slot.y1 = SKID_GROUND_Y + worldElevAt(world2, x1, z1);
       slot.z1 = z1;
       slot.width = width;
-      slot.baseAlpha = clamp7(baseAlpha, 0.08, 0.719);
+      slot.baseAlpha = clamp9(baseAlpha, 0.08, 0.719);
       slot.ageS = 0;
       slot.ttlS = 9.5;
     }
@@ -113159,7 +117032,7 @@ ${CEL_PARS_CHUNK}`
         track2.ageSinceStampS = 0;
         track2.stationaryCooldownS = 0.06;
         if (speed > 0.8) {
-          const len = clamp7(speed * Math.max(dt, 1 / 60) * 1.35, 0.2, 0.52);
+          const len = clamp9(speed * Math.max(dt, 1 / 60) * 1.35, 0.2, 0.52);
           const dirX = vx / speed;
           const dirZ = vz / speed;
           pushSkidSegment(world2, wx - dirX * len, wz - dirZ * len, wx, wz, width, baseAlpha, owner);
@@ -113180,7 +117053,7 @@ ${CEL_PARS_CHUNK}`
         track2.stationaryCooldownS -= dt;
         if (track2.stationaryCooldownS <= 0) {
           track2.stationaryCooldownS = 0.065;
-          const len = clamp7(speed * Math.max(dt, 1 / 60) * 1.2, 0.2, 0.46);
+          const len = clamp9(speed * Math.max(dt, 1 / 60) * 1.2, 0.2, 0.46);
           const dirX = vx / speed;
           const dirZ = vz / speed;
           pushSkidSegment(world2, wx - dirX * len * 0.5, wz - dirZ * len * 0.5, wx + dirX * len * 0.5, wz + dirZ * len * 0.5, width, baseAlpha, owner);
@@ -113198,8 +117071,8 @@ ${CEL_PARS_CHUNK}`
         const dz = s.z1 - s.z0;
         const len = Math.hypot(dx, dz);
         if (len < 1e-4) continue;
-        const u = clamp7(s.ageS / s.ttlS, 0, 1);
-        const alpha = clamp7(s.baseAlpha * (1 - smoothstep3(0.42, 1, u)), 0, 1);
+        const u = clamp9(s.ageS / s.ttlS, 0, 1);
+        const alpha = clamp9(s.baseAlpha * (1 - smoothstep3(0.42, 1, u)), 0, 1);
         if (alpha <= 4e-3) continue;
         const halfW = s.width * 0.5;
         const rx = dz / len * halfW;
@@ -113322,7 +117195,7 @@ ${CEL_PARS_CHUNK}`
         for (let i = 0; i < MAX_IMPACT_SPARKS; i++) {
           const s = sparkSlots[i];
           if (!s.active) continue;
-          const u = clamp7(s.ageS / s.ttlS, 0, 1);
+          const u = clamp9(s.ageS / s.ttlS, 0, 1);
           const speed = Math.hypot(s.vx, s.vy, s.vz);
           const thickness = Math.max(0.022, 0.048 * (1 - u * 0.58));
           const length = Math.max(0.14, Math.min(0.62, 0.18 + speed * 0.036) * (1 - u * 0.45));
@@ -113428,7 +117301,7 @@ ${CEL_PARS_CHUNK}`
       };
       const origin = { x: impactWorld.x, y: y + 0.62, z: impactWorld.z };
       const baseVel = { x: vx, z: vz };
-      const intensity = clamp7(energyJ / 36e3, 0.25, 1.5);
+      const intensity = clamp9(energyJ / 36e3, 0.25, 1.5);
       const sparkCount = Math.round(10 + 16 * intensity);
       spawnImpactSparks(origin, baseVel, normalWorld, sparkCount, owner);
       if (shatterGlass) {
@@ -113436,7 +117309,7 @@ ${CEL_PARS_CHUNK}`
         spawnGlassShards({ x: origin.x, y: y + 0.86, z: origin.z }, baseVel, shardCount, owner);
       }
       const chosenParts = Array.isArray(parts) ? parts.map((p) => normalizePartKind(p, side)).filter(Boolean) : derivePartsFromImpact(side, energyJ);
-      const impulseMag = clamp7(2.6 + Math.sqrt(Math.max(0, energyJ)) * 0.018, 2.6, 8.2);
+      const impulseMag = clamp9(2.6 + Math.sqrt(Math.max(0, energyJ)) * 0.018, 2.6, 8.2);
       chosenParts.forEach((kind, idx) => {
         const mount = partLocalMount(kind, side, width, length, idx);
         const wp = toWorld2(mount.x, mount.z);
@@ -113459,7 +117332,7 @@ ${CEL_PARS_CHUNK}`
           baseElev: y,
           z: wp.z,
           vx: vx * 0.65 + dirX * speed,
-          vy: randRange2(2.3, 5.1) * clamp7(intensity, 0.65, 1.25),
+          vy: randRange2(2.3, 5.1) * clamp9(intensity, 0.65, 1.25),
           vz: vz * 0.65 + dirZ * speed
         });
       });
@@ -113846,7 +117719,7 @@ ${CEL_PARS_CHUNK}`
       const halfL = (player?.length ?? 4.2) * 0.5;
       if (rawScraping && typeof rawScraping === "object") {
         if (!rawScraping.active) return null;
-        const intensity = Number.isFinite(rawScraping.intensity) ? clamp7(rawScraping.intensity, 0, 1.5) : 0;
+        const intensity = Number.isFinite(rawScraping.intensity) ? clamp9(rawScraping.intensity, 0, 1.5) : 0;
         const explicitTang = rawScraping.tangentialSpeedMps ?? rawScraping.speedMps ?? rawScraping.slideSpeedMps;
         const tangSpeed = Number.isFinite(explicitTang) ? Math.abs(explicitTang) : Math.max(absSpeed, Math.hypot(vx, vz));
         if (!(intensity > 0.08 && tangSpeed > 1.2)) return null;
@@ -113894,7 +117767,7 @@ ${CEL_PARS_CHUNK}`
           scrapingScratch.kind = kind;
           scrapingScratch.wheel = null;
           scrapingScratch.side = null;
-          scrapingScratch.intensity = clamp7((tangSpeed - 6) / 11, 0.16, 0.9);
+          scrapingScratch.intensity = clamp9((tangSpeed - 6) / 11, 0.16, 0.9);
           scrapingScratch.tangentialSpeedMps = tangSpeed;
           scrapingScratch.worldX = px2 + sideSign * halfW * rightX;
           scrapingScratch.worldY = null;
@@ -113912,7 +117785,7 @@ ${CEL_PARS_CHUNK}`
         scrapingScratch.kind = "curb";
         scrapingScratch.wheel = null;
         scrapingScratch.side = null;
-        scrapingScratch.intensity = clamp7((absSpeed - 12) / 12, 0.14, 0.62);
+        scrapingScratch.intensity = clamp9((absSpeed - 12) / 12, 0.14, 0.62);
         scrapingScratch.tangentialSpeedMps = absSpeed;
         scrapingScratch.worldX = px2 + sideSign * (halfW * 0.88) * rightX - sinH * 0.25;
         scrapingScratch.worldY = null;
@@ -113937,7 +117810,7 @@ ${CEL_PARS_CHUNK}`
         Number.isFinite(player.vehicle?.tireSmokeIntensity) ? player.vehicle.tireSmokeIntensity : 0,
         Number.isFinite(player.tireSmokeIntensity) ? player.tireSmokeIntensity : 0
       );
-      const explicitSmoke = rawExplicitSmoke > 0.36 ? clamp7((rawExplicitSmoke - 0.36) / 0.64, 0, 1) : 0;
+      const explicitSmoke = rawExplicitSmoke > 0.36 ? clamp9((rawExplicitSmoke - 0.36) / 0.64, 0, 1) : 0;
       const inContactOrScrape = Boolean(inter?.scraping?.active || player.vehicle?.contact);
       const brake2 = player.vehicle?.controls?.brake ?? 0;
       const wLocks = inter?.wheels ? Math.max(
@@ -113947,14 +117820,14 @@ ${CEL_PARS_CHUNK}`
         inter.wheels.rearRight?.brakeLockSlip ?? 0
       ) : 0;
       const hardBrakeLockup = Boolean(inter?.brakeLockup) || (inter ? !player.vehicle?.contact && wLocks > 0.52 && absSpeed >= 12 : !player.vehicle?.contact && brake2 > 0.78 && absSpeed >= 12);
-      const lockupScore = hardBrakeLockup ? clamp7(0.28 + (absSpeed - 12) * 0.075, 0.28, 0.86) : 0;
+      const lockupScore = hardBrakeLockup ? clamp9(0.28 + (absSpeed - 12) * 0.075, 0.28, 0.86) : 0;
       if (inContactOrScrape && !hardBrakeLockup) {
         tireStateScratch.intensity = explicitSmoke;
         tireStateScratch.lockup = false;
         return tireStateScratch;
       }
-      const interLatSlip = Number.isFinite(inter?.lateralSlipMps) && Math.abs(inter.lateralSlipMps) > 3.2 ? clamp7((Math.abs(inter.lateralSlipMps) - 3.2) / 4.2, 0, 1) : 0;
-      const interSlipRatio = Number.isFinite(inter?.slipRatio) && Math.abs(inter.slipRatio) > 0.42 ? clamp7((Math.abs(inter.slipRatio) - 0.42) / 0.52, 0, 1) : 0;
+      const interLatSlip = Number.isFinite(inter?.lateralSlipMps) && Math.abs(inter.lateralSlipMps) > 3.2 ? clamp9((Math.abs(inter.lateralSlipMps) - 3.2) / 4.2, 0, 1) : 0;
+      const interSlipRatio = Number.isFinite(inter?.slipRatio) && Math.abs(inter.slipRatio) > 0.42 ? clamp9((Math.abs(inter.slipRatio) - 0.42) / 0.52, 0, 1) : 0;
       const rawSlip = Math.max(
         Math.abs(player.chaseSlip ?? 0),
         Math.abs(player.chaseSlipRad ?? 0),
@@ -113962,23 +117835,23 @@ ${CEL_PARS_CHUNK}`
       );
       let kinematicSlip = 0;
       if (rawSlip >= 2.2) {
-        kinematicSlip = clamp7((rawSlip - 2.2) / 4, 0.18, 1);
+        kinematicSlip = clamp9((rawSlip - 2.2) / 4, 0.18, 1);
       } else if (rawSlip >= 0.24) {
-        kinematicSlip = clamp7((rawSlip * absSpeed - 2.8) / 3, 0, 1);
+        kinematicSlip = clamp9((rawSlip * absSpeed - 2.8) / 3, 0, 1);
       }
       const gtaSlip = Math.abs(player.gtaSlipMps ?? 0);
-      const gtaSlipScore = gtaSlip > 3.2 ? clamp7((gtaSlip - 3.2) / 4, 0, 1) : 0;
+      const gtaSlipScore = gtaSlip > 3.2 ? clamp9((gtaSlip - 3.2) / 4, 0, 1) : 0;
       const hasAuthoritativeWheelPhysics = Boolean(
         inter?.wheels && typeof inter.tireSmokeIntensity === "number"
       );
       if (hasAuthoritativeWheelPhysics) {
-        tireStateScratch.intensity = clamp7(Math.max(explicitSmoke, gtaSlipScore, lockupScore), 0, 1);
+        tireStateScratch.intensity = clamp9(Math.max(explicitSmoke, gtaSlipScore, lockupScore), 0, 1);
         tireStateScratch.lockup = hardBrakeLockup;
         return tireStateScratch;
       }
       const latAccel = Math.abs(absSpeed * yawRate);
-      const yawSlipScore = absSpeed >= 13.5 && latAccel > 9.2 ? clamp7((latAccel - 9.2) / 4.5, 0, 1) : 0;
-      tireStateScratch.intensity = clamp7(
+      const yawSlipScore = absSpeed >= 13.5 && latAccel > 9.2 ? clamp9((latAccel - 9.2) / 4.5, 0, 1) : 0;
+      tireStateScratch.intensity = clamp9(
         Math.max(explicitSmoke, interLatSlip, interSlipRatio, kinematicSlip, gtaSlipScore, yawSlipScore, lockupScore),
         0,
         1
@@ -114034,7 +117907,7 @@ ${CEL_PARS_CHUNK}`
             const hoodOffZ = length * randRange2(0.28, 0.4);
             const hp = wheelWorld(hoodOffX, hoodOffZ);
             const hy = py2 + worldElevAt(world2, hp.x, hp.z) + (frontDamage >= 0.65 ? 1.18 : 0.96);
-            const oilRatio = clamp7((frontDamage - 0.45) / 0.25, 0, 1);
+            const oilRatio = clamp9((frontDamage - 0.45) / 0.25, 0, 1);
             const puffHex = frontDamage >= 0.65 ? rand() < 0.55 ? ENGINE_SMOKE_HEX : ENGINE_OIL_DARK_HEX : tmpColor.copy(steamColor).lerp(smokeColor, oilRatio).getHex();
             spawnSmokePuff(hp.x, hy, hp.z, puffHex, "player", {
               smokeKind: "engine",
@@ -114059,7 +117932,7 @@ ${CEL_PARS_CHUNK}`
           const rearR = wheelWorld(halfTrack, rearAxleZ);
           const skidVx = speedVec > 0.2 ? vx : sinH * Math.max(1.6, absSpeed);
           const skidVz = speedVec > 0.2 ? vz : cosH * Math.max(1.6, absSpeed);
-          const skidAlpha = clamp7(0.22 + 0.16 * tireState.intensity, 0.22, 0.38);
+          const skidAlpha = clamp9(0.22 + 0.16 * tireState.intensity, 0.22, 0.38);
           stampWheelSkid(world2, "player:RL", rearL.x, rearL.z, skidVx, skidVz, dt, 0.24, skidAlpha, "player");
           stampWheelSkid(world2, "player:RR", rearR.x, rearR.z, skidVx, skidVz, dt, 0.24, skidAlpha, "player");
           if (tireState.lockup) {
@@ -114070,7 +117943,7 @@ ${CEL_PARS_CHUNK}`
           }
           playerTireSmokeTimerS -= dt;
           if (playerTireSmokeTimerS <= 0) {
-            playerTireSmokeTimerS = clamp7(0.062 - 0.026 * tireState.intensity, 0.032, 0.064);
+            playerTireSmokeTimerS = clamp9(0.062 - 0.026 * tireState.intensity, 0.032, 0.064);
             for (const [sideSign, wp] of [[-1, rearL], [1, rearR]]) {
               const groundY = py2 + worldElevAt(world2, wp.x, wp.z);
               const tintHex = tmpColor.copy(tireWarmColor).lerp(tireCoolColor, rand()).getHex();
@@ -114085,7 +117958,7 @@ ${CEL_PARS_CHUNK}`
                 initialVy: randRange2(0.18, 0.42),
                 startScale: 0.28,
                 endScale: randRange2(1.38, 1.78),
-                baseOpacity: clamp7(0.18 + 0.18 * tireState.intensity, 0.18, 0.36),
+                baseOpacity: clamp9(0.18 + 0.18 * tireState.intensity, 0.18, 0.36),
                 ttlS: randRange2(0.78, 1.18),
                 jitterXZ: 0.09
               });
@@ -114099,7 +117972,7 @@ ${CEL_PARS_CHUNK}`
           if (sandDrive > 0.08) {
             playerSandDustTimerS -= dt;
             if (playerSandDustTimerS <= 0) {
-              playerSandDustTimerS = clamp7(0.068 - 0.026 * sandDrive, 0.036, 0.068);
+              playerSandDustTimerS = clamp9(0.068 - 0.026 * sandDrive, 0.036, 0.068);
               const rearL = wheelWorld(-halfTrack, rearAxleZ);
               const rearR = wheelWorld(halfTrack, rearAxleZ);
               for (const [sideSign, wp] of [[-1, rearL], [1, rearR]]) {
@@ -114115,7 +117988,7 @@ ${CEL_PARS_CHUNK}`
                   initialVy: randRange2(0.16, 0.36),
                   startScale: 0.26,
                   endScale: randRange2(1.35, 1.85),
-                  baseOpacity: clamp7(0.18 + 0.16 * sandDrive, 0.18, 0.34),
+                  baseOpacity: clamp9(0.18 + 0.16 * sandDrive, 0.18, 0.34),
                   ttlS: randRange2(0.72, 1.08),
                   jitterXZ: 0.08
                 });
@@ -114147,7 +118020,7 @@ ${CEL_PARS_CHUNK}`
           const isCurb = scraping.kind === "curb";
           const emitRimOrBodySparks = !isCurb || scraping.tangentialSpeedMps > 7.5;
           if (emitRimOrBodySparks) {
-            const sparkCount = Math.max(4, Math.round(5 + 8 * clamp7(scraping.intensity, 0, 1)));
+            const sparkCount = Math.max(4, Math.round(5 + 8 * clamp9(scraping.intensity, 0, 1)));
             scrapeOriginScratch.x = sx;
             scrapeOriginScratch.y = sy;
             scrapeOriginScratch.z = sz;
@@ -114189,7 +118062,7 @@ ${CEL_PARS_CHUNK}`
               initialVy: randRange2(0.26, 0.54),
               startScale: randRange2(0.28, 0.42),
               endScale: randRange2(1.35, 1.95),
-              baseOpacity: clamp7(0.32 + 0.16 * scraping.intensity, 0.28, 0.48),
+              baseOpacity: clamp9(0.32 + 0.16 * scraping.intensity, 0.28, 0.48),
               ttlS: randRange2(0.78, 1.22),
               jitterXZ: 0.06
             }
@@ -114204,14 +118077,14 @@ ${CEL_PARS_CHUNK}`
             initialVy: randRange2(0.32, 0.62),
             startScale: randRange2(0.3, 0.44),
             endScale: randRange2(1.42, 2.02),
-            baseOpacity: clamp7(0.3 + 0.16 * scraping.intensity, 0.26, 0.46),
+            baseOpacity: clamp9(0.3 + 0.16 * scraping.intensity, 0.26, 0.46),
             ttlS: randRange2(0.82, 1.26),
             jitterXZ: 0.08
           });
           if (drySurface && (isCurb || scraping.intensity > 0.18)) {
             const scrubVelX = -backX * Math.max(2, scraping.tangentialSpeedMps);
             const scrubVelZ = -backZ * Math.max(2, scraping.tangentialSpeedMps);
-            const scrubAlpha = clamp7(0.24 + 0.14 * scraping.intensity, 0.24, 0.4);
+            const scrubAlpha = clamp9(0.24 + 0.14 * scraping.intensity, 0.24, 0.4);
             const specificWheelId = wheelKey.length > 0 ? wheelKey : `${scrapeSideSign > 0 ? "right" : "left"}${isRearWheel ? "Rear" : "Front"}`;
             stampWheelSkid(
               world2,
@@ -114298,7 +118171,7 @@ ${CEL_PARS_CHUNK}`
         const patrolSpeed = Math.abs(actor.speed ?? 0);
         const patrolSurf = resolveActorSurfaceKind2(world2, actor);
         if (!wrecked && patrolSlip > 2.6 && patrolSpeed > 9 && patrolSurf !== "water" && patrolSurf !== "sand") {
-          const slipNorm = clamp7((patrolSlip - 2.6) / 4.2, 0.18, 1);
+          const slipNorm = clamp9((patrolSlip - 2.6) / 4.2, 0.18, 1);
           const halfT = (actor.width ?? 1.85) * 0.42;
           const rearZ = -(actor.length ?? 4.35) * 0.31;
           for (const [tag, sideSign] of [["RL", -1], ["RR", 1]]) {
@@ -114612,11 +118485,11 @@ ${CEL_PARS_CHUNK}`
     }
     attr.needsUpdate = true;
   }
-  function clamp8(v3, lo, hi) {
+  function clamp10(v3, lo, hi) {
     return Number.isFinite(v3) ? Math.max(lo, Math.min(hi, v3)) : lo;
   }
   function smoothstep4(edge0, edge1, x) {
-    const t = clamp8((x - edge0) / (edge1 - edge0 || 1), 0, 1);
+    const t = clamp10((x - edge0) / (edge1 - edge0 || 1), 0, 1);
     return t * t * (3 - 2 * t);
   }
   function lerp5(a, b, t) {
@@ -114703,28 +118576,28 @@ ${CEL_PARS_CHUNK}`
         const dA = (uNorm - (0.27 + rutWobble)) / 0.095;
         const dB = (uNorm - (0.73 - rutWobble)) / 0.095;
         const rutMod = 0.84 + 0.16 * periodicNoise(x, y, 8, 29226, S2);
-        const rutPolish = clamp8((Math.exp(-dA * dA) + Math.exp(-dB * dB)) * rutMod, 0, 1);
-        const centerCrown = Math.sin(clamp8(uNorm, 0, 1) * Math.PI);
+        const rutPolish = clamp10((Math.exp(-dA * dA) + Math.exp(-dB * dB)) * rutMod, 0, 1);
+        const centerCrown = Math.sin(clamp10(uNorm, 0, 1) * Math.PI);
         const shoulderDust = Math.pow(1 - centerCrown, 1.35);
         const warmGrit = periodicNoise(x, y, 64, 15783, S2);
-        const smoothField = clamp8(0.58 * macroFbm + 0.28 * mesoFbm + 0.14 * microRoll, 0, 1);
+        const smoothField = clamp10(0.58 * macroFbm + 0.28 * mesoFbm + 0.14 * microRoll, 0, 1);
         const r = lerp5(53.5, 59.5, smoothField) + centerCrown * 1.05 + shoulderDust * 2.15 - rutPolish * 2.75 + (warmGrit - 0.5) * 1.6;
         const g = lerp5(52.6, 58.4, smoothField) + centerCrown * 0.98 + shoulderDust * 1.65 - rutPolish * 2.6 + (warmGrit - 0.5) * 1.4;
         const b = lerp5(51.2, 56.8, smoothField) + centerCrown * 0.85 + shoulderDust * 0.85 - rutPolish * 2.3 + (warmGrit - 0.5) * 1.1;
-        roadColor[idx] = Math.round(clamp8(r, 48, 63));
-        roadColor[idx + 1] = Math.round(clamp8(g, 47, 62));
-        roadColor[idx + 2] = Math.round(clamp8(b, 46, 60));
+        roadColor[idx] = Math.round(clamp10(r, 48, 63));
+        roadColor[idx + 1] = Math.round(clamp10(g, 47, 62));
+        roadColor[idx + 2] = Math.round(clamp10(b, 46, 60));
         roadColor[idx + 3] = 255;
         let aggHeight = 0.5 + (macroFbm - 0.5) * 0.032 + (mesoFbm - 0.5) * 0.026;
         aggHeight = lerp5(aggHeight, 0.5, rutPolish * 0.74);
-        const bByte = Math.round(clamp8(aggHeight, 0, 1) * 255);
+        const bByte = Math.round(clamp10(aggHeight, 0, 1) * 255);
         roadBump[idx] = bByte;
         roadBump[idx + 1] = bByte;
         roadBump[idx + 2] = bByte;
         roadBump[idx + 3] = 255;
         const coarseRough = lerp5(0.92, 0.97, 0.65 * mesoFbm + 0.35 * microRoll);
-        const rough = lerp5(coarseRough, 0.7, clamp8(rutPolish * 0.9, 0, 1));
-        const rByte = Math.round(clamp8(rough, 0.64, 0.98) * 255);
+        const rough = lerp5(coarseRough, 0.7, clamp10(rutPolish * 0.9, 0, 1));
+        const rByte = Math.round(clamp10(rough, 0.64, 0.98) * 255);
         roadRough[idx] = rByte;
         roadRough[idx + 1] = rByte;
         roadRough[idx + 2] = rByte;
@@ -114749,7 +118622,7 @@ ${CEL_PARS_CHUNK}`
         const stoneMicro = periodicFbm(x, y, 16, 2, 63625, S2);
         const stoneGrit = periodicNoise(x, y, 64, 63898, S2);
         if (edgeDist < jointHalfW) {
-          const jMix = clamp8(edgeDist / jointHalfW, 0, 1);
+          const jMix = clamp10(edgeDist / jointHalfW, 0, 1);
           const mBlend = 0.78 * jMix + 0.22 * stoneGrit;
           paveColor[idx] = Math.round(lerp5(118, 127, mBlend));
           paveColor[idx + 1] = Math.round(lerp5(111, 120, mBlend));
@@ -114768,28 +118641,28 @@ ${CEL_PARS_CHUNK}`
           paveRough[idx + 3] = 255;
         } else {
           const bevelT = smoothstep4(jointHalfW, bevelEnd, edgeDist);
-          const stoneMix = clamp8(0.48 * tileShade + 0.38 * brushFbm + 0.14 * stoneMicro, 0, 1);
+          const stoneMix = clamp10(0.48 * tileShade + 0.38 * brushFbm + 0.14 * stoneMicro, 0, 1);
           const warmShift = (tileWarmth - 0.5) * 4;
           const chamferShade = lerp5(0.95, 1, bevelT);
           const pr = (lerp5(136, 146, stoneMix) + warmShift) * chamferShade;
           const pg = (lerp5(129, 139, stoneMix) + warmShift * 0.75) * chamferShade;
           const pb = (lerp5(117, 127, stoneMix) + warmShift * 0.35) * chamferShade;
-          paveColor[idx] = Math.round(clamp8(pr, 114, 154));
-          paveColor[idx + 1] = Math.round(clamp8(pg, 108, 148));
-          paveColor[idx + 2] = Math.round(clamp8(pb, 97, 138));
+          paveColor[idx] = Math.round(clamp10(pr, 114, 154));
+          paveColor[idx + 1] = Math.round(clamp10(pg, 108, 148));
+          paveColor[idx + 2] = Math.round(clamp10(pb, 97, 138));
           paveColor[idx + 3] = 255;
-          const faceHeight = clamp8(
+          const faceHeight = clamp10(
             0.82 + 0.05 * stoneMicro + (stoneGrit - 0.5) * 0.03 + (tileShade - 0.5) * 0.03,
             0.78,
             0.92
           );
           const pHeight = lerp5(0.55, faceHeight, bevelT);
-          const pbByte = Math.round(clamp8(pHeight, 0, 1) * 255);
+          const pbByte = Math.round(clamp10(pHeight, 0, 1) * 255);
           paveBump[idx] = pbByte;
           paveBump[idx + 1] = pbByte;
           paveBump[idx + 2] = pbByte;
           paveBump[idx + 3] = 255;
-          const pRough = clamp8(
+          const pRough = clamp10(
             lerp5(0.86, 0.95, 0.52 * (1 - brushFbm) + 0.28 * stoneGrit + 0.2 * (1 - stoneMicro)),
             0.86,
             0.96
@@ -114845,13 +118718,13 @@ ${CEL_PARS_CHUNK}`
         const edgeMask = smoothstep4(0.98, 0.05, rad);
         const twinA = Math.hypot(nx * 1.02, (ny - 0.16) * 1.1);
         const twinB = Math.hypot(nx * 1.02, (ny + 0.16) * 1.1);
-        const core = clamp8(
+        const core = clamp10(
           0.62 * Math.exp(-twinA * twinA * 2.4) + 0.62 * Math.exp(-twinB * twinB * 2.4),
           0,
           1
         );
         const celRing = 0.72 + 0.28 * smoothstep4(0.42, 0.56, core);
-        const intensity = rad >= 0.98 ? 0 : clamp8(Math.pow(edgeMask, 1.22) * (0.58 + 0.58 * core) * celRing, 0, 1);
+        const intensity = rad >= 0.98 ? 0 : clamp10(Math.pow(edgeMask, 1.22) * (0.58 + 0.58 * core) * celRing, 0, 1);
         data[idx] = intensity === 0 ? 0 : Math.round(lerp5(255, 255, core));
         data[idx + 1] = intensity === 0 ? 0 : Math.round(lerp5(196, 242, core));
         data[idx + 2] = intensity === 0 ? 0 : Math.round(lerp5(68, 178, core));
@@ -114881,21 +118754,21 @@ ${CEL_PARS_CHUNK}`
         const warpY = (periodicFbm(x, y, 4, 3, 8823) - 0.5) * 20;
         const swellA = periodicFbm(x + warpX, y + warpY, 4, 3, 13209);
         const swellB = periodicFbm(x - warpY * 0.5, y + warpX * 0.5, 8, 2, 17578);
-        const wave = clamp8(0.62 * swellA + 0.38 * swellB, 0, 1);
+        const wave = clamp10(0.62 * swellA + 0.38 * swellB, 0, 1);
         const smoothMix = smoothstep4(0.14, 0.86, wave);
         const r = lerp5(45, 90, smoothMix);
         const g = lerp5(58, 118, smoothMix);
         const b = lerp5(70, 140, smoothMix);
-        colorData[idx] = Math.round(clamp8(r, 0, 255));
-        colorData[idx + 1] = Math.round(clamp8(g, 0, 255));
-        colorData[idx + 2] = Math.round(clamp8(b, 0, 255));
+        colorData[idx] = Math.round(clamp10(r, 0, 255));
+        colorData[idx + 1] = Math.round(clamp10(g, 0, 255));
+        colorData[idx + 2] = Math.round(clamp10(b, 0, 255));
         colorData[idx + 3] = 255;
-        const bumpByte = Math.round(clamp8(0.7 * wave + 0.3 * swellB, 0, 1) * 255);
+        const bumpByte = Math.round(clamp10(0.7 * wave + 0.3 * swellB, 0, 1) * 255);
         bumpData[idx] = bumpByte;
         bumpData[idx + 1] = bumpByte;
         bumpData[idx + 2] = bumpByte;
         bumpData[idx + 3] = 255;
-        const roughByte = Math.round(lerp5(184, 242, clamp8(Math.abs(wave - 0.5) * 1.4, 0, 1)));
+        const roughByte = Math.round(lerp5(184, 242, clamp10(Math.abs(wave - 0.5) * 1.4, 0, 1)));
         roughData[idx] = roughByte;
         roughData[idx + 1] = roughByte;
         roughData[idx + 2] = roughByte;
@@ -114928,9 +118801,9 @@ ${CEL_PARS_CHUNK}`
         const innerRing = (1 - smoothstep4(0.03, 0.074, Math.abs(rWob - 0.42))) * 0.8;
         const innerCut = smoothstep4(0.16, 0.28, rad);
         const outerCut = 1 - smoothstep4(0.79, 0.9, rad);
-        const waveEnv = clamp8(Math.max(outerRing, Math.max(midBand * 0.65, innerRing)) * innerCut * outerCut * 0.88, 0, 1);
+        const waveEnv = clamp10(Math.max(outerRing, Math.max(midBand * 0.65, innerRing)) * innerCut * outerCut * 0.88, 0, 1);
         const ringVal = isBorder || rad < 0.14 || rad >= 0.9 ? 0 : waveEnv;
-        const whiteFoam = clamp8(Math.max(outerRing, innerRing * 0.85), 0, 1);
+        const whiteFoam = clamp10(Math.max(outerRing, innerRing * 0.85), 0, 1);
         data[idx] = Math.round(lerp5(126, 240, whiteFoam));
         data[idx + 1] = Math.round(lerp5(164, 243, whiteFoam));
         data[idx + 2] = Math.round(lerp5(184, 245, whiteFoam));
@@ -114962,8 +118835,8 @@ ${CEL_PARS_CHUNK}`
         const sheet = smoothstep4(0.34, 0.62, periodicFbm(x + warpX, y + warpY, 8, 2, 25941, S2));
         const radialMask = 1 - smoothstep4(0.18, 0.84, rad);
         const borderGuard = 1 - smoothstep4(0.8, 0.9, rad);
-        const splashStructure = clamp8(0.56 * splashArc * sheet + 0.66 * droplets, 0, 1);
-        const alpha = isBorder || rad >= 0.9 ? 0 : clamp8(radialMask * borderGuard * splashStructure * 0.94, 0, 1);
+        const splashStructure = clamp10(0.56 * splashArc * sheet + 0.66 * droplets, 0, 1);
+        const alpha = isBorder || rad >= 0.9 ? 0 : clamp10(radialMask * borderGuard * splashStructure * 0.94, 0, 1);
         const foamPeak = smoothstep4(0.42, 0.74, 0.48 * splashArc + 0.52 * droplets);
         data[idx] = Math.round(lerp5(124, 242, foamPeak));
         data[idx + 1] = Math.round(lerp5(156, 245, foamPeak));
@@ -114988,10 +118861,10 @@ ${CEL_PARS_CHUNK}`
         const g1 = Math.exp(-(((u - 0.29) / 0.042) ** 2));
         const g2 = Math.exp(-(((u - 0.5) / 0.04) ** 2));
         const g3 = Math.exp(-(((u - 0.71) / 0.042) ** 2));
-        const grooveCut = 1 - 0.52 * clamp8(g1 + g2 + g3, 0, 1);
+        const grooveCut = 1 - 0.52 * clamp10(g1 + g2 + g3, 0, 1);
         const pore = 0.78 + 0.22 * periodicFbm(x, y, 8, 3, 26505, S2);
         const blockRib = 0.9 + 0.1 * Math.sin(TAU * y * 6 / S2 + (u > 0.5 ? 0.9 : -0.9));
-        const alpha = isEdge ? 0 : clamp8(shoulder * grooveCut * pore * blockRib, 0, 1);
+        const alpha = isEdge ? 0 : clamp10(shoulder * grooveCut * pore * blockRib, 0, 1);
         const grit = hash2D2(x, y, 26522);
         data[idx] = Math.round(lerp5(12, 20, grit));
         data[idx + 1] = Math.round(lerp5(16, 25, grit));
@@ -115023,20 +118896,20 @@ ${CEL_PARS_CHUNK}`
         const treadLug = 0.5 + 0.5 * Math.sin(chevronPhase);
         const grain = hash2D2(x, y, 29489);
         const fbm = periodicFbm(x, y, 8, 3, 29490, S2);
-        const rimMix = clamp8(ridgeCrest * 0.94 + (1 - troughMask) * 0.42, 0, 1);
+        const rimMix = clamp10(ridgeCrest * 0.94 + (1 - troughMask) * 0.42, 0, 1);
         const baseR = lerp5(158, 227, rimMix);
         const baseG = lerp5(119, 192, rimMix);
         const baseB = lerp5(72, 138, rimMix);
         const lugShade = troughMask * (treadLug - 0.5) * 0.14 + (grain - 0.5) * 0.05;
-        const r = clamp8(baseR + lugShade * 24, 118, 242);
-        const g = clamp8(baseG + lugShade * 20, 88, 212);
-        const b = clamp8(baseB + lugShade * 14, 52, 162);
-        const alpha = isEdge ? 0 : clamp8(outerFeather * (0.94 * troughMask + 0.78 * ridgeCrest + 0.14 * fbm), 0, 0.96);
+        const r = clamp10(baseR + lugShade * 24, 118, 242);
+        const g = clamp10(baseG + lugShade * 20, 88, 212);
+        const b = clamp10(baseB + lugShade * 14, 52, 162);
+        const alpha = isEdge ? 0 : clamp10(outerFeather * (0.94 * troughMask + 0.78 * ridgeCrest + 0.14 * fbm), 0, 0.96);
         colorData[idx] = Math.round(r);
         colorData[idx + 1] = Math.round(g);
         colorData[idx + 2] = Math.round(b);
         colorData[idx + 3] = Math.round(alpha * 255);
-        const bumpH = clamp8(
+        const bumpH = clamp10(
           0.48 - 0.34 * troughMask + 0.14 * troughMask * treadLug + 0.42 * ridgeCrest + (grain - 0.5) * 0.08,
           0.05,
           0.98
@@ -115080,10 +118953,10 @@ ${CEL_PARS_CHUNK}`
         const organicEdge = 0.88 - 0.24 * (1 - billow);
         const radialMask = 1 - smoothstep4(0.14, Math.max(0.32, organicEdge), rad);
         const borderGuard = 1 - smoothstep4(0.82, 0.9, rad);
-        const puffDensity = clamp8((0.64 * billow + 0.36 * detail) * 1.24 - 0.12, 0, 1);
-        const alpha = isBorder || rad >= 0.9 ? 0 : clamp8(radialMask * borderGuard * puffDensity * 0.94, 0, 1);
-        const verticalShade = clamp8(-ny * 0.58 + 0.52, 0, 1);
-        const rawLift = clamp8(0.46 * billow + 0.22 * detail + 0.32 * verticalShade, 0, 1);
+        const puffDensity = clamp10((0.64 * billow + 0.36 * detail) * 1.24 - 0.12, 0, 1);
+        const alpha = isBorder || rad >= 0.9 ? 0 : clamp10(radialMask * borderGuard * puffDensity * 0.94, 0, 1);
+        const verticalShade = clamp10(-ny * 0.58 + 0.52, 0, 1);
+        const rawLift = clamp10(0.46 * billow + 0.22 * detail + 0.32 * verticalShade, 0, 1);
         const dustMid = smoothstep4(0.22, 0.56, rawLift);
         const dustCrest = smoothstep4(0.56, 0.86, rawLift);
         let dr = lerp5(168, 212, dustMid);
@@ -115142,7 +119015,7 @@ ${CEL_PARS_CHUNK}`
         data[idx] = Math.round(lerp5(184, 232, grainTone));
         data[idx + 1] = Math.round(lerp5(146, 208, grainTone));
         data[idx + 2] = Math.round(lerp5(98, 164, grainTone));
-        data[idx + 3] = Math.round(clamp8(maxGrain, 0, 1) * 255);
+        data[idx + 3] = Math.round(clamp10(maxGrain, 0, 1) * 255);
       }
     }
     return trackTex(
@@ -115159,7 +119032,7 @@ ${CEL_PARS_CHUNK}`
         const idx = (y * TEX_SIZE + x) * 4;
         const patch = periodicFbm(x, y, 8, 3, 17682);
         const grit = periodicNoise(x, y, 32, 17817);
-        const tone = clamp8(0.72 * patch + 0.28 * grit, 0, 1);
+        const tone = clamp10(0.72 * patch + 0.28 * grit, 0, 1);
         const dampMod = Math.round(lerp5(186, 226, tone));
         colorData[idx] = dampMod;
         colorData[idx + 1] = dampMod;
@@ -115194,7 +119067,7 @@ ${CEL_PARS_CHUNK}`
         const fbm = periodicFbm(x, y, 4, 3, 30481);
         const ripple = 0.5 + 0.5 * Math.sin((x + (fbm - 0.5) * 28) / TEX_SIZE * TAU * 3);
         const grain = periodicNoise(x, y, 64, 30600);
-        const sandDrive = clamp8(0.56 * fbm + 0.3 * ripple + 0.14 * grain, 0, 1);
+        const sandDrive = clamp10(0.56 * fbm + 0.3 * ripple + 0.14 * grain, 0, 1);
         const softTone = smoothstep4(0.14, 0.86, sandDrive);
         const sr = lerp5(228, 255, softTone);
         const sg = lerp5(220, 251, softTone);
@@ -115203,13 +119076,13 @@ ${CEL_PARS_CHUNK}`
         colorData[idx + 1] = Math.round(sg);
         colorData[idx + 2] = Math.round(sb);
         colorData[idx + 3] = 255;
-        const relief = clamp8(0.68 * fbm + 0.2 * ripple + 0.12 * grain, 0, 1);
+        const relief = clamp10(0.68 * fbm + 0.2 * ripple + 0.12 * grain, 0, 1);
         const bumpByte = Math.round(relief * 255);
         bumpData[idx] = bumpByte;
         bumpData[idx + 1] = bumpByte;
         bumpData[idx + 2] = bumpByte;
         bumpData[idx + 3] = 255;
-        const roughByte = Math.round(clamp8(lerp5(234, 255, 0.5 * grain + 0.5 * fbm), 224, 255));
+        const roughByte = Math.round(clamp10(lerp5(234, 255, 0.5 * grain + 0.5 * fbm), 224, 255));
         roughData[idx] = roughByte;
         roughData[idx + 1] = roughByte;
         roughData[idx + 2] = roughByte;
@@ -115263,7 +119136,7 @@ ${CEL_PARS_CHUNK}`
         const stonePick = Math.floor(hash2D2(col, row, 21930) * stonePalette.length) % stonePalette.length;
         const stoneShade = hash2D2(col, row, 26299);
         if (edgeDist < 2.15) {
-          const jointShade = clamp8(edgeDist / 2.15, 0, 1);
+          const jointShade = clamp10(edgeDist / 2.15, 0, 1);
           const jMix = jointShade * 0.72 + speckle * 0.28;
           colorData[idx] = Math.round(lerp5(46, 66, jMix));
           colorData[idx + 1] = Math.round(lerp5(44, 63, jMix));
@@ -115280,16 +119153,16 @@ ${CEL_PARS_CHUNK}`
           roughData[idx + 3] = 255;
         } else {
           const [baseR, baseG, baseB] = stonePalette[stonePick];
-          const crownRaw = clamp8((edgeDist - 2.15) / 4.6, 0, 1);
+          const crownRaw = clamp10((edgeDist - 2.15) / 4.6, 0, 1);
           const crown = crownRaw * (2 - crownRaw);
           const celBrush = smoothstep4(0.32, 0.68, 0.58 * stoneShade + 0.42 * micro);
           const shadeScale = lerp5(0.88, 1.06, 0.55 * crown + 0.45 * celBrush);
           const bevelHighlight = localX < 5.8 || localY < 4.8 ? 12 * crown : 0;
-          colorData[idx] = Math.round(clamp8(baseR * shadeScale + bevelHighlight, 36, 240));
-          colorData[idx + 1] = Math.round(clamp8(baseG * shadeScale + bevelHighlight * 0.94, 36, 232));
-          colorData[idx + 2] = Math.round(clamp8(baseB * shadeScale + bevelHighlight * 0.84, 36, 220));
+          colorData[idx] = Math.round(clamp10(baseR * shadeScale + bevelHighlight, 36, 240));
+          colorData[idx + 1] = Math.round(clamp10(baseG * shadeScale + bevelHighlight * 0.94, 36, 232));
+          colorData[idx + 2] = Math.round(clamp10(baseB * shadeScale + bevelHighlight * 0.84, 36, 220));
           colorData[idx + 3] = 255;
-          const heightVal = clamp8(0.38 + 0.56 * crown + (micro - 0.5) * 0.1 + (speckle - 0.5) * 0.05, 0, 1);
+          const heightVal = clamp10(0.38 + 0.56 * crown + (micro - 0.5) * 0.1 + (speckle - 0.5) * 0.05, 0, 1);
           const bByte = Math.round(heightVal * 255);
           bumpData[idx] = bByte;
           bumpData[idx + 1] = bByte;
@@ -115691,9 +119564,9 @@ ${CEL_PARS_CHUNK}`
           const duneWave = 0.82 + 0.18 * Math.sin(vNorm * Math.PI * 3 + phase + uNorm * 0.8);
           const moundH = edgeFade * (0.25 + 0.75 * intersectionClear) * (0.012 * centerSheet + 0.028 * shoulderRidge) * duneWave;
           const wy = SAND_BASE_Y + elevAt(world2, wx, wz) + moundH;
-          const crestBlend = clamp8(0.35 * edgeFade + 0.65 * shoulderRidge, 0, 1);
-          const shoulderFeather = 0.03 + 0.97 * clamp8(0.72 * centerPull + 0.42 * shoulderRidge, 0, 1);
-          const featherAlpha = clamp8(
+          const crestBlend = clamp10(0.35 * edgeFade + 0.65 * shoulderRidge, 0, 1);
+          const shoulderFeather = 0.03 + 0.97 * clamp10(0.72 * centerPull + 0.42 * shoulderRidge, 0, 1);
+          const featherAlpha = clamp10(
             Math.pow(edgeFade, 1.35) * shoulderFeather * intersectionClear * 0.86,
             0,
             0.86
@@ -115748,7 +119621,7 @@ ${CEL_PARS_CHUNK}`
             r: borderTint,
             g: borderTint,
             b: borderTint,
-            a: clamp8(edgeFade * 1.12, 0, 1)
+            a: clamp10(edgeFade * 1.12, 0, 1)
           });
         }
         grid3.push(rowVerts);
@@ -115790,7 +119663,7 @@ ${CEL_PARS_CHUNK}`
         const abx = bx - ax;
         const abz = bz - az;
         const lenSq = abx * abx + abz * abz;
-        const t = lenSq > 1e-12 ? clamp8(((x - ax) * abx + (z - az) * abz) / lenSq, 0, 1) : 0;
+        const t = lenSq > 1e-12 ? clamp10(((x - ax) * abx + (z - az) * abz) / lenSq, 0, 1) : 0;
         const px2 = ax + abx * t;
         const pz2 = az + abz * t;
         const dSq = (x - px2) * (x - px2) + (z - pz2) * (z - pz2);
@@ -115878,9 +119751,9 @@ ${CEL_PARS_CHUNK}`
     const rgbOf = (hex, shade = 1) => {
       colorTmp.setHex(hex);
       return {
-        r: clamp8(colorTmp.r * shade, 0, 1),
-        g: clamp8(colorTmp.g * shade, 0, 1),
-        b: clamp8(colorTmp.b * shade, 0, 1)
+        r: clamp10(colorTmp.r * shade, 0, 1),
+        g: clamp10(colorTmp.g * shade, 0, 1),
+        b: clamp10(colorTmp.b * shade, 0, 1)
       };
     };
     const makeTerrainVert = (wx, wz, baseH, rgb2) => {
@@ -115980,7 +119853,7 @@ ${CEL_PARS_CHUNK}`
       let slot = 0;
       for (let along2 = frame2.minAlong + startOffset; along2 <= frame2.maxAlong - 14; along2 += MANHOLE_SPACING_M) {
         const side = (slot + rIdx & 1) === 0 ? 1 : -1;
-        const baseLat = clamp8(road4.width * 0.19, 1, 2.35);
+        const baseLat = clamp10(road4.width * 0.19, 1, 2.35);
         const lat = side * baseLat + (hash2D2(slot, rIdx, 12663) - 0.5) * 0.34;
         const pt = roadPointAt(road4, along2, lat);
         const yaw = hash2D2(slot, rIdx, 17032) * TAU;
@@ -117601,8 +121474,8 @@ ${CEL_PARS_CHUNK}`
       const poolGeo = new PlaneGeometry(10.2, 12.8);
       poolGeo.rotateX(-Math.PI / 2);
       const lampPoolTex = createLampPoolGlowTexture(trackTex);
-      const initialLampPoolOpacity = daytimeLamps ? 0 : Number.isFinite(_mountTargets?.lampPoolOpacity) ? clamp8(_mountTargets.lampPoolOpacity, 0, 1) : 0.34;
-      const initialLampBulbOpacity = daytimeLamps ? 0.06 : Number.isFinite(_mountTargets?.lampBulbOpacity) ? clamp8(Math.min(_mountTargets.lampBulbOpacity, 0.06), 0, 1) : 0.06;
+      const initialLampPoolOpacity = daytimeLamps ? 0 : Number.isFinite(_mountTargets?.lampPoolOpacity) ? clamp10(_mountTargets.lampPoolOpacity, 0, 1) : 0.34;
+      const initialLampBulbOpacity = daytimeLamps ? 0.06 : Number.isFinite(_mountTargets?.lampBulbOpacity) ? clamp10(Math.min(_mountTargets.lampBulbOpacity, 0.06), 0, 1) : 0.06;
       const lampPoolMat = trackMat(
         new MeshBasicMaterial({
           name: "street-lamp-light-pools-material",
@@ -118163,14 +122036,14 @@ ${CEL_PARS_CHUNK}`
     }
     function emitVehicleWaterRipples(actor, liveWorld, speed, wheels) {
       const absSpeed = Math.abs(speed);
-      const speedBoost = clamp8(absSpeed / 12, 0.75, 1.12);
+      const speedBoost = clamp10(absSpeed / 12, 0.75, 1.12);
       const hasRealPuddles = waterPuddles.length > 0 && typeof actor?.surfaceKind !== "string";
       for (let w = 0; w < wheels.length; w++) {
         const wh = wheels[w];
         const rx = wh.x + randRange2(-0.06, 0.06);
         const rz = wh.z + randRange2(-0.06, 0.06);
         const aspectZ = randRange2(0.82, 1.18);
-        const endScale = randRange2(0.92, 1.12) * clamp8(speedBoost, 0.9, 1.04);
+        const endScale = randRange2(0.92, 1.12) * clamp10(speedBoost, 0.9, 1.04);
         const worstCaseRadiusM = 0.5 * endScale * Math.max(1, aspectZ) + 0.04;
         if (hasRealPuddles && !pointInPuddlePolygonsWithClearance(rx, rz, waterPuddlePolys, worstCaseRadiusM)) {
           continue;
@@ -118202,7 +122075,7 @@ ${CEL_PARS_CHUNK}`
       const h = actor.heading ?? 0;
       const sin = Math.sin(h);
       const cos = Math.cos(h);
-      const speedFactor = clamp8(absSpeed / 12, 0.55, 1.38);
+      const speedFactor = clamp10(absSpeed / 12, 0.55, 1.38);
       const puffsPerWheel = absSpeed >= 7 ? 3 : 2;
       const fwdVx = sin * speed;
       const fwdVz = cos * speed;
@@ -118222,9 +122095,9 @@ ${CEL_PARS_CHUNK}`
           slot.vz = fwdVz * 0.16 - wh.side * sin * outMag + cos * wakeBack + randRange2(-0.3, 0.3);
           slot.roll = randRange2(-0.45, 0.45) + wh.side * 0.42;
           slot.vroll = wh.side * randRange2(1.8, 3.8);
-          slot.startScale = randRange2(0.32, 0.48) * clamp8(speedFactor, 0.9, 1.2);
-          slot.endScale = randRange2(0.92, 1.44) * clamp8(speedFactor, 0.92, 1.28);
-          slot.peakAlpha = clamp8(0.82 + 0.16 * speedFactor, 0.78, 0.98);
+          slot.startScale = randRange2(0.32, 0.48) * clamp10(speedFactor, 0.9, 1.2);
+          slot.endScale = randRange2(0.92, 1.44) * clamp10(speedFactor, 0.92, 1.28);
+          slot.peakAlpha = clamp10(0.82 + 0.16 * speedFactor, 0.78, 0.98);
           slot.groundY = WATER_CORE_Y + baseElev;
           slot.ageS = 0;
           slot.ttlS = randRange2(0.36, 0.54);
@@ -118240,10 +122113,10 @@ ${CEL_PARS_CHUNK}`
       const pw = state.lastWetWheelPos[w];
       const moveDist = pw ? Math.hypot(cw.x - pw.x, cw.z - pw.z) : 0;
       if (!pw || moveDist > 4 || !state.stampedDryByWheel[w] && moveDist < 0.08) {
-        const segLen = clamp8(Math.max(absSpeed * dt, 0.32), 0.28, 0.9);
-        const wetness0 = clamp8(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
+        const segLen = clamp10(Math.max(absSpeed * dt, 0.32), 0.28, 0.9);
+        const wetness0 = clamp10(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
         state.wetRemainingByWheel[w] = Math.max(0, state.wetRemainingByWheel[w] - segLen);
-        const wetness1 = clamp8(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
+        const wetness1 = clamp10(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
         const v0 = state.wetUvV;
         const v1 = v0 + segLen / 0.55;
         if (w === 0) state.wetUvV = v1;
@@ -118271,9 +122144,9 @@ ${CEL_PARS_CHUNK}`
       }
       const minSegDist = state.stampedDryByWheel[w] ? 0.28 : 0.08;
       if (moveDist >= minSegDist) {
-        const wetness0 = clamp8(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
+        const wetness0 = clamp10(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
         state.wetRemainingByWheel[w] = Math.max(0, state.wetRemainingByWheel[w] - moveDist);
-        const wetness1 = clamp8(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
+        const wetness1 = clamp10(state.wetRemainingByWheel[w] / WET_TIRE_CARRY_M, 0, 1);
         const v0 = state.wetUvV;
         const v1 = v0 + moveDist / 0.55;
         if (w === 0) state.wetUvV = v1;
@@ -118308,7 +122181,7 @@ ${CEL_PARS_CHUNK}`
       const pw = state.lastSandWheelPos[w];
       const moveDist = pw ? Math.hypot(cw.x - pw.x, cw.z - pw.z) : 0;
       if (!pw || moveDist > 4) {
-        const segLen = clamp8(Math.max(absSpeed * dt, 0.34), 0.3, 0.95);
+        const segLen = clamp10(Math.max(absSpeed * dt, 0.34), 0.3, 0.95);
         const v0 = state.sandUvV;
         const v1 = v0 + segLen / 0.6;
         if (w === 0) state.sandUvV = v1;
@@ -118379,7 +122252,7 @@ ${CEL_PARS_CHUNK}`
       const slip = Math.abs(actor.gtaSlipMps ?? actor.vehicle?.lateralSpeedMps ?? 0);
       const steerMag = Math.abs(actor.steerAngle ?? actor.vehicle?.steerAngle ?? actor.steer ?? 0);
       const driftBoost = slip * 0.1 + steerMag * 0.55;
-      const intensity = clamp8(absSpeed / 12 + driftBoost, 0.68, 1.65);
+      const intensity = clamp10(absSpeed / 12 + driftBoost, 0.68, 1.65);
       const lowSpeedCity = absSpeed < 11;
       for (let i = 0; i < sandWheels.length; i++) {
         const wh = sandWheels[i];
@@ -118401,7 +122274,7 @@ ${CEL_PARS_CHUNK}`
           slot.y = SAND_BASE_Y + (isFront ? 0.15 : 0.24) + baseElev + randRange2(0, calmUrban ? 0.08 : 0.16);
           slot.z = wh.z + randRange2(-0.14, 0.14);
           slot.vx = sin * trailBack + cos * outSpread;
-          slot.vy = randRange2(isFront ? 0.75 : 1.25, isFront ? 1.45 : 2.55) * clamp8(intensity, 0.82, 1.38) * liftCalm;
+          slot.vy = randRange2(isFront ? 0.75 : 1.25, isFront ? 1.45 : 2.55) * clamp10(intensity, 0.82, 1.38) * liftCalm;
           slot.vz = cos * trailBack - sin * outSpread;
           slot.roll = randRange2(0, TAU);
           slot.vroll = randRange2(-1.8, 1.8);
@@ -118409,8 +122282,8 @@ ${CEL_PARS_CHUNK}`
           slot.curlFreq = randRange2(2.4, 4.2);
           slot.curlAmp = randRange2(0.3, 0.72) * intensity * (calmUrban ? 0.45 : 1);
           slot.startScale = randRange2(isFront ? 0.32 : 0.4, isFront ? 0.42 : 0.52) * scaleCalm;
-          slot.endScale = randRange2(isFront ? 1.15 : 1.75, isFront ? 1.55 : 2.35) * clamp8(intensity, 0.88, 1.14) * scaleCalm;
-          slot.peakAlpha = clamp8((isFront ? 0.36 : 0.48) + 0.12 * intensity, 0.34, 0.66) * alphaCalm;
+          slot.endScale = randRange2(isFront ? 1.15 : 1.75, isFront ? 1.55 : 2.35) * clamp10(intensity, 0.88, 1.14) * scaleCalm;
+          slot.peakAlpha = clamp10((isFront ? 0.36 : 0.48) + 0.12 * intensity, 0.34, 0.66) * alphaCalm;
           slot.ageS = 0;
           slot.ttlS = randRange2(isFront ? 0.85 : 1.25, isFront ? 1.25 : 1.88) * (calmUrban ? 0.65 : 1);
         }
@@ -118423,7 +122296,7 @@ ${CEL_PARS_CHUNK}`
       const sin = Math.sin(h);
       const cos = Math.cos(h);
       const slip = Math.abs(actor.gtaSlipMps ?? actor.vehicle?.lateralSpeedMps ?? 0);
-      const speedFactor = clamp8(absSpeed / 12 + slip * 0.06, 0.65, 1.45);
+      const speedFactor = clamp10(absSpeed / 12 + slip * 0.06, 0.65, 1.45);
       for (let w = 0; w < wheels.length; w++) {
         const wh = wheels[w];
         if (wh.axle > 0 && rand() > 0.55) continue;
@@ -118436,11 +122309,11 @@ ${CEL_PARS_CHUNK}`
         slot.y = SAND_BASE_Y + 0.07 + baseElev + randRange2(0, 0.06);
         slot.z = wh.z + randRange2(-0.08, 0.08);
         slot.vx = sin * kickBack + cos * kickSide;
-        slot.vy = randRange2(1.35, 2.55) * clamp8(speedFactor, 0.8, 1.25);
+        slot.vy = randRange2(1.35, 2.55) * clamp10(speedFactor, 0.8, 1.25);
         slot.vz = cos * kickBack - sin * kickSide;
         slot.roll = randRange2(0, TAU);
         slot.vroll = randRange2(-6.5, 6.5);
-        slot.scale = randRange2(0.18, 0.3) * clamp8(speedFactor, 0.85, 1.15);
+        slot.scale = randRange2(0.18, 0.3) * clamp10(speedFactor, 0.85, 1.15);
         slot.groundY = SAND_BASE_Y + 0.018 + baseElev;
         slot.ageS = 0;
         slot.ttlS = randRange2(0.26, 0.44);
@@ -118502,12 +122375,12 @@ ${CEL_PARS_CHUNK}`
         state.waterRippleTimer -= dt;
         if (state.waterRippleTimer <= 0) {
           emitVehicleWaterRipples(actor, liveWorld, speed, waterWheelsScratch);
-          state.waterRippleTimer = clamp8(0.135 - absSpeed * 25e-4, 0.088, 0.135);
+          state.waterRippleTimer = clamp10(0.135 - absSpeed * 25e-4, 0.088, 0.135);
         }
         state.waterSprayTimer -= dt;
         if (state.waterSprayTimer <= 0) {
           emitVehicleWaterSplash(actor, liveWorld, speed, waterWheelsScratch);
-          state.waterSprayTimer = clamp8(0.052 - absSpeed * 14e-4, 0.024, 0.052);
+          state.waterSprayTimer = clamp10(0.052 - absSpeed * 14e-4, 0.024, 0.052);
         }
       } else {
         state.waterRippleTimer = 0;
@@ -118517,12 +122390,12 @@ ${CEL_PARS_CHUNK}`
         state.sandDustTimer -= dt;
         if (state.sandDustTimer <= 0) {
           emitVehicleSandDust(actor, liveWorld, speed, sandWheelsScratch);
-          state.sandDustTimer = clamp8(0.06 - absSpeed * 15e-4, 0.028, 0.06);
+          state.sandDustTimer = clamp10(0.06 - absSpeed * 15e-4, 0.028, 0.06);
         }
         state.sandGritTimer -= dt;
         if (state.sandGritTimer <= 0) {
           emitVehicleSandGrit(actor, liveWorld, speed, sandWheelsScratch);
-          state.sandGritTimer = clamp8(0.046 - absSpeed * 12e-4, 0.022, 0.046);
+          state.sandGritTimer = clamp10(0.046 - absSpeed * 12e-4, 0.022, 0.046);
         }
       } else {
         state.sandDustTimer = 0;
@@ -118568,11 +122441,11 @@ ${CEL_PARS_CHUNK}`
         for (let i = 0; i < waterSlots.length; i++) {
           const s = waterSlots[i];
           if (!s.active) continue;
-          const u = clamp8(s.ageS / s.ttlS, 0, 1);
+          const u = clamp10(s.ageS / s.ttlS, 0, 1);
           const scale = lerp5(s.startScale, s.endScale, 1 - (1 - u) * (1 - u));
           const fadeIn = smoothstep4(0, 0.1, u);
           const fadeOut = Math.pow(1 - u, 1.45);
-          const alpha = clamp8(s.peakAlpha * fadeIn * fadeOut, 0, 1);
+          const alpha = clamp10(s.peakAlpha * fadeIn * fadeOut, 0, 1);
           const cr = Math.cos(s.roll);
           const sr = Math.sin(s.roll);
           const sx = scale * 1.08;
@@ -118611,12 +122484,12 @@ ${CEL_PARS_CHUNK}`
         for (let i = 0; i < sandSlots.length; i++) {
           const s = sandSlots[i];
           if (!s.active) continue;
-          const u = clamp8(s.ageS / s.ttlS, 0, 1);
+          const u = clamp10(s.ageS / s.ttlS, 0, 1);
           const growT = 1 - Math.pow(1 - u, 2.2);
           const scale = lerp5(s.startScale, s.endScale, growT);
           const fadeIn = smoothstep4(0, 0.12, u);
           const fadeOut = Math.pow(1 - u, 1.35);
-          const alpha = clamp8(s.peakAlpha * fadeIn * fadeOut, 0, 1);
+          const alpha = clamp10(s.peakAlpha * fadeIn * fadeOut, 0, 1);
           const cr = Math.cos(s.roll);
           const sr = Math.sin(s.roll);
           const sx = scale * 1.1;
@@ -118655,8 +122528,8 @@ ${CEL_PARS_CHUNK}`
         for (let i = 0; i < gritSlots.length; i++) {
           const s = gritSlots[i];
           if (!s.active) continue;
-          const u = clamp8(s.ageS / s.ttlS, 0, 1);
-          const alpha = clamp8(1 - smoothstep4(0.55, 1, u), 0, 1);
+          const u = clamp10(s.ageS / s.ttlS, 0, 1);
+          const alpha = clamp10(1 - smoothstep4(0.55, 1, u), 0, 1);
           const cr = Math.cos(s.roll);
           const sr = Math.sin(s.roll);
           const sc = s.scale;
@@ -118695,10 +122568,10 @@ ${CEL_PARS_CHUNK}`
         for (let i = 0; i < rippleSlots.length; i++) {
           const s = rippleSlots[i];
           if (!s.active) continue;
-          const u = clamp8(s.ageS / s.ttlS, 0, 1);
+          const u = clamp10(s.ageS / s.ttlS, 0, 1);
           const expandT = 1 - (1 - u) * (1 - u);
           const scale = lerp5(s.startScale, s.endScale, expandT);
-          const alpha = clamp8(s.peakAlpha * Math.pow(1 - u, 1.3), 0, 0.6);
+          const alpha = clamp10(s.peakAlpha * Math.pow(1 - u, 1.3), 0, 0.6);
           terrainNormal.set(s.nx, s.ny, s.nz);
           yawQuat.setFromAxisAngle(upAxis, s.yaw);
           tiltQuat.setFromUnitVectors(upAxis, terrainNormal);
@@ -118948,11 +122821,11 @@ ${CEL_PARS_CHUNK}`
       if (disposed) return;
       const isDaytime = Number.isFinite(poolOpacity) && poolOpacity <= 0.08;
       if (lampPoolsMesh?.material && Number.isFinite(poolOpacity)) {
-        lampPoolsMesh.material.opacity = isDaytime ? 0 : clamp8(poolOpacity, 0, 1);
+        lampPoolsMesh.material.opacity = isDaytime ? 0 : clamp10(poolOpacity, 0, 1);
         if (lampColorHex !== void 0) lampPoolsMesh.material.color.setHex(lampColorHex);
       }
       if (lampBulbHalos?.material && Number.isFinite(haloOpacity)) {
-        lampBulbHalos.material.opacity = isDaytime ? clamp8(Math.min(haloOpacity, 0.05), 0, 0.05) : clamp8(haloOpacity, 0, 1);
+        lampBulbHalos.material.opacity = isDaytime ? clamp10(Math.min(haloOpacity, 0.05), 0, 0.05) : clamp10(haloOpacity, 0, 1);
         lampBulbHalos.material.color.setHex(isDaytime ? 14209218 : lampColorHex);
         lampBulbHalos.material.size = isDaytime ? 1.15 : 2.15;
       }
@@ -120684,11 +124557,11 @@ ${CEL_PARS_CHUNK}`
   var SHOCKWAVE_GROUND_OFFSET_M = 0.038;
   var noRaycast4 = () => {
   };
-  function clamp9(v3, lo, hi) {
+  function clamp11(v3, lo, hi) {
     return Number.isFinite(v3) ? Math.max(lo, Math.min(hi, v3)) : lo;
   }
   function smoothstep5(edge0, edge1, x) {
-    const t = clamp9((x - edge0) / (edge1 - edge0 || 1), 0, 1);
+    const t = clamp11((x - edge0) / (edge1 - edge0 || 1), 0, 1);
     return t * t * (3 - 2 * t);
   }
   function wrapAngleDelta2(nextRad, prevRad) {
@@ -120780,7 +124653,7 @@ ${CEL_PARS_CHUNK}`
         nitroIntensity: 0
       };
     }
-    const dt = clamp9(deltaS, 0, 0.1);
+    const dt = clamp11(deltaS, 0, 0.1);
     const px2 = Number.isFinite(actor.x) ? actor.x : 0;
     const pz2 = Number.isFinite(actor.z) ? actor.z : 0;
     const elev = typeof world2?.terrainElevationAt === "function" ? world2.terrainElevationAt(px2, pz2) : 0;
@@ -120792,7 +124665,7 @@ ${CEL_PARS_CHUNK}`
     const nitroFlag = Boolean(
       actor.nitroActive ?? actor.vehicle?.nitroActive ?? (actor.vehicle?.controls?.nitro ?? 0) >= 0.5
     );
-    const nitroIntensity = clamp9(
+    const nitroIntensity = clamp11(
       Number.isFinite(rawNitro) ? rawNitro : nitroFlag ? 1 : 0,
       0,
       1
@@ -120863,30 +124736,30 @@ ${CEL_PARS_CHUNK}`
     }
     let rawAccel = 0;
     if (Number.isFinite(options2.accelMps2)) {
-      rawAccel = clamp9(options2.accelMps2, -14, 14);
+      rawAccel = clamp11(options2.accelMps2, -14, 14);
     } else if (dt > 1e-5) {
-      rawAccel = clamp9((speed - state.prevSpeed) / dt, -14, 14);
+      rawAccel = clamp11((speed - state.prevSpeed) / dt, -14, 14);
     }
     const accelEase = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
     state.dampedAccel += (rawAccel - state.dampedAccel) * accelEase;
-    const rawYawRate = dt > 1e-5 ? clamp9(wrapAngleDelta2(heading2, state.prevHeading) / dt, -3.2, 3.2) : 0;
+    const rawYawRate = dt > 1e-5 ? clamp11(wrapAngleDelta2(heading2, state.prevHeading) / dt, -3.2, 3.2) : 0;
     state.dampedYawRate += (rawYawRate - state.dampedYawRate) * accelEase;
-    const currVy = dt > 1e-5 ? clamp9((currY - state.prevY) / dt, -12, 12) : 0;
+    const currVy = dt > 1e-5 ? clamp11((currY - state.prevY) / dt, -12, 12) : 0;
     const currCurb = Boolean(actor.curbSupportId);
     let landedThisStep = false;
     let hardAirborneLanding = Number.isFinite(options2.landingImpulse) && options2.landingImpulse >= 0.75;
-    let landingStrength = Number.isFinite(options2.landingImpulse) ? clamp9(options2.landingImpulse, 0, 1.4) : 0;
+    let landingStrength = Number.isFinite(options2.landingImpulse) ? clamp11(options2.landingImpulse, 0, 1.4) : 0;
     if (dt > 1e-5 && state.landingCooldownS <= 0) {
       const verticalArrest = state.prevVy < -0.95 && currVy - state.prevVy > 0.65 && currVy >= -0.18;
       const curbDrop = state.prevCurb && !currCurb && absSpeed > 2.4;
       const curbStepUp = !state.prevCurb && currCurb && absSpeed > 3.2;
       if (verticalArrest) {
-        landingStrength = Math.max(landingStrength, clamp9(-state.prevVy * 0.52, 0.35, 1.15));
+        landingStrength = Math.max(landingStrength, clamp11(-state.prevVy * 0.52, 0.35, 1.15));
         if (state.prevVy < -1.85) hardAirborneLanding = true;
       } else if (curbDrop) {
-        landingStrength = Math.max(landingStrength, clamp9(0.34 + absSpeed * 0.03, 0.38, 0.82));
+        landingStrength = Math.max(landingStrength, clamp11(0.34 + absSpeed * 0.03, 0.38, 0.82));
       } else if (curbStepUp) {
-        landingStrength = Math.max(landingStrength, clamp9(0.24 + absSpeed * 0.02, 0.26, 0.62));
+        landingStrength = Math.max(landingStrength, clamp11(0.24 + absSpeed * 0.02, 0.26, 0.62));
       }
     }
     if (landingStrength > 0.05) {
@@ -120898,13 +124771,13 @@ ${CEL_PARS_CHUNK}`
     const rawImpactCount = Number.isFinite(damage2?.impactCount) ? damage2.impactCount : 0;
     const lastImpact = damage2?.lastImpact ?? null;
     const impactKey = `${lastImpact?.tick ?? "none"}:${rawImpactCount}`;
-    let impactImpulse = Number.isFinite(options2.impactPulse) ? clamp9(options2.impactPulse, 0, 1.2) : 0;
+    let impactImpulse = Number.isFinite(options2.impactPulse) ? clamp11(options2.impactPulse, 0, 1.2) : 0;
     if (rawImpactCount === 0 && !lastImpact) {
       state.lastImpactKey = "none:0";
     } else if (impactKey !== state.lastImpactKey && (rawImpactCount > 0 || lastImpact)) {
       state.lastImpactKey = impactKey;
       const closing = Math.max(0, lastImpact?.closingSpeedMps ?? 5.5);
-      impactImpulse = Math.max(impactImpulse, clamp9(0.38 + closing * 0.065, 0.42, 1.15));
+      impactImpulse = Math.max(impactImpulse, clamp11(0.38 + closing * 0.065, 0.42, 1.15));
       state.hitSide = lastImpact?.side ?? "front";
     }
     if (impactImpulse > 0.08) {
@@ -120935,11 +124808,11 @@ ${CEL_PARS_CHUNK}`
       }
     }
     const controls = actor.vehicle?.controls;
-    const throttle = clamp9(Number(controls?.throttle ?? 0), 0, 1);
-    const brake2 = clamp9(Number(controls?.brake ?? 0), 0, 1);
+    const throttle = clamp11(Number(controls?.throttle ?? 0), 0, 1);
+    const brake2 = clamp11(Number(controls?.brake ?? 0), 0, 1);
     const accelPos = Math.max(0, state.dampedAccel);
     const accelNeg = Math.max(0, -state.dampedAccel);
-    const launchDrive = clamp9(
+    const launchDrive = clamp11(
       Math.max(
         accelPos / 7.2,
         nitroIntensity * 0.92,
@@ -120948,7 +124821,7 @@ ${CEL_PARS_CHUNK}`
       0,
       1.25
     );
-    const brakeDrive = clamp9(
+    const brakeDrive = clamp11(
       Math.max(
         accelNeg / 7,
         brake2 > 0.4 && absSpeed > 0.8 ? brake2 * 0.82 : 0
@@ -121002,19 +124875,19 @@ ${CEL_PARS_CHUNK}`
     const sx = ux === 0 ? 1 : Math.exp(ux);
     const sy = uy === 0 ? 1 : Math.exp(uy);
     const sz = uz === 0 ? 1 : Math.exp(uz);
-    const steerInput = clamp9(Number(controls?.steer ?? actor.steer ?? 0), -1, 1);
+    const steerInput = clamp11(Number(controls?.steer ?? actor.steer ?? 0), -1, 1);
     const nitroKickLift = nitroIgnitedThisStep ? 0.01 : 6e-3 * nitroIntensity;
-    const targetPitch = clamp9(
+    const targetPitch = clamp11(
       -0.038 * launchDrive - nitroKickLift + 0.046 * brakeDrive - 0.015 * state.landDisp + 0.02 * hitWave,
       -0.05,
       0.054
     );
     const slip = Number.isFinite(actor.chaseSlipRad) ? actor.chaseSlipRad : Number.isFinite(actor.arcadeSlip) ? actor.arcadeSlip : 0;
-    const latFactor = clamp9(state.dampedYawRate * absSpeed / 9, -1, 1);
+    const latFactor = clamp11(state.dampedYawRate * absSpeed / 9, -1, 1);
     const steerAnticipation = steerInput * 0.014 * smoothstep5(2.2, 12, absSpeed);
     const sideHitSign = state.hitSide === "left" ? 1 : state.hitSide === "right" ? -1 : 0;
-    const targetRoll = clamp9(
-      0.038 * latFactor + steerAnticipation - 0.028 * clamp9(slip, -0.5, 0.5) + 0.028 * sideHitSign * hitWave,
+    const targetRoll = clamp11(
+      0.038 * latFactor + steerAnticipation - 0.028 * clamp11(slip, -0.5, 0.5) + 0.028 * sideHitSign * hitWave,
       -0.056,
       0.056
     );
@@ -121150,7 +125023,7 @@ ${CEL_PARS_CHUNK}`
         if (r >= 0.9) continue;
         const puffMask = (1 - smoothstep5(0.1, 0.88, r)) * (1 - smoothstep5(0.68, 0.9, r));
         if (puffMask <= 4e-3) continue;
-        const warmLift = 1 - clamp9(r, 0, 1);
+        const warmLift = 1 - clamp11(r, 0, 1);
         data[idx] = Math.round(226 + 12 * warmLift);
         data[idx + 1] = Math.round(220 + 11 * warmLift);
         data[idx + 2] = Math.round(210 + 9 * warmLift);
@@ -121553,8 +125426,8 @@ ${CEL_PARS_CHUNK}`
           const n1 = hist.nodes[i1];
           const u0 = s / segCount;
           const u1 = (s + 1) / segCount;
-          const life0 = 1 - clamp9(n0.ageS / n0.ttlS, 0, 1);
-          const life1 = 1 - clamp9(n1.ageS / n1.ttlS, 0, 1);
+          const life0 = 1 - clamp11(n0.ageS / n0.ttlS, 0, 1);
+          const life1 = 1 - clamp11(n1.ageS / n1.ttlS, 0, 1);
           const taper0 = (1 - u0 * 0.88) * smoothstep5(0, 0.25, life0);
           const taper1 = (1 - u1 * 0.88) * smoothstep5(0, 0.25, life1);
           const w0 = n0.halfWidth * (0.22 + 0.78 * (1 - u0));
@@ -121653,12 +125526,12 @@ ${CEL_PARS_CHUNK}`
       const flankLat = sideSign * (width * 0.56 + randRange2(0.28, 1.55));
       const aheadOffset = randRange2(-length * 0.15, length * 0.85);
       const heightOffset = randRange2(0.38, 1.72);
-      const flowYaw = heading2 + clamp9(slipRad, -0.45, 0.45) * 0.65;
+      const flowYaw = heading2 + clamp11(slipRad, -0.45, 0.45) * 0.65;
       const dirX = Math.sin(flowYaw);
       const dirZ = Math.cos(flowYaw);
       const dirY = randRange2(-0.04, 0.04);
       const invLen = 1 / (Math.hypot(dirX, dirY, dirZ) || 1);
-      const relStreamSpeed = clamp9(speedMps * randRange2(0.58, 0.9), 12, 26);
+      const relStreamSpeed = clamp11(speedMps * randRange2(0.58, 0.9), 12, 26);
       slot.active = true;
       slot.x = px2 + rightX * flankLat + sinH * aheadOffset;
       slot.y = py2 + heightOffset;
@@ -121699,7 +125572,7 @@ ${CEL_PARS_CHUNK}`
         s.x += s.vx * dt;
         s.y += s.vy * dt;
         s.z += s.vz * dt;
-        const u = clamp9(s.ageS / s.ttlS, 0, 1);
+        const u = clamp11(s.ageS / s.ttlS, 0, 1);
         const env = smoothstep5(0, 0.18, u) * (1 - smoothstep5(0.45, 1, u));
         const thick = Math.max(6e-3, s.thickness * env);
         const len = Math.max(0.25, s.baseLength * (0.45 + 0.55 * env));
@@ -121773,7 +125646,7 @@ ${CEL_PARS_CHUNK}`
         slot = shockwaveSlots[shockCursor];
         shockCursor = (shockCursor + 1) % MAX_SHOCKWAVE_RINGS;
       }
-      const gain2 = clamp9(intensity, 0.4, 1.2);
+      const gain2 = clamp11(intensity, 0.4, 1.2);
       slot.active = true;
       slot.kind = "landing";
       slot.x = x;
@@ -121782,7 +125655,7 @@ ${CEL_PARS_CHUNK}`
       slot.yaw = yaw;
       slot.startRadius = 0.22;
       slot.endRadius = 0.54 * (0.85 + 0.2 * gain2);
-      slot.baseAlpha = clamp9(0.18 * gain2, 0.08, 0.24);
+      slot.baseAlpha = clamp11(0.18 * gain2, 0.08, 0.24);
       slot.ageS = 0;
       slot.ttlS = 0.22;
       scratchColor.copy(colorLandingDust);
@@ -121802,7 +125675,7 @@ ${CEL_PARS_CHUNK}`
           s.active = false;
           continue;
         }
-        const u = clamp9(s.ageS / s.ttlS, 0, 1);
+        const u = clamp11(s.ageS / s.ttlS, 0, 1);
         const easeOut = 1 - Math.pow(1 - u, 3.2);
         const radius = s.startRadius + (s.endRadius - s.startRadius) * easeOut;
         const diameter = radius * 2;
@@ -121853,7 +125726,7 @@ ${CEL_PARS_CHUNK}`
       }
       syncGroupVisibility();
       const player = world2?.player ?? null;
-      const dt = clamp9(deltaS, 0, 0.1);
+      const dt = clamp11(deltaS, 0, 0.1);
       const paused2 = Boolean(options2.paused);
       const worldAnchorNode = playerVisualRoot?.parent?.isScene ? playerVisualRoot : playerVisualRoot?.parent?.parent?.isScene ? playerVisualRoot.parent : null;
       const survival = world2?.pursuit?.survival;
@@ -121900,7 +125773,7 @@ ${CEL_PARS_CHUNK}`
       const isMicrobus = player.vehicleModel === KING_LONG_MICROBUS_ID;
       const nitroIntensity = flair.nitroIntensity;
       const nitroOn = flair.nitroActive;
-      const brake2 = clamp9(Number(player.vehicle?.controls?.brake ?? 0), 0, 1);
+      const brake2 = clamp11(Number(player.vehicle?.controls?.brake ?? 0), 0, 1);
       nitroTrailActive = nitroOn && absSpeed > 3.5;
       const emitTaillightRibbons = nitroOn && absSpeed > 3.5 || brake2 > 0.18 && absSpeed > 5 || absSpeed > 14;
       if (emitTaillightRibbons) {
@@ -121909,16 +125782,16 @@ ${CEL_PARS_CHUNK}`
         const lampHeight = (isMicrobus ? 0.9 : 0.82) * flair.sy;
         const speedFactor = smoothstep5(14, 24, absSpeed);
         const ribbonHalfWidth = (0.034 + 0.018 * speedFactor + 0.028 * nitroIntensity + 0.012 * brake2) * giantScale;
-        const ribbonAlpha = clamp9(0.18 + 0.22 * speedFactor + 0.32 * nitroIntensity + 0.22 * brake2, 0.16, 0.72);
-        const ribbonTtl = clamp9(0.15 + 0.1 * speedFactor + 0.09 * nitroIntensity, 0.15, 0.32);
+        const ribbonAlpha = clamp11(0.18 + 0.22 * speedFactor + 0.32 * nitroIntensity + 0.22 * brake2, 0.16, 0.72);
+        const ribbonTtl = clamp11(0.15 + 0.1 * speedFactor + 0.09 * nitroIntensity, 0.15, 0.32);
         for (let r = 0; r < RIBBON_COUNT; r++) {
           const sideSign = r === 0 ? -1 : 1;
           const lx = px2 + rightX * (sideSign * lampLat * giantScale) + sinH * (lampRearZ * flair.sz * giantScale);
           const lz = pz2 + rightZ * (sideSign * lampLat * giantScale) + cosH * (lampRearZ * flair.sz * giantScale);
           const ly = roadY + lampHeight * giantScale;
           if (nitroIntensity > 0.05) {
-            const pulse = 0.5 + 0.5 * Math.sin((world2?.tick ?? 0) * 0.52 + r * Math.PI * 0.85);
-            scratchColor.copy(colorNitroAmber).lerp(colorNitroGold, 0.42 + 0.46 * pulse);
+            const pulse2 = 0.5 + 0.5 * Math.sin((world2?.tick ?? 0) * 0.52 + r * Math.PI * 0.85);
+            scratchColor.copy(colorNitroAmber).lerp(colorNitroGold, 0.42 + 0.46 * pulse2);
             scratchColor.lerp(colorNitroWhite, 0.24 * nitroIntensity);
             if (nitroIntensity < 1) {
               scratchColor.lerp(colorRuby, (1 - nitroIntensity) * 0.75);
@@ -121949,7 +125822,7 @@ ${CEL_PARS_CHUNK}`
       if (flair.landedThisStep) {
         const halfTrack = width * 0.42 * giantScale;
         const rearAxleZ = -length * 0.31 * giantScale;
-        const intensity = clamp9(0.65 + absSpeed * 0.02, 0.65, 1.1);
+        const intensity = clamp11(0.65 + absSpeed * 0.02, 0.65, 1.1);
         for (const sideSign of [-1, 1]) {
           spawnShockwaveRing({
             x: px2 + rightX * (sideSign * halfTrack) + sinH * rearAxleZ,
@@ -130278,55 +134151,58 @@ ${CEL_PARS_CHUNK}`
     maxSpeedStreak: 0.02,
     maxChromaticFringe: 22e-4
   });
-  function clamp10(value, min, max) {
+  function clamp12(value, min, max) {
     if (!Number.isFinite(value)) return min;
     return value < min ? min : value > max ? max : value;
   }
   function smoothstep6(edge0, edge1, x) {
     const span2 = edge1 - edge0;
     if (Math.abs(span2) <= 1e-8) return x >= edge1 ? 1 : 0;
-    const t = clamp10((x - edge0) / span2, 0, 1);
+    const t = clamp12((x - edge0) / span2, 0, 1);
     return t * t * (3 - 2 * t);
   }
   function sanitizeTint(tint2, fallback) {
     if (!Array.isArray(tint2) || tint2.length < 3) return fallback;
     return [
-      clamp10(Number(tint2[0]), 0, 2),
-      clamp10(Number(tint2[1]), 0, 2),
-      clamp10(Number(tint2[2]), 0, 2)
+      clamp12(Number(tint2[0]), 0, 2),
+      clamp12(Number(tint2[1]), 0, 2),
+      clamp12(Number(tint2[2]), 0, 2)
     ];
   }
   function resolveGradeConfig(config = DEFAULT_CINEMATIC_GRADE) {
     if (!config || config === DEFAULT_CINEMATIC_GRADE) return DEFAULT_CINEMATIC_GRADE;
     return {
-      exposure: clamp10(config.exposure ?? DEFAULT_CINEMATIC_GRADE.exposure, 0, 4),
-      contrast: clamp10(config.contrast ?? DEFAULT_CINEMATIC_GRADE.contrast, 0.5, 3),
-      shadowToe: clamp10(config.shadowToe ?? DEFAULT_CINEMATIC_GRADE.shadowToe, 0, 0.5),
-      highlightShoulder: clamp10(
+      exposure: clamp12(config.exposure ?? DEFAULT_CINEMATIC_GRADE.exposure, 0, 4),
+      contrast: clamp12(config.contrast ?? DEFAULT_CINEMATIC_GRADE.contrast, 0.5, 3),
+      shadowToe: clamp12(config.shadowToe ?? DEFAULT_CINEMATIC_GRADE.shadowToe, 0, 0.5),
+      highlightShoulder: clamp12(
         config.highlightShoulder ?? DEFAULT_CINEMATIC_GRADE.highlightShoulder,
         0,
         2
       ),
-      saturation: clamp10(config.saturation ?? DEFAULT_CINEMATIC_GRADE.saturation, 0, 2),
-      warmSplit: clamp10(config.warmSplit ?? 0.08, 0, 1),
-      coolShadows: clamp10(config.coolShadows ?? 0.06, 0, 1),
+      saturation: clamp12(config.saturation ?? DEFAULT_CINEMATIC_GRADE.saturation, 0, 2),
+      warmSplit: clamp12(config.warmSplit ?? 0.08, 0, 1),
+      coolShadows: clamp12(config.coolShadows ?? 0.06, 0, 1),
       shadowTint: sanitizeTint(config.shadowTint, DEFAULT_CINEMATIC_GRADE.shadowTint),
       highlightTint: sanitizeTint(config.highlightTint, DEFAULT_CINEMATIC_GRADE.highlightTint),
-      vignette: clamp10(config.vignette ?? DEFAULT_CINEMATIC_GRADE.vignette, 0, 1),
-      grain: clamp10(config.grain ?? DEFAULT_CINEMATIC_GRADE.grain, 0, 0.25),
-      maxSpeedStreak: clamp10(
+      vignette: clamp12(config.vignette ?? DEFAULT_CINEMATIC_GRADE.vignette, 0, 1),
+      grain: clamp12(config.grain ?? DEFAULT_CINEMATIC_GRADE.grain, 0, 0.25),
+      maxSpeedStreak: clamp12(
         config.maxSpeedStreak ?? config.streak ?? DEFAULT_CINEMATIC_GRADE.maxSpeedStreak,
         0,
         0.2
       ),
-      maxChromaticFringe: clamp10(
+      maxChromaticFringe: clamp12(
         config.maxChromaticFringe ?? config.fringe ?? DEFAULT_CINEMATIC_GRADE.maxChromaticFringe,
         0,
         0.05
       ),
-      glowGain: clamp10(config.glowGain ?? 0, 0, 0.12),
-      rainDrops: clamp10(config.rainDrops ?? 0, 0, 1)
+      glowGain: clamp12(config.glowGain ?? 0, 0, 0.12),
+      rainDrops: clamp12(config.rainDrops ?? 0, 0, 1)
     };
+  }
+  function freezeFocus(focusUv) {
+    return Number.isFinite(focusUv?.x) && Number.isFinite(focusUv?.y) ? [clamp12(focusUv.x, 0, 1), clamp12(focusUv.y, 0, 1)] : [0.5, 0.5];
   }
   var VERTEX_SHADER = (
     /* glsl */
@@ -130377,6 +134253,9 @@ uniform float uNitroBoost;
 uniform float uImpactFlash;
 uniform float uGlowGain;
 uniform float uDriverRain;
+uniform float uTimeFreeze;
+uniform float uTemporalDistortion;
+uniform vec2 uFreezeFocus;
 
 varying vec2 vUv;
 
@@ -130820,6 +134699,19 @@ vec3 evaluateFiveTapHighlightGlow(vec2 uv, vec3 centerRaw) {
   return min(sum * (uGlowGain * 2.4), vec3(0.085));
 }
 
+vec3 applyFreezeGrade(vec3 color) {
+  if (uTimeFreeze <= 0.0) return color;
+  float radius = length((vUv - uFreezeFocus) * vec2(1.25, 1.0));
+  float surround = smoothstep(0.10, 0.38, radius);
+  float desat = 0.65 * mix(0.30, 1.0, surround);
+  float luma = clamp(dot(color, LUMA_WEIGHTS), 0.0, 1.0);
+  vec3 slate = mix(vec3(0.82, 0.94, 1.16), vec3(0.96, 1.01, 1.06), smoothstep(0.16, 0.76, luma));
+  vec2 d = (vUv - 0.5) * vec2(1.12, 0.94) * 2.0;
+  float shade = (1.0 - 0.09 * mix(0.35, 1.0, surround)) *
+    (1.0 - 0.22 * smoothstep(0.38, 1.38, length(d)) * surround);
+  return mix(color, mix(color, vec3(luma), desat) * slate * shade, uTimeFreeze);
+}
+
 void main() {
   vec2 sampleUv = vUv;
   vec3 dropAdd = vec3(0.0);
@@ -130870,7 +134762,20 @@ void main() {
     }
   }
 
+  vec2 timeFringe = vec2(0.0);
+  if (uTemporalDistortion > 0.0) {
+    vec2 radial = vUv - uFreezeFocus;
+    float radius = length(radial * vec2(1.25, 1.0));
+    float q = (radius - (0.23 + 0.20 * uTemporalDistortion)) / 0.14;
+    float ring = exp(-q * q);
+    sampleUv = clamp(sampleUv - radial * uTemporalDistortion * (0.008 + 0.022 * ring), 0.001, 0.999);
+    timeFringe = radial * uTemporalDistortion * (0.002 + 0.006 * ring);
+  }
   vec3 rawSample = sampleSceneRadial(sampleUv);
+  if (uTemporalDistortion > 0.0) {
+    rawSample.r = mix(rawSample.r, texture2D(tDiffuse, clamp(sampleUv + timeFringe, 0.001, 0.999)).r, uTemporalDistortion);
+    rawSample.b = mix(rawSample.b, texture2D(tDiffuse, clamp(sampleUv - timeFringe, 0.001, 0.999)).b, uTemporalDistortion);
+  }
   if (uGlowGain > 0.0005) {
     rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample);
   }
@@ -130891,13 +134796,13 @@ void main() {
       col = mix(col, vec3(1.0, 0.96, 0.82), incandescentSpark * 0.80);
     }
     col = applyAnimeActionOverlays(col);
-    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(applyFreezeGrade(col), 0.0, 1.0), 1.0);
     return;
   }
 
   vec3 col = uLinearInput > 0.5 ? evaluateNeutralLinearToSrgb(rawSample) : clamp(rawSample, 0.0, 1.0);
   if (uFilmGrade < 0.5) {
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(applyFreezeGrade(col), 1.0);
     return;
   }
   // Preserve white-hot additive sparks (sRGB > 0.96) across film exposure & shoulder roll-off
@@ -130942,7 +134847,7 @@ void main() {
     col += vec3(n * uGrain * envelope);
   }
 
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(applyFreezeGrade(col), 0.0, 1.0), 1.0);
 }
 `
   );
@@ -130950,10 +134855,10 @@ void main() {
     let gradeConfig = resolveGradeConfig(options2.grade ?? options2.config ?? options2);
     const isWebGL2 = Boolean(renderer2?.capabilities?.isWebGL2);
     const defaultCelMode = options2.celMode !== void 0 ? Boolean(options2.celMode) : false;
-    const defaultOutlineStrength = Number.isFinite(options2.outlineStrength) ? clamp10(options2.outlineStrength, 0, 2) : 0;
+    const defaultOutlineStrength = Number.isFinite(options2.outlineStrength) ? clamp12(options2.outlineStrength, 0, 2) : 0;
     const wantsOutlineDepth = Boolean(defaultCelMode && defaultOutlineStrength > 1e-3);
     const hasDepthTexture = Boolean(
-      wantsOutlineDepth && isWebGL2 && typeof renderer2?.getContext === "function"
+      (wantsOutlineDepth || options2.depthSource === true) && isWebGL2 && typeof renderer2?.getContext === "function"
     );
     const requestedSamples = isWebGL2 ? Math.max(0, Math.floor(options2.samples ?? 4)) : 0;
     const highResSamples = Number.isFinite(options2.highResSamples) ? Math.min(requestedSamples, Math.max(0, Math.floor(options2.highResSamples))) : requestedSamples;
@@ -131035,7 +134940,10 @@ void main() {
       uNitroBoost: { value: 0 },
       uImpactFlash: { value: 0 },
       uGlowGain: { value: gradeConfig.glowGain ?? 0 },
-      uDriverRain: { value: 0 }
+      uDriverRain: { value: 0 },
+      uTimeFreeze: { value: 0 },
+      uTemporalDistortion: { value: 0 },
+      uFreezeFocus: { value: new Vector2(0.5, 0.5) }
     };
     const material2 = new ShaderMaterial({
       name: "CinematicPostGradeMaterial",
@@ -131068,6 +134976,7 @@ void main() {
     let speedLinesStrength = 0;
     let disposed = false;
     let hasValidTargetFrame = false;
+    let depthCamera = null;
     let sceneCalls = 0;
     let sceneTriangles = 0;
     let postCalls = enabled ? 1 : 0;
@@ -131076,6 +134985,9 @@ void main() {
       turnNorm: 0,
       impactPulse: 0,
       nitroIntensity: 0,
+      timeFreeze: 0,
+      temporalDistortion: 0,
+      focusUv: null,
       timeS: 0,
       reducedMotion: false,
       enabled,
@@ -131088,7 +135000,7 @@ void main() {
     function setGrade(nextGrade) {
       if (disposed || !nextGrade) return gradeConfig;
       gradeConfig = resolveGradeConfig(nextGrade);
-      const expScale = Number.isFinite(lastState.exposureScale) && lastState.exposureScale > 0 ? clamp10(lastState.exposureScale, 0.5, 2) : 1;
+      const expScale = Number.isFinite(lastState.exposureScale) && lastState.exposureScale > 0 ? clamp12(lastState.exposureScale, 0.5, 2) : 1;
       uniforms.uExposure.value = gradeConfig.exposure * expScale;
       uniforms.uContrast.value = gradeConfig.contrast;
       uniforms.uShadowToe.value = gradeConfig.shadowToe;
@@ -131107,9 +135019,9 @@ void main() {
         gradeConfig.highlightTint[2]
       );
       uniforms.uCelShadowTint.value.set(
-        clamp10(gradeConfig.shadowTint[0] * 2.6, 0, 1),
-        clamp10(gradeConfig.shadowTint[1] * 2.6, 0, 1),
-        clamp10(gradeConfig.shadowTint[2] * 2.6, 0, 1)
+        clamp12(gradeConfig.shadowTint[0] * 2.6, 0, 1),
+        clamp12(gradeConfig.shadowTint[1] * 2.6, 0, 1),
+        clamp12(gradeConfig.shadowTint[2] * 2.6, 0, 1)
       );
       uniforms.uCelHighlightTint.value.set(
         gradeConfig.highlightTint[0],
@@ -131120,15 +135032,15 @@ void main() {
       const lensActive = !lastState.reducedMotion && lastState.lensEffects !== false;
       const naturalColor = lastState.color === "natural";
       uniforms.uGrain.value = lensActive && !naturalColor ? gradeConfig.grain : 0;
-      const speedNorm = clamp10(Number.isFinite(lastState.speedNorm) ? lastState.speedNorm : 0, 0, 1);
-      const impactPulse = clamp10(
+      const speedNorm = clamp12(Number.isFinite(lastState.speedNorm) ? lastState.speedNorm : 0, 0, 1);
+      const impactPulse = clamp12(
         Number.isFinite(lastState.impactPulse) ? lastState.impactPulse : 0,
         0,
         1
       );
       const speedRamp = lastState.celMode ? smoothstep6(0.45, 1, speedNorm) : smoothstep6(0.18, 1, speedNorm);
       uniforms.uStreak.value = lensActive ? gradeConfig.maxSpeedStreak * speedRamp : 0;
-      uniforms.uFringe.value = lensActive ? gradeConfig.maxChromaticFringe * clamp10(speedNorm * 0.75 + impactPulse * 0.85, 0, 1.5) : 0;
+      uniforms.uFringe.value = lensActive ? gradeConfig.maxChromaticFringe * clamp12(speedNorm * 0.75 + impactPulse * 0.85, 0, 1.5) : 0;
       return gradeConfig;
     }
     function setSize(nextWidthCss, nextHeightCss, pixelRatio = 1) {
@@ -131163,16 +135075,17 @@ void main() {
       if (wanted === samples) return;
       samples = wanted;
       target3.samples = samples;
+      hasValidTargetFrame = false;
       target3.dispose();
     }
     function render(scene, camera2, state = {}) {
       if (disposed) return;
       const nextEnabled = state.enabled !== void 0 ? Boolean(state.enabled) : defaultEnabled;
       const reducedMotion2 = Boolean(state.reducedMotion);
-      const speedNorm = clamp10(Number.isFinite(state.speedNorm) ? state.speedNorm : 0, 0, 1);
-      const turnNorm = clamp10(Number.isFinite(state.turnNorm) ? state.turnNorm : 0, -1, 1);
-      const impactPulse = clamp10(Number.isFinite(state.impactPulse) ? state.impactPulse : 0, 0, 1);
-      const nitroIntensity = clamp10(
+      const speedNorm = clamp12(Number.isFinite(state.speedNorm) ? state.speedNorm : 0, 0, 1);
+      const turnNorm = clamp12(Number.isFinite(state.turnNorm) ? state.turnNorm : 0, -1, 1);
+      const impactPulse = clamp12(Number.isFinite(state.impactPulse) ? state.impactPulse : 0, 0, 1);
+      const nitroIntensity = clamp12(
         Number.isFinite(state.nitroIntensity) ? state.nitroIntensity : 0,
         0,
         1
@@ -131182,8 +135095,11 @@ void main() {
       const lensEffects = !reducedMotion2 && state.lensEffects !== false;
       const edgeSmoothing = state.edgeSmoothing === true;
       const nextCelMode = state.celMode !== void 0 ? Boolean(state.celMode) : defaultCelMode;
-      const nextOutlineStrength = Number.isFinite(state.outlineStrength) ? clamp10(state.outlineStrength, 0, 2) : defaultOutlineStrength;
+      const nextOutlineStrength = Number.isFinite(state.outlineStrength) ? clamp12(state.outlineStrength, 0, 2) : defaultOutlineStrength;
       const sensorClean = Boolean(state.sensorClean) || CEL_GLOBAL_UNIFORMS.uCelSensorClean.value > 0.5;
+      const timeFreeze = sensorClean || !nextEnabled ? 0 : clamp12(state.timeFreeze, 0, 1);
+      const temporalDistortion = lensEffects && !sensorClean && nextEnabled ? clamp12(state.temporalDistortion, 0, 1) : 0;
+      const [focusX, focusY] = freezeFocus(timeFreeze || temporalDistortion ? state.focusUv : null);
       enabled = nextEnabled;
       celMode = nextCelMode;
       outlineStrength = sensorClean ? 0 : nextOutlineStrength;
@@ -131195,21 +135111,24 @@ void main() {
       const speedRamp = celMode ? smoothstep6(0.45, 1, speedNorm) : smoothstep6(0.18, 1, speedNorm);
       uniforms.uStreak.value = lensEffects ? gradeConfig.maxSpeedStreak * speedRamp : 0;
       uniforms.uGrain.value = lensEffects && !naturalColor ? gradeConfig.grain : 0;
-      uniforms.uFringe.value = lensEffects ? gradeConfig.maxChromaticFringe * clamp10(speedNorm * 0.75 + impactPulse * 0.85, 0, 1.5) : 0;
+      uniforms.uFringe.value = lensEffects ? gradeConfig.maxChromaticFringe * clamp12(speedNorm * 0.75 + impactPulse * 0.85, 0, 1.5) : 0;
       uniforms.uFilmGrade.value = naturalColor ? 0 : 1;
       uniforms.uEdgeSmoothing.value = edgeSmoothing ? 1 : 0;
       uniforms.uCenter.value.set(0.5 + turnNorm * 0.06, 0.52);
       uniforms.uTime.value = timeS;
+      uniforms.uTimeFreeze.value = timeFreeze;
+      uniforms.uTemporalDistortion.value = temporalDistortion;
+      uniforms.uFreezeFocus.value.set(focusX, focusY);
       uniforms.uLinearInput.value = (renderer2?.outputColorSpace ?? SRGBColorSpace) === SRGBColorSpace ? 1 : 0;
-      const exposureScale = Number.isFinite(state.exposureScale) && state.exposureScale > 0 ? clamp10(state.exposureScale, 0.5, 2) : 1;
+      const exposureScale = Number.isFinite(state.exposureScale) && state.exposureScale > 0 ? clamp12(state.exposureScale, 0.5, 2) : 1;
       uniforms.uExposure.value = gradeConfig.exposure * exposureScale;
       uniforms.uCelMode.value = celMode ? 1 : 0;
       uniforms.uOutlineStrength.value = celMode ? outlineStrength : 0;
       uniforms.uGlowGain.value = sensorClean || naturalColor ? 0 : gradeConfig.glowGain ?? 0;
-      uniforms.uDriverRain.value = sensorClean || reducedMotion2 ? 0 : clamp10(Number.isFinite(state.driverRain) ? state.driverRain : 0, 0, 1);
+      uniforms.uDriverRain.value = sensorClean || reducedMotion2 ? 0 : clamp12(Number.isFinite(state.driverRain) ? state.driverRain : 0, 0, 1);
       const allowActionOverlays = state.speedLines !== 0;
       const triggerSpeedLines = allowActionOverlays && !reducedMotion2 && !sensorClean && celMode && (speedNorm > 0.3 || nitroIntensity > 0.08);
-      speedLinesStrength = triggerSpeedLines ? clamp10(
+      speedLinesStrength = triggerSpeedLines ? clamp12(
         smoothstep6(0.3, 0.95, speedNorm) * 0.62 + smoothstep6(0.08, 0.88, nitroIntensity) * 0.48 + Math.abs(turnNorm) * smoothstep6(0.35, 0.88, speedNorm) * 0.16,
         0,
         1
@@ -131222,6 +135141,9 @@ void main() {
         turnNorm,
         impactPulse,
         nitroIntensity,
+        timeFreeze,
+        temporalDistortion,
+        focusUv: timeFreeze || temporalDistortion ? { x: focusX, y: focusY } : null,
         timeS,
         reducedMotion: reducedMotion2,
         enabled,
@@ -131250,6 +135172,13 @@ void main() {
           renderer2.setRenderTarget(target3);
           measureSceneRender(scene, camera2);
           hasValidTargetFrame = true;
+          if (hasDepthTexture) {
+            depthCamera = {
+              near: Number.isFinite(camera2?.near) ? camera2.near : camNear,
+              far: Number.isFinite(camera2?.far) ? camera2.far : camFar,
+              isOrthographic: Boolean(camera2?.isOrthographicCamera)
+            };
+          }
         } else {
           sceneCalls = 0;
           sceneTriangles = 0;
@@ -131275,6 +135204,10 @@ void main() {
       statsSnapshot.sceneTriangles = sceneTriangles;
       statsSnapshot.postCalls = postCalls;
       return statsSnapshot;
+    }
+    function getDepthSource() {
+      if (disposed || !postCalls || !hasValidTargetFrame || !target3.depthTexture || !depthCamera) return null;
+      return { texture: target3.depthTexture, ...depthCamera, width, height };
     }
     function diagnostics() {
       return {
@@ -131312,6 +135245,7 @@ void main() {
       setSize,
       setGrade,
       render,
+      getDepthSource,
       diagnostics,
       stats,
       dispose,
@@ -131845,7 +135779,7 @@ void main() {
       thickness: 0.022,
       color: CEL_PALETTE.inkOutlineHex
     });
-    function draw(renderer2, city, preview, width, height) {
+    function draw2(renderer2, city, preview, width, height) {
       const { items, focused, actorFrame } = preview;
       if (!geometry) geometry = playbackSuv();
       while (meshes.length < items.length) {
@@ -131980,7 +135914,7 @@ void main() {
         ...recordedActors && { recordedActors }
       };
     }
-    return { draw };
+    return { draw: draw2 };
   }
 
   // src/render/pedestrian-forecast-view.js
@@ -134323,7 +138257,7 @@ self.onmessage = (event) => {
     let painted;
     let busy = false;
     let external = false;
-    function draw() {
+    function draw2() {
       const result = visible2 && isExactCameraFrame(displayed, latest) ? latest : null;
       if (result === painted) return;
       painted = result;
@@ -134383,23 +138317,23 @@ self.onmessage = (event) => {
       visible2 = value;
       canvas.hidden = !value;
       if (!visible2) displayed = null;
-      draw();
+      draw2();
     }
     function setDisplayedFrame(frame2) {
       const identified = visible2 && hasFrameIdentity(frame2);
       if (identified && isExactCameraFrame(displayed, frame2)) return;
       if (!identified && !displayed) return;
       displayed = identified ? { streamId: frame2.streamId, frameId: frame2.frameId } : null;
-      draw();
+      draw2();
     }
     function setExternal(result) {
       external = true;
       latest = result;
       if (!result) status.textContent = "Camera observations unavailable";
       else if (!visible2 || !isExactCameraFrame(displayed, result)) status.textContent = rawStatus;
-      draw();
+      draw2();
     }
-    draw();
+    draw2();
     setInterval(poll, 500);
     poll();
     return {
@@ -134407,7 +138341,7 @@ self.onmessage = (event) => {
       setVisible,
       setDisplayedFrame,
       setExternal,
-      draw,
+      draw: draw2,
       get latest() {
         return latest;
       }
@@ -134419,6 +138353,157 @@ self.onmessage = (event) => {
   init_decision_arena();
   init_tactical_decision_model();
   init_sequential_copilot();
+
+  // src/ui/parallel-futures-hud.js
+  var PF_PRESENTATION_MODES = Object.freeze(["cinematic", "compact", "off"]);
+  var PHASE_LABELS = Object.freeze({
+    idle: "",
+    slowing: "Hazard developing \xB7 slowing time",
+    freezing: "Time frozen at the decision moment",
+    separation: "Possible futures separating",
+    emergence: "Futures emerging from one shared moment",
+    exploration: "Exploring futures",
+    verdicts: "Judging each future",
+    selection: "Future selected",
+    dissolve: "Rejected futures dissolve",
+    reintegration: "Chosen future rejoins reality",
+    restoring: "Time resumes",
+    compact: "Futures explored (compact)"
+  });
+  var VERDICT_ORDER = Object.freeze(["accepted", "uncertain", "rejected", "pruned"]);
+  var VERDICT_LABELS = Object.freeze({ accepted: "safe", uncertain: "uncertain", rejected: "rejected", pruned: "pruned" });
+  var fmtMs = (v3) => Number.isFinite(v3) ? v3 >= 10 ? v3.toFixed(1) : v3.toFixed(2) : "\u2013";
+  function maneuverNames(candidate2) {
+    const names = [];
+    for (const seg of candidate2?.segments ?? []) {
+      const name = String(seg.label ?? "").split(" \xB7 ")[0] || seg.strategyId;
+      if (names[names.length - 1] !== name) names.push(name);
+    }
+    return names;
+  }
+  function phaseLabel(phase) {
+    return PHASE_LABELS[phase] ?? "";
+  }
+  function describeParallelFuturesFrame(frame2, trace, { replay = false } = {}) {
+    if (!frame2?.active) return null;
+    const phase = frame2.phase ?? "idle";
+    const out = {
+      phase,
+      phaseText: replay ? `Recorded decision replay \xB7 ${phaseLabel(phase) || "planning trace"}` : phaseLabel(phase),
+      stats: "",
+      timing: "",
+      tally: "",
+      complexity: "",
+      selected: ""
+    };
+    if (!trace) return out;
+    const evaluated = trace.candidates.filter((c) => c.status === "evaluated");
+    const maxDepth = evaluated.reduce((m, c) => Math.max(m, c.depth ?? 0), 0);
+    const maxManeuvers = evaluated.reduce((m, c) => Math.max(m, maneuverNames(c).length), 0);
+    const maxPhases = evaluated.reduce((m, c) => Math.max(m, c.segments?.length ?? 0), 0);
+    const shown = (frame2.candidates ?? []).filter((c) => c.visible).length;
+    const explored = trace.budget?.used?.futures ?? evaluated.length;
+    const pruned = trace.candidates.filter((c) => c.verdict === "pruned").length;
+    out.stats = `${explored} future${explored === 1 ? "" : "s"} explored` + (pruned ? ` \xB7 ${pruned} pruned early` : "") + ` \xB7 sequences up to ${maxManeuvers} maneuver${maxManeuvers === 1 ? "" : "s"} (${maxPhases} phases)` + (maxDepth > 0 ? ` \xB7 branched ${maxDepth} level${maxDepth === 1 ? "" : "s"}` : "") + (shown ? ` \xB7 ${shown} on screen` : "");
+    const timing = trace.timing ?? {};
+    const simText = Number.isFinite(trace.tS) ? trace.tS.toFixed(2) : "\u2013";
+    out.timing = `${phase === "compact" ? `Decided at sim ${simText} s` : `Sim clock held at ${simText} s`} \xB7 modelled planning ${fmtMs(timing.modeledLatencyMs)} ms of a ${fmtMs(timing.deadlineMs)} ms deadline` + (Number.isFinite(timing.planningWallMs) ? ` (measured ${fmtMs(timing.planningWallMs)} ms)` : "") + ` \xB7 replayed over ${(frame2.cinematicTimeS ?? 0).toFixed(1)} s`;
+    const counts = { accepted: 0, uncertain: 0, rejected: 0, pruned: 0 };
+    const byId = new Map(trace.candidates.map((c) => [c.id, c]));
+    for (const fc of frame2.candidates ?? []) {
+      if (!fc.revealVerdict) continue;
+      const verdict = byId.get(fc.id)?.verdict;
+      if (verdict in counts) counts[verdict]++;
+    }
+    out.tally = VERDICT_ORDER.filter((v3) => counts[v3] > 0).map((v3) => `${counts[v3]} ${VERDICT_LABELS[v3]}`).join(" \xB7 ");
+    if (trace.complexity) out.complexity = `${trace.complexity.level} scene \xB7 ${trace.complexity.score.toFixed(2)}`;
+    if (frame2.selectedId) {
+      const sel = byId.get(frame2.selectedId);
+      const names = maneuverNames(sel);
+      out.selected = `Chosen: ${names.length ? names.join(" \u2192 ") : frame2.selectedId}`;
+    }
+    return out;
+  }
+  function setText(el, text6) {
+    if (el && el.textContent !== text6) el.textContent = text6;
+  }
+  function mountParallelFuturesHud({ root, modeSelect = null, skipButton = null, onMode, onSkip } = {}) {
+    const part = (name) => root?.querySelector?.(`[data-pf="${name}"]`) ?? null;
+    const els = {
+      phase: part("phase"),
+      stats: part("stats"),
+      timing: part("timing"),
+      tally: part("tally"),
+      complexity: part("complexity"),
+      selected: part("selected")
+    };
+    let shownSignature = "";
+    let visible2 = false;
+    let mode = "cinematic";
+    if (modeSelect) {
+      modeSelect.addEventListener("change", () => {
+        const next = modeSelect.value;
+        if (PF_PRESENTATION_MODES.includes(next)) onMode?.(next);
+      });
+    }
+    if (skipButton) {
+      skipButton.addEventListener("click", (event2) => {
+        event2.preventDefault();
+        onSkip?.();
+        skipButton.blur?.();
+      });
+    }
+    function setVisible(next) {
+      if (!root || visible2 === next) return;
+      visible2 = next;
+      root.hidden = !next;
+    }
+    return {
+      setMode(next) {
+        if (!PF_PRESENTATION_MODES.includes(next)) return mode;
+        mode = next;
+        if (modeSelect && modeSelect.value !== next) modeSelect.value = next;
+        if (next === "off") setVisible(false);
+        return mode;
+      },
+      update({ frame: frame2 = null, trace = null, replay = false } = {}) {
+        const model = mode === "off" && !replay ? null : describeParallelFuturesFrame(frame2, trace, { replay });
+        if (!model) {
+          setVisible(false);
+          shownSignature = "";
+          return null;
+        }
+        const sig = `${model.phaseText}|${model.stats}|${model.timing}|${model.tally}|${model.complexity}|${model.selected}`;
+        if (sig !== shownSignature) {
+          shownSignature = sig;
+          setText(els.phase, model.phaseText);
+          setText(els.stats, model.stats);
+          setText(els.timing, model.timing);
+          setText(els.tally, model.tally);
+          setText(els.complexity, model.complexity);
+          setText(els.selected, model.selected);
+          if (root) {
+            root.dataset.phase = model.phase;
+            root.dataset.mode = model.phase === "compact" ? "compact" : "cinematic";
+          }
+        }
+        if (skipButton) {
+          const canSkip = model.phase !== "compact" && model.phase !== "restoring";
+          if (skipButton.hidden === canSkip) skipButton.hidden = !canSkip;
+        }
+        setVisible(true);
+        return model;
+      },
+      get visible() {
+        return visible2;
+      },
+      get mode() {
+        return mode;
+      }
+    };
+  }
+
+  // src/ui/decision-inspector.js
   var $ = (id2) => document.getElementById(id2);
   var readable = (value) => typeof value === "string" ? value.replace(/[-_]/g, " ").toLowerCase() : null;
   var noReport = "None reported";
@@ -134782,6 +138867,42 @@ self.onmessage = (event) => {
           return row;
         })
       );
+      renderParallelFuturesDecisions(world2);
+    }
+    let pfInspectorSignature = "";
+    function renderParallelFuturesDecisions(world2) {
+      const box7 = $("pfInspector");
+      const list = $("pfInspectorList");
+      if (!box7 || !list || typeof list.replaceChildren !== "function") return;
+      const feed = getLiveParallelFuturesFeed(world2);
+      const events = feed?.majorEvents ?? [];
+      box7.hidden = !feed;
+      const badge = $("pfInspectorBadge");
+      if (badge) badge.textContent = `${feed?.traceCount ?? 0} traces \xB7 ${events.length} major`;
+      const signature = events.map((e) => e.traceId).join("|");
+      if (signature === pfInspectorSignature) return;
+      pfInspectorSignature = signature;
+      list.replaceChildren(
+        ...events.slice(-8).reverse().map((event2) => {
+          const trace = event2.trace;
+          const row = document.createElement("div");
+          row.className = "decision-candidate-row pf-inspector__row";
+          const title = document.createElement("span");
+          const selected = trace.candidates.find((c) => c.id === trace.selectedId);
+          title.textContent = `t=${trace.tS.toFixed(2)}s \xB7 ${readable(event2.reason)} \xB7 ${maneuverNames(selected).join(" \u2192 ")}`;
+          const stats = document.createElement("span");
+          stats.textContent = `${trace.budget.used.futures} futures \xB7 ${trace.complexity.level} \xB7 ${trace.timing.modeledLatencyMs.toFixed(1)} ms`;
+          const replay = document.createElement("button");
+          replay.type = "button";
+          replay.className = "decision-audit-btn pf-inspector__replay";
+          replay.textContent = "Replay";
+          replay.onclick = () => {
+            globalThis.dispatchEvent?.(new CustomEvent("pf:replay", { detail: { traceId: event2.traceId, kind: event2.kind } }));
+          };
+          row.append(title, stats, replay);
+          return row;
+        })
+      );
     }
     const prevFrameBtn = $("emgPrevFrameBtn");
     const nextFrameBtn = $("emgNextFrameBtn");
@@ -135103,6 +139224,3649 @@ self.onmessage = (event) => {
   // src/main.js
   init_emergency_temporal_ppo();
   init_emergency_world_state();
+
+  // src/render/parallel-futures-director.js
+  init_parallel_futures_contracts();
+  var PF_PRESENTATION_PHASES = Object.freeze([
+    "idle",
+    "slowing",
+    "freezing",
+    "separation",
+    "emergence",
+    "exploration",
+    "verdicts",
+    "selection",
+    "dissolve",
+    "reintegration",
+    "restoring",
+    "compact"
+  ]);
+  var SCORES = {
+    long: [
+      ["slowing", 0.45],
+      ["freezing", 0.25],
+      ["separation", 0.7],
+      ["emergence", 0.88],
+      ["exploration", 2.2],
+      ["verdicts", 1.16],
+      ["selection", 0.9],
+      ["dissolve", 0.44],
+      ["reintegration", 0.8],
+      ["restoring", 0.7]
+    ],
+    short: [
+      ["freezing", 0.18],
+      ["separation", 0.16],
+      ["emergence", 0.27],
+      ["exploration", 0.7],
+      ["verdicts", 0.36],
+      ["selection", 0.31],
+      ["dissolve", 0.1],
+      ["reintegration", 0.23],
+      ["restoring", 0.3]
+    ],
+    compact: [["compact", 2.05]]
+  };
+  var LEAD_SCALE = 0.3;
+  var MAX_LEAD_MS = 2200;
+  var SKIP_S = 0.32;
+  var ECHO_COOLDOWN_MS = 2e3;
+  var FREEZE_REST_MS = 3500;
+  var STALE_EVENT_TICKS = 4;
+  var PHASE_CUES = {
+    slowing: "slow-down",
+    selection: "select",
+    dissolve: "dissolve",
+    reintegration: "reintegrate",
+    restoring: "restore",
+    compact: "echo"
+  };
+  var clamp13 = (v3, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v3));
+  var lerp6 = (a, b, t) => a + (b - a) * t;
+  var ease = (t) => {
+    const p = clamp13(t);
+    return p * p * (3 - 2 * p);
+  };
+  var between = (t, a, b) => ease((t - a) / (b - a));
+  var pulse = (p) => p > 0 && p < 1 ? Math.sin(Math.PI * p) ** 2 : 0;
+  var endPoint = (c) => c.status === "evaluated" ? c.predictedEgo.at(-1) : null;
+  var capFor = (kind, maxGhosts) => Math.min(
+    kind === "long" ? Infinity : 6,
+    Number.isFinite(maxGhosts) ? Math.max(1, Math.floor(maxGhosts)) : 12
+  );
+  function isValidTrace(trace) {
+    try {
+      return validatePlanningTrace(trace).ok;
+    } catch {
+      return false;
+    }
+  }
+  function relevantCandidates(trace, kind, cap) {
+    const evaluated = trace.candidates.filter((c) => c.status === "evaluated").sort((a, b) => a.evaluationOrder - b.evaluationOrder);
+    const rejected = evaluated.filter((c) => c.verdict === "rejected");
+    const collisions = rejected.filter((c) => c.predictedCollision);
+    const uncertain = evaluated.filter((c) => c.verdict === "uncertain");
+    const accepted = evaluated.filter((c) => c.verdict === "accepted");
+    const pruned = kind !== "compact" ? trace.candidates.filter((c) => c.verdict === "pruned") : [];
+    const byId = new Map(evaluated.map((c) => [c.id, c]));
+    const selected = byId.get(trace.selectedId);
+    const picks = new Set([
+      selected,
+      collisions[0] ?? rejected[0],
+      uncertain[0],
+      accepted[0],
+      byId.get(selected.parentId),
+      pruned[0],
+      ...collisions,
+      ...uncertain,
+      ...evaluated,
+      ...pruned
+    ].filter(Boolean));
+    const order = (c) => c.status === "evaluated" ? c.evaluationOrder : (byId.get(c.parentId)?.evaluationOrder ?? evaluated.length) + 0.5;
+    return [...picks].slice(0, cap).sort((a, b) => order(a) - order(b));
+  }
+  function buildPresentationTimeline(trace, { kind = "long", maxGhosts } = {}) {
+    if (!Object.hasOwn(SCORES, kind) || !isValidTrace(trace)) return null;
+    let durationS = 0;
+    const phases = SCORES[kind].map(([phase, span2]) => {
+      const startS = durationS;
+      durationS = Math.round((startS + span2) * 1e3) / 1e3;
+      return { phase, startS, endS: durationS };
+    });
+    const at = (phase) => phases.find((p) => p.phase === phase);
+    const compact = kind === "compact";
+    const emergence = at("emergence") ?? at("compact");
+    const verdicts = at("verdicts") ?? at("compact");
+    const selectedRevealS = at("selection")?.startS ?? 0.7;
+    const othersFadeS = at("dissolve")?.startS ?? 1.35;
+    const horizonS = trace.candidates.reduce((max, c) => c.status === "evaluated" ? Math.max(max, c.evaluation.horizonS) : max, 0);
+    const picks = relevantCandidates(trace, kind, capFor(kind, maxGhosts));
+    const stagger = (span2, index, length) => span2 * index / Math.max(1, length - 1);
+    const candidates2 = picks.map((c, i) => {
+      const emergeAtS = emergence.startS + stagger(compact ? 0.45 : (emergence.endS - emergence.startS) * 0.68, i, picks.length);
+      const revealAtS = c.id === trace.selectedId ? selectedRevealS : verdicts.startS + (compact ? 0.62 : 0.035) + stagger(compact ? 0.26 : (verdicts.endS - verdicts.startS) * 0.62, i, picks.length);
+      const isPruned = c.verdict === "pruned";
+      const pruneAtS = isPruned ? emergeAtS + (kind === "long" ? 0.19 : 0.1) : void 0;
+      const showCollision = c.verdict === "rejected" && Boolean(c.predictedCollision);
+      const dissolveAtS = isPruned ? pruneAtS : c.id === trace.selectedId ? void 0 : c.verdict === "rejected" ? revealAtS + (kind === "long" ? 0.18 : 0.08) : othersFadeS + stagger(compact ? 0.14 : 0.075, i, picks.length);
+      return {
+        id: c.id,
+        emergeAtS,
+        revealAtS: pruneAtS ?? revealAtS,
+        ...dissolveAtS !== void 0 ? { dissolveAtS } : {},
+        ...isPruned ? { pruneAtS } : {},
+        showReactions: !compact && Boolean(c.predictedParticipants?.length) && (c.id === trace.selectedId || c.verdict === "uncertain" || showCollision),
+        showCollision
+      };
+    });
+    return { durationS, phases, candidates: candidates2, selectedRevealS, horizonS };
+  }
+  function freezeAt(t, freezing, separation, restoring) {
+    return (0.32 * between(t, freezing.startS, freezing.endS) + 0.68 * between(t, separation.startS, separation.endS)) * (1 - between(t, restoring.startS, restoring.endS));
+  }
+  function emptyFrame(mode = "cinematic") {
+    return {
+      active: false,
+      mode,
+      phase: "idle",
+      phaseProgress: 0,
+      cinematicTimeS: 0,
+      traceId: null,
+      freezeAmount: 0,
+      egoHighlight: 0,
+      reintegrate: 0,
+      selectedId: null,
+      candidates: []
+    };
+  }
+  function sampleFrame(timeline, trace, byId, tS, extras) {
+    const mode = extras.mode ?? (timeline.phases[0].phase === "compact" ? "compact" : "cinematic");
+    const t = Math.max(0, tS);
+    const phase = timeline.phases.find((p) => t < p.endS);
+    if (!phase) return emptyFrame(mode);
+    const at = (name) => timeline.phases.find((p) => p.phase === name);
+    const compact = phase.phase === "compact";
+    const separation = at("separation");
+    const freezing = at("freezing");
+    const restoring = at("restoring");
+    const integration = at("reintegration");
+    const phaseProgress = clamp13((t - phase.startS) / (phase.endS - phase.startS));
+    const freezeAmount = compact ? 0 : freezeAt(t, freezing, separation, restoring);
+    const hero = compact ? 0 : between(t, separation.startS, separation.endS) * (1 - between(t, restoring.startS, restoring.endS));
+    const reintegrate = compact ? 0 : between(t, integration.startS, integration.endS);
+    const egoHighlight = hero * lerp6(0.68, 1, reintegrate);
+    const selectedId = t >= timeline.selectedRevealS ? trace.selectedId : null;
+    const exploration = at("exploration");
+    const travel2 = (compact ? between(t, 0.14, 1.24) : between(t, exploration.startS, exploration.endS)) * timeline.horizonS;
+    const long = at("slowing") != null;
+    const candidates2 = timeline.candidates.flatMap((scheduled) => {
+      const c = byId.get(scheduled.id);
+      if (!c) return [];
+      const pruned = scheduled.pruneAtS !== void 0;
+      const isSelected = c.id === selectedId;
+      const revealVerdict = t >= scheduled.revealAtS;
+      const emergeS = long ? 0.28 : 0.13;
+      const emerge = between(t, scheduled.emergeAtS, scheduled.emergeAtS + emergeS);
+      const dissolve = scheduled.dissolveAtS === void 0 ? 0 : between(
+        t,
+        scheduled.dissolveAtS,
+        scheduled.dissolveAtS + (pruned ? 0.16 : long ? 0.36 : compact ? 0.34 : 0.16)
+      );
+      const highlight = isSelected ? between(t, timeline.selectedRevealS, timeline.selectedRevealS + (long ? 0.52 : 0.22)) : revealVerdict && c.verdict === "uncertain" ? 0.45 + (extras.reducedMotion ? 0 : 0.14 * Math.sin((t - scheduled.revealAtS) * 13)) : revealVerdict && c.verdict === "rejected" ? 0.58 : 0;
+      const selectionFade = compact ? 1 - between(t, 1.35, timeline.durationS) : 1 - between(reintegrate, 0.64, 1);
+      const flicker = pruned && !extras.reducedMotion ? 0.6 + 0.4 * Math.abs(Math.sin(t * 43)) : 1;
+      const opacity = emerge * (1 - dissolve) * flicker * (isSelected ? lerp6(0.61, compact ? 0.82 : 1, highlight) * selectionFade : pruned ? 0.44 : 0.61);
+      const contactT = scheduled.showCollision && Number.isFinite(c.predictedCollision.t) ? c.predictedCollision.t : Infinity;
+      const travelT = pruned ? 0 : Math.max(0, Math.min(travel2, endPoint(c)?.t ?? 0, contactT));
+      const visible2 = opacity > 0;
+      return [{
+        id: scheduled.id,
+        visible: visible2,
+        emerge,
+        travelT,
+        opacity,
+        dissolve,
+        revealVerdict,
+        highlight,
+        showReactions: visible2 && scheduled.showReactions && travelT > 0 && !isSelected,
+        showCollision: visible2 && scheduled.showCollision && revealVerdict
+      }];
+    });
+    return {
+      active: true,
+      mode,
+      phase: phase.phase,
+      phaseProgress,
+      cinematicTimeS: extras.cinematicTimeS ?? t,
+      traceId: trace.traceId,
+      freezeAmount,
+      egoHighlight,
+      reintegrate,
+      selectedId,
+      candidates: candidates2
+    };
+  }
+  function futureCentroid(timeline, byId) {
+    const points = timeline.candidates.map((c) => endPoint(byId.get(c.id))).filter(Boolean);
+    if (!points.length) return null;
+    const center = points.reduce((p, q) => ({ x: p.x + q.x, z: p.z + q.z }), { x: 0, z: 0 });
+    center.x /= points.length;
+    center.z /= points.length;
+    center.spread = Math.max(...points.map((p) => Math.hypot(p.x - center.x, p.z - center.z)));
+    return center;
+  }
+  function projectFocus(pose6, ego, aspect2) {
+    const dx = pose6.lookAt.x - pose6.position.x, dy = pose6.lookAt.y - pose6.position.y, dz = pose6.lookAt.z - pose6.position.z;
+    const flat = Math.hypot(dx, dz), length = Math.hypot(flat, dy);
+    if (!(flat > 1e-5)) return null;
+    const fx = dx / length, fy = dy / length, fz = dz / length;
+    const rx = -dz / flat, rz = dx / flat;
+    const x = ego.x - pose6.position.x, y = ego.y + 0.95 - pose6.position.y, z = ego.z - pose6.position.z;
+    const depth = x * fx + y * fy + z * fz;
+    if (!(depth > 0.1)) return null;
+    const zoom = 0.5 / (depth * Math.tan(pose6.fov * Math.PI / 360));
+    return {
+      x: clamp13(0.5 + (x * rx + z * rz) * zoom / aspect2),
+      y: clamp13(0.5 + (-x * rz * fy + y * (rz * fx - rx * fz) + z * rx * fy) * zoom)
+    };
+  }
+  function createParallelFuturesDirector({
+    audio = null,
+    now: now5 = () => performance.now(),
+    maxGhosts = 12,
+    reducedMotion: reducedMotion2
+  } = {}) {
+    const motionQuery = reducedMotion2 === void 0 ? globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") : null;
+    const reducesMotion = () => Boolean(typeof reducedMotion2 === "function" ? reducedMotion2() : reducedMotion2 ?? motionQuery?.matches);
+    const emergencies = /* @__PURE__ */ new Map();
+    const phaseHistory = [];
+    let mode = "cinematic", phase = "idle", shot = null, activeEmergencyId = null, simTick = null;
+    let lastMs = -Infinity, lastTimeScale = 1, frozenSinceMs = null, focusUv = null, focusAtMs = null;
+    let shortCinematics = 0, cinematicDurationS = 0, skipped = false, staleEventsDropped = 0;
+    let compactEchoes = 0, lastFreezeEndMs = -Infinity;
+    let displayedGhosts = 0, displayCap = 0, exploredFutures = 0, displayCapped = false;
+    function setPhase2(next, atMs) {
+      if (phase === next) return;
+      phase = next;
+      phaseHistory.push({ phase, atMs, simTick });
+      if (phaseHistory.length > 192) phaseHistory.shift();
+    }
+    function cue(name, params = {}) {
+      if (name) audio?.cue?.(name, { kind: shot?.kind ?? "long", ...params });
+    }
+    function finish(ms, stopSound = false) {
+      if (shot) cinematicDurationS = Math.max(0, (ms - shot.startedAt) * 1e-3);
+      if (shot && shot.kind !== "compact" && shot.timeline) lastFreezeEndMs = Math.max(lastFreezeEndMs, ms);
+      if (stopSound) audio?.stopAll?.();
+      shot = null;
+      lastTimeScale = 1;
+      frozenSinceMs = null;
+      focusUv = null;
+      focusAtMs = null;
+      setPhase2("idle", ms);
+    }
+    function timelineTime(ms) {
+      if (shot.restore) return shot.restore.timelineS;
+      return shot.timeline ? Math.max(0, (ms - shot.originAt) * 1e-3) : 0;
+    }
+    function scaleAt(ms) {
+      if (!shot) return 1;
+      if (shot.mode === "replay") return 0;
+      if (shot.kind === "compact") return 1;
+      if (shot.restore) return lerp6(shot.restore.fromScale, 1, ease((ms - shot.restore.atMs) * 1e-3 / SKIP_S));
+      if (!shot.timeline) return lerp6(1, LEAD_SCALE, ease((ms - shot.startedAt) / 450));
+      const t = timelineTime(ms);
+      const { freezing, restoring } = shot.phases;
+      if (t < freezing.startS) return lerp6(shot.initialScale, LEAD_SCALE, between(t, shot.offsetS, freezing.startS));
+      if (t < freezing.endS) {
+        return lerp6(
+          shot.offsetS < freezing.startS ? LEAD_SCALE : shot.initialScale,
+          0,
+          between(t, freezing.startS, freezing.endS)
+        );
+      }
+      return between(t, restoring.startS, restoring.endS);
+    }
+    function frameSample(ms) {
+      if (!shot) return emptyFrame(mode === "compact" ? "compact" : "cinematic");
+      const rs = shot.restore;
+      const elapsed = Math.max(0, (ms - shot.startedAt) * 1e-3);
+      if (rs) {
+        const progress = clamp13((ms - rs.atMs) * 1e-3 / SKIP_S), fade = ease(progress);
+        return {
+          ...rs.frame,
+          active: true,
+          phase: "restoring",
+          phaseProgress: progress,
+          cinematicTimeS: elapsed,
+          freezeAmount: rs.frame.freezeAmount * (1 - fade),
+          egoHighlight: rs.frame.egoHighlight * (1 - fade),
+          candidates: rs.frame.candidates.map((c) => ({
+            ...c,
+            opacity: c.opacity * (1 - fade),
+            dissolve: lerp6(c.dissolve, 1, fade),
+            visible: c.visible && fade < 1,
+            showCollision: false,
+            showReactions: false
+          }))
+        };
+      }
+      if (!shot.timeline) return {
+        ...emptyFrame(shot.mode),
+        active: true,
+        phase: "slowing",
+        phaseProgress: clamp13(elapsed / 0.45),
+        cinematicTimeS: elapsed
+      };
+      return sampleFrame(shot.timeline, shot.trace, shot.byId, timelineTime(ms), {
+        mode: shot.mode,
+        cinematicTimeS: elapsed,
+        reducedMotion: reducesMotion()
+      });
+    }
+    function distortionAt(ms) {
+      if (!shot || shot.kind === "compact" || !shot.timeline) return 0;
+      if (shot.restore) {
+        const p = clamp13((ms - shot.restore.atMs) * 1e-3 / SKIP_S);
+        return clamp13(shot.restore.ripple * (1 - ease(p)) + 0.32 * pulse(p));
+      }
+      const t = timelineTime(ms), { freezing, restoring } = shot.phases;
+      return 0.82 * pulse((t - freezing.startS) / (freezing.endS - freezing.startS)) + 0.44 * pulse((t - restoring.startS) / (restoring.endS - restoring.startS));
+    }
+    function startRestore(ms) {
+      if (!shot || shot.restore) return;
+      shot.restore = {
+        atMs: ms,
+        fromScale: scaleAt(ms),
+        timelineS: timelineTime(ms),
+        frame: frameSample(ms),
+        ripple: distortionAt(ms)
+      };
+      setPhase2("restoring", ms);
+      if (shot.kind !== "compact") cue("restore");
+    }
+    function advance(nowMs) {
+      const supplied = Number.isFinite(nowMs) ? nowMs : now5();
+      const ms = lastMs = Math.max(lastMs, supplied);
+      if (!shot) return ms;
+      if (!shot.timeline && !shot.restore && ms - shot.startedAt >= MAX_LEAD_MS) {
+        startRestore(shot.startedAt + MAX_LEAD_MS);
+      }
+      if (shot.restore) {
+        const endMs = shot.restore.atMs + SKIP_S * 1e3;
+        if (ms >= endMs) finish(endMs);
+      } else if (shot.timeline) {
+        const t = timelineTime(ms), { phases, durationS } = shot.timeline;
+        const endMs = shot.originAt + durationS * 1e3;
+        const previousPhase = phase;
+        while (shot.nextPhase < phases.length && t >= phases[shot.nextPhase].startS - 1e-9) {
+          const p = phases[shot.nextPhase++];
+          setPhase2(p.phase, Math.max(shot.armedAt, shot.originAt + p.startS * 1e3));
+        }
+        if (ms >= endMs) {
+          finish(endMs, previousPhase !== "restoring" && shot.kind !== "compact");
+        } else {
+          if (phase !== previousPhase) {
+            cue(phase === "freezing" ? shot.kind === "short" ? "echo" : "freeze" : PHASE_CUES[phase]);
+          }
+          while (shot.nextCue < shot.cues.length && shot.cues[shot.nextCue].atS <= t + 1e-9) {
+            const hit = shot.cues[shot.nextCue++];
+            if (t - hit.atS < 0.14) cue(hit.name, { order: hit.order });
+          }
+        }
+      }
+      lastTimeScale = scaleAt(ms);
+      if (lastTimeScale === 0) frozenSinceMs ??= ms;
+      else frozenSinceMs = null;
+      if (shot) cinematicDurationS = Math.max(0, (ms - shot.startedAt) * 1e-3);
+      return ms;
+    }
+    function begin(trace, ms, kind, presentationMode, emergencyId = null) {
+      const timeline = buildPresentationTimeline(trace, { kind, maxGhosts });
+      if (!timeline) return false;
+      const continuingLead = shot && !shot.timeline && !shot.restore && shot.emergencyId === emergencyId;
+      const startedAt = continuingLead ? shot.startedAt : ms;
+      const initialScale = continuingLead ? scaleAt(ms) : 1;
+      if (shot && !continuingLead) finish(ms, shot.kind !== "compact");
+      const leadS = kind === "long" ? Math.min(0.12, Math.max(0, 0.45 - (ms - startedAt) * 1e-3)) : 0;
+      const offsetS = kind === "long" ? 0.45 - leadS : 0;
+      const byId = new Map(trace.candidates.map((c) => [c.id, c]));
+      const phases = Object.fromEntries(timeline.phases.map((p) => [p.phase, p]));
+      const cues = kind === "compact" ? [] : timeline.candidates.flatMap((c, i) => {
+        const candidate2 = byId.get(c.id);
+        const hits = [{ name: "emerge", atS: c.emergeAtS, order: candidate2.evaluationOrder ?? i }];
+        if (candidate2.verdict === "rejected" || candidate2.verdict === "uncertain") {
+          hits.push({ name: candidate2.verdict === "rejected" ? "reject" : "uncertain", atS: c.revealAtS, order: i });
+        }
+        return hits;
+      }).sort((a, b) => a.atS - b.atS);
+      shot = {
+        kind,
+        mode: presentationMode,
+        emergencyId,
+        trace,
+        timeline,
+        byId,
+        phases,
+        startedAt,
+        initialScale,
+        offsetS,
+        armedAt: ms,
+        originAt: ms - offsetS * 1e3,
+        nextPhase: offsetS === 0.45 ? 1 : 0,
+        cues,
+        nextCue: 0,
+        centroid: futureCentroid(timeline, byId)
+      };
+      skipped = false;
+      displayCap = capFor(kind, maxGhosts);
+      displayedGhosts = timeline.candidates.length;
+      exploredFutures = trace.budget.used.futures;
+      displayCapped = trace.candidates.filter((c) => c.status === "evaluated" || kind !== "compact" && c.verdict === "pruned").length > displayedGhosts;
+      advance(ms);
+      return true;
+    }
+    function observe(feed, nowMs) {
+      if (Number.isInteger(feed?.tick)) simTick = feed.tick;
+      const ms = advance(nowMs);
+      const id2 = feed?.active && typeof feed.emergencyId === "string" && feed.emergencyId ? feed.emergencyId : null;
+      if (activeEmergencyId !== id2) {
+        const old = emergencies.get(activeEmergencyId);
+        if (old) old.pending = [];
+        activeEmergencyId = id2;
+        if (shot && shot.mode !== "replay") startRestore(ms);
+      }
+      if (!id2) return;
+      if (!emergencies.has(id2)) emergencies.set(id2, {
+        seen: /* @__PURE__ */ new Set(),
+        pending: [],
+        numLong: 0,
+        lastEchoMs: -Infinity,
+        triedLead: false
+      });
+      const eventState = emergencies.get(id2);
+      const isFresh = (tick) => !Number.isInteger(simTick) || !Number.isInteger(tick) || simTick - tick <= STALE_EVENT_TICKS;
+      for (const event2 of feed.majorEvents ?? []) {
+        if (!event2 || !PF_MAJOR_REASONS.includes(event2.reason) || !["long", "short"].includes(event2.kind) || event2.trace?.traceId !== event2.traceId || eventState.seen.has(event2.traceId) || !isValidTrace(event2.trace)) continue;
+        eventState.seen.add(event2.traceId);
+        if (mode === "off" || shot?.mode === "replay") continue;
+        if (!isFresh(event2.tick)) {
+          staleEventsDropped++;
+          continue;
+        }
+        const first = !eventState.numLong && !eventState.pending.some((p) => p.first);
+        eventState.pending = [...eventState.pending.filter((p) => p.first), { first, trace: event2.trace, tick: event2.tick }];
+      }
+      if (mode === "off" || shot?.mode === "replay") return;
+      const before = eventState.pending.length;
+      eventState.pending = eventState.pending.filter((p) => isFresh(p.tick));
+      staleEventsDropped += before - eventState.pending.length;
+      const pending = eventState.pending[0];
+      if (pending && mode === "compact") {
+        const newest = eventState.pending.at(-1);
+        eventState.pending = [];
+        begin(newest.trace, ms, "compact", "compact", id2);
+      } else if (pending?.first && !eventState.numLong && (!shot || !shot.timeline && !shot.restore || shot.emergencyId !== id2)) {
+        eventState.pending.shift();
+        if (begin(pending.trace, ms, "long", "cinematic", id2)) eventState.numLong++;
+      } else if (pending && (!shot || shot.kind === "compact") && ms - eventState.lastEchoMs >= ECHO_COOLDOWN_MS && ms - lastFreezeEndMs >= FREEZE_REST_MS) {
+        eventState.pending.shift();
+        if (begin(pending.trace, ms, "short", "cinematic", id2)) {
+          eventState.lastEchoMs = ms;
+          shortCinematics++;
+        }
+      } else if (pending && !pending.first && (!shot || shot.kind === "compact")) {
+        const newest = eventState.pending.at(-1);
+        eventState.pending = [];
+        if (begin(newest.trace, ms, "compact", "compact", id2)) compactEchoes++;
+      } else if (mode === "cinematic" && !shot && !eventState.seen.size && feed.developing && !eventState.triedLead) {
+        eventState.triedLead = true;
+        shot = { kind: "long", mode: "cinematic", emergencyId: id2, startedAt: ms };
+        setPhase2("slowing", ms);
+        skipped = false;
+        cinematicDurationS = displayedGhosts = exploredFutures = displayCap = 0;
+        displayCapped = false;
+        cue("slow-down");
+      } else if (!feed.developing && !eventState.seen.size) {
+        eventState.triedLead = false;
+        if (shot && !shot.timeline) startRestore(ms);
+      }
+    }
+    return {
+      setMode(next) {
+        if (!["cinematic", "compact", "off"].includes(next) || mode === next) return mode;
+        mode = next;
+        for (const state of emergencies.values()) state.pending = [];
+        if (shot) finish(lastMs, true);
+        else if (mode === "off") audio?.stopAll?.();
+        return mode;
+      },
+      get mode() {
+        return mode;
+      },
+      observe,
+      timeScale(nowMs) {
+        advance(nowMs);
+        return lastTimeScale;
+      },
+      isFrozen() {
+        return lastTimeScale === 0;
+      },
+      isActive() {
+        return shot !== null;
+      },
+      phase() {
+        return phase;
+      },
+      frame(nowMs) {
+        return frameSample(advance(nowMs));
+      },
+      cameraPose(nowMs, egoPose, chasePose) {
+        const ms = advance(nowMs);
+        focusUv = null;
+        focusAtMs = ms;
+        if (!shot?.phases?.separation || !Number.isFinite(egoPose?.x) || !Number.isFinite(egoPose?.z)) return null;
+        const y = Number.isFinite(egoPose.y) ? egoPose.y : 0;
+        const ego = { x: egoPose.x, y, z: egoPose.z };
+        const aspect2 = chasePose?.aspect > 0 ? chasePose.aspect : 16 / 9;
+        const t = timelineTime(ms);
+        const { separation, exploration, selection, restoring } = shot.phases;
+        const release = (1 - between(t, restoring.startS, restoring.endS)) * (shot.restore ? 1 - ease((ms - shot.restore.atMs) * 1e-3 / SKIP_S) : 1);
+        const blend = between(t, separation.startS, separation.endS) * release;
+        if (blend <= 0 || reducesMotion()) {
+          if (chasePose?.position && chasePose.lookAt && chasePose.fov > 0) focusUv = projectFocus(chasePose, ego, aspect2);
+          return null;
+        }
+        const sweep2 = between(t, separation.startS, selection.startS);
+        const dolly = between(t, selection.startS, selection.endS);
+        const heading2 = Number.isFinite(egoPose.heading) ? egoPose.heading : shot.trace.initialState.ego.heading;
+        const azimuth = heading2 + Math.PI + lerp6(0.08, 0.68, sweep2);
+        const radius = lerp6(11.25, 9.4, dolly);
+        const cx = (shot.centroid?.x ?? egoPose.x) - egoPose.x;
+        const cz = (shot.centroid?.z ?? egoPose.z) - egoPose.z;
+        const aim = lerp6(0.51, 0.16, dolly) * between(t, separation.startS, exploration.endS) * Math.min(1, 17 / Math.max(1, Math.hypot(cx, cz)));
+        const position3 = {
+          x: egoPose.x + Math.sin(azimuth) * radius,
+          y: y + lerp6(5.8, 5, dolly),
+          z: egoPose.z + Math.cos(azimuth) * radius
+        };
+        const lookAt = { x: egoPose.x + cx * aim, y: y + 1.05, z: egoPose.z + cz * aim };
+        const spread = clamp13((shot.centroid?.spread ?? 0) / 18);
+        const fov2 = lerp6(59 + 5 * spread, 51, dolly);
+        const mixPoint = (from, to) => from ? {
+          x: lerp6(from.x, to.x, blend),
+          y: lerp6(from.y, to.y, blend),
+          z: lerp6(from.z, to.z, blend)
+        } : to;
+        const pose6 = {
+          position: mixPoint(chasePose?.position, position3),
+          lookAt: mixPoint(chasePose?.lookAt, lookAt),
+          fov: Number.isFinite(chasePose?.fov) ? lerp6(chasePose.fov, fov2, blend) : fov2,
+          blend
+        };
+        pose6.position.y = Math.max(y + 1.25, pose6.position.y);
+        focusUv = projectFocus(pose6, ego, aspect2);
+        return pose6;
+      },
+      postState(nowMs) {
+        const ms = advance(nowMs), reduced2 = reducesMotion();
+        const { freezing, separation, restoring } = shot?.phases ?? {};
+        const fade = shot?.restore ? 1 - ease((ms - shot.restore.atMs) * 1e-3 / SKIP_S) : 1;
+        const timeFreeze = freezing ? freezeAt(timelineTime(ms), freezing, separation, restoring) * fade * (reduced2 ? 0.56 : 1) : 0;
+        return { timeFreeze, temporalDistortion: reduced2 ? 0 : distortionAt(ms), focusUv: focusAtMs === ms ? focusUv : null };
+      },
+      replay(trace, nowMs, { kind = "long" } = {}) {
+        const ms = advance(nowMs);
+        return begin(trace, ms, kind, "replay");
+      },
+      /** The recorded planning trace currently being presented (null when idle). */
+      currentTrace() {
+        return shot?.trace ?? null;
+      },
+      skip(nowMs) {
+        const ms = advance(nowMs);
+        if (!shot || shot.restore) return false;
+        skipped = true;
+        const remainingS = shot.timeline ? shot.timeline.durationS - timelineTime(ms) : Infinity;
+        if (phase !== "restoring" || remainingS > SKIP_S) startRestore(ms);
+        return true;
+      },
+      diagnostics() {
+        return {
+          mode,
+          phase,
+          phaseHistory: phaseHistory.map((p) => ({ ...p })),
+          longCinematicsByEmergency: Object.fromEntries([...emergencies].map(([id2, s]) => [id2, s.numLong])),
+          shortCinematics,
+          currentTraceId: shot?.trace?.traceId ?? null,
+          cinematicDurationS,
+          lastTimeScale,
+          frozenSinceMs,
+          skipped,
+          staleEventsDropped,
+          compactEchoes,
+          lastFreezeEndMs: Number.isFinite(lastFreezeEndMs) ? lastFreezeEndMs : null,
+          simTick,
+          currentTraceTick: shot?.trace?.tick ?? null,
+          maxGhosts: capFor("long", maxGhosts),
+          displayCap,
+          displayedGhosts,
+          exploredFutures,
+          displayCapped
+        };
+      }
+    };
+  }
+
+  // src/render/parallel-futures-view.js
+  init_parallel_futures_contracts();
+  var PF_VIEW_VERSION = "parallel-futures-view-v1";
+  var PF_VIEW_LIMITS = Object.freeze({
+    maxGhosts: 64,
+    maxReactions: 64,
+    maxMarkers: 512,
+    maxInstances: 200,
+    maxTrailSamples: 128
+  });
+  var MAX_GHOSTS = PF_VIEW_LIMITS.maxGhosts;
+  var MAX_REACTIONS = PF_VIEW_LIMITS.maxReactions;
+  var MAX_MARKERS = PF_VIEW_LIMITS.maxMarkers;
+  var MAX_INSTANCES = PF_VIEW_LIMITS.maxInstances;
+  var MAX_TRAIL_SAMPLES = PF_VIEW_LIMITS.maxTrailSamples;
+  var MAX_TRAIL_CENTRES = (MAX_TRAIL_SAMPLES - 1) * 2 + 1;
+  var MAX_TRAIL_VERTS = MAX_GHOSTS * MAX_TRAIL_CENTRES * 2;
+  var MAX_TRAIL_INDICES = MAX_GHOSTS * (MAX_TRAIL_CENTRES - 1) * 6;
+  var TRIANGLE_BUDGET = 64e4;
+  var GROUND_LIFT_M2 = 0.12;
+  var TRAIL_LIFT_M = 0.17;
+  var ECHO_LAGS_S = Object.freeze([0.3, 0.62]);
+  var ECHO_GAIN = Object.freeze([0.26, 0.12]);
+  var DENSITY_GAIN = 0.55;
+  var STATIC_REACTION_M = 0.4;
+  var MAX_GHOST_PITCH = 0.28;
+  var SPARK_COUNT = 7;
+  var SPARK_STRIDE = 8;
+  var AURA_SCALE = 1.035;
+  var PF_PALETTE = Object.freeze({
+    exploring: "#f6efe2",
+    // warm ivory
+    exploringRim: "#8fd0c4",
+    // faint teal fresnel while a future is still being explored
+    accepted: "#38b29a",
+    // wayfinding sage
+    uncertain: "#f0a830",
+    // rally amber
+    rejected: "#dc3c32",
+    // brake crimson
+    rejectedEmber: "#e85d2a",
+    // ember orange the rejected edge dissolves into
+    selected: "#ffe9b8",
+    // ivory gold
+    pruned: "#8a8f99",
+    // slate
+    unexplored: "#8a8f99",
+    aura: "#f8ebcf",
+    // ego aura rim
+    reaction: "#a9c6d8",
+    // pale slate for predicted surrounding actors
+    reactionVru: "#f4dba6",
+    collision: "#dc3c32"
+  });
+  function hexToRgb(hex, out = [0, 0, 0]) {
+    const v3 = parseInt(String(hex).replace("#", ""), 16);
+    out[0] = (v3 >> 16 & 255) / 255;
+    out[1] = (v3 >> 8 & 255) / 255;
+    out[2] = (v3 & 255) / 255;
+    return out;
+  }
+  var RGB = Object.freeze(Object.fromEntries(Object.entries(PF_PALETTE).map(([k, v3]) => [k, Object.freeze(hexToRgb(v3))])));
+  var finiteOr = (v3, d) => Number.isFinite(v3) ? v3 : d;
+  var TAU2 = Math.PI * 2;
+  var FLAT_STRIDE = 6;
+  function flattenTrack(points) {
+    const n = points.length;
+    const data = new Float64Array(n * FLAT_STRIDE);
+    for (let i = 0; i < n; i++) {
+      const p = points[i];
+      const o = i * FLAT_STRIDE;
+      data[o] = p.t;
+      data[o + 1] = p.x;
+      data[o + 2] = p.z;
+      data[o + 3] = Number.isFinite(p.heading) ? p.heading : NaN;
+      data[o + 4] = Number.isFinite(p.speed) ? p.speed : 0;
+      data[o + 5] = Number.isFinite(p.segment) ? p.segment : 0;
+    }
+    for (let i = 0; i < n; i++) {
+      const o = i * FLAT_STRIDE;
+      if (data[o + 3] === data[o + 3]) continue;
+      const a = (i > 0 ? i - 1 : 0) * FLAT_STRIDE;
+      const b = (i < n - 1 ? i + 1 : n - 1) * FLAT_STRIDE;
+      const dx = data[b + 1] - data[a + 1];
+      const dz = data[b + 2] - data[a + 2];
+      data[o + 3] = dx * dx + dz * dz > 1e-6 ? Math.atan2(dx, dz) : i > 0 ? data[o - FLAT_STRIDE + 3] : 0;
+    }
+    return data;
+  }
+  function sampleFlat(data, out, gyTrack, pitchTrack) {
+    const n = data.length / FLAT_STRIDE | 0;
+    const t0 = data[0];
+    const tN = data[(n - 1) * FLAT_STRIDE];
+    let tt = out.query;
+    tt = tt >= t0 ? tt <= tN ? tt : tN : t0;
+    let i = 0;
+    if (n > 1) {
+      i = Math.floor((tt - t0) / PF_TRACE_SAMPLE_S + 1e-9);
+      i = i < 0 ? 0 : i > n - 2 ? n - 2 : i;
+      if (!(data[i * FLAT_STRIDE] <= tt + 1e-9 && tt <= data[(i + 1) * FLAT_STRIDE] + 1e-9)) {
+        let lo = 0;
+        let hi = n - 1;
+        while (hi - lo > 1) {
+          const mid = lo + hi >> 1;
+          if (data[mid * FLAT_STRIDE] <= tt) lo = mid;
+          else hi = mid;
+        }
+        i = lo;
+      }
+    }
+    const j = n > 1 ? i + 1 : i;
+    const oa = i * FLAT_STRIDE;
+    const ob = j * FLAT_STRIDE;
+    const span2 = data[ob] - data[oa];
+    let f = span2 > 1e-9 ? (tt - data[oa]) / span2 : 0;
+    f = f > 0 ? f < 1 ? f : 1 : 0;
+    out.t = tt;
+    out.x = data[oa + 1] + (data[ob + 1] - data[oa + 1]) * f;
+    out.z = data[oa + 2] + (data[ob + 2] - data[oa + 2]) * f;
+    let dh = data[ob + 3] - data[oa + 3];
+    dh -= TAU2 * Math.floor((dh + Math.PI) / TAU2);
+    out.heading = data[oa + 3] + dh * f;
+    out.speed = data[oa + 4] + (data[ob + 4] - data[oa + 4]) * f;
+    out.segment = data[oa + 5];
+    out.index = i;
+    out.fraction = f;
+    if (gyTrack !== null) {
+      out.gy = gyTrack[i] + (gyTrack[j] - gyTrack[i]) * f;
+      out.pitch = pitchTrack !== null ? pitchTrack[i] + (pitchTrack[j] - pitchTrack[i]) * f : 0;
+    }
+    return out;
+  }
+  function samplePredictedEgo(predictedEgo, t, out = {}) {
+    if (!(predictedEgo?.length > 0)) return null;
+    out.query = t;
+    return sampleFlat(flattenTrack(predictedEgo), out, null, null);
+  }
+  var VERDICT_STYLE = Object.freeze({
+    exploring: { color: "exploring", teal: 1, shimmer: 0, echo: 0.7, scan: 1, ember: 0, rim: 1 },
+    accepted: { color: "accepted", teal: 0, shimmer: 0, echo: 0.5, scan: 0, ember: 0, rim: 1 },
+    uncertain: { color: "uncertain", teal: 0, shimmer: 0.6, echo: 1, scan: 0, ember: 0.18, rim: 1.05 },
+    rejected: { color: "rejected", teal: 0, shimmer: 0, echo: 0.35, scan: 0, ember: 1, rim: 1.1 },
+    pruned: { color: "pruned", teal: 0, shimmer: 0, echo: 0, scan: 0, ember: 0, rim: 0.7 },
+    unexplored: { color: "unexplored", teal: 0, shimmer: 0, echo: 0, scan: 0, ember: 0, rim: 0.6 },
+    selected: { color: "selected", teal: 0, shimmer: 0, echo: 0.5, scan: 0, ember: 0, rim: 1.25 }
+  });
+  var PROFILE_COMPACT = Object.freeze({ echo: 0, embers: false, reactions: 0.7, aura: 0.6, halo: 0.6, trailPx: 2, scan: 0.5, contactGlow: 0.6 });
+  var PROFILE_CINEMATIC = Object.freeze({ echo: 1, embers: true, reactions: 1, aura: 1, halo: 1, trailPx: 3, scan: 1, contactGlow: 1 });
+  function modeProfile(mode) {
+    return mode === "compact" ? PROFILE_COMPACT : PROFILE_CINEMATIC;
+  }
+  function evaluationVerdict(candidate2) {
+    return classifyCandidateVerdict(candidate2, null);
+  }
+  function displayVerdict(candidate2) {
+    const recorded = candidate2?.verdict;
+    if (recorded === "selected" || !Object.hasOwn(VERDICT_STYLE, recorded)) return evaluationVerdict(candidate2);
+    return recorded;
+  }
+  function fillGhostState(out, candidate2, fc, context, verdict) {
+    const selected = context.selectedId !== void 0 ? context.selectedId !== null && candidate2.id === context.selectedId : candidate2.verdict === "selected" && fc.revealVerdict === true;
+    const revealed = selected || fc.revealVerdict === true;
+    const shown = selected ? "selected" : revealed ? verdict : "exploring";
+    const style = VERDICT_STYLE[shown];
+    const profile = context.profile ?? modeProfile(context.mode);
+    let dissolve = fc.dissolve;
+    dissolve = dissolve > 0 ? dissolve < 1 ? dissolve : 1 : 0;
+    let emerge = fc.emerge;
+    emerge = emerge >= 0 ? emerge < 1 ? emerge : 1 : 1;
+    let highlight = fc.highlight;
+    highlight = highlight > 0 ? highlight < 1 ? highlight : 1 : 0;
+    const solidity = selected ? highlight * highlight * (3 - 2 * highlight) : 0;
+    let opacity = fc.opacity;
+    opacity = fc.visible === false ? 0 : opacity > 0 ? opacity < 1 ? opacity : 1 : 0;
+    let melt = (dissolve - 0.78) / 0.22;
+    melt = melt > 0 ? melt < 1 ? melt : 1 : 0;
+    opacity *= 1 - melt * melt * (3 - 2 * melt);
+    if (selected) opacity *= 0.85 + 0.15 * solidity;
+    if (shown === "pruned") opacity *= 0.9;
+    let blend = context.revealBlend;
+    blend = blend >= 0 ? blend < 1 ? blend : 1 : blend < 0 ? 0 : revealed ? 1 : 0;
+    const quiet = context.reducedMotion === true;
+    const neutral = RGB.exploring;
+    const target3 = RGB[style.color];
+    out.id = candidate2.id;
+    out.verdict = verdict;
+    out.shown = shown;
+    out.revealed = revealed;
+    out.selected = selected;
+    out.colorHex = PF_PALETTE[style.color];
+    out.color = out.colorHex;
+    out.r = neutral[0] + (target3[0] - neutral[0]) * blend;
+    out.g = neutral[1] + (target3[1] - neutral[1]) * blend;
+    out.b = neutral[2] + (target3[2] - neutral[2]) * blend;
+    out.tr = target3[0];
+    out.tg = target3[1];
+    out.tb = target3[2];
+    out.emberHex = PF_PALETTE.rejectedEmber;
+    out.opacity = opacity;
+    out.solidity = solidity;
+    out.coverage = opacity * (0.15 + 0.51 * solidity);
+    out.dissolve = dissolve;
+    out.highlight = highlight;
+    out.emerge = emerge;
+    out.shimmer = style.shimmer * (0.55 + 0.45 * highlight) * (quiet ? 0.35 : 1) * blend;
+    out.tealMix = style.teal * (1 - blend);
+    out.rim = style.rim * (0.85 + 0.35 * highlight);
+    out.ember = style.ember;
+    out.scan = style.scan * profile.scan * (quiet ? 0 : 1) * (1 - blend);
+    out.echo = style.echo * profile.echo * (shown === "selected" ? 1 - 0.85 * solidity : 1);
+    out.flash = revealed && !selected && blend > 0 && blend < 1 ? 0.55 * Math.sin(Math.PI * blend) : 0;
+    out.drawn = opacity > 4e-3 && emerge > 1e-3;
+    return out;
+  }
+  function computeBranchOrigin(candidate2, parent, options2 = {}) {
+    const coincidentM = options2.coincidentM ?? 0.06;
+    const ego = candidate2?.predictedEgo;
+    const parentEgo = parent?.predictedEgo;
+    const result = {
+      timeS: 0,
+      x: NaN,
+      z: NaN,
+      heading: 0,
+      source: "root",
+      parentId: parent?.id ?? null,
+      segmentTimeS: null,
+      geometricTimeS: null
+    };
+    const anchor = parentEgo?.length ? parentEgo : ego;
+    if (!parent || !(candidate2?.depth > 0)) {
+      if (anchor?.length) {
+        result.x = anchor[0].x;
+        result.z = anchor[0].z;
+        result.heading = finiteOr(anchor[0].heading, 0);
+      }
+      return result;
+    }
+    const segments = candidate2.segments ?? [];
+    const parentSegments = parent.segments ?? [];
+    let segmentTime = null;
+    let source = "root";
+    if (segments.length && segments[0].startS > 0.05) {
+      segmentTime = segments[0].startS;
+      source = "segment-start";
+    } else {
+      for (let k = 0; k < segments.length; k++) {
+        const a = segments[k];
+        const b = parentSegments[k];
+        if (!b || a.strategyId !== b.strategyId || Math.abs(finiteOr(a.lateralTargetM, 0) - finiteOr(b.lateralTargetM, 0)) > 1e-6 || Math.abs(a.startS - b.startS) > 1e-6 || Math.abs(a.endS - b.endS) > 1e-6) {
+          if (k > 0) {
+            segmentTime = a.startS;
+            source = "segment-divergence";
+          }
+          break;
+        }
+      }
+    }
+    let geometric = null;
+    if (ego?.length > 1 && parentEgo?.length > 1) {
+      const tMax = Math.min(ego[ego.length - 1].t, parentEgo[parentEgo.length - 1].t);
+      const parentFlat = flattenTrack(parentEgo);
+      const scratch = { query: 0 };
+      let lastCoincident = 0;
+      let separated2 = false;
+      for (let i = 0; i < ego.length && ego[i].t <= tMax + 1e-9; i++) {
+        scratch.query = ego[i].t;
+        sampleFlat(parentFlat, scratch, null, null);
+        if (Math.hypot(ego[i].x - scratch.x, ego[i].z - scratch.z) <= coincidentM) lastCoincident = i;
+        else separated2 = true;
+      }
+      if (separated2) geometric = ego[lastCoincident].t;
+    }
+    result.segmentTimeS = segmentTime;
+    result.geometricTimeS = geometric;
+    if (geometric !== null && (segmentTime === null || geometric >= segmentTime - 0.05)) {
+      result.timeS = geometric;
+      result.source = "geometric-divergence";
+    } else if (segmentTime !== null) {
+      result.timeS = segmentTime;
+      result.source = source;
+    }
+    if (anchor?.length) {
+      const p = samplePredictedEgo(anchor, result.timeS, {});
+      result.x = p.x;
+      result.z = p.z;
+      result.heading = p.heading;
+    }
+    return result;
+  }
+  function fillFlare(col, out) {
+    const contact = Boolean(col) && Number.isFinite(col.t) && out.travelT >= col.t - 1e-4;
+    out.active = contact;
+    if (!contact) {
+      out.ringProgress = 0;
+      out.ringRadius = 0;
+      out.ringAlpha = 0;
+      out.burstProgress = 0;
+      out.burstAlpha = 0;
+      out.burstScale = 0;
+      out.residual = 0;
+      return;
+    }
+    let since = out.since;
+    since = since > 0 ? since : 0;
+    let ring = since / 0.95;
+    ring = ring < 1 ? ring : 1;
+    let burst = since / 0.5;
+    burst = burst < 1 ? burst : 1;
+    let scar = (since - 0.55) / 0.55;
+    scar = scar > 0 ? scar < 1 ? scar : 1 : 0;
+    out.ringProgress = ring;
+    out.ringRadius = 0.5 + 2.9 * (1 - (1 - ring) * (1 - ring));
+    out.ringAlpha = ring >= 1 ? 0 : (1 - ring) ** 1.4 * 0.9;
+    out.burstProgress = burst;
+    out.burstAlpha = burst >= 1 ? 0 : (1 - burst) ** 1.6;
+    out.burstScale = 0.6 + 1.8 * (1 - (1 - burst) * (1 - burst));
+    out.residual = 0.38 * scar * scar * (3 - 2 * scar);
+  }
+  function participantShape(participant, out = {}) {
+    const kind = String(participant?.kind ?? "").toLowerCase();
+    const vru = participant?.isVru === true || /ped|person|walker|child|runner|cycl|bike|scooter|moto/.test(kind);
+    const heavy = participant?.isHeavy === true || /bus|truck|lorry|van|trailer/.test(kind);
+    const width = Math.max(0.3, finiteOr(participant?.width, vru ? 0.55 : 1.85));
+    const length = Math.max(0.3, finiteOr(participant?.length, vru ? 0.5 : 4.4));
+    out.width = width;
+    out.length = length;
+    out.height = vru ? /cycl|bike|scooter|moto/.test(kind) ? 1.55 : 1.75 : heavy ? Math.max(2.9, width * 1.25) : 1.5;
+    out.morph = vru ? 0 : heavy ? 2 : 1;
+    out.vru = vru;
+    return out;
+  }
+  var shapeCache = /* @__PURE__ */ new WeakMap();
+  function shapeOf(participant) {
+    let shape2 = shapeCache.get(participant);
+    if (!shape2) {
+      shape2 = participantShape(participant, {});
+      shapeCache.set(participant, shape2);
+    }
+    return shape2;
+  }
+  var VEHICLE_SILHOUETTE_KINDS = Object.freeze(["suv", "king-long"]);
+  var SILHOUETTE_SPECS = Object.freeze({
+    suv: {
+      source: "createSuvModel",
+      create: () => createSuvModel({}),
+      shell: /clearcoat paint|anthracite (rigid )?cladding|upright glazing/i,
+      trimNames: /pillar|window-header|windshield-header|rear-window-header|roof-rail|roof-foot/,
+      wheel: /-tire$/
+    },
+    "king-long": {
+      source: "createKingLongModel",
+      create: () => createKingLongModel({}),
+      shell: /solid white enamel|hatch white enamel|smoke front side glass|passenger privacy glass|smoke windshield|dark hatch glass/i,
+      trimNames: /(?!)/,
+      wheel: /-tire$/
+    }
+  });
+  var SILHOUETTE_EXCLUDED_NAMES = /^cockpit-|^sensor-|^range-|mirror|steering|seat|bench|dash|headliner/;
+  var MIN_SILHOUETTE_PART_M = 0.1;
+  function visibleInHierarchy(object2) {
+    for (let o = object2; o; o = o.parent) if (o.visible === false) return false;
+    return true;
+  }
+  function insideWheel(object2) {
+    for (let o = object2.parent; o; o = o.parent) if (/^wheel-/.test(o.name)) return true;
+    return false;
+  }
+  function flipWinding(geometry) {
+    for (const name of ["position", "normal"]) {
+      const a = geometry.getAttribute(name);
+      const arr = a.array;
+      const stride = a.itemSize;
+      for (let v3 = 0; v3 + 2 < a.count; v3 += 3) {
+        for (let k = 0; k < stride; k++) {
+          const i1 = (v3 + 1) * stride + k;
+          const i2 = (v3 + 2) * stride + k;
+          const tmp2 = arr[i1];
+          arr[i1] = arr[i2];
+          arr[i2] = tmp2;
+        }
+      }
+    }
+  }
+  function selectSilhouetteMeshes(model, spec) {
+    model.root.updateMatrixWorld(true);
+    const box7 = new Box3();
+    const size2 = new Vector3();
+    const picked = [];
+    model.root.traverse((object2) => {
+      if (!object2.isMesh || !object2.geometry?.getAttribute("position") || !visibleInHierarchy(object2)) return;
+      if (insideWheel(object2)) {
+        if (spec.wheel.test(object2.name)) picked.push(object2);
+        return;
+      }
+      if (SILHOUETTE_EXCLUDED_NAMES.test(object2.name)) return;
+      if (!spec.shell.test(object2.material?.name ?? "") && !spec.trimNames.test(object2.name)) return;
+      box7.setFromObject(object2).getSize(size2);
+      if (Math.max(size2.x, size2.y, size2.z) < MIN_SILHOUETTE_PART_M) return;
+      picked.push(object2);
+    });
+    return picked;
+  }
+  function bakeMeshGeometry(mesh) {
+    const source = mesh.geometry;
+    const geometry = source.index ? source.toNonIndexed() : source.clone();
+    for (const name of Object.keys(geometry.attributes)) {
+      if (name !== "position" && name !== "normal") geometry.deleteAttribute(name);
+    }
+    geometry.clearGroups();
+    if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
+    geometry.applyMatrix4(mesh.matrixWorld);
+    if (mesh.matrixWorld.determinant() < 0) flipWinding(geometry);
+    return geometry;
+  }
+  function disposeModelResources(model) {
+    for (const group of Object.values(model.resources ?? {})) for (const resource of group) resource.dispose();
+  }
+  function buildVehicleSilhouette(kind) {
+    const spec = SILHOUETTE_SPECS[kind];
+    if (!spec) throw new Error(`unknown vehicle silhouette "${kind}" (expected ${VEHICLE_SILHOUETTE_KINDS.join(" | ")})`);
+    const model = spec.create();
+    try {
+      const meshes = selectSilhouetteMeshes(model, spec);
+      const parts = meshes.map(bakeMeshGeometry);
+      const geometry = mergeGeometries(parts, false);
+      for (const part of parts) part.dispose();
+      if (!geometry) throw new Error(`silhouette merge failed for "${kind}"`);
+      geometry.computeBoundingBox();
+      const { min, max } = geometry.boundingBox;
+      return {
+        kind,
+        source: spec.source,
+        geometry,
+        triangles: geometry.getAttribute("position").count / 3,
+        partCount: meshes.length,
+        partNames: meshes.map((m) => m.name),
+        bounds: { min: min.toArray(), max: max.toArray() },
+        lengthM: max.z - min.z,
+        widthM: max.x - min.x,
+        heightM: max.y - min.y
+      };
+    } finally {
+      disposeModelResources(model);
+    }
+  }
+  var silhouetteCache = /* @__PURE__ */ new Map();
+  function acquireSilhouette(kind) {
+    let entry2 = silhouetteCache.get(kind);
+    if (!entry2) {
+      entry2 = { ...buildVehicleSilhouette(kind), refs: 0 };
+      silhouetteCache.set(kind, entry2);
+    }
+    entry2.refs++;
+    return entry2;
+  }
+  function releaseSilhouette(kind) {
+    const entry2 = silhouetteCache.get(kind);
+    if (!entry2) return;
+    entry2.refs--;
+    if (entry2.refs <= 0) {
+      entry2.geometry.dispose();
+      silhouetteCache.delete(kind);
+    }
+  }
+  var GLSL_COMMON = (
+    /* glsl */
+    `
+float pfHash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float pfNoise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = pfHash13(i);
+  float n100 = pfHash13(i + vec3(1.0, 0.0, 0.0));
+  float n010 = pfHash13(i + vec3(0.0, 1.0, 0.0));
+  float n110 = pfHash13(i + vec3(1.0, 1.0, 0.0));
+  float n001 = pfHash13(i + vec3(0.0, 0.0, 1.0));
+  float n101 = pfHash13(i + vec3(1.0, 0.0, 1.0));
+  float n011 = pfHash13(i + vec3(0.0, 1.0, 1.0));
+  float n111 = pfHash13(i + vec3(1.0, 1.0, 1.0));
+  return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+             mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+`
+  );
+  var GLSL_DEPTH = (
+    /* glsl */
+    `
+precision highp sampler2D;
+uniform sampler2D uDepthTex;
+uniform float uHasDepth;
+uniform vec4 uDepthParams;
+uniform vec4 uViewport;
+float pfSceneLinearDepth(vec2 uv) {
+  float d = texture2D(uDepthTex, uv).x;
+  if (d >= 0.99999) return 1.0e9;
+  if (uDepthParams.z > 0.5) return mix(uDepthParams.x, uDepthParams.y, d);
+  float zNdc = d * 2.0 - 1.0;
+  float denom = max(uDepthParams.y + uDepthParams.x - zNdc * (uDepthParams.y - uDepthParams.x), 1.0e-5);
+  return (2.0 * uDepthParams.x * uDepthParams.y) / denom;
+}
+float pfOcclusion(float viewZ, float bias) {
+  if (uHasDepth < 0.5) return 0.0;
+  vec2 uv = (gl_FragCoord.xy - uViewport.xy) / max(uViewport.zw, vec2(1.0));
+  float scene = pfSceneLinearDepth(uv);
+  float soft = 0.14 + 0.006 * viewZ;
+  return smoothstep(bias, bias + soft, viewZ - scene);
+}
+`
+  );
+  var GHOST_VARYINGS = (
+    /* glsl */
+    `
+varying vec3 vWorldPos;
+varying vec3 vWorldN;
+varying vec3 vViewPos;
+varying vec3 vViewDirW;
+varying vec3 vLocal;
+varying vec4 vColor;
+varying vec4 vFx;
+varying vec4 vFx2;
+varying vec4 vFx3;
+`
+  );
+  var GHOST_ATTRIBUTES = (
+    /* glsl */
+    `
+attribute vec4 aColor;
+attribute vec4 aFx;
+attribute vec4 aFx2;
+attribute vec4 aFx3;
+uniform vec4 uCamera;
+`
+  );
+  var GHOST_VERTEX_TAIL = (
+    /* glsl */
+    `
+  vec4 world = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
+  mat3 im = mat3(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
+  mat3 mm = mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz);
+  vWorldPos = world.xyz;
+  vWorldN = normalize(mm * (im * localNormal));
+  vec4 mv = viewMatrix * world;
+  vViewPos = mv.xyz;
+  vViewDirW = uCamera.x > 0.5
+    ? normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]))
+    : normalize(cameraPosition - world.xyz);
+  vColor = aColor;
+  vFx = aFx;
+  vFx2 = aFx2;
+  vFx3 = aFx3;
+  gl_Position = projectionMatrix * mv;
+`
+  );
+  var GHOST_VERTEX = (
+    /* glsl */
+    `
+${GHOST_ATTRIBUTES}
+${GHOST_VARYINGS}
+${GLSL_COMMON}
+void main() {
+  float dissolve = aFx.x;
+  float seed = aFx.z;
+  float lift = dissolve * dissolve * (0.16 + 0.55 * pfNoise3(position * 1.35 + seed * 19.0));
+  vec3 localPos = position + vec3(0.0, lift, 0.0);
+  vec3 localNormal = normal;
+  vLocal = position;
+${GHOST_VERTEX_TAIL}
+}
+`
+  );
+  var REACTION_VERTEX = (
+    /* glsl */
+    `
+attribute vec4 aShape;
+${GHOST_ATTRIBUTES}
+${GHOST_VARYINGS}
+${GLSL_COMMON}
+void main() {
+  vec3 c = position;
+  vec3 unitPos;
+  vec3 unitNormal;
+  if (aShape.w < 0.5) {
+    vec3 dir = normalize(c);
+    float cap = 0.3;
+    float y = dir.y >= 0.0 ? (1.0 - cap) + dir.y * cap : cap + dir.y * cap;
+    unitPos = vec3(dir.x * 0.5, y, dir.z * 0.5);
+    unitNormal = dir;
+  } else {
+    const float R = 0.2;
+    vec3 q = c * 0.5;
+    vec3 inner = clamp(q, vec3(-(0.5 - R)), vec3(0.5 - R));
+    vec3 dd = q - inner;
+    unitNormal = normalize(dd);
+    unitPos = inner + unitNormal * R;
+    unitPos.y += 0.5;
+    if (aShape.w < 1.5) {
+      float roof = smoothstep(0.55, 1.0, unitPos.y);
+      unitPos.z *= mix(1.0, 0.62, roof);
+      unitPos.x *= mix(1.0, 0.88, roof);
+    }
+  }
+  vec3 localPos = unitPos * aShape.xyz;
+  vec3 localNormal = normalize(unitNormal / max(aShape.xyz, vec3(0.05)));
+  float dissolve = aFx.x;
+  float seed = aFx.z;
+  localPos.y += dissolve * dissolve * (0.12 + 0.4 * pfNoise3(localPos * 1.35 + seed * 19.0));
+  vLocal = localPos;
+${GHOST_VERTEX_TAIL}
+}
+`
+  );
+  var GHOST_FRAGMENT = (
+    /* glsl */
+    `
+${GLSL_DEPTH}
+uniform float uTime;
+uniform float uVivid;
+uniform float uCelSensorClean;
+${GHOST_VARYINGS}
+${GLSL_COMMON}
+void main() {
+  if (uCelSensorClean > 0.5) discard;
+  float kind = vFx.w;
+  bool aura = kind > 1.5;
+  float dissolve = vFx.x;
+  float solid = vFx.y;
+  float seed = vFx.z;
+  float shimmer = vFx2.x;
+  float emerge = vFx2.y;
+  float bias = vFx2.z;
+  float tealMix = vFx2.w;
+  float rimGain = vFx3.x;
+  float emberMix = vFx3.y;
+  float scanMix = vFx3.z;
+  float flash = vFx3.w;
+
+  float edgeGlow = 0.0;
+  float emberLife = 0.0;
+  if (dissolve > 0.001) {
+    float n = pfNoise3(vLocal * 2.1 + seed * 13.1) * 0.82 + (1.0 - clamp(vLocal.y / 2.2, 0.0, 1.0)) * 0.18;
+    float thr = dissolve * 1.14 - 0.08;
+    if (n < thr) discard;
+    edgeGlow = 1.0 - smoothstep(0.0, 0.10, n - thr);
+    emberLife = smoothstep(0.0, 0.12, dissolve) * (1.0 - smoothstep(0.72, 1.0, dissolve));
+  }
+  float sweepGlow = 0.0;
+  if (emerge < 0.999) {
+    float cut = emerge * 2.7 - vLocal.y;
+    if (cut < 0.0) discard;
+    sweepGlow = 1.0 - smoothstep(0.0, 0.24, cut);
+  }
+
+  vec3 N = normalize(vWorldN);
+  vec3 V = normalize(vViewDirW);
+  float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+  float fres = pow(1.0 - ndv, aura ? 2.7 : 2.2);
+
+  vec3 tint = vColor.rgb;
+  vec3 rimCol = mix(tint, vec3(1.0, 0.985, 0.94), 0.28 + 0.24 * solid);
+  rimCol = mix(rimCol, vec3(0.56, 0.82, 0.77), tealMix * 0.62 * smoothstep(0.08, 0.85, fres));
+  float roof = 0.8 + 0.2 * smoothstep(0.0, 1.9, vLocal.y);
+  vec3 body = tint * (0.78 + 0.22 * roof);
+  vec3 L = normalize(vec3(0.35, 0.82, 0.45));
+  float ndl = dot(N, L) * 0.5 + 0.5;
+  body *= mix(1.0, 0.62 + 0.55 * ndl, solid);
+  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 26.0) * solid * 0.35;
+  vec3 col = mix(body, rimCol, clamp(fres * 1.15, 0.0, 1.0)) + vec3(spec);
+  float a = mix(0.15, 0.66, solid) + fres * 0.95 * rimGain;
+
+  if (aura) {
+    float breathe = 0.9 + 0.1 * sin(uTime * 2.2);
+    a = (0.04 + fres) * breathe;
+    col = mix(tint, vec3(1.0, 0.97, 0.9), 0.3) * (0.9 + 0.35 * fres);
+  }
+  if (shimmer > 0.001) {
+    float band = sin(dot(vWorldPos, vec3(1.7, 2.6, 1.1)) * 1.9 - uTime * (2.4 + seed * 1.6) + seed * 6.2832);
+    float band2 = sin(vWorldPos.y * 9.0 + uTime * 3.1 + seed * 11.0);
+    a *= 1.0 + shimmer * (0.3 * band + 0.1 * band2);
+    col += tint * 0.22 * shimmer * (0.5 + 0.5 * band) * (0.35 + fres);
+  }
+  if (scanMix > 0.001) {
+    float scan = 0.5 + 0.5 * sin(vWorldPos.y * 31.0 - uTime * 1.9 + seed * 7.0 + vWorldPos.x * 0.7);
+    a *= 1.0 - scanMix * 0.22 * (1.0 - scan);
+  }
+
+  float opacity = vColor.a;
+  float aOut = clamp(a, 0.0, 1.0) * opacity;
+  float occ = pfOcclusion(-vViewPos.z, vFx2.z);
+  if (uHasDepth > 0.5) {
+    float xray = (0.05 + 0.15 * fres) * (0.55 + 0.45 * opacity);
+    aOut = mix(aOut, min(aOut, xray), occ);
+  } else {
+    aOut *= uDepthParams.w;
+  }
+
+  vec3 emberCol = mix(vec3(0.91, 0.36, 0.165), vec3(1.0, 0.74, 0.4), edgeGlow * 0.55);
+  vec3 edgeCol = mix(mix(tint, vec3(1.0), 0.5), emberCol, emberMix);
+  col = mix(col, edgeCol, edgeGlow);
+  float glow = edgeGlow * emberLife;
+  aOut = max(aOut, glow * 0.9 * (1.0 - 0.6 * occ));
+  vec3 add = edgeCol * glow * (0.2 + 0.45 * emberMix);
+  col = mix(col, vec3(1.0, 0.97, 0.88), sweepGlow * 0.7);
+  aOut = max(aOut, sweepGlow * 0.55 * min(1.0, opacity * 1.6));
+  col += tint * flash * 0.6;
+  aOut = clamp(aOut + flash * 0.18 * opacity, 0.0, 1.0);
+  col *= uVivid;
+  if (aOut < 0.003 && glow < 0.003) discard;
+  float dither = (pfHash13(vec3(gl_FragCoord.xy, uTime * 61.0)) - 0.5) / 255.0;
+  gl_FragColor = vec4(col * aOut + add + vec3(dither * aOut), aOut);
+}
+`
+  );
+  var TRAIL_VERTEX = (
+    /* glsl */
+    `
+#define PF_SLOTS ${MAX_GHOSTS}
+attribute vec4 aTrail;
+attribute vec2 aDir;
+uniform vec4 uSlotA[PF_SLOTS];
+uniform vec4 uSlotB[PF_SLOTS];
+uniform vec4 uSlotC[PF_SLOTS];
+uniform vec4 uPixel;
+varying vec4 vA;
+varying vec4 vB;
+varying vec4 vC;
+varying float vT;
+varying float vSide;
+varying vec3 vViewPos;
+void main() {
+  int slot = int(aTrail.z + 0.5);
+  vec4 A = uSlotA[slot];
+  vA = A;
+  vB = uSlotB[slot];
+  vC = uSlotC[slot];
+  vT = aTrail.x;
+  vSide = aTrail.y;
+  vec4 mv0 = viewMatrix * vec4(position, 1.0);
+  float dist = uPixel.z > 0.5 ? 1.0 : max(-mv0.z, 0.1);
+  float pxHalf = uPixel.y * 0.5 * uPixel.x * dist;
+  float halfW = max(0.05 * vC.z, pxHalf * (0.7 + 0.3 * vC.z));
+  vec3 p = position + vec3(aDir.x, 0.0, aDir.y) * aTrail.y * halfW;
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  vViewPos = mv.xyz;
+  gl_Position = A.a <= 0.002 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
+}
+`
+  );
+  var TRAIL_FRAGMENT = (
+    /* glsl */
+    `
+${GLSL_DEPTH}
+uniform float uVivid;
+uniform float uCelSensorClean;
+uniform vec4 uPixel;
+varying vec4 vA;
+varying vec4 vB;
+varying vec4 vC;
+varying float vT;
+varying float vSide;
+varying vec3 vViewPos;
+void main() {
+  if (uCelSensorClean > 0.5) discard;
+  float travelT = vB.x;
+  float startT = vB.y;
+  float dissolve = vB.z;
+  float solid = vB.w;
+  float shimmer = vC.x;
+  float seed = vC.y;
+  if (vT > travelT || vT < startT - 0.001) discard;
+  float span = max(travelT - startT, 0.25);
+  float u = clamp((vT - startT) / span, 0.0, 1.0);
+  float edgeGlow = 0.0;
+  if (dissolve > 0.001) {
+    float e = u - dissolve * 1.08;
+    if (e < 0.0) discard;
+    edgeGlow = 1.0 - smoothstep(0.0, 0.09, e);
+  }
+  float side = abs(vSide);
+  float soft = 1.0 - smoothstep(0.55, 1.0, side);
+  float core = 1.0 - smoothstep(0.0, 0.5, side);
+  float head = exp(-(travelT - vT) * 5.0);
+  float tail = mix(0.22, 1.0, smoothstep(0.0, 1.0, u));
+  float a = vA.a * soft * (0.42 + 0.55 * core) * tail + vA.a * head * 0.65 * soft;
+  if (shimmer > 0.001) {
+    float run = 0.5 + 0.5 * sin(vT * 15.0 - uPixel.w * 5.0 + seed * 6.2832);
+    a *= 1.0 - shimmer * 0.55 * (1.0 - run);
+  }
+  float pulse = solid * (0.5 + 0.5 * sin(vT * 9.0 - uPixel.w * 3.2)) * 0.3;
+  vec3 col = mix(vA.rgb, vec3(1.0, 0.98, 0.92), 0.22 * core + head * 0.35 + pulse);
+  col = mix(col, vec3(0.91, 0.36, 0.165), edgeGlow * vC.w);
+  a = max(a, edgeGlow * 0.8 * vA.a);
+  float occ = pfOcclusion(-vViewPos.z, 0.2);
+  a = uHasDepth > 0.5 ? mix(a, a * 0.22, occ) : a * uDepthParams.w;
+  a = clamp(a, 0.0, 1.0);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col * uVivid * a, a * 0.9);
+}
+`
+  );
+  var MARKER_VERTEX = (
+    /* glsl */
+    `
+attribute vec3 iPos;
+attribute vec4 iMark;
+attribute vec4 iTint;
+attribute vec2 iOrient;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+varying vec2 vCorner;
+varying vec4 vMark;
+varying vec4 vTint;
+varying vec3 vViewPos;
+void main() {
+  float type = iMark.x;
+  float r = iMark.z;
+  bool billboard = (type > 0.5 && type < 1.5) || (type > 4.5 && type < 5.5);
+  vec3 offset;
+  if (billboard) {
+    offset = (uCamRight * position.x + uCamUp * position.y) * r;
+  } else {
+    vec3 fwd = vec3(iOrient.x, 0.0, iOrient.y);
+    vec3 side = vec3(fwd.z, 0.0, -fwd.x);
+    offset = (side * position.x * iTint.w + fwd * position.y) * r;
+  }
+  vCorner = position.xy;
+  vMark = iMark;
+  vTint = iTint;
+  vec4 mv = viewMatrix * vec4(iPos + offset, 1.0);
+  vViewPos = mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}
+`
+  );
+  var MARKER_FRAGMENT = (
+    /* glsl */
+    `
+${GLSL_DEPTH}
+uniform float uVivid;
+uniform float uCelSensorClean;
+uniform vec4 uPixel;
+varying vec2 vCorner;
+varying vec4 vMark;
+varying vec4 vTint;
+varying vec3 vViewPos;
+float pfRing(float d, float r, float w) {
+  return 1.0 - smoothstep(0.0, w, abs(d - r));
+}
+void main() {
+  if (uCelSensorClean > 0.5) discard;
+  float type = vMark.x;
+  float prog = vMark.y;
+  float alpha = vMark.w;
+  vec2 c = vCorner;
+  float d = length(c);
+  if (d > 1.0) discard;
+  float a = 0.0;
+  float glowy = 0.0;
+  vec3 col = vTint.rgb;
+  if (type < 0.5) {
+    float glow = smoothstep(0.28, 0.66, d) * (1.0 - smoothstep(0.66, 1.0, d));
+    a = glow * 0.7 + (1.0 - smoothstep(0.0, 0.5, d)) * 0.1 + pfRing(d, 0.94, 0.03) * 0.16;
+  } else if (type < 1.5) {
+    float ang = atan(c.y, c.x + 1.0e-5);
+    float rays = pow(abs(cos(ang * 4.0 + 0.35)), 18.0) + 0.5 * pow(abs(cos(ang * 2.0 + 1.1)), 30.0);
+    float core = exp(-d * d * 16.0);
+    float fall = pow(1.0 - d, 1.7);
+    a = core + rays * fall * 0.85;
+    col = mix(col, vec3(1.0, 0.88, 0.76), core * 0.65);
+    glowy = 1.0;
+  } else if (type < 2.5) {
+    float radius = mix(0.14, 0.95, prog);
+    a = pfRing(d, radius, mix(0.07, 0.025, prog));
+    glowy = 0.6;
+  } else if (type < 3.5) {
+    float ang = atan(c.y, c.x + 1.0e-5);
+    float dash = 0.62 + 0.38 * sin(ang * 12.0 + uPixel.w * 0.9);
+    a = pfRing(d, 0.92, 0.055) * 0.62 * dash + (1.0 - smoothstep(0.0, 0.92, d)) * 0.07;
+  } else if (type < 4.5) {
+    float pulse = pfRing(d, mix(0.25, 0.95, prog), 0.06) * (1.0 - prog);
+    float node = pfRing(d, 0.32, 0.07) * 0.9 + (1.0 - smoothstep(0.0, 0.2, d)) * 0.9;
+    a = max(node * (0.55 + 0.45 * (1.0 - prog)), pulse);
+    glowy = 0.5;
+  } else if (type < 5.5) {
+    a = exp(-d * d * 7.0);
+    col = mix(col, vec3(1.0, 0.84, 0.55), exp(-d * d * 18.0) * 0.8);
+    glowy = 1.0;
+  } else if (type < 6.5) {
+    float fall = 1.0 - smoothstep(0.0, 1.0, d);
+    a = fall * fall * 0.42;
+  } else {
+    a = pfRing(d, 0.78, 0.07) * 0.8 + (1.0 - smoothstep(0.0, 0.5, d)) * 0.16;
+  }
+  float occ = pfOcclusion(-vViewPos.z, 0.35);
+  float vis = uHasDepth > 0.5 ? mix(1.0, 0.25, occ) : uDepthParams.w;
+  a = clamp(a * alpha * vis, 0.0, 1.0);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col * uVivid * a, a * (1.0 - 0.45 * glowy));
+}
+`
+  );
+  var CUBE_FACES = Object.freeze([
+    { n: [1, 0, 0], a: [0, 1, 0], b: [0, 0, 1] },
+    { n: [-1, 0, 0], a: [0, 0, 1], b: [0, 1, 0] },
+    { n: [0, 1, 0], a: [0, 0, 1], b: [1, 0, 0] },
+    { n: [0, -1, 0], a: [1, 0, 0], b: [0, 0, 1] },
+    { n: [0, 0, 1], a: [1, 0, 0], b: [0, 1, 0] },
+    { n: [0, 0, -1], a: [0, 1, 0], b: [1, 0, 0] }
+  ]);
+  function createCubeSurfaceGeometry(cells = 9) {
+    const side = cells + 1;
+    const positions = new Float32Array(CUBE_FACES.length * side * side * 3);
+    const indices = new Uint16Array(CUBE_FACES.length * cells * cells * 6);
+    let v3 = 0;
+    let k = 0;
+    CUBE_FACES.forEach((face, f) => {
+      const base = f * side * side;
+      for (let i = 0; i < side; i++) {
+        const u = Math.sin((2 * i / cells - 1) * Math.PI * 0.5);
+        for (let j = 0; j < side; j++) {
+          const w = Math.sin((2 * j / cells - 1) * Math.PI * 0.5);
+          positions[v3++] = face.n[0] + face.a[0] * u + face.b[0] * w;
+          positions[v3++] = face.n[1] + face.a[1] * u + face.b[1] * w;
+          positions[v3++] = face.n[2] + face.a[2] * u + face.b[2] * w;
+        }
+      }
+      for (let i = 0; i < cells; i++) {
+        for (let j = 0; j < cells; j++) {
+          const p00 = base + i * side + j;
+          const p10 = base + (i + 1) * side + j;
+          const p11 = base + (i + 1) * side + j + 1;
+          const p01 = base + i * side + j + 1;
+          indices[k++] = p00;
+          indices[k++] = p10;
+          indices[k++] = p11;
+          indices[k++] = p00;
+          indices[k++] = p11;
+          indices[k++] = p01;
+        }
+      }
+    });
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(positions, 3));
+    geometry.setIndex(new BufferAttribute(indices, 1));
+    return geometry;
+  }
+  function instancedAttribute(count2, size2) {
+    return new InstancedBufferAttribute(new Float32Array(count2 * size2), size2).setUsage(DynamicDrawUsage);
+  }
+  function createGhostAttributes(count2) {
+    return {
+      aColor: instancedAttribute(count2, 4),
+      aFx: instancedAttribute(count2, 4),
+      aFx2: instancedAttribute(count2, 4),
+      aFx3: instancedAttribute(count2, 4)
+    };
+  }
+  function attachAttributes(geometry, attrs) {
+    for (const [name, attribute] of Object.entries(attrs)) geometry.setAttribute(name, attribute);
+  }
+  function createOverlayMaterial(name, vertexShader, fragmentShader, uniforms, side) {
+    const material2 = new ShaderMaterial({
+      name: `parallel-futures-${name}`,
+      vertexShader,
+      fragmentShader,
+      uniforms,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      premultipliedAlpha: true,
+      side
+    });
+    material2.toneMapped = false;
+    material2.customProgramCacheKey = () => `parallel-futures-${name}-${PF_VIEW_VERSION}`;
+    return material2;
+  }
+  var noRaycast5 = () => {
+  };
+  var hash01 = (n) => {
+    const s = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  var stringSeed = (value) => {
+    let h = 2166136261;
+    const s = String(value);
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return (h >>> 0) % 100003 / 100003;
+  };
+  function buildSparkTable(seed) {
+    const table = new Float32Array(SPARK_COUNT * SPARK_STRIDE);
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const key3 = seed * 131.7 + i * 7.31;
+      const o = i * SPARK_STRIDE;
+      table[o] = hash01(key3 + 3.1) * 0.35;
+      table[o + 1] = 0.55 + 0.45 * hash01(key3 + 4.7);
+      table[o + 2] = (hash01(key3 + 1.3) - 0.5) * 1.5;
+      table[o + 3] = (hash01(key3 + 2.9) - 0.5) * 3.4;
+      table[o + 4] = hash01(key3 + 6.1) * 6.283;
+      table[o + 5] = 0.6 + 0.9 * hash01(key3 + 5.3);
+      table[o + 6] = 0.25 + hash01(key3 + 0.7) * 1.35;
+      table[o + 7] = 0.07 + 0.07 * hash01(key3 + 8.3);
+    }
+    return table;
+  }
+  var _viewport = new Vector4();
+  var _poseA = { query: 0.5 };
+  var _poseB = { query: 0.5 };
+  var _poseC = { query: 0.5 };
+  var _flare = {};
+  var EMPTY3 = Object.freeze({});
+  var EMPTY_LIST = Object.freeze([]);
+  var EMPTY_MAP = /* @__PURE__ */ new Map();
+  var EMPTY_PREP = Object.freeze({
+    trace: null,
+    candidates: void 0,
+    candidateCount: -1,
+    traceId: void 0,
+    selectedId: void 0,
+    tick: void 0,
+    schema: void 0,
+    version: void 0,
+    ok: false,
+    reason: null,
+    slotById: EMPTY_MAP,
+    hasElevation: false,
+    skipped: EMPTY_LIST,
+    count: 0
+  });
+  var GH = {
+    kind: 0,
+    owner: 0,
+    x: NaN,
+    y: NaN,
+    z: NaN,
+    yaw: NaN,
+    pitch: NaN,
+    scale: NaN,
+    r: NaN,
+    g: NaN,
+    b: NaN,
+    alpha: NaN,
+    dissolve: NaN,
+    solid: NaN,
+    seed: NaN,
+    shimmer: NaN,
+    emerge: NaN,
+    bias: NaN,
+    teal: NaN,
+    rim: NaN,
+    ember: NaN,
+    scan: NaN,
+    flash: NaN
+  };
+  var MK = { type: 0, x: NaN, y: NaN, z: NaN, radius: NaN, progress: NaN, alpha: NaN, r: NaN, g: NaN, b: NaN, aspect: NaN, ox: NaN, oz: NaN };
+  var RC = { x: NaN, y: NaN, z: NaN, yaw: NaN, pitch: 0, scale: 1, r: NaN, g: NaN, b: NaN, alpha: NaN, seed: NaN };
+  function writePoseMatrix(out, offset3, d) {
+    const sy = Math.sin(d.yaw);
+    const cy = Math.cos(d.yaw);
+    const sp = Math.sin(d.pitch);
+    const cp = Math.cos(d.pitch);
+    const k = d.scale;
+    out[offset3] = cy * k;
+    out[offset3 + 1] = 0;
+    out[offset3 + 2] = -sy * k;
+    out[offset3 + 3] = 0;
+    out[offset3 + 4] = sy * sp * k;
+    out[offset3 + 5] = cp * k;
+    out[offset3 + 6] = cy * sp * k;
+    out[offset3 + 7] = 0;
+    out[offset3 + 8] = sy * cp * k;
+    out[offset3 + 9] = -sp * k;
+    out[offset3 + 10] = cy * cp * k;
+    out[offset3 + 11] = 0;
+    out[offset3 + 12] = d.x;
+    out[offset3 + 13] = d.y;
+    out[offset3 + 14] = d.z;
+    out[offset3 + 15] = 1;
+  }
+  function createSlot(index) {
+    return {
+      index,
+      used: false,
+      id: "",
+      candidate: null,
+      verdict: "unexplored",
+      ego: null,
+      trajectory: "none",
+      tEnd: 0,
+      parentSlot: -1,
+      branch: null,
+      seed: 0,
+      trailStart: 0,
+      trailVerts: 0,
+      gyTrack: null,
+      pitchTrack: null,
+      sparks: null,
+      flat: null,
+      collisionGy: 0,
+      fc: null,
+      fcFrame: -1,
+      vs: {
+        id: "",
+        verdict: "unexplored",
+        shown: "exploring",
+        revealed: false,
+        selected: false,
+        colorHex: PF_PALETTE.exploring,
+        color: PF_PALETTE.exploring,
+        emberHex: PF_PALETTE.rejectedEmber,
+        r: 1,
+        g: 1,
+        b: 1,
+        tr: 1,
+        tg: 1,
+        tb: 1,
+        opacity: 0,
+        solidity: 0,
+        coverage: 0,
+        dissolve: 0,
+        highlight: 0,
+        emerge: 0,
+        shimmer: 0,
+        tealMix: 0,
+        rim: 1,
+        ember: 0,
+        scan: 0,
+        echo: 0,
+        flash: 0,
+        drawn: false
+      },
+      cr: 1,
+      cg: 1,
+      cb: 1,
+      blend: 0,
+      lastTimeS: NaN,
+      travelT: 0,
+      gate: 1,
+      activeTrailStart: 0,
+      effOpacity: 0,
+      drawnMain: false,
+      branchActive: false,
+      share: 1,
+      x: 0,
+      y: 0,
+      z: 0,
+      heading: 0,
+      speed: 0,
+      segment: 0,
+      gy: 0,
+      tpitch: 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      rheading: 0,
+      rpitch: 0,
+      density: 0,
+      flareStartS: NaN,
+      dissolveStartS: NaN,
+      splitStartS: NaN
+    };
+  }
+  function resetSlotTemporal(slot) {
+    slot.cr = 1;
+    slot.cg = 1;
+    slot.cb = 1;
+    slot.blend = 0;
+    slot.lastTimeS = NaN;
+    slot.flareStartS = NaN;
+    slot.dissolveStartS = NaN;
+    slot.splitStartS = NaN;
+    slot.fc = null;
+    slot.fcFrame = -1;
+    slot.drawnMain = false;
+  }
+  function createParallelFuturesView(options2 = {}) {
+    const maxGhosts = Math.max(1, Math.min(MAX_GHOSTS, Math.floor(finiteOr(options2.maxGhosts, MAX_GHOSTS))));
+    const scene = new Scene();
+    scene.name = "parallel-futures-overlay";
+    scene.visible = false;
+    const depthFallback = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat);
+    depthFallback.needsUpdate = true;
+    const NO_DEPTH_OPACITY = 0.62;
+    const U = {
+      uTime: { value: 0 },
+      uVivid: { value: 1 },
+      uCelSensorClean: CEL_GLOBAL_UNIFORMS.uCelSensorClean,
+      uDepthTex: { value: depthFallback },
+      uHasDepth: { value: 0 },
+      uDepthParams: { value: new Vector4(0.1, 1500, 0, NO_DEPTH_OPACITY) },
+      uViewport: { value: new Vector4(0, 0, 1, 1) },
+      uCamera: { value: new Vector4(0, 0, 0, 0) },
+      uCamRight: { value: new Vector3(1, 0, 0) },
+      uCamUp: { value: new Vector3(0, 1, 0) },
+      uPixel: { value: new Vector4(1e-3, 2.4, 0, 0) }
+    };
+    const slotA = new Float32Array(MAX_GHOSTS * 4);
+    const slotB = new Float32Array(MAX_GHOSTS * 4);
+    const slotC = new Float32Array(MAX_GHOSTS * 4);
+    const ghostAttrs = createGhostAttributes(MAX_INSTANCES);
+    const placeholder = new BufferGeometry();
+    placeholder.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+    placeholder.setAttribute("normal", new BufferAttribute(new Float32Array(9), 3));
+    attachAttributes(placeholder, ghostAttrs);
+    const ghostMaterial = createOverlayMaterial("ghost", GHOST_VERTEX, GHOST_FRAGMENT, { ...U }, FrontSide);
+    const ghostMesh = new InstancedMesh(placeholder, ghostMaterial, MAX_INSTANCES);
+    ghostMesh.name = "parallel-futures-ghosts";
+    ghostMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    ghostMesh.count = 0;
+    ghostMesh.visible = false;
+    ghostMesh.frustumCulled = false;
+    ghostMesh.renderOrder = 40;
+    ghostMesh.raycast = noRaycast5;
+    const reactionAttrs = { aShape: instancedAttribute(MAX_REACTIONS, 4), ...createGhostAttributes(MAX_REACTIONS) };
+    const reactionAttrList = Object.values(reactionAttrs);
+    const ghostAttrList = Object.values(ghostAttrs);
+    const reactionGeometry = createCubeSurfaceGeometry(9);
+    attachAttributes(reactionGeometry, reactionAttrs);
+    const reactionMaterial = createOverlayMaterial("reaction", REACTION_VERTEX, GHOST_FRAGMENT, { ...U }, FrontSide);
+    const reactionMesh = new InstancedMesh(reactionGeometry, reactionMaterial, MAX_REACTIONS);
+    reactionMesh.name = "parallel-futures-reactions";
+    reactionMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    reactionMesh.count = 0;
+    reactionMesh.visible = false;
+    reactionMesh.frustumCulled = false;
+    reactionMesh.renderOrder = 30;
+    reactionMesh.raycast = noRaycast5;
+    const trailGeometry = new BufferGeometry();
+    const tPos = new BufferAttribute(new Float32Array(MAX_TRAIL_VERTS * 3), 3).setUsage(DynamicDrawUsage);
+    const tTrail = new BufferAttribute(new Float32Array(MAX_TRAIL_VERTS * 4), 4).setUsage(DynamicDrawUsage);
+    const tDir = new BufferAttribute(new Float32Array(MAX_TRAIL_VERTS * 2), 2).setUsage(DynamicDrawUsage);
+    const tIndex = new BufferAttribute(new Uint16Array(MAX_TRAIL_INDICES), 1).setUsage(DynamicDrawUsage);
+    trailGeometry.setAttribute("position", tPos);
+    trailGeometry.setAttribute("aTrail", tTrail);
+    trailGeometry.setAttribute("aDir", tDir);
+    trailGeometry.setIndex(tIndex);
+    trailGeometry.setDrawRange(0, 0);
+    const trailMaterial = createOverlayMaterial(
+      "trail",
+      TRAIL_VERTEX,
+      TRAIL_FRAGMENT,
+      { ...U, uSlotA: { value: slotA }, uSlotB: { value: slotB }, uSlotC: { value: slotC } },
+      DoubleSide
+    );
+    const trailMesh = new Mesh(trailGeometry, trailMaterial);
+    trailMesh.name = "parallel-futures-trails";
+    trailMesh.visible = false;
+    trailMesh.frustumCulled = false;
+    trailMesh.renderOrder = 10;
+    trailMesh.raycast = noRaycast5;
+    const markerGeometry = new InstancedBufferGeometry();
+    markerGeometry.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    markerGeometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const mPos = instancedAttribute(MAX_MARKERS, 3);
+    const mMark = instancedAttribute(MAX_MARKERS, 4);
+    const mTint = instancedAttribute(MAX_MARKERS, 4);
+    const mOrient = instancedAttribute(MAX_MARKERS, 2);
+    markerGeometry.setAttribute("iPos", mPos);
+    markerGeometry.setAttribute("iMark", mMark);
+    markerGeometry.setAttribute("iTint", mTint);
+    markerGeometry.setAttribute("iOrient", mOrient);
+    markerGeometry.instanceCount = 0;
+    const markerMaterial = createOverlayMaterial("marker", MARKER_VERTEX, MARKER_FRAGMENT, { ...U }, DoubleSide);
+    const markerMesh = new Mesh(markerGeometry, markerMaterial);
+    markerMesh.name = "parallel-futures-markers";
+    markerMesh.visible = false;
+    markerMesh.frustumCulled = false;
+    markerMesh.renderOrder = 20;
+    markerMesh.raycast = noRaycast5;
+    scene.add(trailMesh, markerMesh, reactionMesh, ghostMesh);
+    const meshes = [trailMesh, markerMesh, reactionMesh, ghostMesh];
+    const materials = [ghostMaterial, reactionMaterial, trailMaterial, markerMaterial];
+    const syncRenderUniforms = (renderer2, _scene, camera2) => {
+      viewportSynced = true;
+      renderer2.getCurrentViewport(_viewport);
+      U.uViewport.value.copy(_viewport);
+      const ortho = camera2.isOrthographicCamera === true;
+      U.uCamera.value.x = ortho ? 1 : 0;
+      const e = camera2.matrixWorld.elements;
+      U.uCamRight.value.set(e[0], e[1], e[2]);
+      U.uCamUp.value.set(e[4], e[5], e[6]);
+      U.uPixel.value.x = 2 / (Math.abs(camera2.projectionMatrix.elements[5]) * Math.max(1, _viewport.w));
+      U.uPixel.value.z = ortho ? 1 : 0;
+    };
+    for (const mesh of meshes) mesh.onBeforeRender = syncRenderUniforms;
+    const slots = Array.from({ length: maxGhosts }, (_, i) => createSlot(i));
+    const orderList = new Int16Array(maxGhosts);
+    const posed = new Int16Array(maxGhosts);
+    const drawnSlots = new Int16Array(MAX_INSTANCES);
+    const drawnIds = [];
+    const unknownIds = [];
+    const skippedIds = [];
+    const duplicateIds = [];
+    const context = { selectedId: null, mode: "cinematic", profile: modeProfile("cinematic"), revealBlend: 0, reducedMotion: false };
+    const diag = {
+      lastRejectReason: null,
+      lastRejectedTraceId: null,
+      rejectCount: 0,
+      lastTraceId: null,
+      phase: "idle",
+      mode: "cinematic",
+      selectedId: null,
+      frames: 0,
+      auraIntensity: 0,
+      aura: null,
+      trailActive: 0,
+      skippedByCapacity: [],
+      depthAware: false,
+      drawCalls: 0,
+      collisionFlares: 0,
+      branchNodes: 0,
+      embers: 0,
+      reactionRings: 0,
+      reactionPositions: []
+    };
+    const iMat = new Float32Array(MAX_INSTANCES * 16);
+    const iCol = new Float32Array(MAX_INSTANCES * 4);
+    const iFx = new Float32Array(MAX_INSTANCES * 4);
+    const iFx2 = new Float32Array(MAX_INSTANCES * 4);
+    const iFx3 = new Float32Array(MAX_INSTANCES * 4);
+    const iDist = new Float32Array(MAX_INSTANCES);
+    const iOwner = new Int16Array(MAX_INSTANCES);
+    const iKind = new Uint8Array(MAX_INSTANCES);
+    const sortOrder = new Int16Array(MAX_INSTANCES);
+    const finalOwner = new Int16Array(MAX_INSTANCES);
+    const finalKind = new Uint8Array(MAX_INSTANCES);
+    const cx = new Float32Array(MAX_TRAIL_CENTRES);
+    const cz = new Float32Array(MAX_TRAIL_CENTRES);
+    const ct = new Float32Array(MAX_TRAIL_CENTRES);
+    const cg = new Float32Array(MAX_TRAIL_CENTRES);
+    const pick2 = new Int32Array(MAX_TRAIL_SAMPLES + 2);
+    let disposed = false;
+    let frameNo = 0;
+    let silhouette = null;
+    let silhouetteKind = null;
+    let instanceBudget = MAX_INSTANCES;
+    let hasDepth = false;
+    let viewportSynced = false;
+    let instCount = 0;
+    let echoCount = 0;
+    let reactionCount = 0;
+    let markerCount = 0;
+    let trailDrawn = 0;
+    let trailIndexCount = 0;
+    let frameSlotCount = 0;
+    let drawnCount = 0;
+    const lastCamera = { x: NaN, y: NaN, z: NaN };
+    const auraInfo = { x: 0, z: 0, heading: 0, intensity: 0 };
+    const egoCache = { has: void 0, x: NaN, z: NaN, h: NaN, gy: 0, pitch: 0 };
+    let participantTracks = /* @__PURE__ */ new WeakMap();
+    let groundElevationAt = null;
+    const reactionInfo = Array.from({ length: MAX_REACTIONS }, () => ({ candidateId: "", trackId: "", branch: "", x: 0, z: 0, nominal: false, hit: false }));
+    let prepCache = EMPTY_PREP;
+    function reject(reason, traceId) {
+      diag.lastRejectReason = reason;
+      diag.lastRejectedTraceId = traceId ?? null;
+      diag.rejectCount++;
+    }
+    function ensureSilhouette(kind = silhouetteKind ?? options2.vehicle ?? "suv") {
+      if (silhouette && silhouetteKind === kind) return;
+      const next = acquireSilhouette(kind);
+      const previous = silhouette;
+      const previousKind = silhouetteKind;
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", next.geometry.getAttribute("position"));
+      geometry.setAttribute("normal", next.geometry.getAttribute("normal"));
+      attachAttributes(geometry, ghostAttrs);
+      const old = ghostMesh.geometry;
+      ghostMesh.geometry = geometry;
+      if (old !== placeholder) old.dispose();
+      silhouette = next;
+      silhouetteKind = kind;
+      instanceBudget = Math.max(24, Math.min(MAX_INSTANCES, Math.floor(TRIANGLE_BUDGET / Math.max(1, next.triangles))));
+      if (previous) releaseSilhouette(previousKind);
+    }
+    function buildSlots(trace) {
+      const candidates2 = trace.candidates;
+      const init = trace.initialState.ego;
+      const initialSample = [{ t: 0, x: init.x, z: init.z, heading: init.heading, speed: init.speed, segment: 0 }];
+      let picks = candidates2.map((_, i) => i);
+      const skipped = [];
+      if (picks.length > maxGhosts) {
+        const priority = (c) => c.id === trace.selectedId ? 0 : c.status === "evaluated" ? 1 + (c.evaluationOrder ?? 0) * 1e-3 : 3;
+        const ranked = picks.slice().sort((a, b) => priority(candidates2[a]) - priority(candidates2[b]) || a - b);
+        const keep = new Set(ranked.slice(0, maxGhosts));
+        for (const i of picks) if (!keep.has(i)) skipped.push(candidates2[i].id);
+        picks = picks.filter((i) => keep.has(i));
+      }
+      const slotById = /* @__PURE__ */ new Map();
+      picks.forEach((candidateIndex, k) => {
+        const c = candidates2[candidateIndex];
+        const slot = slots[k];
+        resetSlotTemporal(slot);
+        slot.used = true;
+        slot.id = c.id;
+        slot.candidate = c;
+        slot.verdict = displayVerdict(c);
+        slot.seed = stringSeed(c.id);
+        const usable = Array.isArray(c.predictedEgo) && c.predictedEgo.length >= 2;
+        slot.ego = usable ? c.predictedEgo : initialSample;
+        slot.trajectory = usable ? "predictedEgo" : "initial-state-only";
+        slot.tEnd = slot.ego[slot.ego.length - 1].t;
+        slot.flat = flattenTrack(slot.ego);
+        if (!slot.gyTrack || slot.gyTrack.length !== slot.ego.length) {
+          slot.gyTrack = new Float32Array(slot.ego.length);
+          slot.pitchTrack = new Float32Array(slot.ego.length);
+        }
+        slot.sparks = buildSparkTable(slot.seed);
+        slot.parentSlot = -1;
+        slot.branch = null;
+        slotById.set(c.id, k);
+      });
+      for (let k = 0; k < picks.length; k++) {
+        const slot = slots[k];
+        const c = slot.candidate;
+        const parentIndex = c.parentId != null ? slotById.get(c.parentId) : void 0;
+        if (parentIndex === void 0) continue;
+        slot.parentSlot = parentIndex;
+        const parent = slots[parentIndex];
+        if (c.depth > 0 && slot.trajectory === "predictedEgo" && parent.trajectory === "predictedEgo") {
+          slot.branch = computeBranchOrigin(c, parent.candidate);
+        }
+      }
+      for (let k = picks.length; k < slots.length; k++) {
+        slots[k].used = false;
+        slots[k].candidate = null;
+        slots[k].ego = null;
+        slots[k].trajectory = "none";
+        slots[k].branch = null;
+        slots[k].trailVerts = 0;
+      }
+      return { slotById, skipped, count: picks.length };
+    }
+    function groundHeight(elevationAt, x, z) {
+      if (!elevationAt) return 0;
+      const e = elevationAt(x, z);
+      return Number.isFinite(e) ? e : 0;
+    }
+    function computeGround(elevationAt) {
+      for (const slot of slots) {
+        if (!slot.used) continue;
+        const samples = slot.ego;
+        const n = samples.length;
+        const gy = slot.gyTrack;
+        const pitch = slot.pitchTrack;
+        for (let i = 0; i < n; i++) gy[i] = groundHeight(elevationAt, samples[i].x, samples[i].z);
+        let held = 0;
+        for (let i = 0; i < n; i++) {
+          const a = i > 0 ? i - 1 : 0;
+          const b = i < n - 1 ? i + 1 : n - 1;
+          const dx = samples[b].x - samples[a].x;
+          const dz = samples[b].z - samples[a].z;
+          const run = Math.sqrt(dx * dx + dz * dz);
+          if (run > 0.3) {
+            const p = -Math.atan2(gy[b] - gy[a], run);
+            held = p > MAX_GHOST_PITCH ? MAX_GHOST_PITCH : p < -MAX_GHOST_PITCH ? -MAX_GHOST_PITCH : p;
+          }
+          pitch[i] = held;
+        }
+        const hit = slot.candidate.predictedCollision;
+        slot.collisionGy = hit ? groundHeight(elevationAt, hit.x, hit.z) : 0;
+        if (slot.branch) slot.branch.gy = groundHeight(elevationAt, slot.branch.x, slot.branch.z);
+      }
+      participantTracks = /* @__PURE__ */ new WeakMap();
+      groundElevationAt = elevationAt;
+    }
+    function participantTrack(points) {
+      let entry2 = participantTracks.get(points);
+      if (!entry2) {
+        const gy = groundElevationAt === null ? null : new Float32Array(points.length);
+        if (gy !== null) for (let i = 0; i < points.length; i++) gy[i] = groundHeight(groundElevationAt, points[i].x, points[i].z);
+        entry2 = { flat: flattenTrack(points), gy };
+        participantTracks.set(points, entry2);
+      }
+      return entry2;
+    }
+    function egoGround(elevationAt, x, z, heading2) {
+      const c = egoCache;
+      const has = elevationAt !== null;
+      if (c.has === has && c.x === x && c.z === z && c.h === heading2) return c;
+      c.has = has;
+      c.x = x;
+      c.z = z;
+      c.h = heading2;
+      if (!has) {
+        c.gy = 0;
+        c.pitch = 0;
+        return c;
+      }
+      const sx = Math.sin(heading2) * 1.3;
+      const sz = Math.cos(heading2) * 1.3;
+      c.gy = groundHeight(elevationAt, x, z);
+      const p = -Math.atan2(groundHeight(elevationAt, x + sx, z + sz) - groundHeight(elevationAt, x - sx, z - sz), 2.6);
+      c.pitch = p > MAX_GHOST_PITCH ? MAX_GHOST_PITCH : p < -MAX_GHOST_PITCH ? -MAX_GHOST_PITCH : p;
+      return c;
+    }
+    function buildTrails() {
+      let vertex2 = 0;
+      let index = 0;
+      for (const slot of slots) {
+        slot.trailVerts = 0;
+        if (!slot.used || slot.trajectory !== "predictedEgo") continue;
+        const samples = slot.ego;
+        const gyTrack = slot.gyTrack;
+        const n = samples.length;
+        const stride = Math.max(1, Math.ceil((n - 1) / (MAX_TRAIL_SAMPLES - 1)));
+        let m = 0;
+        for (let i = 0; i < n; i += stride) pick2[m++] = i;
+        if (pick2[m - 1] !== n - 1) pick2[m++] = n - 1;
+        let c = 0;
+        for (let q = 0; q < m; q++) {
+          const a = samples[pick2[q]];
+          cx[c] = a.x;
+          cz[c] = a.z;
+          ct[c] = a.t;
+          cg[c] = gyTrack[pick2[q]];
+          c++;
+          if (q < m - 1) {
+            const b = samples[pick2[q + 1]];
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const len = Math.sqrt(dx * dx + dz * dz);
+            const headed = Number.isFinite(a.heading) && Number.isFinite(b.heading);
+            cx[c] = 0.5 * (a.x + b.x) + (headed ? 0.125 * len * (Math.sin(a.heading) - Math.sin(b.heading)) : 0);
+            cz[c] = 0.5 * (a.z + b.z) + (headed ? 0.125 * len * (Math.cos(a.heading) - Math.cos(b.heading)) : 0);
+            ct[c] = 0.5 * (a.t + b.t);
+            cg[c] = 0.5 * (gyTrack[pick2[q]] + gyTrack[pick2[q + 1]]);
+            c++;
+          }
+        }
+        let nx = 1;
+        let nz = 0;
+        const base = vertex2;
+        for (let i = 0; i < c; i++) {
+          const a = Math.max(0, i - 1);
+          const b = Math.min(c - 1, i + 1);
+          const dx = cx[b] - cx[a];
+          const dz = cz[b] - cz[a];
+          const len = Math.sqrt(dx * dx + dz * dz);
+          if (len > 1e-4) {
+            nx = dz / len;
+            nz = -dx / len;
+          }
+          const y = cg[i] + TRAIL_LIFT_M;
+          for (let side = -1; side <= 1; side += 2) {
+            tPos.array[vertex2 * 3] = cx[i];
+            tPos.array[vertex2 * 3 + 1] = y;
+            tPos.array[vertex2 * 3 + 2] = cz[i];
+            tTrail.array[vertex2 * 4] = ct[i];
+            tTrail.array[vertex2 * 4 + 1] = side;
+            tTrail.array[vertex2 * 4 + 2] = slot.index;
+            tTrail.array[vertex2 * 4 + 3] = 0;
+            tDir.array[vertex2 * 2] = nx;
+            tDir.array[vertex2 * 2 + 1] = nz;
+            vertex2++;
+          }
+        }
+        for (let i = 0; i < c - 1; i++) {
+          const v0 = base + i * 2;
+          tIndex.array[index++] = v0;
+          tIndex.array[index++] = v0 + 1;
+          tIndex.array[index++] = v0 + 2;
+          tIndex.array[index++] = v0 + 1;
+          tIndex.array[index++] = v0 + 3;
+          tIndex.array[index++] = v0 + 2;
+        }
+        slot.trailVerts = vertex2 - base;
+      }
+      trailIndexCount = index;
+      trailGeometry.setDrawRange(0, index);
+      tPos.needsUpdate = true;
+      tTrail.needsUpdate = true;
+      tDir.needsUpdate = true;
+      tIndex.needsUpdate = true;
+    }
+    function prepare(trace, elevationAt) {
+      const hasElevation = elevationAt !== null;
+      const cache = prepCache;
+      if (cache.trace === trace && cache.candidates === trace.candidates && cache.candidateCount === trace.candidates?.length && cache.traceId === trace.traceId && cache.selectedId === trace.selectedId && cache.tick === trace.tick && cache.schema === trace.schema && cache.version === trace.version) {
+        if (!cache.ok) {
+          diag.lastRejectReason = cache.reason;
+          return null;
+        }
+        if (cache.hasElevation !== hasElevation) {
+          computeGround(elevationAt);
+          buildTrails();
+          cache.hasElevation = hasElevation;
+        }
+        return cache;
+      }
+      let result;
+      try {
+        result = validatePlanningTrace(trace);
+      } catch (error) {
+        result = { ok: false, errors: [`validator threw: ${error?.message ?? error}`] };
+      }
+      const next = {
+        trace,
+        candidates: trace?.candidates,
+        candidateCount: trace?.candidates?.length,
+        traceId: trace?.traceId,
+        selectedId: trace?.selectedId,
+        tick: trace?.tick,
+        schema: trace?.schema,
+        version: trace?.version,
+        ok: false,
+        reason: null,
+        slotById: EMPTY_MAP,
+        hasElevation,
+        skipped: EMPTY_LIST,
+        count: 0
+      };
+      prepCache = next;
+      if (!result.ok) {
+        next.reason = `invalid planning trace (${result.errors.length} error${result.errors.length === 1 ? "" : "s"}): ${result.errors.slice(0, 4).join("; ")}`;
+        reject(next.reason, trace?.traceId);
+        return null;
+      }
+      const built = buildSlots(trace);
+      next.ok = true;
+      next.slotById = built.slotById;
+      next.skipped = built.skipped;
+      next.count = built.count;
+      computeGround(elevationAt);
+      buildTrails();
+      diag.lastRejectReason = null;
+      diag.lastTraceId = trace.traceId;
+      diag.skippedByCapacity = built.skipped;
+      return next;
+    }
+    function pushGhost() {
+      if (instCount >= instanceBudget) return -1;
+      const i = instCount++;
+      const g = GH;
+      writePoseMatrix(iMat, i * 16, g);
+      iCol[i * 4] = g.r;
+      iCol[i * 4 + 1] = g.g;
+      iCol[i * 4 + 2] = g.b;
+      iCol[i * 4 + 3] = g.alpha;
+      iFx[i * 4] = g.dissolve;
+      iFx[i * 4 + 1] = g.solid;
+      iFx[i * 4 + 2] = g.seed;
+      iFx[i * 4 + 3] = g.kind;
+      iFx2[i * 4] = g.shimmer;
+      iFx2[i * 4 + 1] = g.emerge;
+      iFx2[i * 4 + 2] = g.bias;
+      iFx2[i * 4 + 3] = g.teal;
+      iFx3[i * 4] = g.rim;
+      iFx3[i * 4 + 1] = g.ember;
+      iFx3[i * 4 + 2] = g.scan;
+      iFx3[i * 4 + 3] = g.flash;
+      const dx = g.x - lastCamera.x;
+      const dy = g.y - lastCamera.y;
+      const dz = g.z - lastCamera.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      iDist[i] = g.kind === 2 ? -1 : d2 === d2 ? d2 : 0;
+      iOwner[i] = g.owner;
+      iKind[i] = g.kind;
+      return i;
+    }
+    function ghost(kind, owner) {
+      const g = GH;
+      g.kind = kind;
+      g.owner = owner;
+      g.scale = 1;
+      g.pitch = 0;
+      g.dissolve = 0;
+      g.solid = 0;
+      g.seed = 0;
+      g.shimmer = 0;
+      g.emerge = 1;
+      g.bias = 0.15;
+      g.teal = 0;
+      g.rim = 1;
+      g.ember = 0;
+      g.scan = 0;
+      g.flash = 0;
+      return g;
+    }
+    function pushMarker() {
+      const m = MK;
+      if (markerCount >= MAX_MARKERS || !(m.alpha > 3e-3)) return false;
+      const i = markerCount++;
+      mPos.array[i * 3] = m.x;
+      mPos.array[i * 3 + 1] = m.y;
+      mPos.array[i * 3 + 2] = m.z;
+      mMark.array[i * 4] = m.type;
+      mMark.array[i * 4 + 1] = m.progress;
+      mMark.array[i * 4 + 2] = m.radius;
+      mMark.array[i * 4 + 3] = m.alpha < 1 ? m.alpha : 1;
+      mTint.array[i * 4] = m.r;
+      mTint.array[i * 4 + 1] = m.g;
+      mTint.array[i * 4 + 2] = m.b;
+      mTint.array[i * 4 + 3] = m.aspect;
+      mOrient.array[i * 2] = m.ox;
+      mOrient.array[i * 2 + 1] = m.oz;
+      return true;
+    }
+    function marker(type) {
+      MK.type = type;
+      MK.progress = 0;
+      MK.aspect = 1;
+      MK.ox = 0;
+      MK.oz = 1;
+      return MK;
+    }
+    function pushReaction(shape2) {
+      const d = RC;
+      if (reactionCount >= MAX_REACTIONS || !(d.alpha > 3e-3)) return false;
+      const i = reactionCount++;
+      writePoseMatrix(reactionMesh.instanceMatrix.array, i * 16, d);
+      const sa = reactionAttrs.aShape.array;
+      sa[i * 4] = shape2.width;
+      sa[i * 4 + 1] = shape2.height;
+      sa[i * 4 + 2] = shape2.length;
+      sa[i * 4 + 3] = shape2.morph;
+      const col = reactionAttrs.aColor.array;
+      col[i * 4] = d.r;
+      col[i * 4 + 1] = d.g;
+      col[i * 4 + 2] = d.b;
+      col[i * 4 + 3] = d.alpha;
+      const fx = reactionAttrs.aFx.array;
+      fx[i * 4] = 0;
+      fx[i * 4 + 1] = 0;
+      fx[i * 4 + 2] = d.seed;
+      fx[i * 4 + 3] = 0;
+      const fx2 = reactionAttrs.aFx2.array;
+      fx2[i * 4] = 0;
+      fx2[i * 4 + 1] = 1;
+      fx2[i * 4 + 2] = 0.2;
+      fx2[i * 4 + 3] = 0;
+      const fx3 = reactionAttrs.aFx3.array;
+      fx3[i * 4] = 0.9;
+      fx3[i * 4 + 1] = 0;
+      fx3[i * 4 + 2] = 0;
+      fx3[i * 4 + 3] = 0;
+      return true;
+    }
+    function beginFrame() {
+      instCount = 0;
+      echoCount = 0;
+      reactionCount = 0;
+      markerCount = 0;
+      trailDrawn = 0;
+      drawnCount = 0;
+      frameSlotCount = 0;
+      drawnIds.length = 0;
+      unknownIds.length = 0;
+      skippedIds.length = 0;
+      duplicateIds.length = 0;
+      diag.reactionPositions.length = 0;
+      diag.collisionFlares = 0;
+      diag.branchNodes = 0;
+      diag.embers = 0;
+      diag.reactionRings = 0;
+      diag.aura = null;
+      diag.auraIntensity = 0;
+      slotA.fill(0);
+      slotB.fill(0);
+      slotC.fill(0);
+    }
+    function hideAll() {
+      ghostMesh.count = 0;
+      ghostMesh.visible = false;
+      reactionMesh.count = 0;
+      reactionMesh.visible = false;
+      markerGeometry.instanceCount = 0;
+      markerMesh.visible = false;
+      trailMesh.visible = false;
+      scene.visible = false;
+      diag.drawCalls = 0;
+      diag.trailActive = 0;
+    }
+    function finishHidden(frame2) {
+      diag.phase = frame2?.phase ?? "idle";
+      hideAll();
+      return false;
+    }
+    function flushInstances() {
+      const n = instCount;
+      for (let i = 0; i < n; i++) sortOrder[i] = i;
+      for (let i = 1; i < n; i++) {
+        const o = sortOrder[i];
+        const d = iDist[o];
+        let j = i - 1;
+        while (j >= 0 && iDist[sortOrder[j]] < d) {
+          sortOrder[j + 1] = sortOrder[j];
+          j--;
+        }
+        sortOrder[j + 1] = o;
+      }
+      const matrix = ghostMesh.instanceMatrix.array;
+      const colors3 = ghostAttrs.aColor.array;
+      const fx = ghostAttrs.aFx.array;
+      const fx2 = ghostAttrs.aFx2.array;
+      const fx3 = ghostAttrs.aFx3.array;
+      for (let k = 0; k < n; k++) {
+        const o = sortOrder[k];
+        for (let c = 0; c < 16; c++) matrix[k * 16 + c] = iMat[o * 16 + c];
+        for (let c = 0; c < 4; c++) {
+          colors3[k * 4 + c] = iCol[o * 4 + c];
+          fx[k * 4 + c] = iFx[o * 4 + c];
+          fx2[k * 4 + c] = iFx2[o * 4 + c];
+          fx3[k * 4 + c] = iFx3[o * 4 + c];
+        }
+        finalOwner[k] = iOwner[o];
+        finalKind[k] = iKind[o];
+      }
+      ghostMesh.count = n;
+      ghostMesh.instanceMatrix.needsUpdate = true;
+      for (let a = 0; a < ghostAttrList.length; a++) ghostAttrList[a].needsUpdate = true;
+    }
+    function update(trace, frame2, ctx = EMPTY3) {
+      if (disposed) return false;
+      frameNo++;
+      diag.frames++;
+      beginFrame();
+      if (!frame2 || frame2.active !== true) return finishHidden(frame2);
+      if (!trace) {
+        if (frame2.traceId) reject(`frame references trace ${frame2.traceId} but no trace was supplied`, frame2.traceId);
+        return finishHidden(frame2);
+      }
+      const elevationAt = typeof ctx.elevationAt === "function" ? ctx.elevationAt : null;
+      const trip = prepare(trace, elevationAt);
+      if (!trip) return finishHidden(frame2);
+      if (frame2.traceId != null && frame2.traceId !== trace.traceId) {
+        reject(`frame.traceId ${frame2.traceId} does not match trace.traceId ${trace.traceId}`, trace.traceId);
+        return finishHidden(frame2);
+      }
+      diag.lastRejectReason = null;
+      ensureSilhouette();
+      const timeS = Number.isFinite(frame2.cinematicTimeS) ? frame2.cinematicTimeS : 0;
+      const profile = modeProfile(frame2.mode);
+      const reduced2 = ctx.reducedMotion === true;
+      let freeze = frame2.freezeAmount;
+      freeze = freeze > 0 ? freeze < 1 ? freeze : 1 : 0;
+      let reint = frame2.reintegrate;
+      reint = reint > 0 ? reint < 1 ? reint : 1 : 0;
+      const selectedId = typeof frame2.selectedId === "string" ? frame2.selectedId : null;
+      diag.phase = frame2.phase ?? "";
+      diag.mode = frame2.mode ?? "cinematic";
+      diag.selectedId = selectedId;
+      U.uTime.value = timeS;
+      U.uPixel.value.y = profile.trailPx;
+      U.uPixel.value.w = timeS;
+      U.uVivid.value = 1 + 0.16 * freeze;
+      context.selectedId = selectedId;
+      context.mode = frame2.mode;
+      context.profile = profile;
+      context.reducedMotion = reduced2;
+      const camera2 = ctx.camera;
+      if (camera2?.matrixWorld) {
+        const e = camera2.matrixWorld.elements;
+        lastCamera.x = e[12];
+        lastCamera.y = e[13];
+        lastCamera.z = e[14];
+      } else {
+        lastCamera.x = NaN;
+        lastCamera.y = NaN;
+        lastCamera.z = NaN;
+      }
+      if (!viewportSynced && Number.isFinite(ctx.viewportWidth) && Number.isFinite(ctx.viewportHeight)) {
+        U.uViewport.value.set(0, 0, ctx.viewportWidth, ctx.viewportHeight);
+      }
+      const initEgo = trace.initialState.ego;
+      const ep = ctx.egoPose;
+      const haveEgo = Boolean(ep) && Number.isFinite(ep.x) && Number.isFinite(ep.z);
+      const ex = haveEgo ? ep.x : initEgo.x;
+      const ez = haveEgo ? ep.z : initEgo.z;
+      const eh = haveEgo && Number.isFinite(ep.heading) ? ep.heading : initEgo.heading;
+      const ego = egoGround(elevationAt, ex, ez, eh);
+      const ey = haveEgo && Number.isFinite(ep.y) ? ep.y : ego.gy + GROUND_LIFT_M2;
+      const epitch = haveEgo && Number.isFinite(ep.pitch) ? ep.pitch : ego.pitch;
+      const egoGy = ego.gy;
+      const bodyLength = silhouette.lengthM;
+      const bodyWidth = silhouette.widthM;
+      let mergeIn = (reint - 0.6) / 0.32;
+      mergeIn = mergeIn > 0 ? mergeIn < 1 ? mergeIn : 1 : 0;
+      let mergeOut = (reint - 0.92) / 0.08;
+      mergeOut = mergeOut > 0 ? mergeOut < 1 ? mergeOut : 1 : 0;
+      const mergePulse = mergeIn * mergeIn * (3 - 2 * mergeIn) * (1 - 0.55 * mergeOut * mergeOut * (3 - 2 * mergeOut));
+      const fcs = Array.isArray(frame2.candidates) ? frame2.candidates : EMPTY_LIST;
+      let n = 0;
+      for (let i = 0; i < fcs.length; i++) {
+        const fc = fcs[i];
+        if (!fc) continue;
+        const si = trip.slotById.get(fc.id);
+        if (si === void 0) {
+          const id2 = String(fc.id);
+          if (trip.skipped.length && trip.skipped.includes(fc.id)) {
+            if (!skippedIds.includes(id2)) skippedIds.push(id2);
+          } else if (!unknownIds.includes(id2)) unknownIds.push(id2);
+          continue;
+        }
+        const s = slots[si];
+        if (s.fcFrame === frameNo) {
+          if (!duplicateIds.includes(s.id)) duplicateIds.push(s.id);
+          continue;
+        }
+        s.fc = fc;
+        s.fcFrame = frameNo;
+        orderList[n++] = si;
+      }
+      frameSlotCount = n;
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        const fc = s.fc;
+        const first = !Number.isFinite(s.lastTimeS);
+        const dt = timeS - s.lastTimeS;
+        s.lastTimeS = timeS;
+        const ease2 = !first && dt > 0 && dt < 1 ? 1 - Math.exp(-dt / 0.14) : 1;
+        const travel2 = fc.travelT;
+        s.travelT = travel2 > 0 ? travel2 : 0;
+        const revealedNow = selectedId !== null && s.id === selectedId || fc.revealVerdict === true;
+        s.blend += ((revealedNow ? 1 : 0) - s.blend) * ease2;
+        context.revealBlend = s.blend;
+        const vs = fillGhostState(s.vs, s.candidate, fc, context, s.verdict);
+        const neutral = RGB.exploring;
+        const dr = revealedNow ? vs.tr : neutral[0];
+        const dg = revealedNow ? vs.tg : neutral[1];
+        const db = revealedNow ? vs.tb : neutral[2];
+        if (first) {
+          s.cr = dr;
+          s.cg = dg;
+          s.cb = db;
+        } else {
+          s.cr += (dr - s.cr) * ease2;
+          s.cg += (dg - s.cg) * ease2;
+          s.cb += (db - s.cb) * ease2;
+        }
+        vs.r = s.cr;
+        vs.g = s.cg;
+        vs.b = s.cb;
+        _poseA.query = s.travelT;
+        sampleFlat(s.flat, _poseA, s.gyTrack, s.pitchTrack);
+        s.x = _poseA.x;
+        s.z = _poseA.z;
+        s.heading = _poseA.heading;
+        s.speed = _poseA.speed;
+        s.segment = _poseA.segment;
+        s.gy = _poseA.gy;
+        s.tpitch = _poseA.pitch;
+        if (vs.dissolve > 0.02) {
+          if (!Number.isFinite(s.dissolveStartS) || timeS < s.dissolveStartS) s.dissolveStartS = timeS;
+        } else if (vs.dissolve <= 1e-3) s.dissolveStartS = NaN;
+      }
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        const parent = s.parentSlot >= 0 ? slots[s.parentSlot] : null;
+        let gate = 1;
+        let trailStart = 0;
+        s.branchActive = false;
+        if (s.branch && parent && parent.fcFrame === frameNo && parent.vs.drawn) {
+          let u = (s.travelT - (s.branch.timeS - 0.04)) / 0.4;
+          u = u > 0 ? u < 1 ? u : 1 : 0;
+          gate = u * u * (3 - 2 * u);
+          trailStart = s.branch.timeS > 0.02 ? s.branch.timeS - 0.02 : 0;
+          s.branchActive = true;
+        }
+        s.gate = gate;
+        s.activeTrailStart = trailStart;
+        s.effOpacity = s.vs.opacity * gate;
+        s.drawnMain = s.vs.drawn && s.effOpacity > 4e-3;
+      }
+      let auraBase = frame2.egoHighlight;
+      auraBase = (auraBase > 0 ? auraBase < 1 ? auraBase : 1 : 0) * profile.aura;
+      if (auraBase > 0.01) {
+        let auraAlpha = auraBase * (1 + 0.5 * mergePulse);
+        auraAlpha = auraAlpha < 1 ? auraAlpha : 1;
+        const rgb2 = RGB.aura;
+        const a = ghost(2, -1);
+        a.x = ex;
+        a.y = ey;
+        a.z = ez;
+        a.yaw = eh;
+        a.pitch = epitch;
+        a.scale = AURA_SCALE;
+        a.r = rgb2[0];
+        a.g = rgb2[1];
+        a.b = rgb2[2];
+        a.alpha = auraAlpha;
+        a.seed = 0.37;
+        a.bias = 0.4;
+        a.flash = 0.6 * mergePulse;
+        pushGhost();
+        auraInfo.x = ex;
+        auraInfo.z = ez;
+        auraInfo.heading = eh;
+        auraInfo.intensity = auraAlpha;
+        diag.aura = auraInfo;
+        diag.auraIntensity = auraAlpha;
+        const halo = marker(0);
+        halo.x = ex;
+        halo.y = egoGy + 0.07;
+        halo.z = ez;
+        halo.radius = bodyLength * 0.86;
+        halo.alpha = auraBase * (0.5 + 0.4 * freeze);
+        halo.r = rgb2[0];
+        halo.g = rgb2[1];
+        halo.b = rgb2[2];
+        halo.aspect = bodyWidth / bodyLength * 1.45;
+        halo.ox = Math.sin(eh);
+        halo.oz = Math.cos(eh);
+        pushMarker();
+      }
+      let nPosed = 0;
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        if (!s.drawnMain) continue;
+        const rI = s.vs.selected ? reint : 0;
+        const gy = s.gy + GROUND_LIFT_M2;
+        if (rI > 0) {
+          s.rx = s.x + (ex - s.x) * rI;
+          s.rz = s.z + (ez - s.z) * rI;
+          let dh = eh - s.heading;
+          dh -= TAU2 * Math.floor((dh + Math.PI) / TAU2);
+          s.rheading = s.heading + dh * rI;
+          s.ry = gy + (ey - gy) * rI;
+          s.rpitch = s.tpitch + (epitch - s.tpitch) * rI;
+        } else {
+          s.rx = s.x;
+          s.rz = s.z;
+          s.rheading = s.heading;
+          s.ry = gy;
+          s.rpitch = s.tpitch;
+        }
+        s.density = 0;
+        posed[nPosed++] = s.index;
+      }
+      for (let a = 0; a < nPosed; a++) {
+        const sa = slots[posed[a]];
+        for (let b = a + 1; b < nPosed; b++) {
+          const sb = slots[posed[b]];
+          const ddx = sa.rx - sb.rx;
+          const ddz = sa.rz - sb.rz;
+          let w = (3.2 - Math.sqrt(ddx * ddx + ddz * ddz)) / 2.4;
+          w = w > 0 ? w < 1 ? w : 1 : 0;
+          w = w * w * (3 - 2 * w);
+          sa.density += w;
+          sb.density += w;
+        }
+      }
+      let nDrawn = 0;
+      for (let k = 0; k < nPosed; k++) {
+        const s = slots[posed[k]];
+        const vs = s.vs;
+        const rI = vs.selected ? reint : 0;
+        const crowd = 1 / (1 + DENSITY_GAIN * s.density);
+        s.share = crowd + (1 - crowd) * vs.solidity;
+        const g = ghost(0, s.index);
+        g.x = s.rx;
+        g.y = s.ry;
+        g.z = s.rz;
+        g.yaw = s.rheading;
+        g.pitch = s.rpitch;
+        g.scale = 1 + (AURA_SCALE - 1) * rI;
+        g.r = vs.r;
+        g.g = vs.g;
+        g.b = vs.b;
+        g.alpha = s.effOpacity * s.share;
+        g.dissolve = vs.dissolve;
+        g.solid = vs.solidity;
+        g.seed = s.seed;
+        g.shimmer = vs.shimmer;
+        g.emerge = vs.emerge;
+        g.bias = 0.15 + 0.5 * rI;
+        g.teal = vs.tealMix;
+        g.rim = vs.rim;
+        g.ember = vs.ember;
+        g.scan = vs.scan;
+        g.flash = vs.flash + (vs.selected ? 0.6 * mergePulse : 0);
+        if (pushGhost() < 0) {
+          s.drawnMain = false;
+          continue;
+        }
+        drawnIds.push(s.id);
+        drawnSlots[nDrawn++] = s.index;
+      }
+      drawnCount = nDrawn;
+      if (profile.echo > 0 && !reduced2) {
+        for (let k = 0; k < nDrawn; k++) {
+          const s = slots[drawnSlots[k]];
+          const vs = s.vs;
+          if (s.trajectory !== "predictedEgo" || vs.echo < 0.05 || vs.dissolve > 0.5 || vs.selected && reint > 0.01) continue;
+          for (let e = 0; e < ECHO_LAGS_S.length; e++) {
+            const te = s.travelT - ECHO_LAGS_S[e] * (vs.shown === "uncertain" ? 1.35 : 1);
+            if (te < s.activeTrailStart + 0.02) break;
+            const alpha = s.effOpacity * s.share * ECHO_GAIN[e] * vs.echo;
+            if (alpha < 0.012) break;
+            _poseB.query = te;
+            sampleFlat(s.flat, _poseB, s.gyTrack, s.pitchTrack);
+            const g = ghost(1, s.index);
+            g.x = _poseB.x;
+            g.y = _poseB.gy + GROUND_LIFT_M2;
+            g.z = _poseB.z;
+            g.yaw = _poseB.heading;
+            g.pitch = _poseB.pitch;
+            g.r = vs.r;
+            g.g = vs.g;
+            g.b = vs.b;
+            g.alpha = alpha;
+            g.dissolve = vs.dissolve;
+            g.seed = s.seed;
+            g.shimmer = vs.shimmer;
+            g.emerge = vs.emerge;
+            g.teal = vs.tealMix;
+            g.rim = vs.rim * 0.8;
+            g.ember = vs.ember;
+            if (pushGhost() >= 0) echoCount++;
+          }
+        }
+      }
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        const vs = s.vs;
+        if (s.trailVerts === 0 || !vs.drawn) continue;
+        let alpha = vs.opacity * 1.6;
+        alpha = alpha < 1 ? alpha : 1;
+        if (!(alpha > 4e-3)) continue;
+        const o = s.index * 4;
+        slotA[o] = vs.r;
+        slotA[o + 1] = vs.g;
+        slotA[o + 2] = vs.b;
+        slotA[o + 3] = alpha;
+        slotB[o] = s.travelT;
+        slotB[o + 1] = s.activeTrailStart;
+        slotB[o + 2] = vs.dissolve;
+        slotB[o + 3] = vs.solidity;
+        slotC[o] = vs.shimmer;
+        slotC[o + 1] = s.seed;
+        slotC[o + 2] = 1 + 0.8 * vs.solidity + 0.3 * vs.highlight;
+        slotC[o + 3] = vs.ember;
+        trailDrawn++;
+      }
+      const crimson = RGB.collision;
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        const col = s.candidate.predictedCollision;
+        if (s.fc.showCollision === true && col && s.travelT >= col.t - 1e-4 && s.vs.drawn) {
+          if (!Number.isFinite(s.flareStartS) || timeS < s.flareStartS) s.flareStartS = timeS;
+          _flare.travelT = s.travelT;
+          _flare.since = timeS - s.flareStartS;
+          fillFlare(col, _flare);
+          let fade = s.vs.opacity / 0.3;
+          fade = fade < 1 ? fade : 1;
+          const gy = s.collisionGy;
+          const ring = marker(2);
+          ring.x = col.x;
+          ring.y = gy + 0.08;
+          ring.z = col.z;
+          ring.radius = 3.6;
+          ring.progress = (_flare.ringRadius - 0.5) / 2.9;
+          ring.alpha = _flare.ringAlpha * fade;
+          ring.r = crimson[0];
+          ring.g = crimson[1];
+          ring.b = crimson[2];
+          pushMarker();
+          const burst = marker(1);
+          burst.x = col.x;
+          burst.y = gy + 0.85;
+          burst.z = col.z;
+          burst.radius = _flare.burstScale * 1.25;
+          burst.progress = _flare.burstProgress;
+          burst.alpha = _flare.burstAlpha * fade;
+          burst.r = crimson[0];
+          burst.g = crimson[1];
+          burst.b = crimson[2];
+          pushMarker();
+          const scar = marker(7);
+          scar.x = col.x;
+          scar.y = gy + 0.07;
+          scar.z = col.z;
+          scar.radius = 0.95;
+          scar.alpha = _flare.residual * fade;
+          scar.r = crimson[0];
+          scar.g = crimson[1];
+          scar.b = crimson[2];
+          pushMarker();
+          diag.collisionFlares++;
+        } else s.flareStartS = NaN;
+      }
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        if (!s.branchActive || !s.vs.drawn) {
+          s.splitStartS = NaN;
+          continue;
+        }
+        const bt = s.branch.timeS;
+        let reach = (s.travelT - (bt - 0.2)) / 0.22;
+        reach = reach > 0 ? reach < 1 ? reach : 1 : 0;
+        reach = reach * reach * (3 - 2 * reach);
+        if (s.travelT >= bt && (!Number.isFinite(s.splitStartS) || timeS < s.splitStartS)) s.splitStartS = timeS;
+        else if (s.travelT < bt - 0.2) s.splitStartS = NaN;
+        if (reach <= 0.01) continue;
+        let progress = Number.isFinite(s.splitStartS) ? (timeS - s.splitStartS) / 0.8 : 0;
+        progress = progress > 0 ? progress < 1 ? progress : 1 : 0;
+        let seen = s.vs.opacity * 1.5;
+        seen = seen < 1 ? seen : 1;
+        const node5 = marker(4);
+        node5.x = s.branch.x;
+        node5.y = s.branch.gy + 0.1;
+        node5.z = s.branch.z;
+        node5.radius = 0.62;
+        node5.progress = progress;
+        node5.alpha = 0.85 * reach * seen;
+        node5.r = s.vs.r;
+        node5.g = s.vs.g;
+        node5.b = s.vs.b;
+        if (pushMarker()) diag.branchNodes++;
+      }
+      for (let k = 0; k < n; k++) {
+        const s = slots[orderList[k]];
+        if (s.fc.showReactions !== true || !s.vs.drawn) continue;
+        const participants = s.candidate.predictedParticipants;
+        if (!Array.isArray(participants) || participants.length === 0) continue;
+        const col = s.candidate.predictedCollision;
+        const hitId = s.fc.showCollision === true && col && s.travelT >= col.t - 1e-4 ? String(col.trackId) : null;
+        let rise = s.travelT / 0.25;
+        rise = rise < 1 ? rise : 1;
+        let seen = s.vs.opacity * 1.6;
+        seen = seen < 1 ? seen : 1;
+        const fade = rise * rise * (3 - 2 * rise) * seen * profile.reactions;
+        for (let p = 0; p < participants.length; p++) {
+          const participant = participants[p];
+          const branches = participant?.branches;
+          if (!Array.isArray(branches) || branches.length === 0) continue;
+          const shape2 = shapeOf(participant);
+          let nominal = 0;
+          let bestWeight = -1;
+          for (let b = 0; b < branches.length; b++) {
+            if (branches[b].altType === "nominal") {
+              nominal = b;
+              break;
+            }
+            const w = branches[b].weight;
+            if (w > bestWeight) {
+              bestWeight = w;
+              nominal = b;
+            }
+          }
+          const trackId = String(participant.trackId);
+          const struckTrack = hitId !== null && trackId === hitId;
+          for (let b = 0; b < branches.length; b++) {
+            const branch = branches[b];
+            if (!Array.isArray(branch.points) || branch.points.length === 0) continue;
+            _poseC.query = s.travelT;
+            const path = participantTrack(branch.points);
+            sampleFlat(path.flat, _poseC, path.gy, null);
+            const origin = branch.points[0];
+            const odx = _poseC.x - origin.x;
+            const odz = _poseC.z - origin.z;
+            if (odx * odx + odz * odz < STATIC_REACTION_M * STATIC_REACTION_M) continue;
+            const branchId = String(branch.id ?? b);
+            const hit = struckTrack && b === nominal;
+            let repeated = false;
+            for (let r = 0; r < reactionCount; r++) {
+              const q = reactionInfo[r];
+              if (q.trackId === trackId && q.branch === branchId && q.hit === hit && Math.abs(q.x - _poseC.x) < 0.3 && Math.abs(q.z - _poseC.z) < 0.3) {
+                repeated = true;
+                break;
+              }
+            }
+            if (repeated) continue;
+            const tint2 = hit ? RGB.collision : shape2.vru ? RGB.reactionVru : RGB.reaction;
+            let weight = branch.weight;
+            weight = weight >= 0 ? weight : b === nominal ? 0.7 : 0.3;
+            let alpha = fade * (b === nominal ? 0.6 : 0.16 + 0.2 * weight) * (hit ? 1.3 : 1);
+            alpha = alpha < 0.9 ? alpha : 0.9;
+            const gy = _poseC.gy;
+            RC.x = _poseC.x;
+            RC.y = gy + GROUND_LIFT_M2;
+            RC.z = _poseC.z;
+            RC.yaw = _poseC.heading;
+            RC.r = tint2[0];
+            RC.g = tint2[1];
+            RC.b = tint2[2];
+            RC.alpha = alpha;
+            RC.seed = 0.13 * (p + 1) + 0.17 * b;
+            if (!pushReaction(shape2)) continue;
+            const info = reactionInfo[reactionCount - 1];
+            info.candidateId = s.id;
+            info.trackId = trackId;
+            info.branch = branchId;
+            info.x = _poseC.x;
+            info.z = _poseC.z;
+            info.nominal = b === nominal;
+            info.hit = hit;
+            if (b === nominal) {
+              const tEnd = branch.points[branch.points.length - 1].t;
+              let sigma = branch.sigmaEndM;
+              sigma = sigma >= 0 ? sigma : 0.8;
+              let reachFraction = s.travelT / (tEnd > 0.5 ? tEnd : 0.5);
+              reachFraction = reachFraction < 1 ? reachFraction : 1;
+              const half = 0.5 * (shape2.width > shape2.length ? shape2.width : shape2.length) + 0.3;
+              const spread = 2 * sigma * reachFraction;
+              const ring = marker(3);
+              ring.x = _poseC.x;
+              ring.y = gy + 0.06;
+              ring.z = _poseC.z;
+              ring.radius = half > spread ? half : spread;
+              ring.alpha = fade * 0.7;
+              ring.r = tint2[0];
+              ring.g = tint2[1];
+              ring.b = tint2[2];
+              if (pushMarker()) diag.reactionRings++;
+            }
+          }
+        }
+      }
+      for (let k = 0; k < nDrawn; k++) {
+        const s = slots[drawnSlots[k]];
+        const glow = marker(6);
+        glow.x = s.rx;
+        glow.y = s.gy + 0.06;
+        glow.z = s.rz;
+        glow.radius = bodyLength * 0.64;
+        glow.alpha = 0.5 * s.effOpacity * s.share * profile.contactGlow;
+        glow.r = s.vs.r;
+        glow.g = s.vs.g;
+        glow.b = s.vs.b;
+        glow.aspect = bodyWidth / bodyLength * 1.35;
+        glow.ox = Math.sin(s.rheading);
+        glow.oz = Math.cos(s.rheading);
+        pushMarker();
+      }
+      if (profile.embers && !reduced2) {
+        for (let k = 0; k < n; k++) {
+          const s = slots[orderList[k]];
+          if (!Number.isFinite(s.dissolveStartS) || s.trajectory === "none") continue;
+          const tau2 = timeS - s.dissolveStartS;
+          if (tau2 < 0 || tau2 > 1.5) continue;
+          const vs = s.vs;
+          const strong = vs.ember > 0.5;
+          const sparks = strong ? SPARK_COUNT : 2;
+          const sinH = Math.sin(s.heading);
+          const cosH = Math.cos(s.heading);
+          const gy = s.gy + GROUND_LIFT_M2;
+          const table = s.sparks;
+          const emberRgb = RGB.rejectedEmber;
+          for (let i = 0; i < sparks; i++) {
+            const o = i * SPARK_STRIDE;
+            const age = tau2 - table[o];
+            const life = table[o + 1];
+            if (age < 0 || age > life) continue;
+            let fadeIn = age / 0.08;
+            fadeIn = fadeIn < 1 ? fadeIn : 1;
+            const spark = marker(5);
+            spark.x = s.x + cosH * table[o + 2] + sinH * table[o + 3] + Math.sin(age * 5 + table[o + 4]) * 0.14;
+            spark.y = gy + table[o + 6] + age * table[o + 5];
+            spark.z = s.z - sinH * table[o + 2] + cosH * table[o + 3];
+            spark.radius = table[o + 7];
+            spark.alpha = (1 - age / life) ** 1.4 * fadeIn * fadeIn * (3 - 2 * fadeIn) * (strong ? 0.95 : 0.5);
+            spark.r = strong ? emberRgb[0] : vs.r;
+            spark.g = strong ? emberRgb[1] : vs.g;
+            spark.b = strong ? emberRgb[2] : vs.b;
+            if (pushMarker()) diag.embers++;
+          }
+        }
+      }
+      flushInstances();
+      reactionMesh.count = reactionCount;
+      reactionMesh.instanceMatrix.needsUpdate = true;
+      for (let a = 0; a < reactionAttrList.length; a++) reactionAttrList[a].needsUpdate = true;
+      markerGeometry.instanceCount = markerCount;
+      mPos.needsUpdate = true;
+      mMark.needsUpdate = true;
+      mTint.needsUpdate = true;
+      mOrient.needsUpdate = true;
+      ghostMesh.visible = instCount > 0;
+      reactionMesh.visible = reactionCount > 0;
+      markerMesh.visible = markerCount > 0;
+      trailMesh.visible = trailDrawn > 0 && trailIndexCount > 0;
+      scene.visible = ghostMesh.visible || reactionMesh.visible || markerMesh.visible || trailMesh.visible;
+      diag.trailActive = trailDrawn;
+      diag.depthAware = hasDepth;
+      diag.drawCalls = (ghostMesh.visible ? 1 : 0) + (reactionMesh.visible ? 1 : 0) + (markerMesh.visible ? 1 : 0) + (trailMesh.visible ? 1 : 0);
+      return scene.visible;
+    }
+    function setVehicleSilhouette(kind) {
+      if (disposed) return null;
+      if (!VEHICLE_SILHOUETTE_KINDS.includes(kind)) {
+        throw new Error(`unknown vehicle silhouette "${kind}" (expected ${VEHICLE_SILHOUETTE_KINDS.join(" | ")})`);
+      }
+      ensureSilhouette(kind);
+      return { kind, source: silhouette.source, triangles: silhouette.triangles };
+    }
+    function setDepthSource(source) {
+      const texture = source?.texture ?? null;
+      hasDepth = Boolean(texture);
+      U.uHasDepth.value = hasDepth ? 1 : 0;
+      U.uDepthTex.value = texture ?? depthFallback;
+      const p = U.uDepthParams.value;
+      p.x = finiteOr(source?.near, 0.1);
+      p.y = finiteOr(source?.far, 1500);
+      p.z = source?.isOrthographic ? 1 : 0;
+      p.w = NO_DEPTH_OPACITY;
+      diag.depthAware = hasDepth;
+    }
+    function clear() {
+      hideAll();
+      instCount = 0;
+      echoCount = 0;
+      reactionCount = 0;
+      markerCount = 0;
+      trailDrawn = 0;
+      drawnCount = 0;
+      frameSlotCount = 0;
+      drawnIds.length = 0;
+      for (const slot of slots) resetSlotTemporal(slot);
+      prepCache = EMPTY_PREP;
+    }
+    function prewarm(renderer2, camera2) {
+      if (disposed || !renderer2?.compile) return false;
+      ensureSilhouette();
+      const visible2 = scene.visible;
+      const states = meshes.map((m) => m.visible);
+      scene.visible = true;
+      for (const mesh of meshes) mesh.visible = true;
+      renderer2.compile(scene, camera2);
+      scene.visible = visible2;
+      meshes.forEach((m, i) => {
+        m.visible = states[i];
+      });
+      return true;
+    }
+    function render(renderer2, camera2) {
+      if (disposed || !scene.visible) return false;
+      const autoClear = renderer2.autoClear;
+      const target3 = renderer2.getRenderTarget();
+      renderer2.autoClear = false;
+      renderer2.setRenderTarget(null);
+      try {
+        renderer2.render(scene, camera2);
+      } finally {
+        renderer2.autoClear = autoClear;
+        renderer2.setRenderTarget(target3);
+      }
+      return true;
+    }
+    function diagnostics() {
+      const ghostWorldPositions = {};
+      const ghostRenderedPositions = {};
+      const verdictColors = {};
+      const ghostStates = {};
+      const matrix = ghostMesh.instanceMatrix.array;
+      for (let k = 0; k < frameSlotCount; k++) {
+        const s = slots[orderList[k]];
+        const vs = s.vs;
+        let drawn = false;
+        for (let i = 0; i < drawnCount; i++) if (drawnSlots[i] === s.index) drawn = true;
+        ghostStates[s.id] = {
+          drawn,
+          verdict: vs.verdict,
+          shownVerdict: vs.shown,
+          revealed: vs.revealed,
+          selected: vs.selected,
+          colorHex: vs.colorHex,
+          opacity: vs.opacity,
+          effectiveOpacity: s.effOpacity,
+          renderedAlpha: drawn ? s.effOpacity * s.share : 0,
+          coverage: vs.coverage,
+          dissolve: vs.dissolve,
+          highlight: vs.highlight,
+          solidity: vs.solidity,
+          emerge: vs.emerge,
+          travelT: s.travelT,
+          branchGate: s.gate,
+          trajectory: s.trajectory,
+          parentId: s.candidate?.parentId ?? null,
+          branchTimeS: s.branch ? s.branch.timeS : null
+        };
+        if (!drawn) continue;
+        ghostWorldPositions[s.id] = { x: s.x, z: s.z, heading: s.heading, t: s.travelT };
+        verdictColors[s.id] = vs.colorHex;
+        for (let i = 0; i < instCount; i++) {
+          if (finalOwner[i] === s.index && finalKind[i] === 0) {
+            ghostRenderedPositions[s.id] = { x: matrix[i * 16 + 12], y: matrix[i * 16 + 13], z: matrix[i * 16 + 14] };
+            break;
+          }
+        }
+      }
+      const reactionPositions = [];
+      for (let i = 0; i < reactionCount; i++) {
+        const r = reactionInfo[i];
+        reactionPositions.push({ candidateId: r.candidateId, trackId: r.trackId, branch: r.branch, x: r.x, z: r.z, nominal: r.nominal, struck: r.hit });
+      }
+      const warnings = [];
+      if (unknownIds.length) warnings.push(`ignored ${unknownIds.length} frame candidate id(s) not in the trace: ${unknownIds.join(", ")}`);
+      if (duplicateIds.length) warnings.push(`ignored duplicate frame entries for: ${duplicateIds.join(", ")}`);
+      if (skippedIds.length) warnings.push(`candidate(s) beyond the ${maxGhosts}-ghost capacity were not drawn: ${skippedIds.join(", ")}`);
+      return {
+        visibleGhosts: drawnCount,
+        ghostIds: drawnIds.slice(),
+        ghostWorldPositions,
+        verdictColors,
+        silhouetteSource: silhouette?.source ?? null,
+        silhouetteTriangles: silhouette?.triangles ?? 0,
+        drawCalls: diag.drawCalls,
+        lastRejectReason: diag.lastRejectReason,
+        lastTraceId: diag.lastTraceId,
+        depthAware: hasDepth,
+        // extras
+        silhouetteKind,
+        silhouetteParts: silhouette?.partCount ?? 0,
+        ghostRenderedPositions,
+        ghostStates,
+        unknownFrameCandidateIds: unknownIds.slice(),
+        duplicateFrameCandidateIds: duplicateIds.slice(),
+        skippedByCapacity: diag.skippedByCapacity.slice(),
+        skippedFrameCandidateIds: skippedIds.slice(),
+        warnings,
+        lastRejectedTraceId: diag.lastRejectedTraceId,
+        rejectCount: diag.rejectCount,
+        instanceCount: instCount,
+        echoInstances: echoCount,
+        instanceBudget,
+        reactionInstances: reactionCount,
+        reactionPositions,
+        reactionRings: diag.reactionRings,
+        markerCount,
+        collisionFlares: diag.collisionFlares,
+        branchNodes: diag.branchNodes,
+        embers: diag.embers,
+        trailRibbons: trailDrawn,
+        aura: diag.aura ? { ...diag.aura } : null,
+        auraIntensity: diag.auraIntensity,
+        selectedId: diag.selectedId,
+        phase: diag.phase,
+        mode: diag.mode,
+        frames: diag.frames,
+        sceneVisible: scene.visible,
+        disposed
+      };
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      hideAll();
+      scene.clear();
+      const old = ghostMesh.geometry;
+      ghostMesh.geometry = placeholder;
+      if (old !== placeholder) old.dispose();
+      placeholder.dispose();
+      reactionGeometry.dispose();
+      trailGeometry.dispose();
+      markerGeometry.dispose();
+      for (const material2 of materials) material2.dispose();
+      depthFallback.dispose();
+      ghostMesh.dispose?.();
+      reactionMesh.dispose?.();
+      if (silhouette) releaseSilhouette(silhouetteKind);
+      silhouette = null;
+    }
+    return {
+      scene,
+      setVehicleSilhouette,
+      setDepthSource,
+      update,
+      render,
+      clear,
+      prewarm,
+      diagnostics,
+      dispose,
+      meshes: { ghosts: ghostMesh, reactions: reactionMesh, trails: trailMesh, markers: markerMesh },
+      materials
+    };
+  }
+
+  // src/ui/parallel-futures-audio.js
+  var CUE_GROUP = "parallel-futures-cue";
+  var DRONE_GROUP = "parallel-futures-drone";
+  var CUES = [
+    "slow-down",
+    "freeze",
+    "emerge",
+    "reject",
+    "uncertain",
+    "select",
+    "dissolve",
+    "reintegrate",
+    "restore",
+    "echo"
+  ];
+  var MIN_INTERVAL = { emerge: 0.072, reject: 0.14, uncertain: 0.19, echo: 0.26 };
+  function modulatedVoice(city, out, spec) {
+    if (city.events?.size >= 88) return null;
+    const { t, hz, type = "sine", span: span2, peak, rate, depthHz, depthGain, attack, release, group = CUE_GROUP } = spec;
+    const ctx = city.context;
+    const voice = ctx.createOscillator(), lfo = ctx.createOscillator();
+    const depth = ctx.createGain(), envelope = ctx.createGain();
+    voice.type = type;
+    voice.frequency.value = hz;
+    lfo.frequency.value = rate;
+    lfo.connect(depth);
+    const tremolo = depthGain ? ctx.createGain() : null;
+    depth.gain.value = depthGain ?? depthHz;
+    if (tremolo) {
+      tremolo.gain.value = 1 - depthGain;
+      depth.connect(tremolo.gain);
+      voice.connect(tremolo);
+      tremolo.connect(envelope);
+    } else {
+      depth.connect(voice.frequency);
+      voice.connect(envelope);
+    }
+    envelope.connect(out);
+    let running = false;
+    const source = {
+      set onended(fn) {
+        if (!fn) running = false;
+        voice.onended = fn ? () => {
+          running = false;
+          fn();
+        } : null;
+      },
+      start(at) {
+        lfo.start(at);
+        voice.start(at);
+        running = true;
+      },
+      stop(at) {
+        voice.stop(at);
+        lfo.stop(at);
+      }
+    };
+    city.trigger(
+      source,
+      envelope,
+      [voice, lfo, depth, envelope, ...tremolo ? [tremolo] : []],
+      t,
+      span2,
+      peak,
+      attack,
+      group,
+      void 0,
+      release
+    );
+    return { source, envelope, get running() {
+      return running;
+    } };
+  }
+  function createParallelFuturesAudio(pursuitAudio2) {
+    const cues = Object.fromEntries(CUES.map((name) => [name, 0]));
+    const lastAt = /* @__PURE__ */ new Map();
+    let enabled = true, lastCue = null, drone = null;
+    function stopAll() {
+      const city = pursuitAudio2?.cityAudio;
+      city?.cancel?.(CUE_GROUP);
+      city?.cancel?.(DRONE_GROUP);
+      drone = null;
+      lastAt.clear();
+    }
+    function releaseDrone(t) {
+      if (drone?.running) {
+        const gain2 = drone.envelope.gain;
+        if (gain2.cancelAndHoldAtTime) gain2.cancelAndHoldAtTime(t);
+        else gain2.cancelScheduledValues(t);
+        gain2.setTargetAtTime(1e-6, t, 0.068);
+        drone.source.stop(t + 0.36);
+      }
+      drone = null;
+    }
+    function cue(name, params = {}) {
+      if (!enabled || !Object.hasOwn(cues, name)) return false;
+      const city = pursuitAudio2?.cityAudio;
+      const ctx = pursuitAudio2?.context ?? city?.context;
+      if (!ctx || ctx.state !== "running" || pursuitAudio2?.muted || city?.muted || !city?.master || !city.fx || !city.music) {
+        if (name === "restore") stopAll();
+        return false;
+      }
+      const t = ctx.currentTime + 8e-3;
+      if (t - (lastAt.get(name) ?? -Infinity) < (MIN_INTERVAL[name] ?? 0)) return false;
+      const intensity = params.kind === "compact" ? 0.55 : params.kind === "short" ? 0.74 : 1;
+      const tone = (type, at, hz, endHz, span2, peak, out = city.fx, attack = 9e-3, release) => city.tone(out, type, at, hz, endHz, span2, intensity * peak, CUE_GROUP, attack, release);
+      const pink = city.assets?.pink;
+      const noise = (at, hz, span2, peak, attack = 8e-3, pan = 0, offset3 = 0) => {
+        if (pink) city.noiseHit(city.fx, pink, [["bandpass", hz, 0.76]], at, span2, intensity * peak, CUE_GROUP, attack, offset3, pan);
+      };
+      switch (name) {
+        case "slow-down":
+          noise(t, 1250, 0.28, 0.12, 0.036);
+          noise(t + 0.08, 410, 0.44, 0.2, 0.09);
+          tone("sine", t, 172, 44, 0.49, 0.15, city.fx, 0.022);
+          break;
+        case "freeze":
+          tone("sine", t, 82, 34, 0.47, 0.24, city.fx, 0.022);
+          tone("sine", t + 0.04, 1136, 1128, 0.51, 0.06, city.music, 0.034);
+          tone("sine", t + 0.11, 1710, 1705, 0.61, 0.03, city.music, 0.048);
+          city.cancel(DRONE_GROUP);
+          drone = modulatedVoice(city, city.music, {
+            t: t + 0.045,
+            hz: 58.27,
+            type: "triangle",
+            span: 14,
+            peak: 0.068,
+            rate: 0.39,
+            depthHz: 1.15,
+            attack: 0.73,
+            release: 0.4,
+            group: DRONE_GROUP
+          });
+          break;
+        case "emerge": {
+          const order = Number.isFinite(params.order) ? Math.max(0, Math.floor(params.order)) : 0;
+          const hz = 440 * 2 ** ([0, 2, 5, 7, 9, 12, 14][order % 7] / 12);
+          tone("sine", t, hz, hz * 0.997, 0.3, 0.11, city.music, 0.015);
+          tone("sine", t + 0.016, hz * 2.013, hz * 2.002, 0.22, 0.029, city.music, 0.014);
+          break;
+        }
+        case "reject":
+          noise(t, 820, 0.14, 0.1, 0.105, -0.14, 1.3);
+          tone("triangle", t + 0.1, 87, 39, 0.24, 0.16, city.fx, 0.015);
+          break;
+        case "uncertain":
+          modulatedVoice(city, city.music, {
+            t,
+            hz: 284,
+            span: 0.39,
+            peak: 0.045 * intensity,
+            rate: 9.2,
+            depthGain: 0.24,
+            attack: 0.065,
+            release: 0.19
+          });
+          break;
+        case "select":
+          for (const [i, semitones] of [0, 7, 12].entries()) {
+            const hz = 146.83 * 2 ** (semitones / 12);
+            tone("sine", t + 0.035 + i * 0.052, hz, hz, 0.64, 0.095 - i * 0.023, city.music, 0.075);
+          }
+          for (const [i, semitones] of [0, 1, 4].entries()) {
+            modulatedVoice(city, city.music, {
+              t: t + i * 0.13,
+              hz: 293.66 * 2 ** (semitones / 12),
+              span: i === 2 ? 0.54 : 0.24,
+              peak: 0.055 * intensity,
+              rate: 4.7,
+              depthHz: 2.8,
+              attack: 0.04,
+              release: 0.13
+            });
+          }
+          noise(t + 0.035, 1920, 0.42, 0.057, 0.12);
+          break;
+        case "dissolve":
+          for (let i = 0; i < 4; i++) noise(t + i * 0.057, 2200 - i * 230, 0.15, 0.076 - i * 0.011, 0.026, i % 2 ? 0.22 : -0.22, i * 0.79);
+          break;
+        case "reintegrate":
+          tone("sine", t, 339, 687, 0.55, 0.077, city.music, 0.14);
+          tone("sine", t + 0.088, 688, 1370, 0.5, 0.047, city.music, 0.12);
+          break;
+        case "restore":
+          releaseDrone(t);
+          noise(t, 350, 0.37, 0.16, 0.21, 0, 1.8);
+          noise(t + 0.16, 1540, 0.4, 0.12, 0.29, 0, 3.2);
+          tone("sine", t, 49, 142, 0.39, 0.092, city.fx, 0.16);
+          break;
+        case "echo":
+          tone("sine", t, 99, 46, 0.22, 0.16);
+          tone("sine", t + 0.05, 783, 791, 0.29, 0.08, city.music, 0.043);
+          noise(t, 880, 0.23, 0.079, 0.099);
+          break;
+      }
+      lastAt.set(name, t);
+      cues[name]++;
+      lastCue = name;
+      return true;
+    }
+    return {
+      cue,
+      setEnabled(value) {
+        enabled = Boolean(value);
+        if (!enabled) stopAll();
+      },
+      diagnostics() {
+        return { enabled, cues: { ...cues }, lastCue };
+      },
+      stopAll
+    };
+  }
+
+  // src/main.js
+  init_parallel_futures_contracts();
+
+  // src/reinforcement/parallel-futures-learning.js
+  init_parallel_futures_core();
+  var FUTURES_PRIOR_SCHEMA = "parallel-futures-prior-v1";
+  var FUTURES_PRIOR_ARCHITECTURE = "fpn-mirror-mlp-v1";
+  var FPN_OBS_DIM = 48;
+  var FPN_VALUE_OUTPUT = STRATEGY_COUNT;
+  var FPN_DEEP_OUTPUT = STRATEGY_COUNT + 1;
+  var FPN_OUTPUT_DIM = STRATEGY_COUNT + 2;
+  var FPN_MIRROR = Object.freeze({
+    negateObs: Object.freeze([2, 3, 7, 10, 35, 47]),
+    swapObs: Object.freeze([
+      Object.freeze([8, 9]),
+      Object.freeze([14, 20]),
+      Object.freeze([15, 19]),
+      Object.freeze([16, 18]),
+      Object.freeze([21, 23]),
+      Object.freeze([29, 31]),
+      Object.freeze([30, 32]),
+      Object.freeze([36, 37])
+    ]),
+    swapStrategies: Object.freeze([
+      Object.freeze([3, 4]),
+      Object.freeze([5, 6]),
+      Object.freeze([7, 8]),
+      Object.freeze([9, 10]),
+      Object.freeze([11, 12])
+    ])
+  });
+  var GRU_PROBS_OFFSET = FPN_OBS_DIM + 12;
+  var FPN_MIRROR_STRATEGY = Object.freeze(
+    Array.from({ length: STRATEGY_COUNT }, (_, i) => {
+      for (const [a, b] of FPN_MIRROR.swapStrategies) {
+        if (i === a) return b;
+        if (i === b) return a;
+      }
+      return i;
+    })
+  );
+  function mirrorFuturesPriorFeatures(x, out = new Float64Array(PF_PRIOR_FEATURE_DIM)) {
+    for (let i = 0; i < PF_PRIOR_FEATURE_DIM; i++) out[i] = x[i];
+    for (const k of FPN_MIRROR.negateObs) out[k] = -x[k];
+    for (const [a, b] of FPN_MIRROR.swapObs) {
+      out[a] = x[b];
+      out[b] = x[a];
+    }
+    for (let i = 0; i < STRATEGY_COUNT; i++) out[GRU_PROBS_OFFSET + i] = x[GRU_PROBS_OFFSET + FPN_MIRROR_STRATEGY[i]];
+    return out;
+  }
+  function futuresPriorLayout(hidden, input2 = PF_PRIOR_FEATURE_DIM) {
+    const sizes = [input2, ...hidden, FPN_OUTPUT_DIM];
+    const layers = [];
+    let offset3 = 0;
+    for (let l = 0; l + 1 < sizes.length; l++) {
+      const nIn = sizes[l];
+      const nOut = sizes[l + 1];
+      layers.push({ nIn, nOut, w: offset3, b: offset3 + nIn * nOut });
+      offset3 += nIn * nOut + nOut;
+    }
+    return { sizes, layers, parameterCount: offset3 };
+  }
+  var isFiniteArray = (a, n) => (Array.isArray(a) || ArrayBuffer.isView(a)) && a.length === n && Array.prototype.every.call(a, Number.isFinite);
+  function softmaxInto(z, out, n) {
+    let max = -Infinity;
+    for (let i = 0; i < n; i++) if (z[i] > max) max = z[i];
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      out[i] = Math.exp(z[i] - max);
+      sum += out[i];
+    }
+    for (let i = 0; i < n; i++) out[i] /= sum;
+    return out;
+  }
+  var sigmoid5 = (x) => x >= 0 ? 1 / (1 + Math.exp(-x)) : Math.exp(x) / (1 + Math.exp(x));
+  var FuturesPriorNetwork = class _FuturesPriorNetwork {
+    /**
+     * @param {{ hidden: number[], weights: ArrayLike<number>, normalisation: { mean, std, value: { mean, std } },
+     *           id?: string, meta?: object }} spec
+     */
+    constructor(spec) {
+      const hidden = Array.isArray(spec?.hidden) ? spec.hidden.map(Number) : null;
+      if (!hidden || !hidden.length || hidden.some((h) => !Number.isInteger(h) || h < 1 || h > 512)) throw new TypeError("Futures Prior Network needs hidden layer sizes");
+      const layout2 = futuresPriorLayout(hidden);
+      const norm = spec.normalisation;
+      if (!isFiniteArray(spec.weights, layout2.parameterCount)) throw new TypeError(`Futures Prior Network expects ${layout2.parameterCount} finite weights`);
+      if (!norm || !isFiniteArray(norm.mean, PF_PRIOR_FEATURE_DIM) || !isFiniteArray(norm.std, PF_PRIOR_FEATURE_DIM) || Array.prototype.some.call(norm.std, (s) => !(s > 0))) {
+        throw new TypeError("Futures Prior Network needs finite input normalisation (positive std)");
+      }
+      const vMean = Number(norm.value?.mean ?? 0);
+      const vStd = Number(norm.value?.std ?? 1);
+      if (!Number.isFinite(vMean) || !(vStd > 0)) throw new TypeError("Futures Prior Network needs a finite value normalisation");
+      this.hidden = hidden.slice();
+      this.layout = layout2;
+      this.weights = Float64Array.from(spec.weights);
+      this.mean = Float64Array.from(norm.mean);
+      this.invStd = Float64Array.from(norm.std, (s) => 1 / s);
+      this.std = Float64Array.from(norm.std);
+      this.valueMean = vMean;
+      this.valueStd = vStd;
+      this._id = typeof spec.id === "string" && spec.id ? spec.id : "futures-prior-net";
+      this.meta = spec.meta ?? null;
+      const widest = Math.max(...layout2.sizes);
+      this._xm = new Float64Array(PF_PRIOR_FEATURE_DIM);
+      this._a = new Float64Array(widest);
+      this._b = new Float64Array(widest);
+      this._z1 = new Float64Array(FPN_OUTPUT_DIM);
+      this._z2 = new Float64Array(FPN_OUTPUT_DIM);
+      this._logits = new Float64Array(STRATEGY_COUNT);
+    }
+    get id() {
+      return this._id;
+    }
+    get parameterCount() {
+      return this.layout.parameterCount;
+    }
+    /** Raw single pass on an UNNORMALISED feature vector; writes FPN_OUTPUT_DIM outputs into `out`. */
+    forwardRaw(x, out, trace = null) {
+      const w = this.weights;
+      const layers = this.layout.layers;
+      let input2 = this._a;
+      const m = this.mean;
+      const is = this.invStd;
+      const n0 = layers[0].nIn;
+      if (trace) trace.x = trace.x ?? new Float64Array(n0);
+      for (let i = 0; i < n0; i++) {
+        const v3 = (x[i] - m[i]) * is[i];
+        input2[i] = v3;
+        if (trace) trace.x[i] = v3;
+      }
+      let output = this._b;
+      for (let l = 0; l < layers.length; l++) {
+        const { nIn, nOut, w: wo, b: bo } = layers[l];
+        const last = l === layers.length - 1;
+        const dst = last ? out : output;
+        for (let r = 0, base = wo; r < nOut; r++, base += nIn) {
+          let s = w[bo + r];
+          for (let i = 0; i < nIn; i++) s += w[base + i] * input2[i];
+          dst[r] = last ? s : Math.tanh(s);
+        }
+        if (trace && !last) {
+          trace.h = trace.h ?? [];
+          trace.h[l] = trace.h[l] && trace.h[l].length === nOut ? trace.h[l] : new Float64Array(nOut);
+          trace.h[l].set(dst.subarray ? dst.subarray(0, nOut) : dst.slice(0, nOut));
+        }
+        if (!last) {
+          const t = input2;
+          input2 = output;
+          output = t;
+        }
+      }
+      return out;
+    }
+    /**
+     * Mirror-symmetrised raw outputs: policy logits (15), normalised value, deep-search logit.
+     * `traces` (optional) receives the activations of both passes for training.
+     */
+    symmetricOutputs(features, out = new Float64Array(FPN_OUTPUT_DIM), traces = null) {
+      const z1 = this.forwardRaw(features, this._z1, traces ? traces[0] : null);
+      const xm = mirrorFuturesPriorFeatures(features, this._xm);
+      const z2 = this.forwardRaw(xm, this._z2, traces ? traces[1] : null);
+      for (let i = 0; i < STRATEGY_COUNT; i++) out[i] = 0.5 * (z1[i] + z2[FPN_MIRROR_STRATEGY[i]]);
+      out[FPN_VALUE_OUTPUT] = 0.5 * (z1[FPN_VALUE_OUTPUT] + z2[FPN_VALUE_OUTPUT]);
+      out[FPN_DEEP_OUTPUT] = 0.5 * (z1[FPN_DEEP_OUTPUT] + z2[FPN_DEEP_OUTPUT]);
+      return out;
+    }
+    /**
+     * Guidance for one decision. `features` = buildFuturesPriorFeatures(...) (PF_PRIOR_FEATURE_DIM numbers).
+     * Returns { probs: Float64Array(15), value, deepSearchProb, logits }.
+     */
+    infer(features) {
+      if (!features || features.length !== PF_PRIOR_FEATURE_DIM) throw new TypeError(`Futures Prior Network expects ${PF_PRIOR_FEATURE_DIM} features`);
+      const out = this.symmetricOutputs(features, new Float64Array(FPN_OUTPUT_DIM));
+      const logits = out.slice(0, STRATEGY_COUNT);
+      const probs = softmaxInto(logits, new Float64Array(STRATEGY_COUNT), STRATEGY_COUNT);
+      return {
+        probs,
+        value: out[FPN_VALUE_OUTPUT] * this.valueStd + this.valueMean,
+        deepSearchProb: sigmoid5(out[FPN_DEEP_OUTPUT]),
+        logits
+      };
+    }
+    toJSON() {
+      return {
+        schema: FUTURES_PRIOR_SCHEMA,
+        status: "trained",
+        id: this._id,
+        architecture: futuresPriorArchitecture(this.hidden),
+        normalisation: { mean: Array.from(this.mean), std: Array.from(this.std), value: { mean: this.valueMean, std: this.valueStd } },
+        mirror: { negateObs: FPN_MIRROR.negateObs.slice(), swapObs: FPN_MIRROR.swapObs.map((p) => p.slice()), swapStrategies: FPN_MIRROR.swapStrategies.map((p) => p.slice()) },
+        weights: Array.from(this.weights),
+        ...this.meta ? { meta: this.meta } : {}
+      };
+    }
+    static fromJSON(json) {
+      if (!json || json.schema !== FUTURES_PRIOR_SCHEMA) throw new TypeError(`Expected a ${FUTURES_PRIOR_SCHEMA} checkpoint`);
+      if (json.status !== "trained") throw new TypeError(`Futures prior checkpoint is not trained (status ${String(json.status)})`);
+      const a = json.architecture ?? {};
+      if (a.kind !== FUTURES_PRIOR_ARCHITECTURE || a.input !== PF_PRIOR_FEATURE_DIM || a.outputs?.policyLogits !== STRATEGY_COUNT) {
+        throw new TypeError("Incompatible Futures Prior Network architecture");
+      }
+      const m = json.mirror;
+      if (m && (JSON.stringify(m.negateObs) !== JSON.stringify(FPN_MIRROR.negateObs) || JSON.stringify(m.swapObs) !== JSON.stringify(FPN_MIRROR.swapObs) || JSON.stringify(m.swapStrategies) !== JSON.stringify(FPN_MIRROR.swapStrategies))) {
+        throw new TypeError("Futures Prior Network mirror map differs from this build");
+      }
+      return new _FuturesPriorNetwork({ hidden: a.hidden, weights: json.weights, normalisation: json.normalisation, id: json.id, meta: json.meta ?? null });
+    }
+  };
+  function futuresPriorArchitecture(hidden) {
+    return {
+      kind: FUTURES_PRIOR_ARCHITECTURE,
+      input: PF_PRIOR_FEATURE_DIM,
+      hidden: hidden.slice(),
+      activation: "tanh",
+      outputs: { policyLogits: STRATEGY_COUNT, value: 1, deepSearchLogit: 1 },
+      parameterCount: futuresPriorLayout(hidden).parameterCount,
+      symmetrisation: "outputs averaged over the snapshot and its left/right mirror (FPN_MIRROR)",
+      featureBuilder: "buildFuturesPriorFeatures (parallel-futures-core.js): 48 observation + 12 complexity + 15 GRU prior + GRU value"
+    };
+  }
+  function loadFuturesPrior(json) {
+    if (!json || typeof json !== "object" || json.schema !== FUTURES_PRIOR_SCHEMA || json.status !== "trained") return null;
+    return FuturesPriorNetwork.fromJSON(json);
+  }
 
   // src/ui/graphics-settings.js
   var GRAPHICS_STORAGE_KEY = "ya-rab-metro-graphics-v1";
@@ -136377,7 +144141,7 @@ self.onmessage = (event) => {
 
   // src/ui/camera-screen.js
   var finite11 = Number.isFinite;
-  var now3 = () => globalThis.performance?.now() ?? Date.now();
+  var now4 = () => globalThis.performance?.now() ?? Date.now();
   var readable3 = (value) => typeof value === "string" && value.trim() ? value.replaceAll("-", " ") : "Unavailable";
   function node3(tag, className = "", content) {
     const element = document.createElement(tag);
@@ -136746,7 +144510,7 @@ self.onmessage = (event) => {
     }
     function fresh(bundle) {
       if (!bundle?.pair.canAnalyze || !finite11(bundle.receivedAt)) return false;
-      const ageMs = simulationAge(bundle.pair), wallAgeMs = now3() - bundle.receivedAt;
+      const ageMs = simulationAge(bundle.pair), wallAgeMs = now4() - bundle.receivedAt;
       return wallAgeMs >= 0 && wallAgeMs < 750 && (ageMs === null || ageMs >= 0 && ageMs < 750);
     }
     function scheduleExpiry() {
@@ -136758,7 +144522,7 @@ self.onmessage = (event) => {
       if (deadlines.length) expiryTimer = setTimeout(() => {
         expiryTimer = null;
         render(latest);
-      }, Math.max(0, Math.min(...deadlines) - now3()));
+      }, Math.max(0, Math.min(...deadlines) - now4()));
     }
     function describeFrame(pair, receipt = null) {
       text3(raw.caption, pair?.canAnalyze ? "Raw RGB \xB7 exact analysed frame" : "Raw front RGB \xB7 unanalysed preview");
@@ -136766,7 +144530,7 @@ self.onmessage = (event) => {
       const frame2 = pair?.frame, result = pair?.canAnalyze ? pair.result : null;
       const ageMs = simulationAge(pair);
       text3(identity, frame2 ? `Source: rendered game front RGB \xB7 stream ${frame2.streamId} \xB7 frame #${frame2.frameId} \xB7 t ${frame2.simulationTimeS.toFixed(3)} s` + (result ? ` \xB7 ${result.model.id} / ${result.model.method} / ${result.model.provider}` : " \xB7 unanalysed") : "Source: rendered game front RGB \xB7 exact image unavailable.");
-      text3(timing, result ? `NN inference ${result.latencyMs.toFixed(1)} ms \xB7 HTTP transport not separately measured \xB7 simulation age ${finite11(ageMs) ? `${ageMs.toFixed(0)} ms` : "unavailable"} \xB7 ${Math.max(0, now3() - receipt).toFixed(0)} ms since result receipt` : "Inference unavailable for this image \xB7 transport is not inference time.");
+      text3(timing, result ? `NN inference ${result.latencyMs.toFixed(1)} ms \xB7 HTTP transport not separately measured \xB7 simulation age ${finite11(ageMs) ? `${ageMs.toFixed(0)} ms` : "unavailable"} \xB7 ${Math.max(0, now4() - receipt).toFixed(0)} ms since result receipt` : "Inference unavailable for this image \xB7 transport is not inference time.");
       text3(recognition, result ? result.detections.length ? `${result.detections.length} detector ${result.detections.length === 1 ? "box" : "boxes"} \xB7 scores are uncalibrated. No OCR is active.` : "No detector boxes in this image. This is not proof of a clear road; no OCR is active." : "Recognition and future motion are unavailable for this preview.");
       list(detectionList, result ? result.detections.slice(0, 16).map((detection) => `${detection.label} \xB7 score ${detection.confidence.toFixed(2)} (uncalibrated) \xB7 box ${detection.box.map((v3) => v3.toFixed(0)).join(", ")}`).concat(result.detections.length > 16 ? [`${result.detections.length - 16} more boxes are visible in the image.`] : []) : ["No current exact-frame detections."]);
       const projected = pair?.motionAvailable ? (pair.visual.tracks ?? []).slice(0, 24).map((track2) => projectPixelTrack(track2, pair)).filter(Boolean) : [];
@@ -136797,7 +144561,7 @@ self.onmessage = (event) => {
         };
       const resultKey = cameraFrameKey(state.result);
       if (resultKey && !receipts.has(resultKey)) {
-        receipts.set(resultKey, now3());
+        receipts.set(resultKey, now4());
         if (receipts.size > 24) receipts.delete(receipts.keys().next().value);
       }
       receivedAt = receipts.get(resultKey) ?? null;
@@ -137783,9 +145547,9 @@ self.onmessage = (event) => {
     onStopChase,
     onNitro,
     crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS,
-    now: now4 = Date.now
+    now: now5 = Date.now
   }) {
-    const setText4 = (element, value) => {
+    const setText5 = (element, value) => {
       if (element && element.textContent !== value) element.textContent = value;
     };
     let chaseBar = findElementById("chaseBar", doc, chaseBarHost, root, doc?.body);
@@ -137815,31 +145579,31 @@ self.onmessage = (event) => {
     let latestCrowdAheadCount = 0;
     function applyCrowdButtonState() {
       if (!spawnCrowdAheadBtn) return;
-      if (justBlockedUntilMs > now4()) {
+      if (justBlockedUntilMs > now5()) {
         clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
         setDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked", "true");
-        setText4(spawnCrowdAheadBtn, "No Open Road Ahead");
+        setText5(spawnCrowdAheadBtn, "No Open Road Ahead");
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked");
-      if (justSpawnedUntilMs > now4()) {
+      if (justSpawnedUntilMs > now5()) {
         setDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned", "true");
-        setText4(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
+        setText5(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
       if (latestCrowdAheadCount > 0) {
         setDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count", String(latestCrowdAheadCount));
-        setText4(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
+        setText5(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
       } else {
         clearDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count");
-        setText4(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
+        setText5(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
       }
     }
     function flashCrowdBlocked() {
       if (closed) return;
       justSpawnedUntilMs = 0;
-      justBlockedUntilMs = now4() + Math.max(0, crowdSpawnFeedbackMs);
+      justBlockedUntilMs = now5() + Math.max(0, crowdSpawnFeedbackMs);
       if (feedbackTimer) {
         clearTimeout(feedbackTimer);
         feedbackTimer = null;
@@ -137858,7 +145622,7 @@ self.onmessage = (event) => {
       if (closed) return;
       justBlockedUntilMs = 0;
       justSpawnedCount = Number.isInteger(spawnedCount) && spawnedCount > 0 ? spawnedCount : DEFAULT_CROWD_SPAWN_COUNT;
-      justSpawnedUntilMs = now4() + Math.max(0, crowdSpawnFeedbackMs);
+      justSpawnedUntilMs = now5() + Math.max(0, crowdSpawnFeedbackMs);
       if (feedbackTimer) {
         clearTimeout(feedbackTimer);
         feedbackTimer = null;
@@ -137921,7 +145685,7 @@ self.onmessage = (event) => {
         setDataAttr(chaseNitroMeter, "nitroState", "data-nitro-state", hud.nitroState);
       }
       if (chaseNitroLabel) {
-        setText4(chaseNitroLabel, hud.label);
+        setText5(chaseNitroLabel, hud.label);
       }
       if (chaseNitroFill) {
         const widthCss = `${hud.chargePercent}%`;
@@ -137964,14 +145728,14 @@ self.onmessage = (event) => {
             setDataAttr(chaseBar, "cooling", "data-cooling", cooling ? "true" : "false");
           }
           if (chaseStars) {
-            setText4(chaseStars, starsString);
+            setText5(chaseStars, starsString);
             setDataAttr(chaseStars, "level", "data-level", String(wanted));
             setDataAttr(chaseStars, "cooling", "data-cooling", cooling ? "true" : "false");
             chaseStars.setAttribute?.("aria-label", `Wanted level ${wanted} of 5`);
           }
         }
         if (chaseStatusText && (hasPhase || typeof status.statusText === "string")) {
-          setText4(chaseStatusText, buildChaseBarStatusText(status));
+          setText5(chaseStatusText, buildChaseBarStatusText(status));
         }
       }
       return hud;
@@ -137985,7 +145749,7 @@ self.onmessage = (event) => {
         setDataAttr(chaseBar, "level", "data-level", "0");
       }
       if (chaseStars) {
-        setText4(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
+        setText5(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
         setDataAttr(chaseStars, "cooling", "data-cooling", "false");
         setDataAttr(chaseStars, "level", "data-level", "0");
         chaseStars.setAttribute?.("aria-label", "Wanted level 0 of 5");
@@ -138037,7 +145801,7 @@ self.onmessage = (event) => {
     chaseBarHost,
     ensureChaseBar = false,
     crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS,
-    now: now4 = Date.now
+    now: now5 = Date.now
   }) {
     if (!container?.ownerDocument || ![onRun, onRestart, onLevel].every((fn) => typeof fn === "function"))
       throw new TypeError("Pursuit controls need a container and action callbacks.");
@@ -138364,7 +146128,7 @@ self.onmessage = (event) => {
       onStopChase: onStopChase ?? onRestart,
       onNitro,
       crowdSpawnFeedbackMs,
-      now: now4
+      now: now5
     });
     function disabled() {
       const street = latest?.street === true || latest?.pako === true;
@@ -138808,7 +146572,7 @@ self.onmessage = (event) => {
   }
 
   // src/ui/pursuit-strobe.js
-  var clamp11 = (value, min, max) => Math.min(max, Math.max(min, value));
+  var clamp14 = (value, min, max) => Math.min(max, Math.max(min, value));
   var BLUR_BY_MODE = Object.freeze({
     off: 0,
     hot: 52,
@@ -138904,7 +146668,7 @@ self.onmessage = (event) => {
         }
         return { mode: "off", intensity: 0, cycleMs: 0, blurPx: 0 };
       }
-      const wantedLevel = clamp11(Math.floor(state.wantedLevel ?? 1), 1, 5);
+      const wantedLevel = clamp14(Math.floor(state.wantedLevel ?? 1), 1, 5);
       const dispatchState = state.response?.dispatch?.state ?? null;
       const coolingDown = Boolean(
         state.response?.dispatch?.coolingDown || dispatchState === "COOLING_DOWN" || state.response?.stage === "clearing"
@@ -138914,7 +146678,7 @@ self.onmessage = (event) => {
       const mode = inSight ? "hot" : coolingDown ? "cooling" : "searching";
       const nearestM = state.patrolStatus?.nearestM;
       const nearBoost = Number.isFinite(nearestM) && nearestM >= 0 && nearestM < 25 ? 0.12 : 0;
-      const rawIntensity = Number.isFinite(state.response?.strobeIntensity) ? clamp11(state.response.strobeIntensity, 0, 1) : mode === "hot" ? clamp11(0.62 + 0.06 * wantedLevel + nearBoost, 0.6, 1) : mode === "searching" ? 0.28 : clamp11(0.14 * (1 - (state.response?.clearProgress ?? 0.3)), 0.06, 0.16);
+      const rawIntensity = Number.isFinite(state.response?.strobeIntensity) ? clamp14(state.response.strobeIntensity, 0, 1) : mode === "hot" ? clamp14(0.62 + 0.06 * wantedLevel + nearBoost, 0.6, 1) : mode === "searching" ? 0.28 : clamp14(0.14 * (1 - (state.response?.clearProgress ?? 0.3)), 0.06, 0.16);
       const cycleMs = mode === "hot" ? Math.round(560 - 48 * wantedLevel) : mode === "searching" ? 1150 : 1650;
       const blurPx = BLUR_BY_MODE[mode];
       const intensityText = rawIntensity.toFixed(3);
@@ -139035,7 +146799,7 @@ self.onmessage = (event) => {
       statsText: `Trucks ${truckCount} \xB7 Avoided ${avoided} \xB7 Contacts ${contacts}`
     };
   }
-  var setText = (element, value) => {
+  var setText2 = (element, value) => {
     const text6 = String(value);
     if (element && element.textContent !== text6) element.textContent = text6;
   };
@@ -139053,7 +146817,7 @@ self.onmessage = (event) => {
   function mountStreetChaosHud(elements, handlers = {}) {
     if (!elements) throw new TypeError("mountStreetChaosHud requires HUD elements.");
     const e = elements;
-    const now4 = typeof handlers.now === "function" ? handlers.now : () => performance.now();
+    const now5 = typeof handlers.now === "function" ? handlers.now : () => performance.now();
     let current = formatCairoChaosHud(null);
     let noticeKey = "", noticeUntil = 0;
     if (e.intensity) e.intensity.onchange = (event2) => handlers.onIntensity?.(event2.currentTarget.value);
@@ -139072,10 +146836,10 @@ self.onmessage = (event) => {
       setAttr(e.reaction, "aria-label", next.reactionDetail);
       if (e.intensity && e.intensity.value !== next.intensity) e.intensity.value = next.intensity;
       if (e.bar?.dataset && e.bar.dataset.intensity !== next.intensity) e.bar.dataset.intensity = next.intensity;
-      setText(e.driver, next.driverLabel);
-      setText(e.hazard, next.hazardLabel);
-      setText(e.reaction, next.reactionLabel);
-      setText(e.stats, next.statsText);
+      setText2(e.driver, next.driverLabel);
+      setText2(e.hazard, next.hazardLabel);
+      setText2(e.reaction, next.reactionLabel);
+      setText2(e.stats, next.statsText);
       setClass(e.hazard, `chaos-status chaos-status--hazard${next.hazardActive ? " is-active" : ""}`);
       setClass(e.reaction, `chaos-status chaos-status--reaction chaos-status--${next.reactionTone}`);
       if (!next.noticeActive) {
@@ -139085,12 +146849,12 @@ self.onmessage = (event) => {
       } else {
         if (next.noticeKey !== noticeKey) {
           noticeKey = next.noticeKey;
-          noticeUntil = now4() + 4e3;
+          noticeUntil = now5() + 4e3;
         }
-        const visible2 = now4() < noticeUntil;
+        const visible2 = now5() < noticeUntil;
         setHidden(e.notice, !visible2);
         if (visible2) {
-          setText(e.notice, next.noticeText);
+          setText2(e.notice, next.noticeText);
           setClass(e.notice, `chaos-notice chaos-notice--${next.noticeStatus}`);
         }
       }
@@ -139108,7 +146872,7 @@ self.onmessage = (event) => {
   init_geometry();
   var STRIDE2 = 5;
   var SCHEMA2 = "pako-accepted-actors-v1";
-  var lerp6 = (a, b, t) => a + (b - a) * t;
+  var lerp7 = (a, b, t) => a + (b - a) * t;
   function createActorPlayback({ schema, actors, frames }) {
     if (schema !== SCHEMA2 || !frames.length) throw new TypeError("Unsupported City actor recording.");
     const offsets = new Int32Array(actors.length);
@@ -139130,12 +146894,12 @@ self.onmessage = (event) => {
         const t = end ? (tick - a[0]) / (b[0] - a[0]) : 0;
         const pose6 = t ? [
           tick,
-          lerp6(a[1], b[1], t),
-          lerp6(a[2], b[2], t),
-          lerp6(a[3], b[3], t),
+          lerp7(a[1], b[1], t),
+          lerp7(a[2], b[2], t),
+          lerp7(a[3], b[3], t),
           a[4] + angleDelta(b[4], a[4]) * t
         ] : a;
-        const rise = t ? lerp6(start.rise, end.rise, t) : start.rise;
+        const rise = t ? lerp7(start.rise, end.rise, t) : start.rise;
         const { poses } = start;
         if (t) {
           offsets.fill(-1);
@@ -139146,10 +146910,10 @@ self.onmessage = (event) => {
           const index = poses[i], next = t ? offsets[index] : -1;
           let x = poses[i + 1], z = poses[i + 2], heading2 = poses[i + 3], y = poses[i + 4];
           if (next >= 0) {
-            x = lerp6(x, end.poses[next + 1], t);
-            z = lerp6(z, end.poses[next + 2], t);
+            x = lerp7(x, end.poses[next + 1], t);
+            z = lerp7(z, end.poses[next + 2], t);
             heading2 += angleDelta(end.poses[next + 3], heading2) * t;
-            y = lerp6(y, end.poses[next + 4], t);
+            y = lerp7(y, end.poses[next + 4], t);
           }
           visible2.push({ ...actors[index], x, z, heading: heading2, y });
         }
@@ -139188,7 +146952,7 @@ self.onmessage = (event) => {
     const ctx = canvas.getContext("2d");
     let cases = [];
     const options2 = (rows) => rows.map(({ name }, i) => new Option(name, String(i)));
-    function draw() {
+    function draw2() {
       const branch = cases[Number(approach2.value)]?.branches[Number(choice.value)];
       if (!branch || !ctx) return;
       const { width, height } = canvas, { actual, predicted } = branch;
@@ -139233,10 +146997,10 @@ self.onmessage = (event) => {
     }
     const selectApproach = () => {
       choice.replaceChildren(...options2(cases[Number(approach2.value)].branches));
-      draw();
+      draw2();
     };
     approach2.onchange = selectApproach;
-    choice.onchange = draw;
+    choice.onchange = draw2;
     file.onchange = async () => {
       const selected = file.files[0];
       cases = [];
@@ -139278,7 +147042,7 @@ self.onmessage = (event) => {
     const shown = () => focus.value ? history.filter((value) => value.id === focus.value) : history;
     let viewport = extent2;
     let streetLabel = "";
-    function draw(value = tick) {
+    function draw2(value = tick) {
       if (!ctx || !box7.open) return;
       const { width, height } = canvas;
       ctx.fillStyle = "#181614";
@@ -139423,7 +147187,7 @@ self.onmessage = (event) => {
       const detail = selected && camera2.value === "city" ? actorPlayback.has(selected.id) ? " \xB7 Recorded traffic, people and patrols" : " \xB7 SUV path only" : "";
       status.textContent = !ctx ? "Canvas playback is unavailable in this browser." : history.length ? `${count2} \xB7 ${worldCount === 1 ? "1 simulation world" : `Up to ${worldCount} interleaved simulation worlds`} \xB7 1 ${mode === "evaluate" ? "frozen" : "shared PPO"} policy${selected ? ` \xB7 Episode ${selected.index}: ${outcomeLabel[selected.phase] ?? selected.phase}, ${selected.collisions} contacts${selected.collisionMarkers?.length ? " \xB7 Diamonds mark recorded contact positions" : ""}${detail}` : ""}` : "No completed episodes to display.";
       canvas.setAttribute("aria-label", `Overhead Metro map. ${status.textContent}`);
-      draw();
+      draw2();
     }
     function togglePlayback(active2) {
       playing = active2;
@@ -139435,15 +147199,15 @@ self.onmessage = (event) => {
         frameId = requestAnimationFrame(animate);
       }
     }
-    function animate(now4) {
+    function animate(now5) {
       if (!playing || !box7.open || box7.closest("[hidden]")) {
         togglePlayback(false);
         return;
       }
-      tick = Math.min(Number(time.max), tick + (now4 - lastFrame2) * 1e-3 / STEP * Number(rate.value));
+      tick = Math.min(Number(time.max), tick + (now5 - lastFrame2) * 1e-3 / STEP * Number(rate.value));
       time.value = String(Math.round(tick));
-      draw();
-      lastFrame2 = now4;
+      draw2();
+      lastFrame2 = now5;
       if (tick < Number(time.max)) frameId = requestAnimationFrame(animate);
       else togglePlayback(false);
     }
@@ -139467,7 +147231,7 @@ self.onmessage = (event) => {
     time.oninput = () => {
       togglePlayback(false);
       tick = Number(time.value);
-      draw();
+      draw2();
     };
     step.onclick = () => {
       togglePlayback(false);
@@ -139477,7 +147241,7 @@ self.onmessage = (event) => {
       const next = recording ? [recording.nextTick(tick)] : shown().flatMap((item) => item.trajectory.find((point5) => point5[0] > tick)?.[0] ?? []);
       tick = Math.min(max, ...next);
       time.value = String(tick);
-      draw();
+      draw2();
     };
     focus.onchange = () => {
       togglePlayback(false);
@@ -139486,7 +147250,7 @@ self.onmessage = (event) => {
     camera2.onchange = () => select(false);
     box7.addEventListener("toggle", () => {
       if (!box7.open) togglePlayback(false);
-      else draw();
+      else draw2();
     });
     return {
       setWorldCount(count2) {
@@ -139556,11 +147320,11 @@ self.onmessage = (event) => {
   var storageKey = "ya-rab-egypt-audio-v1";
   var unavailable = "Audio unavailable in this browser.";
   var audioConstructor = () => globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  var clamp12 = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+  var clamp15 = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
   var number2 = (x, fallback = 0) => Number.isFinite(x) ? x : fallback;
   var squared = (x) => x * x;
   var smooth3 = (a, b, value) => {
-    const x = clamp12((value - a) / (b - a));
+    const x = clamp15((value - a) / (b - a));
     return x * x * (3 - 2 * x);
   };
   var point4 = (p) => Number.isFinite(p?.x) && Number.isFinite(p?.z);
@@ -139602,7 +147366,7 @@ self.onmessage = (event) => {
     const volumes = { ...EGYPT_AUDIO_VOLUMES };
     try {
       const saved = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? "null");
-      for (const key3 of Object.keys(volumes)) volumes[key3] = clamp12(number2(saved?.[key3], volumes[key3]));
+      for (const key3 of Object.keys(volumes)) volumes[key3] = clamp15(number2(saved?.[key3], volumes[key3]));
     } catch {
     }
     return volumes;
@@ -139794,8 +147558,8 @@ self.onmessage = (event) => {
     osc.setPeriodicWave(assets.waves.get(profile));
   }
   function makeMotor(ctx, assets, out) {
-    const level = gain(ctx, out), pulse = gain(ctx, level), body2 = gain(ctx, level);
-    const pulseLP = filter(ctx, pulse, "lowpass", 500, 0.72);
+    const level = gain(ctx, out), pulse2 = gain(ctx, level), body2 = gain(ctx, level);
+    const pulseLP = filter(ctx, pulse2, "lowpass", 500, 0.72);
     const pulseHP = filter(ctx, pulseLP, "highpass", 30, 0.66);
     const bodyTone = filter(ctx, body2, "lowpass", 140, 0.64);
     const wave = oscillator(ctx, pulseHP, "triangle"), sub = oscillator(ctx, bodyTone);
@@ -139810,7 +147574,7 @@ self.onmessage = (event) => {
     sub.start();
     firing.start();
     turbo.start();
-    return { level, pulse, body: body2, pulseLP, pulseHP, bodyTone, wave, sub, firing, spool, turbo, rattle, clatter, iron, gear: 0 };
+    return { level, pulse: pulse2, body: body2, pulseLP, pulseHP, bodyTone, wave, sub, firing, spool, turbo, rattle, clatter, iron, gear: 0 };
   }
   function tuneMotor(ctx, assets, motor, a, profile, at, seconds2, strength) {
     const id2 = actorId(a);
@@ -139828,7 +147592,7 @@ self.onmessage = (event) => {
     const speed = Math.abs(number2(a.speed));
     const accel = number2(a.accelerationMps2, (speed - Math.abs(number2(a.previous?.speed, speed))) / STEP);
     const requestedLoad = a.vehicle?.engine?.load ?? a.engineLoad ?? a.vehicle?.controls?.throttle;
-    const load = a.parked || a.reason === "parked" ? 0.06 : clamp12(number2(requestedLoad, 0.14 + 0.29 * Math.max(0, accel) + 6e-3 * speed));
+    const load = a.parked || a.reason === "parked" ? 0.06 : clamp15(number2(requestedLoad, 0.14 + 0.29 * Math.max(0, accel) + 6e-3 * speed));
     let estimated = profile.idle + 205 * speed + 430 * load;
     if (profile.ratios) {
       while (speed > (profile.shifts[motor.gear] ?? Infinity)) motor.gear++;
@@ -139836,7 +147600,7 @@ self.onmessage = (event) => {
       const roadRPM = 60 * speed * profile.drive * profile.ratios[motor.gear] / (2 * Math.PI * profile.radius);
       estimated = Math.max(profile.idle, roadRPM) + profile.slip * load;
     }
-    const rpm = clamp12(number2(a.vehicle?.engine?.rpm ?? a.vehicle?.rpm ?? a.rpm, estimated), profile.idle, profile.max);
+    const rpm = clamp15(number2(a.vehicle?.engine?.rpm ?? a.vehicle?.rpm ?? a.rpm, estimated), profile.idle, profile.max);
     const flutter = 1 + 4e-3 * Math.sin(10.74 * seconds2 + motor.phase) + 3e-3 * Math.sin(19.67 * seconds2 + 2 * motor.phase);
     const hz = rpm * profile.fire * flutter;
     target(motor.wave.frequency, hz, at, 0.088);
@@ -140001,7 +147765,7 @@ self.onmessage = (event) => {
       if (!Object.hasOwn(EGYPT_AUDIO_VOLUMES, category)) return;
       const numeric = typeof value === "string" && value.trim() ? Number(value) : value;
       if (!Number.isFinite(numeric)) return this.volumes[category];
-      const volume = this.volumes[category] = clamp12(numeric);
+      const volume = this.volumes[category] = clamp15(numeric);
       try {
         globalThis.localStorage?.setItem(storageKey, JSON.stringify(this.volumes));
       } catch {
@@ -140123,7 +147887,7 @@ self.onmessage = (event) => {
     }
     update(world2, rolling = true, options2 = {}) {
       const p = world2?.player;
-      const rainRate = clamp12(number2(options2?.rainRate, 0)), wetness = clamp12(number2(options2?.wetness, 0));
+      const rainRate = clamp15(number2(options2?.rainRate, 0)), wetness = clamp15(number2(options2?.wetness, 0));
       const cameraMode2 = options2?.cameraMode ?? "chase";
       const changed = rainRate !== this.mix.rainRate || wetness !== this.mix.wetness || cameraMode2 !== this.mix.cameraMode;
       Object.assign(this.mix, { rainRate, wetness, cameraMode: cameraMode2 });
@@ -140594,13 +148358,13 @@ self.onmessage = (event) => {
   var FONT_HEADER = '700 14px "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Franklin Gothic Medium", "Segoe UI", sans-serif';
   var FONT_MONO_BOLD = '700 12.5px "Cascadia Mono", Consolas, monospace';
   var FONT_MONO_REG = '600 12px "Cascadia Mono", Consolas, monospace';
-  var clamp13 = (value, low, high) => Math.min(high, Math.max(low, value));
+  var clamp16 = (value, low, high) => Math.min(high, Math.max(low, value));
   function formatSigned(value, digits = 2) {
     if (!Number.isFinite(value)) return "0.00";
     if (Math.abs(value) < 0.5 * 10 ** -digits) return 0 .toFixed(digits);
     return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
   }
-  function setText2(el, nextText) {
+  function setText3(el, nextText) {
     if (el && el.textContent !== nextText) {
       el.textContent = nextText;
     }
@@ -140683,7 +148447,7 @@ self.onmessage = (event) => {
       const maxR = count2 >= 20 ? 6.4 : count2 >= 12 ? 7.4 : 9;
       if (count2 === 0) return [];
       if (count2 === 1) {
-        const act2 = clamp13(nodes[0].activation ?? 0, 0, 1);
+        const act2 = clamp16(nodes[0].activation ?? 0, 0, 1);
         return [{
           x,
           y: bandTop + bandHeight * 0.5,
@@ -140700,7 +148464,7 @@ self.onmessage = (event) => {
       const totalSpan = step * (count2 - 1);
       const startY = bandTop + (bandHeight - totalSpan) * 0.5;
       return nodes.map((node5, nodeIndex) => {
-        const act2 = clamp13(node5.activation ?? 0, 0, 1);
+        const act2 = clamp16(node5.activation ?? 0, 0, 1);
         const r = minR + (maxR - minR) * Math.pow(act2, 0.72);
         return {
           x,
@@ -140924,15 +148688,15 @@ self.onmessage = (event) => {
       const fromPos = layout2[edge.fromLayer]?.[edge.fromIndex];
       const toPos = layout2[edge.toLayer]?.[edge.toIndex];
       if (!fromPos || !toPos) continue;
-      const norm = clamp13(Math.abs(edge.flux) / refFlux, 0, 1);
+      const norm = clamp16(Math.abs(edge.flux) / refFlux, 0, 1);
       const curvedNorm = Math.pow(norm, 0.78);
       let alpha;
       let width;
       if (spotlight === "ghost") {
-        alpha = clamp13(0.018 + 0.016 * curvedNorm, 0.018, 0.034);
+        alpha = clamp16(0.018 + 0.016 * curvedNorm, 0.018, 0.034);
         width = 0.55;
       } else if (spotlight === "focus") {
-        alpha = clamp13(0.38 + 0.58 * curvedNorm, 0.38, 0.96);
+        alpha = clamp16(0.38 + 0.58 * curvedNorm, 0.38, 0.96);
         width = 0.95 + 2.2 * curvedNorm;
       } else {
         alpha = 0.18 + 0.72 * curvedNorm;
@@ -140955,7 +148719,7 @@ self.onmessage = (event) => {
       for (let n = 0; n < col.length; n++) {
         const item = col[n];
         const { x, y, r, node: node5 } = item;
-        const act2 = clamp13(node5.activation ?? 0, 0, 1);
+        const act2 = clamp16(node5.activation ?? 0, 0, 1);
         const rawVal = Number.isFinite(node5.rawValue) ? node5.rawValue : 0;
         const isSelected = Boolean(node5.selected);
         const isFocused = focusNode && focusNode.layerIndex === l && focusNode.nodeIndex === n;
@@ -140993,7 +148757,7 @@ self.onmessage = (event) => {
           ctx.fill();
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
-          const ivoryAlpha = isOutput ? 0.98 : clamp13(0.56 + act2 * 0.44, 0.56, 1);
+          const ivoryAlpha = isOutput ? 0.98 : clamp16(0.56 + act2 * 0.44, 0.56, 1);
           ctx.fillStyle = `rgba(246, 239, 226, ${ivoryAlpha.toFixed(3)})`;
           ctx.fill();
           if (act2 > 0.6 || isSelected) {
@@ -141036,7 +148800,7 @@ self.onmessage = (event) => {
       const isOutput = l === lastLayerIdx;
       for (let n = 0; n < col.length; n++) {
         const { x, y, maxR, node: node5 } = col[n];
-        const act2 = clamp13(node5.activation ?? 0, 0, 1);
+        const act2 = clamp16(node5.activation ?? 0, 0, 1);
         const rawVal = Number.isFinite(node5.rawValue) ? node5.rawValue : 0;
         const isSelected = Boolean(node5.selected);
         const isFocused = focusNode && focusNode.layerIndex === l && focusNode.nodeIndex === n;
@@ -141256,16 +149020,16 @@ self.onmessage = (event) => {
       const focus = resolveFocusNode();
       currentLayout = renderNeuralNetworkCanvas(ctx, lastFrame2, { focusNode: focus });
       const auth = authorityBadgeText(lastFrame2);
-      setText2(badge, auth.text);
+      setText3(badge, auth.text);
       if (badge) badge.dataset.state = auth.state;
-      setText2(subtitle, lastFrame2.subtitle ?? "");
+      setText3(subtitle, lastFrame2.subtitle ?? "");
       if (startCvBtn) {
         const isStarting = Boolean(lastFrame2.meta?.starting);
         const isEnabled = Boolean(lastFrame2.meta?.enabled);
         startCvBtn.hidden = !(activeTab === "cv-vision" && !isEnabled && !lastFrame2.available && !isStarting && typeof onStartDetector === "function");
       }
       const updatedFocus = resolveFocusNode();
-      setText2(hoverReadout, buildInspectorDetail(lastFrame2, updatedFocus));
+      setText3(hoverReadout, buildInspectorDetail(lastFrame2, updatedFocus));
     }
     function show(visible2) {
       const nextOpen = Boolean(visible2);
@@ -161672,7 +169436,7 @@ self.onmessage = (event) => {
   init_pursuit_controls();
   var HIDDEN = 24;
   var ACTIONS = 3;
-  var HEADS2 = ACTIONS + 1;
+  var HEADS3 = ACTIONS + 1;
   var POLICY_ID = "metro-dispatch-ppo-v2";
   var GAUSS_CONSTANT = Math.log(2 * Math.PI) / 2;
   var normal2 = (rng) => Math.sqrt(-2 * Math.log(1 - rng.next())) * Math.cos(2 * Math.PI * rng.next());
@@ -161688,7 +169452,7 @@ self.onmessage = (event) => {
     PAKO_ENDPOINT_OBSERVATION
   ].map((schema) => {
     const INPUT2 = schema.length, HIDDEN_BIAS = INPUT2 * HIDDEN, OUTPUT_WEIGHTS = HIDDEN_BIAS + HIDDEN;
-    const OUTPUT_BIAS = OUTPUT_WEIGHTS + HIDDEN * HEADS2, PARAMETERS2 = OUTPUT_BIAS + HEADS2;
+    const OUTPUT_BIAS = OUTPUT_WEIGHTS + HIDDEN * HEADS3, PARAMETERS2 = OUTPUT_BIAS + HEADS3;
     return [schema.version, Object.freeze({
       schema,
       INPUT: INPUT2,
@@ -161729,8 +169493,8 @@ self.onmessage = (event) => {
       preHidden[h] = sum;
       hidden[h] = Math.tanh(sum);
     }
-    const out = new Float64Array(HEADS2);
-    for (let head2 = 0; head2 < HEADS2; head2++) {
+    const out = new Float64Array(HEADS3);
+    for (let head2 = 0; head2 < HEADS3; head2++) {
       let sum = weights[OUTPUT_BIAS + head2], offset3 = OUTPUT_WEIGHTS + head2 * HIDDEN;
       for (let h = 0; h < HIDDEN; h++) sum += hidden[h] * weights[offset3 + h];
       out[head2] = sum;
@@ -161801,7 +169565,7 @@ self.onmessage = (event) => {
   }
   function accumulate({ INPUT: INPUT2, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS }, weights, grad, obs, hidden, derivatives) {
     const hiddenGrad = new Float64Array(HIDDEN);
-    for (let head2 = 0; head2 < HEADS2; head2++) {
+    for (let head2 = 0; head2 < HEADS3; head2++) {
       const derivative = derivatives[head2], offset3 = OUTPUT_WEIGHTS + head2 * HIDDEN;
       grad[OUTPUT_BIAS + head2] += derivative;
       for (let h = 0; h < HIDDEN; h++) {
@@ -161909,8 +169673,8 @@ self.onmessage = (event) => {
             const delta = ratio !== clipped && ratio * adv > clipped * adv ? 0 : -adv * ratio;
             const error = out[ACTIONS] - targets[i];
             loss += (-Math.min(adv * ratio, adv * clipped) + 0.25 * error * error) / batch.length;
-            const derivatives = new Float64Array(HEADS2);
-            for (let head2 = 0; head2 < HEADS2; head2++) {
+            const derivatives = new Float64Array(HEADS3);
+            for (let head2 = 0; head2 < HEADS3; head2++) {
               derivatives[head2] = (head2 === ACTIONS ? 0.5 * error : delta * (raw[head2] - out[head2]) / std[head2] ** 2) / batch.length;
             }
             accumulate(this.layout, this.weights, grad, obs, hidden, derivatives);
@@ -161949,7 +169713,7 @@ self.onmessage = (event) => {
           const grad = new Float64Array(this.layout.PARAMETERS), batch = order.slice(start, start + 32);
           for (const index of batch) {
             const { obs, target: target3 } = samples[index], { hidden, out } = forward(this.layout, this.weights, obs);
-            const derivatives = new Float64Array(HEADS2);
+            const derivatives = new Float64Array(HEADS3);
             for (let head2 = 0; head2 < ACTIONS; head2++) {
               const error = out[head2] - target3[head2];
               const importance = head2 === 0 ? 4 : 1;
@@ -162474,7 +170238,7 @@ self.onmessage = (event) => {
   ]);
   var PACK_KEY_PATTERN = /^pack-v1:(none|front|rear|left|right):([0-2]):(reverse|slow|moving):([0-2])$/;
   var partitionCache = /* @__PURE__ */ new WeakMap();
-  var clamp14 = (value, low, high) => Math.min(high, Math.max(low, value));
+  var clamp17 = (value, low, high) => Math.min(high, Math.max(low, value));
   function buildFallbackPartition(inputCount) {
     const bucketCount = Math.max(1, Math.min(20, inputCount));
     const groups = [];
@@ -162716,7 +170480,7 @@ self.onmessage = (event) => {
         id: group.id,
         label: group.label,
         rawValue: val,
-        activation: clamp14(Math.abs(val), 0, 1),
+        activation: clamp17(Math.abs(val), 0, 1),
         signed: val,
         featureCount: 1
       };
@@ -162748,9 +170512,9 @@ self.onmessage = (event) => {
           if (hz > hazardMax) hazardMax = hz;
         }
       }
-      const proximity = validUnitRange ? clamp14(1 - meanRange, 0, 1) : clamp14(rms, 0, 1);
-      const closestAlert = validUnitRange ? clamp14(1 - minRange, 0, 1) * 0.55 : 0;
-      const activation = clamp14(Math.max(proximity, closestAlert, hazardMax * 0.75, rms * 0.34), 0, 1);
+      const proximity = validUnitRange ? clamp17(1 - meanRange, 0, 1) : clamp17(rms, 0, 1);
+      const closestAlert = validUnitRange ? clamp17(1 - minRange, 0, 1) * 0.55 : 0;
+      const activation = clamp17(Math.max(proximity, closestAlert, hazardMax * 0.75, rms * 0.34), 0, 1);
       const rawValue = validUnitRange ? 1 - meanRange : mean;
       return {
         id: group.id,
@@ -162772,7 +170536,7 @@ self.onmessage = (event) => {
         id: group.id,
         label: group.label,
         rawValue,
-        activation: clamp14(Math.max(density * 0.9, rms * 1.45), 0, 1),
+        activation: clamp17(Math.max(density * 0.9, rms * 1.45), 0, 1),
         signed: rawValue,
         featureCount: len
       };
@@ -162782,7 +170546,7 @@ self.onmessage = (event) => {
       id: group.id,
       label: group.label,
       rawValue: primary,
-      activation: clamp14(Math.max(Math.abs(primary), rms * 1.25), 0, 1),
+      activation: clamp17(Math.max(Math.abs(primary), rms * 1.25), 0, 1),
       signed: primary,
       featureCount: len
     };
@@ -162997,7 +170761,7 @@ self.onmessage = (event) => {
         id: "out-steer-left",
         label: "Steer Left",
         rawValue: steerLeftVal,
-        activation: steer > 0 ? clamp14(steer, 0.14, 1) : 0,
+        activation: steer > 0 ? clamp17(steer, 0.14, 1) : 0,
         signed: steerLeftVal,
         selected: steerLeftActive
       },
@@ -163005,7 +170769,7 @@ self.onmessage = (event) => {
         id: "out-straight",
         label: "Straight",
         rawValue: straightVal,
-        activation: straightActive ? clamp14(1 - Math.abs(steer) * 6, 0.35, 1) : 0,
+        activation: straightActive ? clamp17(1 - Math.abs(steer) * 6, 0.35, 1) : 0,
         signed: straightVal,
         selected: straightActive
       },
@@ -163013,7 +170777,7 @@ self.onmessage = (event) => {
         id: "out-steer-right",
         label: "Steer Right",
         rawValue: steerRightVal,
-        activation: steer < 0 ? clamp14(-steer, 0.14, 1) : 0,
+        activation: steer < 0 ? clamp17(-steer, 0.14, 1) : 0,
         signed: steerRightVal,
         selected: steerRightActive
       },
@@ -163021,7 +170785,7 @@ self.onmessage = (event) => {
         id: "out-throttle",
         label: "Throttle",
         rawValue: throttleVal,
-        activation: throttleActive ? clamp14(throttle, 0.2, 1) : 0,
+        activation: throttleActive ? clamp17(throttle, 0.2, 1) : 0,
         signed: throttleVal,
         selected: throttleActive
       },
@@ -163029,7 +170793,7 @@ self.onmessage = (event) => {
         id: "out-brake",
         label: "Brake",
         rawValue: brakeVal,
-        activation: brakeActive ? clamp14(brake2, 0.25, 1) : 0,
+        activation: brakeActive ? clamp17(brake2, 0.25, 1) : 0,
         signed: brakeVal,
         selected: brakeActive
       },
@@ -163037,7 +170801,7 @@ self.onmessage = (event) => {
         id: "out-reverse",
         label: "Reverse",
         rawValue: reverseVal,
-        activation: reverseActive ? clamp14(throttle, 0.2, 1) : 0,
+        activation: reverseActive ? clamp17(throttle, 0.2, 1) : 0,
         signed: reverseVal,
         selected: reverseActive
       },
@@ -163045,7 +170809,7 @@ self.onmessage = (event) => {
         id: "out-nitro",
         label: "Nitro Boost",
         rawValue: nitro,
-        activation: nitroActive ? clamp14(nitro, 0.35, 1) : 0,
+        activation: nitroActive ? clamp17(nitro, 0.35, 1) : 0,
         signed: nitro,
         selected: nitroActive
       },
@@ -163061,7 +170825,7 @@ self.onmessage = (event) => {
         id: "out-critic",
         label: "Critic V(s)",
         rawValue: valuePred,
-        activation: valuePred > 0 ? clamp14(Math.tanh(valuePred * 0.4), 0.22, 1) : 0,
+        activation: valuePred > 0 ? clamp17(Math.tanh(valuePred * 0.4), 0.22, 1) : 0,
         signed: valuePred,
         selected: false
       }
@@ -163218,7 +170982,7 @@ self.onmessage = (event) => {
       { id: "q-in-rev", label: "Pace \xB7 Reverse", rawValue: pace === "reverse" ? 1 : 0, activation: pace === "reverse" ? 0.95 : 0.05, signed: pace === "reverse" ? 1 : 0 },
       { id: "q-in-slow", label: "Pace \xB7 Slow", rawValue: pace === "slow" ? 1 : 0, activation: pace === "slow" ? 0.95 : 0.05, signed: pace === "slow" ? 1 : 0 },
       { id: "q-in-move", label: "Pace \xB7 Moving", rawValue: pace === "moving" ? 1 : 0, activation: pace === "moving" ? 0.95 : 0.05, signed: pace === "moving" ? 1 : 0 },
-      { id: "q-in-open", label: "Openings", rawValue: openings / 2, activation: clamp14(0.2 + 0.4 * openings, 0.15, 1), signed: openings / 2 }
+      { id: "q-in-open", label: "Openings", rawValue: openings / 2, activation: clamp17(0.2 + 0.4 * openings, 0.15, 1), signed: openings / 2 }
     ];
     const threatVal = threat === "none" ? 0.25 : 1;
     const crowdVal = crowd / 2;
@@ -163226,9 +170990,9 @@ self.onmessage = (event) => {
     const gapVal = (openings - 1) * 0.85;
     const encoderNodes = [
       { id: "enc-threat", label: `Threat (${threat})`, rawValue: threatVal, bias: 0, activation: threat === "none" ? 0.42 : 0.95, signed: threatVal },
-      { id: "enc-crowd", label: `Crowd (${crowd}/2)`, rawValue: crowdVal, bias: 0, activation: clamp14(0.32 + crowdVal * 0.65, 0.25, 1), signed: crowdVal },
-      { id: "enc-pace", label: `Pace (${pace})`, rawValue: paceVal, bias: 0, activation: clamp14(Math.abs(paceVal), 0.45, 1), signed: paceVal },
-      { id: "enc-gap", label: `Gaps (${openings}/2)`, rawValue: openings / 2, bias: 0, activation: clamp14(0.3 + openings / 2 * 0.7, 0.28, 1), signed: gapVal }
+      { id: "enc-crowd", label: `Crowd (${crowd}/2)`, rawValue: crowdVal, bias: 0, activation: clamp17(0.32 + crowdVal * 0.65, 0.25, 1), signed: crowdVal },
+      { id: "enc-pace", label: `Pace (${pace})`, rawValue: paceVal, bias: 0, activation: clamp17(Math.abs(paceVal), 0.45, 1), signed: paceVal },
+      { id: "enc-gap", label: `Gaps (${openings}/2)`, rawValue: openings / 2, bias: 0, activation: clamp17(0.3 + openings / 2 * 0.7, 0.28, 1), signed: gapVal }
     ];
     const activeMaxQ = Math.max(...qRow);
     const altFrontKey = `pack-v1:front:${crowd}:${pace}:${openings}`;
@@ -163250,7 +171014,7 @@ self.onmessage = (event) => {
         label: spec.label,
         rawValue: cellBest,
         bias: 0,
-        activation: spec.active ? 1 : clamp14(Math.abs(cellBest) / Math.max(1, Math.abs(activeMaxQ)) * 0.35, 0.12, 0.42),
+        activation: spec.active ? 1 : clamp17(Math.abs(cellBest) / Math.max(1, Math.abs(activeMaxQ)) * 0.35, 0.12, 0.42),
         signed: cellBest
       };
     });
@@ -163267,7 +171031,7 @@ self.onmessage = (event) => {
         label: PACK_ACTION_LABELS[i] ?? actionId,
         actionId,
         rawValue: qVal,
-        activation: qVal > 0 ? clamp14(qVal / maxAbsQ, 0.2, 1) : 0,
+        activation: qVal > 0 ? clamp17(qVal / maxAbsQ, 0.2, 1) : 0,
         signed: qVal,
         selected: isSelected
       };
@@ -163352,7 +171116,7 @@ self.onmessage = (event) => {
   }
 
   // src/computer_vision/vision-telemetry.js
-  var clamp15 = (value, low, high) => Math.min(high, Math.max(low, value));
+  var clamp18 = (value, low, high) => Math.min(high, Math.max(low, value));
   function buildVisionNetworkFrame({
     evidence = null,
     visualState = null,
@@ -163382,10 +171146,10 @@ self.onmessage = (event) => {
     const fovDeg = Number.isFinite(camera2?.fovYDeg) ? camera2.fovYDeg : 76;
     const camHeightM = Number.isFinite(camera2?.position?.y) && Number.isFinite(camera2?.groundY) ? Math.max(0, camera2.position.y - camera2.groundY) : 0;
     const ageMs = Number.isFinite(visual?.ageMs) ? visual.ageMs : null;
-    const freshness = available ? ageMs !== null ? clamp15(1 - ageMs / 750, -0.5, 1) : 0.85 : 0;
+    const freshness = available ? ageMs !== null ? clamp18(1 - ageMs / 750, -0.5, 1) : 0.85 : 0;
     const latencyMs = Number.isFinite(result?.latencyMs) ? result.latencyMs : Number.isFinite(visual?.latencyMs) ? visual.latencyMs : 0;
-    const latencyScore = available && latencyMs > 0 ? clamp15(1 - latencyMs / 180, 0.15, 1) : 0;
-    const normSpeed = clamp15(Math.abs(egoSpeedMps) / 18, 0, 1);
+    const latencyScore = available && latencyMs > 0 ? clamp18(1 - latencyMs / 180, 0.15, 1) : 0;
+    const normSpeed = clamp18(Math.abs(egoSpeedMps) / 18, 0, 1);
     const layer0Nodes = [
       {
         id: "cv-frame",
@@ -163419,21 +171183,21 @@ self.onmessage = (event) => {
         id: "cv-ground",
         label: "Ground plane",
         rawValue: camHeightM,
-        activation: camHeightM > 0.1 ? clamp15(camHeightM / 2.2, 0.25, 0.9) : 0,
+        activation: camHeightM > 0.1 ? clamp18(camHeightM / 2.2, 0.25, 0.9) : 0,
         signed: camHeightM
       },
       {
         id: "cv-speed",
         label: "Ego speed",
         rawValue: egoSpeedMps,
-        activation: clamp15(normSpeed, 0.08, 1),
+        activation: clamp18(normSpeed, 0.08, 1),
         signed: egoSpeedMps
       },
       {
         id: "cv-fresh",
         label: "Frame freshness",
         rawValue: freshness,
-        activation: freshness > 0 ? clamp15(freshness, 0.15, 1) : 0,
+        activation: freshness > 0 ? clamp18(freshness, 0.15, 1) : 0,
         signed: freshness
       },
       {
@@ -163459,7 +171223,7 @@ self.onmessage = (event) => {
     let nmsPeak = 0;
     let footpointGate = 0;
     for (const det of detections) {
-      const conf = Number.isFinite(det?.confidence) ? clamp15(det.confidence, 0, 1) : 0;
+      const conf = Number.isFinite(det?.confidence) ? clamp18(det.confidence, 0, 1) : 0;
       const box7 = Array.isArray(det?.box) && det.box.length === 4 ? det.box : null;
       if (conf > nmsPeak) nmsPeak = conf;
       if (!box7) continue;
@@ -163501,23 +171265,23 @@ self.onmessage = (event) => {
     let personScore = 0;
     let vehicleScore = 0;
     for (const det of detections) {
-      const conf = Number.isFinite(det?.confidence) ? clamp15(det.confidence, 0, 1) : 0;
+      const conf = Number.isFinite(det?.confidence) ? clamp18(det.confidence, 0, 1) : 0;
       if (det?.label === "person") personScore = Math.max(personScore, conf);
       else if (det?.label === "vehicle" || det?.label === "motion") vehicleScore = Math.max(vehicleScore, conf);
     }
     for (const track2 of tracks) {
-      const conf = Number.isFinite(track2?.confidence) ? clamp15(track2.confidence, 0, 1) : 0.7;
+      const conf = Number.isFinite(track2?.confidence) ? clamp18(track2.confidence, 0, 1) : 0.7;
       if (track2?.label === "person") personScore = Math.max(personScore, conf);
       else if (track2?.label === "vehicle") vehicleScore = Math.max(vehicleScore, conf);
     }
     const projectedCount = Number.isFinite(visual?.projectedDetections) ? visual.projectedDetections : tracks.length;
-    const projectedActivation = available ? clamp15(projectedCount / Math.max(1, detections.length, projectedCount), 0, 1) : 0;
+    const projectedActivation = available ? clamp18(projectedCount / Math.max(1, detections.length, projectedCount), 0, 1) : 0;
     const reliableTracks = tracks.filter((t) => t?.reliable).length;
     const minSigmaM = tracks.length ? Math.min(...tracks.map((t) => Number.isFinite(t?.uncertaintyM) ? t.uncertaintyM : 1)) : 0;
-    const sigmaConfidence = tracks.length ? clamp15(1 - minSigmaM, 0.1, 1) : 0;
+    const sigmaConfidence = tracks.length ? clamp18(1 - minSigmaM, 0.1, 1) : 0;
     const conflictForecasts = forecasts.filter((f) => f?.conflict);
     const hasConflict = Boolean(conflictForecasts.length > 0 || decision2?.brake);
-    const conflictScore = hasConflict ? clamp15(Number.isFinite(decision2?.confidence) ? decision2.confidence : Math.max(0.75, personScore), 0.2, 1) : 0;
+    const conflictScore = hasConflict ? clamp18(Number.isFinite(decision2?.confidence) ? decision2.confidence : Math.max(0.75, personScore), 0.2, 1) : 0;
     let minCrossingS = Infinity;
     for (const f of forecasts) {
       if (Number.isFinite(f?.crossingTimeS) && f.crossingTimeS > 0 && f.crossingTimeS < minCrossingS) {
@@ -163527,16 +171291,16 @@ self.onmessage = (event) => {
     if (!Number.isFinite(minCrossingS) && Number.isFinite(decision2?.crossingTimeS) && decision2.crossingTimeS > 0) {
       minCrossingS = decision2.crossingTimeS;
     }
-    const inverseTtc = Number.isFinite(minCrossingS) ? clamp15(1 / Math.max(0.35, minCrossingS), 0, 2.8) : 0;
+    const inverseTtc = Number.isFinite(minCrossingS) ? clamp18(1 / Math.max(0.35, minCrossingS), 0, 2.8) : 0;
     const layer2Nodes = [
       { id: "risk-person", label: "Person score", rawValue: personScore, bias: 0, activation: personScore, signed: personScore },
       { id: "risk-vehicle", label: "Vehicle score", rawValue: vehicleScore, bias: 0, activation: vehicleScore, signed: vehicleScore },
       { id: "risk-ground", label: "Projected ground", rawValue: projectedCount, bias: 0, activation: projectedActivation, signed: projectedActivation },
-      { id: "risk-tracks", label: "Kalman tracks", rawValue: tracks.length, bias: 0, activation: clamp15(tracks.length / 4, 0, 1), signed: tracks.length },
-      { id: "risk-reliable", label: "Reliable motion", rawValue: reliableTracks, bias: 0, activation: clamp15(reliableTracks / Math.max(1, tracks.length), 0, 1), signed: reliableTracks },
+      { id: "risk-tracks", label: "Kalman tracks", rawValue: tracks.length, bias: 0, activation: clamp18(tracks.length / 4, 0, 1), signed: tracks.length },
+      { id: "risk-reliable", label: "Reliable motion", rawValue: reliableTracks, bias: 0, activation: clamp18(reliableTracks / Math.max(1, tracks.length), 0, 1), signed: reliableTracks },
       { id: "risk-sigma", label: "Position \u03C3 bound", rawValue: tracks.length ? minSigmaM : 0, bias: 0, activation: sigmaConfidence, signed: sigmaConfidence },
       { id: "risk-conflict", label: "Crossing conflict", rawValue: conflictScore, bias: 0, activation: conflictScore, signed: conflictScore },
-      { id: "risk-ttc", label: "Inverse TTC", rawValue: inverseTtc, bias: 0, activation: clamp15(inverseTtc / 1.4, 0, 1), signed: inverseTtc }
+      { id: "risk-ttc", label: "Inverse TTC", rawValue: inverseTtc, bias: 0, activation: clamp18(inverseTtc / 1.4, 0, 1), signed: inverseTtc }
     ];
     const reason = typeof decision2?.reason === "string" ? decision2.reason : "";
     const isBraking = Boolean(available && decision2?.brake);
@@ -163578,7 +171342,7 @@ self.onmessage = (event) => {
         id: "cv-out-brake",
         label: "Crossing brake",
         rawValue: crossingBrakeSelected ? confValue : available ? -0.25 : 0,
-        activation: crossingBrakeSelected ? clamp15(confValue, 0.5, 1) : 0,
+        activation: crossingBrakeSelected ? clamp18(confValue, 0.5, 1) : 0,
         signed: crossingBrakeSelected ? confValue : -0.25,
         selected: crossingBrakeSelected
       },
@@ -163635,11 +171399,11 @@ self.onmessage = (event) => {
         [5, 0, personScore],
         [5, 1, vehicleScore],
         [6, 2, projectedActivation],
-        [6, 3, clamp15(tracks.length / 3, 0.15, 1)],
+        [6, 3, clamp18(tracks.length / 3, 0.15, 1)],
         [6, 5, sigmaConfidence],
-        [7, 4, clamp15(reliableTracks / Math.max(1, tracks.length), 0.15, 1)],
+        [7, 4, clamp18(reliableTracks / Math.max(1, tracks.length), 0.15, 1)],
         [5, 6, conflictScore > 0 ? conflictScore : -0.25],
-        [6, 7, clamp15(inverseTtc / 1.4, 0, 1)]
+        [6, 7, clamp18(inverseTtc / 1.4, 0, 1)]
       ];
       for (const [fromIndex, toIndex, flux] of l1ToL2) {
         if (Math.abs(flux) > 0.04) {
@@ -163649,9 +171413,9 @@ self.onmessage = (event) => {
       const l2ToL3 = [
         [0, 3, hasConflict ? personScore : -0.2],
         [6, 3, hasConflict ? conflictScore : -0.45],
-        [7, 3, hasConflict ? clamp15(inverseTtc / 1.4, 0.3, 1) : -0.2],
+        [7, 3, hasConflict ? clamp18(inverseTtc / 1.4, 0.3, 1) : -0.2],
         [6, 0, hasConflict ? -conflictScore : 0.82],
-        [7, 0, hasConflict ? -clamp15(inverseTtc / 1.4, 0.2, 1) : 0.45],
+        [7, 0, hasConflict ? -clamp18(inverseTtc / 1.4, 0.2, 1) : 0.45],
         [4, 4, committedSelected ? 0.9 : 0],
         [4, 5, awaitSelected ? 0.85 : 0],
         [1, 1, cautionSelected ? Math.max(0.45, vehicleScore) : 0],
@@ -164166,7 +171930,8 @@ self.onmessage = (event) => {
     samples: 0,
     celMode: true,
     outlineStrength: 0,
-    grade: getDriveCandidate(activeVisualCandidateId).grade ?? CITY_CLEAR_CINEMATIC_GRADE
+    grade: getDriveCandidate(activeVisualCandidateId).grade ?? CITY_CLEAR_CINEMATIC_GRADE,
+    depthSource: true
   });
   var metroReflections = createMetroPlanarReflections(renderer);
   var lastWetReflectionSample = null;
@@ -164301,6 +172066,47 @@ self.onmessage = (event) => {
   var pedestrianForecastView = createPedestrianForecastView();
   var pursuitRecoveryView = createPursuitRecoveryView();
   var emergencyTrajectoryView = createEmergencyTrajectoryView();
+  var pfView = createParallelFuturesView();
+  var pfMode = (() => {
+    try {
+      const saved = localStorage.getItem("ya-rab-pf-presentation");
+      return ["cinematic", "compact", "off"].includes(saved) ? saved : "cinematic";
+    } catch {
+      return "cinematic";
+    }
+  })();
+  var pfLastMajorSerial = 0;
+  var pfHoldTicksThisFrame = false;
+  var pfTimeOffsetS = 0;
+  var pfClockMs = 0;
+  var pfLastFrame = null;
+  var pfLastTimeScale = 1;
+  var pfLastVisualScale = 1;
+  var pfFrozenTickProbe = null;
+  var pfCameraOverrideActive = false;
+  var pfCameraDir = new Vector3();
+  var pfRecorder = null;
+  function pfWorldTickHash(target3) {
+    let h = 2166136261 >>> 0;
+    const mix2 = (v3) => {
+      const n = Math.round((Number.isFinite(v3) ? v3 : 0) * 1e4) | 0;
+      h = Math.imul(h ^ n, 16777619) >>> 0;
+    };
+    const p = target3.player;
+    mix2(target3.tick);
+    mix2(p.x);
+    mix2(p.z);
+    mix2(p.heading);
+    mix2(p.speed);
+    for (const a of target3.actors) {
+      if (a === p) continue;
+      mix2(a.x);
+      mix2(a.z);
+      mix2(a.heading ?? 0);
+      mix2(a.speed ?? 0);
+    }
+    return h.toString(16).padStart(8, "0");
+  }
   var senseScan = null;
   var senseWorld = null;
   var senseForecasts = [];
@@ -165372,6 +173178,10 @@ self.onmessage = (event) => {
         renderer.setRenderTarget(cinematicPost.target);
       }
       renderer.compile(scene, camera);
+      try {
+        pfView.prewarm(renderer, camera);
+      } catch {
+      }
       if (typeof renderer.render === "function") {
         const prevScissorTest = renderer.getScissorTest?.() ?? false;
         const prevScissor = new Vector4();
@@ -165936,6 +173746,14 @@ self.onmessage = (event) => {
       skipSurviveIntro();
       return;
     }
+    if (!event2.repeat && pfDirector.isActive() && !inSettings && !openTools && !isEditing(event2.target) && // Space is also the brake: it skips only while the World is frozen (no driving input can act then);
+    // during the slow-motion lead the human still drives and Space must brake.
+    (["Enter", "Escape"].includes(event2.code) || event2.code === "Space" && pfLastTimeScale === 0) && !["restoring", "compact"].includes(pfDirector.phase())) {
+      event2.preventDefault();
+      keys.delete(event2.code);
+      pfDirector.skip(pfClockMs);
+      return;
+    }
     if (event2.code === "Escape") {
       if (inSettings) {
         closeSettingsFromDrawer();
@@ -166238,6 +174056,31 @@ self.onmessage = (event) => {
   var CITY_RECORD_KEY = "ya-rab-ostorha:city-survival-best-v1";
   var PAKO_RECORD_KEY = "ya-rab-ostorha:pako-survival-best-v1";
   var pursuitAudio = new PursuitAudio();
+  var pfAudio = createParallelFuturesAudio(pursuitAudio);
+  var pfDirector = createParallelFuturesDirector({ audio: pfAudio, reducedMotion: () => Boolean(reducedMotion?.matches) });
+  pfDirector.setMode(pfMode);
+  var pfHud = mountParallelFuturesHud({
+    root: $2("pfHud"),
+    modeSelect: $2("pfPresentationMode"),
+    skipButton: $2("pfSkipBtn"),
+    onMode: (mode) => setParallelFuturesMode(mode),
+    onSkip: () => pfDirector.skip(pfClockMs)
+  });
+  pfHud.setMode(pfMode);
+  function setParallelFuturesMode(mode) {
+    if (!["cinematic", "compact", "off"].includes(mode)) return pfMode;
+    pfMode = pfDirector.setMode(mode);
+    try {
+      localStorage.setItem("ya-rab-pf-presentation", pfMode);
+    } catch {
+    }
+    pfHud.setMode(pfMode);
+    if (pfMode === "off") clearParallelFuturesView();
+    return pfMode;
+  }
+  function pfPresentationAvailable() {
+    return hasMetroGraphics(world) && directorTimeline.mode !== "review" && !directorPanel?.open;
+  }
   function mountAtmosphereAndAudioUi() {
     const dayBtn = $2("daylightToggleBtn");
     if (dayBtn) {
@@ -166590,12 +174433,30 @@ self.onmessage = (event) => {
     if (faulted) updateUI();
   }
   function stepWorld() {
+    if (pfHoldTicksThisFrame) return;
     const run = world.pursuit;
     const capture = run?.phase === "running" && run.trace;
     if (run?.phase === "running") {
       stepPursuitDriverOnly();
     }
     world.step();
+    if (pfRecorder && pfRecorder.ticks.length < pfRecorder.maxTicks) {
+      const out = getLiveEmergencyDiagnostics(world);
+      pfRecorder.ticks.push({
+        tick: world.tick,
+        hash: pfWorldTickHash(world),
+        actorCount: world.actors.length,
+        fsm: out?.fsmState ?? null,
+        authority: out?.authority ?? 0
+      });
+    }
+    if (pfMode === "cinematic" && pfPresentationAvailable()) {
+      const serial = getLiveParallelFuturesMajorSerial(world);
+      if (serial !== pfLastMajorSerial) {
+        pfLastMajorSerial = serial;
+        pfHoldTicksThisFrame = true;
+      }
+    }
     const recordInterval = run?.phase === "running" && !directorPanel?.open ? 12 : 6;
     const recordPhaseOffset = run?.phase === "running" && !directorPanel?.open ? 3 : 0;
     if (directorPanel?.open || (world.tick + recordPhaseOffset) % recordInterval === 0) {
@@ -167854,7 +175715,7 @@ self.onmessage = (event) => {
     const words2 = baseKey.replace(/[-_]+/g, " ").trim();
     return words2 ? words2.charAt(0).toUpperCase() + words2.slice(1) : "Ready";
   }
-  function setText3(el, val) {
+  function setText4(el, val) {
     if (!el) return;
     const str = String(val ?? "");
     if (el.textContent !== str) el.textContent = str;
@@ -167890,7 +175751,7 @@ self.onmessage = (event) => {
     saveVisionComparison();
     if (pursuitPreview && pursuitPreview.run !== activeCinematic()) pursuitPreview = null;
     updatePreview();
-    setText3($2("pauseBtn"), paused ? "Resume" : "Pause");
+    setText4($2("pauseBtn"), paused ? "Resume" : "Pause");
     cairoChaosHud?.update(cairoState ? {
       ...cairoState,
       egoSpeedMps: world.player.speed,
@@ -167908,14 +175769,14 @@ self.onmessage = (event) => {
       setAttr2($2("phoneToggleBtn"), "aria-expanded", "false");
     }
     setHidden2($2("cairoChaosBtn"), environment !== "metro");
-    setText3($2("speedVal"), Math.round(Math.abs(world.player.speed) * 3.6));
+    setText4($2("speedVal"), Math.round(Math.abs(world.player.speed) * 3.6));
     syncVehicleSpeedUi();
     const signedPlayerSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
     const rawGear = world.player.vehicle?.controls?.gear;
     const gearLabel = rawGear === "D" || rawGear === "N" || rawGear === "R" ? rawGear : rawGear === -1 ? "R" : rawGear === 1 ? signedPlayerSpeed > 0.05 ? "D" : "N" : signedPlayerSpeed < -0.05 ? "R" : (world.player.speed ?? 0) > 0.05 ? "D" : "N";
     const gearBadge = $2("gearBadge");
     if (gearBadge) {
-      setText3(gearBadge, gearLabel);
+      setText4(gearBadge, gearLabel);
       if (gearBadge.dataset.gear !== gearLabel) gearBadge.dataset.gear = gearLabel;
     }
     const frozen = drivingPursuit?.frozenDriver;
@@ -167926,11 +175787,11 @@ self.onmessage = (event) => {
     if ($2("selfDrivingBtn") && $2("selfDrivingBtn").disabled !== selfDriveDisabled) {
       $2("selfDrivingBtn").disabled = selfDriveDisabled;
     }
-    setText3($2("aiToggleBtn"), frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive");
+    setText4($2("aiToggleBtn"), frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive");
     setAttr2($2("aiToggleBtn"), "aria-pressed", String(frozen ? frozen.status === "active" : world.mode === "auto"));
-    setText3($2("drivingHelp"), frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto");
+    setText4($2("drivingHelp"), frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto");
     if ($2("chaseCamBtn")) {
-      setText3($2("chaseCamBtn"), chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car");
+      setText4($2("chaseCamBtn"), chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car");
       setAttr2($2("chaseCamBtn"), "aria-pressed", String(chaseCameraStyle === "chasing"));
     }
     setHidden2($2("reset360CamBtn"), !directorCameras.orbit.userActive);
@@ -167939,30 +175800,30 @@ self.onmessage = (event) => {
     );
     const resolvedSafetyReason = signedPlayerSpeed < -0.05 && ["driving", "ready"].includes(world.player.reason) ? "Reversing" : formatSafetyReason(world.player.reason);
     const curbGuardNoticeActive = performance.now() < curbGuardNoticeUntilMs && Boolean(world.player.curbSupportId) && world.mode !== "auto" && !isPursuing();
-    setText3($2("safetyStatus"), graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason);
+    setText4($2("safetyStatus"), graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason);
     const controlBasis = frozen?.status === "active" ? "Frozen PPO" : isPursuing() ? world.mode === "auto" ? "Virtual ranging" : "Manual" : "Control";
     const cameraControlReason = isPursuing() && world.player.reason === "driving" ? "Driving" : resolvedSafetyReason;
-    setText3(
+    setText4(
       $2("cameraDecision"),
       `${controlBasis}: ${cameraControlReason}${world.player.blockedBy ? ` \xB7 ${world.player.blockedBy}` : ""}`
     );
-    setText3($2("tripLabel"), world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone");
-    setText3(
+    setText4($2("tripLabel"), world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone");
+    setText4(
       $2("diagnostics"),
       `Seed: ${world.config.seed} \xB7 Tick ${world.tick} | ${world.capacity.traffic} vehicles / ${world.capacity.pedestrians} pedestrians | ${Math.round(world.metrics.distance)} m | Safety interventions: ${world.metrics.interventions} | Player wait: ${world.metrics.waitSeconds.toFixed(1)} s`
     );
-    setText3($2("scenarioStatus"), world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule");
+    setText4($2("scenarioStatus"), world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule");
     const encounter = world.cityEncounters?.events.findLast((event2) => event2.phase === "applied");
     setHidden2($2("cityDriverSettings"), !hasCityCameraDriver(world));
     if ($2("cityDriver") && $2("cityDriver").value !== cityDriver) $2("cityDriver").value = cityDriver;
-    if (hasCityCameraDriver(world)) setText3(
+    if (hasCityCameraDriver(world)) setText4(
       $2("cityDriverStatus"),
       cityDriver === "sensors-only" ? "Camera does not control speed in this comparison." : cityCameraError ? `${cityCameraError} Retry from Camera, or use Sensors only.` : cameraStartup ? "Starting the local detector. The car waits for fresh frames." : "The local detector starts when you choose a destination or switch to autopilot."
     );
     setHidden2($2("streetEncounterStatus"), environment !== "metro");
-    setText3($2("streetEncounterStatus"), world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.");
-    setText3($2("graphicsAdapter"), graphicsAdapter ?? "Adapter not reported by this browser");
-    setText3($2("loadingStatus"), view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`);
+    setText4($2("streetEncounterStatus"), world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.");
+    setText4($2("graphicsAdapter"), graphicsAdapter ?? "Adapter not reported by this browser");
+    setText4($2("loadingStatus"), view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`);
     inspector.update(world, perceptionOverlay.latest, {
       checkpointAvailable: Boolean(dispatchCheckpoint),
       decisionEnsemble: tacticalDecisionEnsemble
@@ -167984,7 +175845,7 @@ self.onmessage = (event) => {
       const targetWorld = inMetro ? world : worlds.metro;
       const isMicrobus = targetWorld?.player?.vehicleModel === KING_LONG_MICROBUS_ID;
       const chaseActive = inMetro && (world.pursuit?.phase === "running" || Boolean(world.pursuit?.reviewUntilTick));
-      setText3(switchCarBtn, isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus");
+      setText4(switchCarBtn, isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus");
       if (switchCarBtn.disabled !== chaseActive) switchCarBtn.disabled = chaseActive;
       const nextSwitchTitle = chaseActive ? "End Chase before switching vehicle" : !inMetro ? "Return to City and switch vehicle" : isMicrobus ? "Switch from King Long microbus to Jetour T2 SUV" : "Switch from Jetour T2 SUV to King Long microbus";
       if (switchCarBtn.title !== nextSwitchTitle) switchCarBtn.title = nextSwitchTitle;
@@ -168013,11 +175874,11 @@ self.onmessage = (event) => {
       });
     }
     if (environment === "vision")
-      setText3($2("loadingStatus"), world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`);
-    setText3($2("cameraLabel")?.firstChild, sensorCamera === "rear" ? "Rear camera " : "Front camera ");
+      setText4($2("loadingStatus"), world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`);
+    setText4($2("cameraLabel")?.firstChild, sensorCamera === "rear" ? "Rear camera " : "Front camera ");
     const driveSenseCaption = $2("driveSenseCameraCaption") ?? document.querySelector("#driveSense .drive-sense-views figure:nth-child(2) figcaption");
     if (driveSenseCaption) {
-      setText3(driveSenseCaption, sensorCamera === "rear" ? "Rear camera" : "Front camera");
+      setText4(driveSenseCaption, sensorCamera === "rear" ? "Rear camera" : "Front camera");
     }
     if (environment === "metro") {
       const roadReading = onRoadLimit(world, world.player);
@@ -168044,14 +175905,14 @@ self.onmessage = (event) => {
       }
       const streetNameAr = roadIdentity?.nameAr ?? districtInfo.shortAr;
       setHidden2($2("districtHudBadge"), false);
-      setText3($2("districtHudAr"), `${districtInfo.shortAr} \xB7 ${streetNameAr}`);
-      setText3($2("districtHudEn"), `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`);
-      setText3($2("loadingStatus"), `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`);
-      setText3($2("mapLabel"), isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`);
+      setText4($2("districtHudAr"), `${districtInfo.shortAr} \xB7 ${streetNameAr}`);
+      setText4($2("districtHudEn"), `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`);
+      setText4($2("loadingStatus"), `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`);
+      setText4($2("mapLabel"), isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`);
       if (isPursuing())
-        setText3($2("tripLabel"), world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits");
+        setText4($2("tripLabel"), world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits");
       else if (world.destination && !world.player.path.length && world.pursuit?.resumeTrip && !world.pursuit.tripResumed)
-        setText3($2("tripLabel"), "Trip paused \xB7 choose a destination");
+        setText4($2("tripLabel"), "Trip paused \xB7 choose a destination");
       setHidden2($2("pursuitPanelHost"), !streetPursuitOpen);
       const rushCity = (world.config.cityVersion ?? 0) >= 4;
       const selectedLevel = pako && world.config.cityVersion >= 5 ? grandCityChaseLevel : streetPursuitLevel;
@@ -168172,8 +176033,8 @@ self.onmessage = (event) => {
     }
     if (vehicleSwitchNotice) {
       if (performance.now() < vehicleSwitchNotice.until && !isPursuing()) {
-        setText3($2("tripLabel"), vehicleSwitchNotice.text);
-        if (viewportWidth <= 1050) setText3($2("safetyStatus"), vehicleSwitchNotice.text);
+        setText4($2("tripLabel"), vehicleSwitchNotice.text);
+        if (viewportWidth <= 1050) setText4($2("safetyStatus"), vehicleSwitchNotice.text);
       } else {
         vehicleSwitchNotice = null;
       }
@@ -168343,7 +176204,7 @@ self.onmessage = (event) => {
       $2("peoplePanel") && !$2("peoplePanel").hidden || focusedPersonId || selectedPersonId
     );
     const accidentIds = world.streetChaos?.accidentActorIds;
-    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 9e-3);
+    const pulse2 = 0.5 + 0.5 * Math.sin(performance.now() * 9e-3);
     for (const actor of world.actors) {
       if (actor === world.player) continue;
       if (Math.abs(actor.x - pxWorld) > 220 || Math.abs(actor.z - pzWorld) > 220) continue;
@@ -168367,7 +176228,7 @@ self.onmessage = (event) => {
         map.save();
         map.beginPath();
         map.arc(mx, mz, 3.5, 0, Math.PI * 2);
-        map.fillStyle = pulse > 0.5 ? CEL_UI_TOKENS.minimapPolice : CEL_UI_TOKENS.minimapPoliceAlt ?? "#dc2626";
+        map.fillStyle = pulse2 > 0.5 ? CEL_UI_TOKENS.minimapPolice : CEL_UI_TOKENS.minimapPoliceAlt ?? "#dc2626";
         map.fill();
         map.strokeStyle = "#fffaf0";
         map.lineWidth = 1.35;
@@ -168375,9 +176236,9 @@ self.onmessage = (event) => {
         map.restore();
         continue;
       }
-      map.fillStyle = wreck ? pulse > 0.5 ? "#dc2626" : "#f0a830" : actor.type === "pedestrian" ? CEL_UI_TOKENS.minimapPedestrian : CEL_UI_TOKENS.minimapTraffic;
+      map.fillStyle = wreck ? pulse2 > 0.5 ? "#dc2626" : "#f0a830" : actor.type === "pedestrian" ? CEL_UI_TOKENS.minimapPedestrian : CEL_UI_TOKENS.minimapTraffic;
       map.beginPath();
-      map.arc(mx, mz, wreck ? 2.6 + pulse * 1.1 : actor.type === "pedestrian" ? 1.2 : 2, 0, Math.PI * 2);
+      map.arc(mx, mz, wreck ? 2.6 + pulse2 * 1.1 : actor.type === "pedestrian" ? 1.2 : 2, 0, Math.PI * 2);
       map.fill();
       if (actor.type !== "pedestrian") {
         map.strokeStyle = CEL_UI_TOKENS.minimapAvenueEdge;
@@ -168449,9 +176310,10 @@ self.onmessage = (event) => {
   }
   async function loadDefaultEmergencyModels() {
     try {
-      const [ppoResp, wmResp] = await Promise.all([
+      const [ppoResp, wmResp, fpnResp] = await Promise.all([
         fetch("/public/threejs/emergency-intervention-ppo-v1.json"),
-        fetch("/public/threejs/emergency-world-model-v1.json")
+        fetch("/public/threejs/emergency-world-model-v1.json"),
+        fetch("/public/threejs/parallel-futures-prior-v1.json").catch(() => null)
       ]);
       const loaded = {};
       if (ppoResp.ok) {
@@ -168459,6 +176321,12 @@ self.onmessage = (event) => {
       }
       if (wmResp.ok) {
         loaded.residualWorldModel = LearnedResidualWorldModel.fromJSON(await wmResp.json());
+      }
+      if (fpnResp?.ok) {
+        try {
+          loaded.futuresPrior = loadFuturesPrior(await fpnResp.json());
+        } catch {
+        }
       }
       setDefaultEmergencyModels(loaded);
       prewarmDrivingHotPaths();
@@ -168481,15 +176349,15 @@ self.onmessage = (event) => {
     const authEl = $2("emergencyHudAuthority");
     const stratEl = $2("emergencyHudStrategy");
     const sysSel = $2("emergencyBaselineSelect");
-    setText3(titleEl, `${diag.title} \xB7 ${diag.titleAr}`);
+    setText4(titleEl, `${diag.title} \xB7 ${diag.titleAr}`);
     if (stateEl) {
-      setText3(stateEl, diag.fsmState);
+      setText4(stateEl, diag.fsmState);
       setAttr2(stateEl, "data-state", diag.fsmState);
     }
-    setText3(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
+    setText4(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
     if (stratEl) {
       const outTag = diag.outcome ? diag.outcome.collisionFree ? "Safe" : diag.outcome.chainReactionTriggered ? "Chain Reaction!" : "Contact!" : "Live";
-      setText3(stratEl, `${diag.selectedStrategyId} \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`);
+      setText4(stratEl, `${diag.selectedStrategyId} \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`);
     }
     if (sysSel && sysSel.value !== diag.systemId) {
       sysSel.value = diag.systemId;
@@ -168779,6 +176647,68 @@ self.onmessage = (event) => {
     return cached;
   }
   var celAnimationOptions = { paused: false, inspection: false, cutaway: false, cockpit: false };
+  var pfSilhouetteKind = null;
+  var pfOverlayFrameSerial = -1;
+  var pfViewDirty = false;
+  function parallelFuturesEgoPose(playerObj) {
+    const trace = pfDirector.currentTrace();
+    if (trace && pfLastFrame?.mode === "replay") {
+      const e = trace.initialState.ego;
+      const y = (view.sampleRoadElevationAt ?? world.terrainElevationAt)?.(e.x, e.z);
+      return { x: e.x, y: Number.isFinite(y) ? y : playerObj?.position.y ?? 0, z: e.z, heading: e.heading };
+    }
+    return playerObj ? { x: playerObj.position.x, y: playerObj.position.y, z: playerObj.position.z, heading: world.player.heading } : { x: world.player.x, y: 0, z: world.player.z, heading: world.player.heading };
+  }
+  addEventListener("pf:replay", (event2) => {
+    const { traceId = null, kind = "long" } = event2.detail ?? {};
+    window.sim?.parallelFutures?.replay(traceId, kind === "short" ? "short" : "long");
+  });
+  var pfOverlayFailures = /* @__PURE__ */ new Map();
+  function reportParallelFuturesOverlayFailure(error) {
+    const message = String(error?.message ?? error);
+    const count2 = (pfOverlayFailures.get(message) ?? 0) + 1;
+    pfOverlayFailures.set(message, count2);
+    if (count2 === 1) console.error(`Parallel Futures overlay failed: ${message}`, error);
+    try {
+      pfViewDirty = true;
+      clearParallelFuturesView();
+    } catch {
+    }
+  }
+  function clearParallelFuturesView() {
+    if (!pfViewDirty) return;
+    pfViewDirty = false;
+    pfView.clear();
+  }
+  function renderParallelFuturesOverlay(nowMs, playerObj) {
+    pfOverlayFrameSerial = renderedFrames;
+    const frame2 = pfDirector.isActive() ? pfDirector.frame(nowMs) : null;
+    const trace = frame2?.active ? pfDirector.currentTrace() : null;
+    pfLastFrame = frame2;
+    pfHud.update({ frame: frame2, trace, replay: frame2?.mode === "replay" });
+    if (!trace || !frame2?.active || pfMode === "off" && frame2.mode !== "replay") {
+      clearParallelFuturesView();
+      return;
+    }
+    pfViewDirty = true;
+    const kind = world.player?.vehicleModel === KING_LONG_MICROBUS_ID ? "king-long" : "suv";
+    if (kind !== pfSilhouetteKind) {
+      pfView.setVehicleSilhouette(kind);
+      pfSilhouetteKind = kind;
+    }
+    pfView.setDepthSource(cinematicPost.getDepthSource?.() ?? null);
+    const visible2 = pfView.update(trace, frame2, {
+      elevationAt: view.sampleRoadElevationAt ?? world.terrainElevationAt,
+      camera,
+      viewportWidth,
+      viewportHeight,
+      egoPose: parallelFuturesEgoPose(playerObj)
+    });
+    if (!visible2) return;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, viewportWidth, viewportHeight);
+    pfView.render(renderer, camera);
+  }
   var frameSceneOverlayNodes = null;
   var frameRigOverlayNodes = null;
   function withCleanSensorOverlays(fn, { sensorClean = true } = {}) {
@@ -169008,6 +176938,30 @@ self.onmessage = (event) => {
     renderer.info.reset();
     const delta = lastTime === null ? 1 / 60 : Math.max(0, (time - lastTime) / 1e3);
     lastTime = time;
+    pfHoldTicksThisFrame = false;
+    if (!document.hidden && (!paused || pfLastFrame?.mode === "replay")) pfClockMs += Math.min(100, delta * 1e3);
+    const pfNowMs = pfClockMs;
+    let pfSimScale = 1;
+    let pfVisualScale = 1;
+    if (pfPresentationAvailable()) {
+      const pfFeedSnap = !paused ? getLiveParallelFuturesFeed(world) : null;
+      if (pfFeedSnap) pfDirector.observe(pfFeedSnap, pfNowMs);
+      pfVisualScale = pfDirector.timeScale(pfNowMs);
+      pfSimScale = pfVisualScale;
+      if (pfDirector.isActive() && pfDirector.currentTrace() && pfDirector.phase() !== "restoring" && pfVisualScale < 1) {
+        pfSimScale = 0;
+      }
+    } else if (pfDirector.isActive()) {
+      pfDirector.skip(pfNowMs);
+    }
+    if (pfSimScale === 0 && pfLastTimeScale !== 0) pfFrozenTickProbe = { tick: world.tick, sinceMs: pfNowMs, alphaStart: clock.alpha };
+    if (pfSimScale > 0 && pfLastTimeScale === 0 && pfFrozenTickProbe) {
+      clock.accumulator = Math.min(0.999, pfFrozenTickProbe.alphaShown ?? clock.alpha) * STEP;
+      pfFrozenTickProbe = null;
+    }
+    pfLastTimeScale = pfSimScale;
+    pfLastVisualScale = pfVisualScale;
+    if (!paused && !document.hidden) pfTimeOffsetS += delta * (1 - pfVisualScale);
     const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
     const replayCity = perspective && views2.get(worlds.metro);
     const inTimelineReview = directorTimeline.mode === "review";
@@ -169084,11 +177038,13 @@ self.onmessage = (event) => {
             frameSteps = world.environment === "metro" ? allowTwoSteps ? 2 : 1 : Infinity;
           }
           frameSkipScenePass = skipScenePassThisFrame;
-          clock.advance(
-            effAdvanceS,
-            stepWorld,
-            frameSteps
-          );
+          if (pfSimScale > 0) {
+            clock.advance(
+              effAdvanceS * pfSimScale,
+              stepWorld,
+              frameSteps
+            );
+          }
         }
       }
     }
@@ -169118,21 +177074,27 @@ self.onmessage = (event) => {
     view.setPursuitRoutePreview?.(
       activePursuitPreSync?.frozenDriver?.status === "active" ? activePursuitPreSync.frozenDriver.lastDecision?.planner?.routePreview ?? null : null
     );
-    const player = view.sync(isInspection() || inTimelineReview ? 1 : clock.alpha);
+    let pfSyncAlpha = clock.alpha;
+    if (pfSimScale === 0 && pfFrozenTickProbe) {
+      const settle = Math.min(1, (pfNowMs - pfFrozenTickProbe.sinceMs) / 260);
+      pfSyncAlpha = pfFrozenTickProbe.alphaStart + (1 - pfFrozenTickProbe.alphaStart) * (settle * settle * (3 - 2 * settle));
+      pfFrozenTickProbe.alphaShown = pfSyncAlpha;
+    }
+    const player = view.sync(isInspection() || inTimelineReview ? 1 : pfSyncAlpha);
     if (isInspection() && inspectionPreviewActor) {
       view.playerRig?.update(inspectionPreviewActor, 1);
     }
     if (!reducedMotion?.matches && !paused && !inTimelineReview) {
-      updateCelShaderTime(time * 1e-3);
+      updateCelShaderTime(time * 1e-3 - pfTimeOffsetS);
     }
     const skipHeavyScanFx = Boolean(isIntegratedApu && world.pursuit?.phase === "running" && (deferredPursuitStepPending || stepsRanThisFrame >= 2 || stepsRanThisFrame > 0 && (world.tick % 6 === 0 || Math.floor(world.tick / 6) !== Math.floor(tickBeforeAdvance / 6))));
     if (view.celAnimation && !skipHeavyScanFx) {
       const celOptions = celAnimationOptions;
-      celOptions.paused = paused || inTimelineReview || surviveIntroDirector.active || Boolean(reducedMotion?.matches);
+      celOptions.paused = paused || inTimelineReview || surviveIntroDirector.active || Boolean(reducedMotion?.matches) || pfVisualScale === 0;
       celOptions.inspection = isInspection();
       celOptions.cutaway = cutaway;
       celOptions.cockpit = cameraMode === "cockpit";
-      view.celAnimation.update(world, view.playerRig?.root ?? null, delta, celOptions);
+      view.celAnimation.update(world, view.playerRig?.root ?? null, delta * pfVisualScale, celOptions);
       view.playerRig?.root?.updateMatrixWorld?.(true);
       view.celAnimation.group?.updateMatrixWorld?.(true);
     }
@@ -169351,6 +177313,32 @@ self.onmessage = (event) => {
       target2.y += 1;
       camera.lookAt(target2);
     }
+    if (pfPresentationAvailable() && pfDirector.isActive() && !freeCameraShotOverride && !surviveIntroDirector.active && !isInspection()) {
+      camera.getWorldDirection(pfCameraDir);
+      const pfChasePose = {
+        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        lookAt: { x: camera.position.x + pfCameraDir.x * 12, y: camera.position.y + pfCameraDir.y * 12, z: camera.position.z + pfCameraDir.z * 12 },
+        fov: camera.fov,
+        aspect: camera.aspect
+      };
+      const pfPose = pfDirector.cameraPose(pfNowMs, parallelFuturesEgoPose(player), pfChasePose);
+      if (pfPose) {
+        camera.up.set(0, 1, 0);
+        camera.position.set(pfPose.position.x, pfPose.position.y, pfPose.position.z);
+        camera.lookAt(pfPose.lookAt.x, pfPose.lookAt.y, pfPose.lookAt.z);
+        if (Number.isFinite(pfPose.fov) && Math.abs(camera.fov - pfPose.fov) > 1e-3) {
+          camera.fov = pfPose.fov;
+          camera.updateProjectionMatrix();
+        }
+        pfCameraOverrideActive = true;
+      }
+    } else if (pfCameraOverrideActive) {
+      pfCameraOverrideActive = false;
+      if (Math.abs(camera.fov - DEFAULT_CAMERA_FOV) > 1e-4) {
+        camera.fov = DEFAULT_CAMERA_FOV;
+        camera.updateProjectionMatrix();
+      }
+    }
     lastPursuitShot = pursuitShot;
     const near2 = isPackPursuit(pursuitShot?.variant) && camera.position.distanceToSquared(player.position) >= 144 ? 2.4 : 0.1;
     if (camera.near !== near2) {
@@ -169402,7 +177390,7 @@ self.onmessage = (event) => {
     if (!(frameSkipScenePass && view._residencyPrimedOnce && !directorActive)) {
       view.prepareFrame(prepareArgs);
     }
-    const simVisualTimeS = time * 1e-3;
+    const simVisualTimeS = time * 1e-3 - pfTimeOffsetS;
     updateCelShaderTime(simVisualTimeS);
     view.updateNoirEnvironment?.({
       camera,
@@ -169626,7 +177614,16 @@ self.onmessage = (event) => {
         postState.driverRain = cameraMode === "cockpit" ? effectiveRainRate() : 0;
         postState.reuseSceneTarget = Boolean(frameSkipScenePass && !directorActive);
         postState.enabled = true;
+        const pfPost = pfDirector.isActive() ? pfDirector.postState(pfNowMs) : null;
+        postState.timeFreeze = pfPost?.timeFreeze ?? 0;
+        postState.temporalDistortion = pfPost?.temporalDistortion ?? 0;
+        postState.focusUv = pfPost?.focusUv ?? null;
         withChaseSuvCull(renderCinematicPostPass);
+        try {
+          renderParallelFuturesOverlay(pfNowMs, player);
+        } catch (error) {
+          reportParallelFuturesOverlayFailure(error);
+        }
       } finally {
         pursuitRecoveryView.group.visible = false;
         renderer.toneMappingExposure = baseExposure;
@@ -169663,6 +177660,27 @@ self.onmessage = (event) => {
       mainTriangles = postStats.sceneTriangles + 1;
     }
     pedestrianForecastView.group.visible = false;
+    if (pfOverlayFrameSerial !== renderedFrames) {
+      pfLastFrame = null;
+      clearParallelFuturesView();
+      pfHud.update({});
+    }
+    if (pfRecorder && pfRecorder.frames.length < pfRecorder.maxFrames) {
+      pfRecorder.frames.push({
+        clockMs: pfNowMs,
+        phase: pfDirector.phase(),
+        active: pfDirector.isActive(),
+        traceId: pfDirector.currentTrace()?.traceId ?? null,
+        selectedId: pfLastFrame?.active ? pfLastFrame.selectedId : null,
+        visibleFutures: pfLastFrame?.active ? pfLastFrame.candidates.reduce((n, c) => n + (c.visible ? 1 : 0), 0) : 0,
+        simScale: pfSimScale,
+        visualScale: pfVisualScale,
+        tick: world.tick,
+        overlayDrawn: pfViewDirty,
+        camera: [camera.position.x, camera.position.y, camera.position.z, camera.fov],
+        timeFreeze: cinematicPostState.timeFreeze ?? 0
+      });
+    }
     renderedFrames++;
     const previewOnScreen = Boolean(preview && !document.hidden && (previewViewport?.width ?? 0) >= 8 && (previewViewport?.height ?? 0) >= 8);
     if (previewOnScreen) {
@@ -169862,6 +177880,57 @@ self.onmessage = (event) => {
           lengthM: world.player.length
         };
       }
+    },
+    parallelFutures: {
+      get mode() {
+        return pfMode;
+      },
+      setMode: (mode) => setParallelFuturesMode(mode),
+      skip: () => pfDirector.skip(pfClockMs),
+      feed: () => getLiveParallelFuturesFeed(world),
+      director: () => pfDirector.diagnostics(),
+      view: () => pfView.diagnostics(),
+      frame: () => pfLastFrame,
+      currentTrace: () => pfDirector.currentTrace(),
+      hud: () => ({ visible: Boolean($2("pfHud") && !$2("pfHud").hidden), text: $2("pfHud")?.innerText ?? "" }),
+      overlayFailures: () => Object.fromEntries(pfOverlayFailures),
+      /** Presentation timing: how many fixed ticks the director currently lets run per display frame. */
+      presentation: () => ({
+        clockMs: pfClockMs,
+        simScale: pfLastTimeScale,
+        visualScale: pfLastVisualScale,
+        worldTick: world.tick,
+        frozenAtTick: pfFrozenTickProbe?.tick ?? null,
+        timeOffsetS: pfTimeOffsetS,
+        cameraOverride: pfCameraOverrideActive,
+        camera: {
+          x: camera.position.x,
+          y: camera.position.y,
+          z: camera.position.z,
+          fov: camera.fov
+        },
+        available: pfPresentationAvailable()
+      }),
+      /** Re-presents a recorded planning trace (inspector replay); refuses traces that fail validation. */
+      replay: (traceId = null, kind = "long") => {
+        const feedNow = getLiveParallelFuturesFeed(world);
+        const pool = [...(feedNow?.majorEvents ?? []).map((e) => e.trace), feedNow?.latestTrace].filter(Boolean);
+        const trace = traceId ? pool.find((t) => t.traceId === traceId) : pool.at(-1);
+        if (!trace || !validatePlanningTrace(trace).ok) return false;
+        return pfDirector.replay(trace, pfClockMs, { kind });
+      },
+      /** Verification recorder: per-tick World hashes (simulation state only) and per-frame presentation samples. */
+      startRecording: ({ maxFrames = 2e4, maxTicks = 4e4 } = {}) => {
+        pfRecorder = { frames: [], ticks: [], maxFrames, maxTicks, startedTick: world.tick };
+        return true;
+      },
+      peekRecording: () => pfRecorder ? { frames: pfRecorder.frames.length, ticks: pfRecorder.ticks.length } : null,
+      stopRecording: () => {
+        const recording = pfRecorder;
+        pfRecorder = null;
+        return recording;
+      },
+      tickHash: () => pfWorldTickHash(world)
     },
     decisionLab: {
       get checkpointLoaded() {

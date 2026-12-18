@@ -2012,6 +2012,11 @@ export function createStandaloneEmergencyScenario(familyId, seed, options = {}) 
 
 export const createStandaloneEmergencyScenarioWorld = createStandaloneEmergencyScenario;
 
+/** Evaluation-only entry point for custom ScenarioDraft plans, outside the live catalog. */
+export function createStandaloneEmergencyScenarioFromPlan({ plan, meta }, options = {}) {
+  return instantiateStandaloneWorld(plan, meta, options);
+}
+
 /** The scripted human driver's current World-style command (null when the human is externally driven). */
 export function getEmergencyScenarioHumanCommand(world) {
   const sim = SIMS.get(world);

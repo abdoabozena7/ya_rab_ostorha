@@ -46,6 +46,60 @@ import {
   predictWorldDeterministicKinematic,
   predictWorldProbabilisticMultiMode,
 } from "./emergency-world-state.js";
+import { createParallelFuturesCandidate } from "./parallel-futures.js";
+import { PF_DEFAULT_ENGINE_ID, resolvePfEngine } from "./parallel-futures-engines.js";
+
+/**
+ * Per-controller record of Parallel Futures planning traces, committed plans (major decisions) and the
+ * actions actually executed, for the live presentation and the decision inspector.
+ */
+function createParallelFuturesFeedRecorder({ traceCapacity = 24, commitCapacity = 120, executionCapacity = 900 } = {}) {
+  const feed = {
+    traces: [],
+    commits: [],
+    executions: [],
+    lastTrace: null,
+    traceSerial: 0,
+    lastCommittedStrategyId: null,
+    lastCommitTraceId: null,
+    onTrace(trace) {
+      feed.traceSerial++;
+      feed.lastTrace = trace;
+      feed.traces.push(trace);
+      if (feed.traces.length > traceCapacity) feed.traces.shift();
+    },
+    recordCommit(trace, { tick, tS, reason, strategyId, minimumRisk }) {
+      const switched = strategyId !== feed.lastCommittedStrategyId;
+      let majorReason = null;
+      if (reason === "initial-commit") majorReason = "initial-commit";
+      else if (switched && minimumRisk) majorReason = "minimum-risk-fallback";
+      else if (switched && reason === "committed-plan-unsafe") majorReason = "committed-plan-unsafe";
+      else if (switched) majorReason = "strategy-switch";
+      trace.major = Boolean(majorReason);
+      trace.majorReason = majorReason;
+      trace.replan = { reason, previousStrategyId: feed.lastCommittedStrategyId, previousTraceId: feed.lastCommitTraceId };
+      const commit = { traceId: trace.traceId, tick, tS, reason, strategyId, selectedId: trace.selectedId, major: Boolean(majorReason), majorReason };
+      feed.commits.push(commit);
+      if (feed.commits.length > commitCapacity) feed.commits.shift();
+      feed.lastCommittedStrategyId = strategyId;
+      feed.lastCommitTraceId = trace.traceId;
+      return commit;
+    },
+    recordExecution(entry) {
+      feed.executions.push(entry);
+      if (feed.executions.length > executionCapacity) feed.executions.shift();
+    },
+    reset() {
+      feed.traces.length = 0;
+      feed.commits.length = 0;
+      feed.executions.length = 0;
+      feed.lastTrace = null;
+      feed.lastCommittedStrategyId = null;
+      feed.lastCommitTraceId = null;
+    },
+  };
+  return feed;
+}
 
 export {
   ABLATION_CONFIG_IDS,
@@ -103,7 +157,7 @@ function mirrorObsStack(stack) {
  * Z2 reflection-equivariant wrapper over a frozen EmergencyTemporalActorCritic:
  * evaluates [pi(x) + M^-1 pi(M x)] / 2 without mutating any underlying weights.
  */
-function wrapMirrorEquivariantPolicy(basePolicy) {
+export function wrapMirrorEquivariantPolicy(basePolicy) {
   if (!basePolicy) return null;
   let mirrorHidden = null;
   return {
@@ -113,6 +167,18 @@ function wrapMirrorEquivariantPolicy(basePolicy) {
     optimizerSteps: basePolicy.optimizerSteps,
     resetEquivariantState() {
       mirrorHidden = null;
+    },
+    /**
+     * Same output as forward() without advancing the mirror branch's recurrent memory, for hypothetical
+     * observations (Parallel Futures tail values) that must never change the policy's state for real ticks.
+     */
+    evaluateStateless(obsStack, hiddenState = null) {
+      const saved = mirrorHidden;
+      try {
+        return this.forward(obsStack, hiddenState);
+      } finally {
+        mirrorHidden = saved;
+      }
     },
     forward(obsStack, hiddenState = null) {
       const fwd = basePolicy.forward(obsStack, hiddenState);
@@ -188,7 +254,9 @@ let defaultResidualWorldModel = null;
 
 let defaultTemporalPolicy = null;
 
-export function setDefaultEmergencyModels({ temporalPolicy = null, residualWorldModel = null } = {}) {
+let defaultFuturesPrior = null;
+
+export function setDefaultEmergencyModels({ temporalPolicy = null, residualWorldModel = null, futuresPrior = undefined } = {}) {
   if (temporalPolicy instanceof EmergencyTemporalActorCritic) {
     defaultTemporalPolicy = temporalPolicy;
   } else if (temporalPolicy && typeof temporalPolicy === "object" && Array.isArray(temporalPolicy.weights)) {
@@ -203,12 +271,17 @@ export function setDefaultEmergencyModels({ temporalPolicy = null, residualWorld
   ) {
     defaultResidualWorldModel = LearnedResidualWorldModel.fromJSON(residualWorldModel);
   }
+  // Futures Prior Network (Parallel Futures expert-iteration policy); `null` clears it.
+  if (futuresPrior !== undefined) {
+    defaultFuturesPrior = futuresPrior && typeof futuresPrior.infer === "function" ? futuresPrior : null;
+  }
 }
 
 export function getDefaultEmergencyModels() {
   return {
     temporalPolicy: defaultTemporalPolicy,
     residualWorldModel: defaultResidualWorldModel,
+    futuresPrior: defaultFuturesPrior,
   };
 }
 
@@ -730,6 +803,33 @@ function mapSystemToModeConfig(systemId, options = {}) {
         refineTopK: 3,
         worldModelMode: "probabilistic",
       };
+    case "parallel-futures-v1":
+    case "parallel-futures-fixed":
+    case "parallel-futures-no-learning": {
+      const hasWm = Boolean(options.residualWorldModel ?? defaultResidualWorldModel);
+      const pfConfig = { ...(options.pfConfig ?? {}) };
+      if (systemId === "parallel-futures-fixed" && !Number.isInteger(pfConfig.fixedFutures)) pfConfig.fixedFutures = 15;
+      if (systemId === "parallel-futures-no-learning") {
+        pfConfig.learning = { useRlPrior: false, useLearnedPrior: false, useValue: false, useDepthHead: false };
+      }
+      if (!hasWm) pfConfig.predictor = "probabilistic";
+      return {
+        kind: "candidate",
+        candidate: null,
+        pf: {
+          engineId: systemId === "parallel-futures-fixed" ? "fixed" : (options.pfEngine ?? null),
+          config: pfConfig,
+          useFuturesPrior: systemId !== "parallel-futures-no-learning",
+        },
+        useFsm: true,
+        useSafetyLayer: true,
+        useRlGuidance: systemId !== "parallel-futures-no-learning",
+        rawBeamObservationOnly: false,
+        predictor: hasWm ? "learned" : "probabilistic",
+        refineTopK: 3,
+        worldModelMode: hasWm ? "learned-residual" : "probabilistic",
+      };
+    }
     case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_E_LEARNED_WORLD_MODEL_PLANNER:
     case "selected-multistep-decision-model":
     case "full-architecture-with-safety":
@@ -760,7 +860,24 @@ function mapSystemToModeConfig(systemId, options = {}) {
  */
 export function createIntegratedEmergencyController(options = {}) {
   const systemId = options.systemId ?? options.mode ?? "selected-multistep-decision-model";
-  const modeCfg = mapSystemToModeConfig(systemId, options);
+  const baseModeCfg = mapSystemToModeConfig(systemId, options);
+  const pfFeed = createParallelFuturesFeedRecorder();
+  let pfCandidate = null;
+  if (baseModeCfg.pf) {
+    pfCandidate = createParallelFuturesCandidate(resolvePfEngine(baseModeCfg.pf.engineId ?? PF_DEFAULT_ENGINE_ID), {
+      config: baseModeCfg.pf.config,
+      futuresPrior: baseModeCfg.pf.useFuturesPrior ? (options.futuresPrior ?? defaultFuturesPrior) : null,
+      onTrace: (trace) => pfFeed.onTrace(trace),
+    });
+  }
+  // A rollout-search candidate (e.g. a Parallel Futures engine) can replace the planner while keeping the
+  // system's FSM, safety layer, world model and RL wiring unchanged.
+  const modeCfg =
+    options.candidateOverride && typeof options.candidateOverride.decide === "function"
+      ? { ...baseModeCfg, kind: "candidate", candidate: options.candidateOverride }
+      : pfCandidate
+        ? { ...baseModeCfg, candidate: pfCandidate }
+        : baseModeCfg;
   const rawTemporalPolicy =
     modeCfg.useRlGuidance === false
       ? null
@@ -1048,6 +1165,7 @@ export function createIntegratedEmergencyController(options = {}) {
         replanned: false,
         replanReason: null,
         decisionLatencyMs: latencyMs,
+        parallelFutures: lastLiveStepOut.parallelFutures ? { freshTraceId: null, commit: null } : null,
       };
     }
 
@@ -1272,12 +1390,25 @@ export function createIntegratedEmergencyController(options = {}) {
     const safetyWs = adaptEstimatedToSafetyWorldState(estimated, options.evalTruth ?? null);
 
     // 4. Full 8-State Human-AI Authority FSM + Multi-Step Decision Engine + Independent Safety Layer
+    const pfSerialBefore = pfFeed.traceSerial;
     const fsmStep = fsm.step({
       worldState: safetyWs,
       humanCommand: humanCmd,
       dt,
       tS: estimated.tS ?? tick * dt,
     });
+    // A Parallel Futures search run inside this FSM tick that the replanner committed is a major decision.
+    let pfCommit = null;
+    const pfFreshTrace = pfFeed.traceSerial !== pfSerialBefore ? pfFeed.lastTrace : null;
+    if (pfFreshTrace && fsmStep.replanned) {
+      pfCommit = pfFeed.recordCommit(pfFreshTrace, {
+        tick,
+        tS: estimated.tS ?? tick * dt,
+        reason: fsmStep.replanReason ?? "initial-commit",
+        strategyId: latestDecisionRecord?.strategyId ?? fsmStep.strategyId ?? null,
+        minimumRisk: Boolean(latestDecisionRecord?.minimumRiskMitigation),
+      });
+    }
     if (
       options.passiveMonitoringMode === true &&
       fsmStep.state === "MANUAL_DRIVING" &&
@@ -1399,6 +1530,23 @@ export function createIntegratedEmergencyController(options = {}) {
       });
     }
 
+    const pfActive = Boolean(modeCfg.candidate?.engineId);
+    if (pfActive && takeover && pfFeed.lastCommitTraceId) {
+      pfFeed.recordExecution({
+        tick,
+        tS: Number((estimated.tS ?? tick * dt).toFixed(3)),
+        steer: Number((appliedCmd?.steer ?? 0).toFixed(4)),
+        targetSpeed: Number((appliedCmd?.targetSpeed ?? 0).toFixed(3)),
+        decelerationMps2: Number.isFinite(appliedCmd?.decelerationMps2) ? Number(appliedCmd.decelerationMps2.toFixed(3)) : null,
+        fsmState: fsmStep.state,
+        authority: Number((fsmStep.authority ?? 0).toFixed(3)),
+        traceId: pfFeed.lastCommitTraceId,
+        strategyId: dec?.strategyId ?? fsmStep.strategyId ?? null,
+        safetyOverride: Boolean(fsmStep.attribution?.safetyLayerOverrode),
+        x: Number((ego.x ?? 0).toFixed(3)),
+        z: Number((ego.z ?? 0).toFixed(3)),
+      });
+    }
     const finalOut = {
       systemId,
       provenance: estimated.provenance,
@@ -1418,6 +1566,7 @@ export function createIntegratedEmergencyController(options = {}) {
       estimatedWorldState: estimated,
       decisionRecord: dec,
       decisionLatencyMs: latencyMs,
+      parallelFutures: pfActive ? { freshTraceId: pfFreshTrace?.traceId ?? null, commit: pfCommit } : null,
     };
     if (options.liveUiShadow === true && options.passiveMonitoringMode !== true) {
       lastLiveScanRef = activeScan;
@@ -1443,6 +1592,7 @@ export function createIntegratedEmergencyController(options = {}) {
       replanner.reset();
       fsm.reset();
       traceRecorder.reset();
+      pfFeed.reset();
       latestDecisionRecord = null;
       latestEstimatedState = null;
       lastNonFsmEvalTick = -999;
@@ -1459,6 +1609,8 @@ export function createIntegratedEmergencyController(options = {}) {
     },
     getFsmSummary: () => fsm.getSummary(),
     getAttributionSummary: () => fsm.getAttributionSummary(),
+    getParallelFuturesFeed: () => pfFeed,
+    isParallelFutures: () => Boolean(modeCfg.candidate?.engineId),
     getTraceRecorder: () => traceRecorder,
     getLatestTraceFrame: () => traceRecorder.getFrame(-1),
     getTraceFrame: (idx) => traceRecorder.getFrame(idx),

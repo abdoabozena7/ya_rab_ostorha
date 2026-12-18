@@ -74,6 +74,8 @@ import {
   EMERGENCY_INTELLIGENCE_VERSION,
   buildEmergencyGruNetworkFrame,
   getLiveEmergencyDiagnostics,
+  getLiveParallelFuturesFeed,
+  getLiveParallelFuturesMajorSerial,
   isEmergencyScenarioId,
   replayLiveEmergencyWithSystem,
   setDefaultEmergencyModels,
@@ -81,6 +83,12 @@ import {
   startLiveEmergencyScenario,
   stopLiveEmergencyScenario,
 } from "./reinforcement/emergency-live-session.js";
+import { createParallelFuturesDirector } from "./render/parallel-futures-director.js";
+import { createParallelFuturesView } from "./render/parallel-futures-view.js";
+import { createParallelFuturesAudio } from "./ui/parallel-futures-audio.js";
+import { mountParallelFuturesHud } from "./ui/parallel-futures-hud.js";
+import { validatePlanningTrace } from "./reinforcement/parallel-futures-contracts.js";
+import { loadFuturesPrior } from "./reinforcement/parallel-futures-learning.js";
 import { mountGraphicsSettings } from "./ui/graphics-settings.js";
 import { bodyOnRoad, distance, isDiagonalRoad } from "./core/geometry.js";
 import { mountVehiclePanel } from "./ui/vehicle-panel.js";
@@ -361,6 +369,7 @@ const cinematicPost = createCinematicPost(renderer, {
   celMode: true,
   outlineStrength: 0,
   grade: getDriveCandidate(activeVisualCandidateId).grade ?? CITY_CLEAR_CINEMATIC_GRADE,
+  depthSource: true,
 });
 const metroReflections = createMetroPlanarReflections(renderer);
 let lastWetReflectionSample = null;
@@ -481,6 +490,44 @@ const nnShadowPursuits = new WeakMap();
 const pedestrianForecastView = createPedestrianForecastView();
 const pursuitRecoveryView = createPursuitRecoveryView();
 const emergencyTrajectoryView = createEmergencyTrajectoryView();
+// Parallel Futures presentation: replays the engine's recorded planning traces in a separate overlay pass.
+const pfView = createParallelFuturesView();
+let pfMode = (() => {
+  try {
+    const saved = localStorage.getItem("ya-rab-pf-presentation");
+    return ["cinematic", "compact", "off"].includes(saved) ? saved : "cinematic";
+  } catch {
+    return "cinematic";
+  }
+})();
+let pfLastMajorSerial = 0;
+let pfHoldTicksThisFrame = false;
+let pfTimeOffsetS = 0;
+let pfClockMs = 0;
+let pfLastFrame = null;
+let pfLastTimeScale = 1;
+let pfLastVisualScale = 1;
+let pfFrozenTickProbe = null;
+let pfCameraOverrideActive = false;
+const pfCameraDir = new THREE.Vector3();
+// Opt-in verification recorder (window.sim.parallelFutures.startRecording): per-tick World hashes and per-frame
+// presentation samples. Hashes cover only simulation state, never wall-clock or presentation fields.
+let pfRecorder = null;
+function pfWorldTickHash(target) {
+  let h = 2166136261 >>> 0;
+  const mix = (v) => {
+    const n = Math.round((Number.isFinite(v) ? v : 0) * 1e4) | 0;
+    h = Math.imul(h ^ n, 16777619) >>> 0;
+  };
+  const p = target.player;
+  mix(target.tick);
+  mix(p.x); mix(p.z); mix(p.heading); mix(p.speed);
+  for (const a of target.actors) {
+    if (a === p) continue;
+    mix(a.x); mix(a.z); mix(a.heading ?? 0); mix(a.speed ?? 0);
+  }
+  return h.toString(16).padStart(8, "0");
+}
 let senseScan = null, senseWorld = null, senseForecasts = [], lastSenseScanTick = -1;
 let selectedPersonId = null, focusedPersonId = null, cameraScreenVisible = false;
 let visionCaseId = "cross-left", visionMode = "vision-first", pendingVisionRun = false;
@@ -1570,6 +1617,13 @@ function prewarmSceneShaders(scene, activeView) {
       renderer.setRenderTarget(cinematicPost.target);
     }
     renderer.compile(scene, camera);
+    // Parallel Futures overlay programs (ghost silhouettes, trails, markers) compile with the scene, so the
+    // first decision freeze never links a shader.
+    try {
+      pfView.prewarm(renderer, camera);
+    } catch {
+      // headless/mock renderer
+    }
     // Force ANGLE/D3D11 to materialize HLSL Pipeline State Objects via a 1x1 offscreen draw + gl.finish()
     // before shaderAssetsReady flips true, eliminating the multi-second first-frame PSO flush stall.
     if (typeof renderer.render === "function") {
@@ -2135,6 +2189,23 @@ addEventListener("keydown", (event) => {
     skipSurviveIntro();
     return;
   }
+  if (
+    !event.repeat &&
+    pfDirector.isActive() &&
+    !inSettings &&
+    !openTools &&
+    !isEditing(event.target) &&
+    // Space is also the brake: it skips only while the World is frozen (no driving input can act then);
+    // during the slow-motion lead the human still drives and Space must brake.
+    (["Enter", "Escape"].includes(event.code) || (event.code === "Space" && pfLastTimeScale === 0)) &&
+    !["restoring", "compact"].includes(pfDirector.phase())
+  ) {
+    // Skipping a Parallel Futures cinematic only shortens the presentation; time resumes from the same tick.
+    event.preventDefault();
+    keys.delete(event.code);
+    pfDirector.skip(pfClockMs);
+    return;
+  }
   if (event.code === "Escape") {
     if (inSettings) {
       closeSettingsFromDrawer();
@@ -2434,6 +2505,29 @@ let cityPracticeRun = null, savedPracticeRun = null, cityPolicyRead = false;
 const CITY_RECORD_KEY = "ya-rab-ostorha:city-survival-best-v1";
 const PAKO_RECORD_KEY = "ya-rab-ostorha:pako-survival-best-v1";
 const pursuitAudio = new PursuitAudio();
+const pfAudio = createParallelFuturesAudio(pursuitAudio);
+const pfDirector = createParallelFuturesDirector({ audio: pfAudio, reducedMotion: () => Boolean(reducedMotion?.matches) });
+pfDirector.setMode(pfMode);
+const pfHud = mountParallelFuturesHud({
+  root: $("pfHud"),
+  modeSelect: $("pfPresentationMode"),
+  skipButton: $("pfSkipBtn"),
+  onMode: (mode) => setParallelFuturesMode(mode),
+  onSkip: () => pfDirector.skip(pfClockMs),
+});
+pfHud.setMode(pfMode);
+function setParallelFuturesMode(mode) {
+  if (!["cinematic", "compact", "off"].includes(mode)) return pfMode;
+  pfMode = pfDirector.setMode(mode);
+  try { localStorage.setItem("ya-rab-pf-presentation", pfMode); } catch { /* storage may be unavailable */ }
+  pfHud.setMode(pfMode);
+  if (pfMode === "off") clearParallelFuturesView();
+  return pfMode;
+}
+/** Parallel Futures is presented only over the live Metro v5 City view (not in timeline review or the multi-camera director). */
+function pfPresentationAvailable() {
+  return hasMetroGraphics(world) && directorTimeline.mode !== "review" && !directorPanel?.open;
+}
 
 function mountAtmosphereAndAudioUi() {
   const dayBtn = $("daylightToggleBtn");
@@ -2817,12 +2911,32 @@ function stepPursuitDriverOnly() {
 }
 
 function stepWorld() {
+  // A committed major Parallel Futures decision freezes the presentation at that exact tick: the rest of
+  // this frame's ticks are not run (wall-clock pacing only; tick content is identical with presentation off).
+  if (pfHoldTicksThisFrame) return;
   const run = world.pursuit;
   const capture = run?.phase === "running" && run.trace;
   if (run?.phase === "running") {
     stepPursuitDriverOnly();
   }
   world.step();
+  if (pfRecorder && pfRecorder.ticks.length < pfRecorder.maxTicks) {
+    const out = getLiveEmergencyDiagnostics(world);
+    pfRecorder.ticks.push({
+      tick: world.tick,
+      hash: pfWorldTickHash(world),
+      actorCount: world.actors.length,
+      fsm: out?.fsmState ?? null,
+      authority: out?.authority ?? 0,
+    });
+  }
+  if (pfMode === "cinematic" && pfPresentationAvailable()) {
+    const serial = getLiveParallelFuturesMajorSerial(world);
+    if (serial !== pfLastMajorSerial) {
+      pfLastMajorSerial = serial;
+      pfHoldTicksThisFrame = true;
+    }
+  }
   const recordInterval = run?.phase === "running" && !directorPanel?.open ? 12 : 6;
   const recordPhaseOffset = run?.phase === "running" && !directorPanel?.open ? 3 : 0;
   if (directorPanel?.open || (world.tick + recordPhaseOffset) % recordInterval === 0) {
@@ -4797,9 +4911,10 @@ function prewarmDrivingHotPaths() {
 }
 async function loadDefaultEmergencyModels() {
   try {
-    const [ppoResp, wmResp] = await Promise.all([
+    const [ppoResp, wmResp, fpnResp] = await Promise.all([
       fetch("/public/threejs/emergency-intervention-ppo-v1.json"),
       fetch("/public/threejs/emergency-world-model-v1.json"),
+      fetch("/public/threejs/parallel-futures-prior-v1.json").catch(() => null),
     ]);
     const loaded = {};
     if (ppoResp.ok) {
@@ -4807,6 +4922,13 @@ async function loadDefaultEmergencyModels() {
     }
     if (wmResp.ok) {
       loaded.residualWorldModel = LearnedResidualWorldModel.fromJSON(await wmResp.json());
+    }
+    if (fpnResp?.ok) {
+      try {
+        loaded.futuresPrior = loadFuturesPrior(await fpnResp.json());
+      } catch {
+        // An incompatible prior leaves Parallel Futures guided by the GRU prior and its coverage set only.
+      }
     }
     setDefaultEmergencyModels(loaded);
     prewarmDrivingHotPaths();
@@ -5169,6 +5291,81 @@ function getRigOverlayNodes(rig) {
   return cached;
 }
 const celAnimationOptions = { paused: false, inspection: false, cutaway: false, cockpit: false };
+let pfSilhouetteKind = null;
+let pfOverlayFrameSerial = -1;
+let pfViewDirty = false;
+/**
+ * Ego anchor for the camera and reintegration: the rendered car during live decisions; for an inspector replay
+ * the replayed trace's own decision state (the car has since moved on).
+ */
+function parallelFuturesEgoPose(playerObj) {
+  const trace = pfDirector.currentTrace();
+  if (trace && pfLastFrame?.mode === "replay") {
+    const e = trace.initialState.ego;
+    const y = (view.sampleRoadElevationAt ?? world.terrainElevationAt)?.(e.x, e.z);
+    return { x: e.x, y: Number.isFinite(y) ? y : playerObj?.position.y ?? 0, z: e.z, heading: e.heading };
+  }
+  return playerObj
+    ? { x: playerObj.position.x, y: playerObj.position.y, z: playerObj.position.z, heading: world.player.heading }
+    : { x: world.player.x, y: 0, z: world.player.z, heading: world.player.heading };
+}
+addEventListener("pf:replay", (event) => {
+  const { traceId = null, kind = "long" } = event.detail ?? {};
+  window.sim?.parallelFutures?.replay(traceId, kind === "short" ? "short" : "long");
+});
+const pfOverlayFailures = new Map();
+// The presentation layer must never stop the simulation or the rest of the frame; failures are surfaced once.
+function reportParallelFuturesOverlayFailure(error) {
+  const message = String(error?.message ?? error);
+  const count = (pfOverlayFailures.get(message) ?? 0) + 1;
+  pfOverlayFailures.set(message, count);
+  if (count === 1) console.error(`Parallel Futures overlay failed: ${message}`, error);
+  try {
+    pfViewDirty = true;
+    clearParallelFuturesView();
+  } catch {
+    // the view itself may be broken; keep the frame running
+  }
+}
+function clearParallelFuturesView() {
+  if (!pfViewDirty) return;
+  pfViewDirty = false;
+  pfView.clear();
+}
+/**
+ * Parallel Futures overlay pass: drawn after the graded post pass with the same camera, so the frozen world
+ * is desaturated while hypothetical futures stay vivid. It is never part of view.scene, so sensor camera
+ * passes and reflections cannot see it. Ghosts come only from the director's recorded trace.
+ */
+function renderParallelFuturesOverlay(nowMs, playerObj) {
+  pfOverlayFrameSerial = renderedFrames;
+  const frame = pfDirector.isActive() ? pfDirector.frame(nowMs) : null;
+  const trace = frame?.active ? pfDirector.currentTrace() : null;
+  pfLastFrame = frame;
+  pfHud.update({ frame, trace, replay: frame?.mode === "replay" });
+  if (!trace || !frame?.active || pfMode === "off" && frame.mode !== "replay") {
+    clearParallelFuturesView();
+    return;
+  }
+  pfViewDirty = true;
+  const kind = world.player?.vehicleModel === KING_LONG_MICROBUS_ID ? "king-long" : "suv";
+  if (kind !== pfSilhouetteKind) {
+    pfView.setVehicleSilhouette(kind);
+    pfSilhouetteKind = kind;
+  }
+  pfView.setDepthSource(cinematicPost.getDepthSource?.() ?? null);
+  const visible = pfView.update(trace, frame, {
+    elevationAt: view.sampleRoadElevationAt ?? world.terrainElevationAt,
+    camera,
+    viewportWidth,
+    viewportHeight,
+    egoPose: parallelFuturesEgoPose(playerObj),
+  });
+  if (!visible) return;
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, viewportWidth, viewportHeight);
+  pfView.render(renderer, camera);
+}
 let frameSceneOverlayNodes = null, frameRigOverlayNodes = null;
 // Hides debug/route/forecast overlays, runs fn, then restores each node's own visibility.
 // `sensorClean = true` enables un-stylized `uCelSensorClean = 1.0` strictly for YOLOX-Tiny CV passes;
@@ -5395,6 +5592,36 @@ function frame(time) {
   renderer.info.reset();
   const delta = lastTime === null ? 1 / 60 : Math.max(0, (time - lastTime) / 1000);
   lastTime = time;
+  // Parallel Futures presentation (cinematic time). The director only scales how many fixed ticks run per
+  // display frame; from a committed major decision until restore no tick runs at all.
+  pfHoldTicksThisFrame = false;
+  // Presentation time advances while the game runs, and also while paused for an inspector replay.
+  if (!document.hidden && (!paused || pfLastFrame?.mode === "replay")) pfClockMs += Math.min(100, delta * 1000);
+  const pfNowMs = pfClockMs;
+  let pfSimScale = 1;
+  let pfVisualScale = 1;
+  if (pfPresentationAvailable()) {
+    const pfFeedSnap = !paused ? getLiveParallelFuturesFeed(world) : null;
+    if (pfFeedSnap) pfDirector.observe(pfFeedSnap, pfNowMs);
+    pfVisualScale = pfDirector.timeScale(pfNowMs);
+    pfSimScale = pfVisualScale;
+    // Once a recorded decision is being presented, the World stays at that decision's tick until the
+    // restore phase (or a skip) hands time back; only the pre-decision lead runs in slow motion.
+    if (pfDirector.isActive() && pfDirector.currentTrace() && pfDirector.phase() !== "restoring" && pfVisualScale < 1) {
+      pfSimScale = 0;
+    }
+  } else if (pfDirector.isActive()) {
+    pfDirector.skip(pfNowMs);
+  }
+  if (pfSimScale === 0 && pfLastTimeScale !== 0) pfFrozenTickProbe = { tick: world.tick, sinceMs: pfNowMs, alphaStart: clock.alpha };
+  if (pfSimScale > 0 && pfLastTimeScale === 0 && pfFrozenTickProbe) {
+    // Resume from the frame we were showing so the restore is continuous.
+    clock.accumulator = Math.min(0.999, pfFrozenTickProbe.alphaShown ?? clock.alpha) * STEP;
+    pfFrozenTickProbe = null;
+  }
+  pfLastTimeScale = pfSimScale;
+  pfLastVisualScale = pfVisualScale;
+  if (!paused && !document.hidden) pfTimeOffsetS += delta * (1 - pfVisualScale);
   const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
   const replayCity = perspective && views.get(worlds.metro);
   const inTimelineReview = directorTimeline.mode === "review";
@@ -5491,11 +5718,13 @@ function frame(time) {
           frameSteps = world.environment === "metro" ? (allowTwoSteps ? 2 : 1) : Infinity;
         }
         frameSkipScenePass = skipScenePassThisFrame;
-        clock.advance(
-          effAdvanceS,
-          stepWorld,
-          frameSteps,
-        );
+        if (pfSimScale > 0) {
+          clock.advance(
+            effAdvanceS * pfSimScale,
+            stepWorld,
+            frameSteps,
+          );
+        }
       }
     }
   }
@@ -5527,23 +5756,31 @@ function frame(time) {
       ? (activePursuitPreSync.frozenDriver.lastDecision?.planner?.routePreview ?? null)
       : null,
   );
-  const player = view.sync(isInspection() || inTimelineReview ? 1 : clock.alpha);
+  // While Parallel Futures holds simulation time, ease the rendered interpolation to the decision tick so
+  // the visible world settles instead of stopping abruptly.
+  let pfSyncAlpha = clock.alpha;
+  if (pfSimScale === 0 && pfFrozenTickProbe) {
+    const settle = Math.min(1, (pfNowMs - pfFrozenTickProbe.sinceMs) / 260);
+    pfSyncAlpha = pfFrozenTickProbe.alphaStart + (1 - pfFrozenTickProbe.alphaStart) * (settle * settle * (3 - 2 * settle));
+    pfFrozenTickProbe.alphaShown = pfSyncAlpha;
+  }
+  const player = view.sync(isInspection() || inTimelineReview ? 1 : pfSyncAlpha);
   if (isInspection() && inspectionPreviewActor) {
     view.playerRig?.update(inspectionPreviewActor, 1);
   }
   if (!reducedMotion?.matches && !paused && !inTimelineReview) {
-    updateCelShaderTime(time * 0.001);
+    updateCelShaderTime(time * 0.001 - pfTimeOffsetS);
   }
   const skipHeavyScanFx = Boolean(isIntegratedApu && world.pursuit?.phase === "running" &&
     (deferredPursuitStepPending || stepsRanThisFrame >= 2 ||
       (stepsRanThisFrame > 0 && ((world.tick % 6 === 0) || Math.floor(world.tick / 6) !== Math.floor(tickBeforeAdvance / 6)))));
   if (view.celAnimation && !skipHeavyScanFx) {
     const celOptions = celAnimationOptions;
-    celOptions.paused = paused || inTimelineReview || surviveIntroDirector.active || Boolean(reducedMotion?.matches);
+    celOptions.paused = paused || inTimelineReview || surviveIntroDirector.active || Boolean(reducedMotion?.matches) || pfVisualScale === 0;
     celOptions.inspection = isInspection();
     celOptions.cutaway = cutaway;
     celOptions.cockpit = cameraMode === "cockpit";
-    view.celAnimation.update(world, view.playerRig?.root ?? null, delta, celOptions);
+    view.celAnimation.update(world, view.playerRig?.root ?? null, delta * pfVisualScale, celOptions);
     view.playerRig?.root?.updateMatrixWorld?.(true);
     view.celAnimation.group?.updateMatrixWorld?.(true);
   }
@@ -5798,6 +6035,33 @@ function frame(time) {
     target.y += 1;
     camera.lookAt(target);
   }
+  // Parallel Futures camera choreography (cinematic time): blended from/to the pose computed above.
+  if (pfPresentationAvailable() && pfDirector.isActive() && !freeCameraShotOverride && !surviveIntroDirector.active && !isInspection()) {
+    camera.getWorldDirection(pfCameraDir);
+    const pfChasePose = {
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      lookAt: { x: camera.position.x + pfCameraDir.x * 12, y: camera.position.y + pfCameraDir.y * 12, z: camera.position.z + pfCameraDir.z * 12 },
+      fov: camera.fov,
+      aspect: camera.aspect,
+    };
+    const pfPose = pfDirector.cameraPose(pfNowMs, parallelFuturesEgoPose(player), pfChasePose);
+    if (pfPose) {
+      camera.up.set(0, 1, 0);
+      camera.position.set(pfPose.position.x, pfPose.position.y, pfPose.position.z);
+      camera.lookAt(pfPose.lookAt.x, pfPose.lookAt.y, pfPose.lookAt.z);
+      if (Number.isFinite(pfPose.fov) && Math.abs(camera.fov - pfPose.fov) > 1e-3) {
+        camera.fov = pfPose.fov;
+        camera.updateProjectionMatrix();
+      }
+      pfCameraOverrideActive = true;
+    }
+  } else if (pfCameraOverrideActive) {
+    pfCameraOverrideActive = false;
+    if (Math.abs(camera.fov - DEFAULT_CAMERA_FOV) > 1e-4) {
+      camera.fov = DEFAULT_CAMERA_FOV;
+      camera.updateProjectionMatrix();
+    }
+  }
   lastPursuitShot = pursuitShot;
   // The high chase eye needs more depth precision for layered paving.
   const near = isPackPursuit(pursuitShot?.variant) && camera.position.distanceToSquared(player.position) >= 144
@@ -5856,7 +6120,7 @@ function frame(time) {
   if (!(frameSkipScenePass && view._residencyPrimedOnce && !directorActive)) {
     view.prepareFrame(prepareArgs);
   }
-  const simVisualTimeS = time * 0.001;
+  const simVisualTimeS = time * 0.001 - pfTimeOffsetS;
   updateCelShaderTime(simVisualTimeS);
   view.updateNoirEnvironment?.({
     camera,
@@ -6094,7 +6358,16 @@ function frame(time) {
       postState.driverRain = cameraMode === "cockpit" ? effectiveRainRate() : 0;
       postState.reuseSceneTarget = Boolean(frameSkipScenePass && !directorActive);
       postState.enabled = true;
+      const pfPost = pfDirector.isActive() ? pfDirector.postState(pfNowMs) : null;
+      postState.timeFreeze = pfPost?.timeFreeze ?? 0;
+      postState.temporalDistortion = pfPost?.temporalDistortion ?? 0;
+      postState.focusUv = pfPost?.focusUv ?? null;
       withChaseSuvCull(renderCinematicPostPass);
+      try {
+        renderParallelFuturesOverlay(pfNowMs, player);
+      } catch (error) {
+        reportParallelFuturesOverlayFailure(error);
+      }
     } finally {
       pursuitRecoveryView.group.visible = false;
       renderer.toneMappingExposure = baseExposure;
@@ -6131,6 +6404,27 @@ function frame(time) {
     mainTriangles = postStats.sceneTriangles + 1;
   }
   pedestrianForecastView.group.visible = false;
+  if (pfOverlayFrameSerial !== renderedFrames) {
+    pfLastFrame = null;
+    clearParallelFuturesView();
+    pfHud.update({});
+  }
+  if (pfRecorder && pfRecorder.frames.length < pfRecorder.maxFrames) {
+    pfRecorder.frames.push({
+      clockMs: pfNowMs,
+      phase: pfDirector.phase(),
+      active: pfDirector.isActive(),
+      traceId: pfDirector.currentTrace()?.traceId ?? null,
+      selectedId: pfLastFrame?.active ? pfLastFrame.selectedId : null,
+      visibleFutures: pfLastFrame?.active ? pfLastFrame.candidates.reduce((n, c) => n + (c.visible ? 1 : 0), 0) : 0,
+      simScale: pfSimScale,
+      visualScale: pfVisualScale,
+      tick: world.tick,
+      overlayDrawn: pfViewDirty,
+      camera: [camera.position.x, camera.position.y, camera.position.z, camera.fov],
+      timeFreeze: cinematicPostState.timeFreeze ?? 0,
+    });
+  }
   renderedFrames++;
   // The HUD inset needs work only while it can actually be seen: enabled, a real viewport and a visible page.
   const previewOnScreen = Boolean(preview && !document.hidden &&
@@ -6344,6 +6638,52 @@ window.sim = {
         lengthM: world.player.length,
       };
     },
+  },
+  parallelFutures: {
+    get mode() { return pfMode; },
+    setMode: (mode) => setParallelFuturesMode(mode),
+    skip: () => pfDirector.skip(pfClockMs),
+    feed: () => getLiveParallelFuturesFeed(world),
+    director: () => pfDirector.diagnostics(),
+    view: () => pfView.diagnostics(),
+    frame: () => pfLastFrame,
+    currentTrace: () => pfDirector.currentTrace(),
+    hud: () => ({ visible: Boolean($("pfHud") && !$("pfHud").hidden), text: $("pfHud")?.innerText ?? "" }),
+    overlayFailures: () => Object.fromEntries(pfOverlayFailures),
+    /** Presentation timing: how many fixed ticks the director currently lets run per display frame. */
+    presentation: () => ({
+      clockMs: pfClockMs,
+      simScale: pfLastTimeScale,
+      visualScale: pfLastVisualScale,
+      worldTick: world.tick,
+      frozenAtTick: pfFrozenTickProbe?.tick ?? null,
+      timeOffsetS: pfTimeOffsetS,
+      cameraOverride: pfCameraOverrideActive,
+      camera: {
+        x: camera.position.x, y: camera.position.y, z: camera.position.z, fov: camera.fov,
+      },
+      available: pfPresentationAvailable(),
+    }),
+    /** Re-presents a recorded planning trace (inspector replay); refuses traces that fail validation. */
+    replay: (traceId = null, kind = "long") => {
+      const feedNow = getLiveParallelFuturesFeed(world);
+      const pool = [...(feedNow?.majorEvents ?? []).map((e) => e.trace), feedNow?.latestTrace].filter(Boolean);
+      const trace = traceId ? pool.find((t) => t.traceId === traceId) : pool.at(-1);
+      if (!trace || !validatePlanningTrace(trace).ok) return false;
+      return pfDirector.replay(trace, pfClockMs, { kind });
+    },
+    /** Verification recorder: per-tick World hashes (simulation state only) and per-frame presentation samples. */
+    startRecording: ({ maxFrames = 20000, maxTicks = 40000 } = {}) => {
+      pfRecorder = { frames: [], ticks: [], maxFrames, maxTicks, startedTick: world.tick };
+      return true;
+    },
+    peekRecording: () => (pfRecorder ? { frames: pfRecorder.frames.length, ticks: pfRecorder.ticks.length } : null),
+    stopRecording: () => {
+      const recording = pfRecorder;
+      pfRecorder = null;
+      return recording;
+    },
+    tickHash: () => pfWorldTickHash(world),
   },
   decisionLab: {
     get checkpointLoaded() { return tacticalDecisionCheckpointLoaded; },

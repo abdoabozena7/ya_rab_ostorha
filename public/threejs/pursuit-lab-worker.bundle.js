@@ -1,4 +1,5 @@
 (() => {
+  var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
   var __esm = (fn, res, err) => function __init() {
     if (err) throw err[0];
@@ -7,6 +8,10 @@
     } catch (e) {
       throw err = [e], e;
     }
+  };
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
   };
 
   // src/core/config.js
@@ -7844,10 +7849,10 @@
     person.walkDirection ??= person.phase < 0.5 ? -1 : 1;
     if (position2 < lower + 2) person.walkDirection = 1;
     if (position2 > upper - 2) person.walkDirection = -1;
-    const draw = world.rng.next();
+    const draw2 = world.rng.next();
     let pattern = HUMAN_PATTERNS[Math.min(
       HUMAN_PATTERNS.length - 1,
-      Math.floor(draw * HUMAN_PATTERNS.length)
+      Math.floor(draw2 * HUMAN_PATTERNS.length)
     )];
     const naturalCrowd = isNaturalCrowd(world, person);
     const onDrivingAsphalt = naturalCrowd && pointOnRoad(person, world.district?.drivingRoads ?? world.roads ?? []);
@@ -9883,9 +9888,9 @@
       storageActors = [];
       storageStatics = [];
       storagePose = { type: "vehicle", length: 0, width: 0, x: 0, z: 0, heading: 0 };
-      isPackPursuit = (variant) => variant === "pack" || variant === "hunt" || variant === "survival";
-      isRushPack = (variant) => isPackPursuit(variant) || variant === "arcade";
-      usesRushPace = (variant) => variant === "rush" || variant === "cinematic" || isRushPack(variant);
+      isPackPursuit = (variant2) => variant2 === "pack" || variant2 === "hunt" || variant2 === "survival";
+      isRushPack = (variant2) => isPackPursuit(variant2) || variant2 === "arcade";
+      usesRushPace = (variant2) => variant2 === "rush" || variant2 === "cinematic" || isRushPack(variant2);
       excludedZoneProfileCache = /* @__PURE__ */ new WeakMap();
       zoneRowGridCache = /* @__PURE__ */ new WeakMap();
       ZONE_GRID_M = 48;
@@ -14386,8 +14391,8 @@
       GIANT_SCALE = 1.45;
       SURVIVAL_GIANT_PHYSICS = "scaled-v1";
       SURVIVAL_REVIEW_TICKS = ticks(0.46);
-      isSurvival = (variant) => variant === "survival";
-      isCityHunt = (variant) => variant === "hunt" || isSurvival(variant);
+      isSurvival = (variant2) => variant2 === "survival";
+      isCityHunt = (variant2) => variant2 === "hunt" || isSurvival(variant2);
       token = (x, z, radius) => ({ type: "pedestrian", x, z, radius });
     }
   });
@@ -25956,13 +25961,13 @@
     const boundRightM = ego.roadLatM - rightEdgeM;
     const known = Number.isFinite(r.laneCount) || halfWidthM !== null;
     const laneCount = Number.isFinite(r.laneCount) ? Math.max(1, Math.round(r.laneCount)) : Math.max(1, Math.round((boundLeftM - boundRightM) / laneWidthM));
-    const centres = [];
+    const centres2 = [];
     if (known) {
       const w = (boundLeftM - boundRightM) / laneCount;
-      for (let k = 0; k < laneCount; k++) centres.push(boundRightM + (k + 0.5) * w);
+      for (let k = 0; k < laneCount; k++) centres2.push(boundRightM + (k + 0.5) * w);
     } else {
       const anchor = ego.roadLatM - finite3(e.lateralOffsetM, 0);
-      for (let k = -4; k <= 4; k++) centres.push(anchor + k * laneWidthM);
+      for (let k = -4; k <= 4; k++) centres2.push(anchor + k * laneWidthM);
     }
     const road4 = {
       halfWidthM: halfWidthM ?? (boundLeftM - boundRightM) / 2,
@@ -25972,7 +25977,7 @@
       rightEdgeM,
       boundLeftM,
       boundRightM,
-      centres,
+      centres: centres2,
       mapped: known
     };
     ego.lateralOffsetM = ego.roadLatM - nearestCentre(road4, ego.roadLatM);
@@ -31804,6 +31809,83 @@
     if (typeof ref === "string") return STRATEGY_BY_ID.get(ref) ?? null;
     return null;
   }
+  function finalLateralTargetOf(strategy) {
+    if (Number.isFinite(strategy?.secondOffsetM)) return strategy.secondOffsetM;
+    return fin2(strategy?.lateralOffsetM);
+  }
+  function createSequenceStrategy(segments, meta = {}) {
+    if (!Array.isArray(segments) || segments.length < 2) throw new TypeError("A sequence strategy needs at least two segments");
+    const resolved = segments.map((seg, i) => {
+      const strategy = resolveStrategy(seg.strategy);
+      if (!strategy || strategy.family === SEQUENCE_FAMILY || strategy.family === "human-continue") {
+        throw new TypeError(`Invalid sequence segment ${i}: ${String(seg?.strategy?.id ?? seg?.strategy)}`);
+      }
+      const startS = i === 0 ? 0 : fin2(seg.startS, NaN);
+      if (!Number.isFinite(startS)) throw new TypeError(`Sequence segment ${i} needs a finite startS`);
+      return Object.freeze({ strategy, startS, params: Object.freeze({ ...seg.params ?? {} }) });
+    });
+    for (let i = 1; i < resolved.length; i++) {
+      if (!(resolved[i].startS > resolved[i - 1].startS)) throw new TypeError("Sequence segment start times must increase");
+    }
+    const first = resolved[0].strategy;
+    let directional = resolved[resolved.length - 1].strategy;
+    for (let i = resolved.length - 1; i >= 0; i--) {
+      if (Math.abs(finalLateralTargetOf(resolved[i].strategy)) > 0.2) {
+        directional = resolved[i].strategy;
+        break;
+      }
+    }
+    const finalLat = Math.abs(finalLateralTargetOf(directional)) > 0.2 ? finalLateralTargetOf(directional) : 0;
+    return Object.freeze({
+      index: directional.index,
+      id: meta.id ?? `SEQ[${resolved.map((s) => `${s.strategy.id}@${s.startS.toFixed(2)}`).join(">")}]`,
+      label: meta.label ?? resolved.map((s) => s.strategy.label).join(" \u2192 "),
+      family: SEQUENCE_FAMILY,
+      lateralOffsetM: finalLat,
+      phase1: first.phase1,
+      phase2: resolved[resolved.length - 1].strategy.phase2,
+      phase3: resolved[resolved.length - 1].strategy.phase3,
+      segments: Object.freeze(resolved),
+      primaryIndex: first.index,
+      variantOf: meta.variantOf ?? directional.index
+    });
+  }
+  function sequenceHasFamily(strategy, family) {
+    return strategy?.family === SEQUENCE_FAMILY && strategy.segments.some((s) => s.strategy.family === family);
+  }
+  function lastSegmentFamily(strategy) {
+    return strategy?.family === SEQUENCE_FAMILY ? strategy.segments[strategy.segments.length - 1].strategy.family : strategy?.family;
+  }
+  function freshCmdBuffers() {
+    return {
+      cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
+    };
+  }
+  function computeSequenceCommand(strategy, ctx, probe, dt, tPlanS) {
+    const seq = ctx.seq;
+    const segs = strategy.segments;
+    const tRoot = tPlanS + ctx.timeOffsetS;
+    let i = seq.active < 0 ? 0 : seq.active;
+    while (i + 1 < segs.length && tRoot + 1e-9 >= segs[i + 1].startS) i++;
+    const sub = seq.subs[i];
+    if (i !== seq.active) {
+      sub.v0 = probe.speed;
+      sub.holdM = void 0;
+      sub.capturedM = void 0;
+      sub.steerSaturatedSteps = 0;
+      seq.active = i;
+    }
+    sub.normSteer = ctx.normSteer;
+    sub.gripNow = ctx.gripNow;
+    sub.timeOffsetS = 0;
+    if ((ctx.rearMatchSpeedMps ?? 0) > (sub.rearMatchSpeedMps ?? 0)) sub.rearMatchSpeedMps = ctx.rearMatchSpeedMps;
+    const cmd = computeEmergencyStrategyCommand(segs[i].strategy, sub, probe, dt, Math.max(0, tRoot - segs[i].startS));
+    ctx.normSteer = sub.normSteer;
+    if (Math.abs(sub.normSteer) >= 0.95) ctx.steerSaturatedSteps++;
+    cmd.segmentIndex = i;
+    return cmd;
+  }
   function stageIndexAt(tS) {
     return tS < PHASE_BOUNDS_S[0] ? 0 : tS < PHASE_BOUNDS_S[1] ? 1 : 2;
   }
@@ -31849,7 +31931,7 @@
     const clampLoss = Math.abs(requested1) > 0.2 ? sat012(1 - Math.abs(target1) / Math.abs(requested1)) : 0;
     const humanSteerRad = clamp(fin2(worldState.humanIntent?.steerNorm, ego.steer), -1, 1) * ego.maxSteerRad;
     const params = options2.params ?? {};
-    return {
+    const ctx = {
       startX: ego.x,
       startZ: ego.z,
       refHeading,
@@ -31875,8 +31957,17 @@
       timeOffsetS: fin2(options2.timeOffsetS),
       steerSaturatedSteps: 0,
       cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
-      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
+      cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 },
+      seq: null
     };
+    if (strategy.family === SEQUENCE_FAMILY) {
+      const subs = strategy.segments.map(
+        (seg) => createStrategyContext(worldState, seg.strategy, { params: seg.params, refHeading, timeOffsetS: 0 })
+      );
+      for (const sub of subs) if (sub.clampLoss > ctx.clampLoss) ctx.clampLoss = sub.clampLoss;
+      ctx.seq = { active: -1, subs };
+    }
+    return ctx;
   }
   function freerSide(worldState) {
     const byId = /* @__PURE__ */ Object.create(null);
@@ -31887,6 +31978,7 @@
     return (worldState.road?.lateralOffsetM ?? 0) <= 0 ? 1 : -1;
   }
   function computeEmergencyStrategyCommand(strategy, ctx, probe, dt, tPlanS) {
+    if (strategy.family === SEQUENCE_FAMILY) return computeSequenceCommand(strategy, ctx, probe, dt, tPlanS);
     const t = tPlanS + ctx.timeOffsetS;
     const stage = stageIndexAt(t);
     const phase = stage === 0 ? strategy.phase1 : stage === 1 ? strategy.phase2 : strategy.phase3;
@@ -32560,6 +32652,24 @@
         feasibility = 1;
         feasReasons.push("reverse-requires-sealed-forward-corridor");
       }
+    } else if (sequenceHasFamily(strategy, "reverse")) {
+      for (const seg of strategy.segments) {
+        if (seg.strategy.family !== "reverse") continue;
+        const kStart = Math.min(H, Math.max(0, Math.round(seg.startS / dt)));
+        if (ego.speed[kStart] > 4.2) {
+          feasibility = 1;
+          feasReasons.push("reverse-above-speed-limit");
+        }
+      }
+      if (hz.forbidReverse) {
+        feasibility = 1;
+        feasReasons.push("reverse-forbidden-closing-rear-traffic");
+      }
+      const centerFree = worldState.corridors?.find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+      if (!(hz.allForwardSealed || centerFree < 9)) {
+        feasibility = 1;
+        feasReasons.push("reverse-requires-sealed-forward-corridor");
+      }
     }
     if (roll.ctx.clampLoss > 0.62) {
       feasibility = 1;
@@ -32572,7 +32682,8 @@
     const tail = tailState(pred, roll, worldState);
     const aMax = worldState.ego.maxBrakeMps2;
     const marginEnd = worldState.road.known ? Math.min(worldState.road.leftMarginM - lateralShiftM, worldState.road.rightMarginM + lateralShiftM) : 3;
-    const stopFamily = strategy.family === "brake" || strategy.family === "minimum-risk" || strategy.family === "reactive";
+    const lastFamily = lastSegmentFamily(strategy);
+    const stopFamily = lastFamily === "brake" || lastFamily === "minimum-risk" || lastFamily === "reactive";
     const speedScore = endSpeed >= 4.5 || endSpeed >= 0.45 * v0 || stopFamily ? 1 : 0.6;
     const tailClear = tail.frontGapM === null ? 1 : sat012(tail.frontGapM / (stopDistance(endSpeed, aMax) + 3));
     const recoveryQuality = road4.offRoadSteps > MAX_OFFROAD_STEPS ? 0 : sat012(
@@ -32790,6 +32901,8 @@
     };
     Object.defineProperty(result, "_roll", { value: roll, enumerable: false, configurable: true });
     Object.defineProperty(result, "_pred", { value: pred, enumerable: false, configurable: true });
+    Object.defineProperty(result, "_scenarioRisk", { value: cumulative, enumerable: false, configurable: true });
+    Object.defineProperty(result, "_scenarioWeights", { value: scenWeights, enumerable: false, configurable: true });
     if (options2.includePrediction) result.prediction = pred;
     return result;
   }
@@ -32841,6 +32954,61 @@
       rearGapM: rearGap,
       rearClosingMps: rearClosing,
       lateralShiftM: (ego.x[H] - roll.ctx.startX) * roll.ctx.refCos - (ego.z[H] - roll.ctx.startZ) * roll.ctx.refSin
+    };
+  }
+  function prefixFeasibilityCheck(worldState, strategyRef, options2 = {}) {
+    const strategy = resolveStrategy(strategyRef);
+    if (!strategy) throw new TypeError(`Unknown recovery strategy: ${String(strategyRef)}`);
+    assertLegalWorldState(worldState, options2);
+    const dt = options2.dt ?? DEFAULT_STEP_DT;
+    const H = Math.max(2, Math.round((options2.horizonS ?? 0.6) / dt));
+    const roll = rolloutEgoStrategy(worldState, strategy, { dt, horizonSteps: H, params: options2.params });
+    const road4 = evaluateStaticsAndRoad(roll, worldState);
+    const reasons2 = [];
+    if (road4.staticImpact) reasons2.push("static-impact");
+    if (road4.offRoadSteps > MAX_OFFROAD_STEPS) reasons2.push("leaves-drivable-road");
+    const ego = roll.ego;
+    let overlapTrackId = null;
+    for (const p of worldState.participants ?? []) {
+      if (fin2(p.confidence) < 0.6 || fin2(p.positionStdM, 1) > 0.8 || p.observed === false) continue;
+      const ped = p.kind === "pedestrian";
+      for (let k = 1; k <= H && overlapTrackId === null; k++) {
+        const t = k * dt;
+        const px = p.x + fin2(p.vx) * t;
+        const pz = p.z + fin2(p.vz) * t;
+        if (Math.abs(px - ego.x[k]) > 9 || Math.abs(pz - ego.z[k]) > 9) continue;
+        _eb.x = ego.x[k];
+        _eb.z = ego.z[k];
+        _eb.heading = ego.heading[k];
+        _eb.width = ego.width;
+        _eb.length = ego.length;
+        let gap;
+        if (ped) {
+          _pd.x = px;
+          _pd.z = pz;
+          _pd.radius = fin2(p.radius, WORLD_MODEL_CONSTANTS.pedestrianRadiusM);
+          gap = pedestrianGapM(_eb, _pd);
+        } else {
+          _pb.x = px;
+          _pb.z = pz;
+          _pb.heading = fin2(p.heading, ego.heading[k]);
+          _pb.width = fin2(p.width, 1.9);
+          _pb.length = fin2(p.length, 4.5);
+          gap = obbSeparationGapM2(_eb, _pb);
+        }
+        if (gap <= -0.1) overlapTrackId = p.trackId;
+      }
+      if (overlapTrackId !== null) break;
+    }
+    return {
+      feasible: reasons2.length === 0 && overlapTrackId === null,
+      guaranteedHardViolation: reasons2.length > 0,
+      likelyHardViolation: overlapTrackId !== null,
+      reasons: overlapTrackId !== null ? reasons2.concat("constant-velocity-early-overlap") : reasons2,
+      overlapTrackId,
+      horizonS: H * dt,
+      offRoadSteps: road4.offRoadSteps,
+      staticImpact: road4.staticImpact
     };
   }
   function intrusiveness(r) {
@@ -33423,8 +33591,8 @@
         const baseStrategy = RECOVERY_STRATEGY_CATALOG[tIdx];
         const trimParams = trimToParams(pc.current.continuousTrim, baseStrategy);
         if (!trimParams) continue;
-        const variant = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
-        const r = rolloutCandidateStrategy(worldState, variant, {
+        const variant2 = { ...baseStrategy, variantOf: baseStrategy.index, id: `${baseStrategy.id}~rl-trim` };
+        const r = rolloutCandidateStrategy(worldState, variant2, {
           predictor: plannerOptions.predictor ?? "probabilistic",
           residualModel: plannerOptions.residualModel ?? null,
           horizonS: plannerOptions.horizonS,
@@ -33516,7 +33684,7 @@
     return (hz.frontTtcS ?? 6) >= 3.8 && (hz.rearTtcS ?? 6) >= 2.8 && !hz.cutInThreat && !hz.vruInPath && (hz.criticalHazardScore ?? 0) < 0.12 && (hz.emergingHazardScore ?? 0) < 0.16 && (hz.conflictScore ?? 0) < 0.15 && !hz.centerBlocked && !hz.allForwardSealed && (hz.occlusionMaxProb ?? 0) < HIGH_RISK_ZONE_PROB;
   }
   function cloneCtx(ctx, worldState, ageS) {
-    return {
+    const out = {
       ...ctx,
       targets: ctx.targets.slice(),
       normSteer: clamp(worldState.ego.steer, -1, 1),
@@ -33526,6 +33694,19 @@
       cmdDrive: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null },
       cmdBrake: { steer: 0, targetSpeed: 0, gear: 1, stageIndex: 0, coasting: false, reason: "stage1-immediate", brake: 0, surface: null, decelerationMps2: 1 }
     };
+    if (ctx.seq) {
+      out.seq = {
+        active: ctx.seq.active,
+        subs: ctx.seq.subs.map((s) => ({
+          ...s,
+          targets: s.targets.slice(),
+          urgentFront: out.urgentFront,
+          steerSaturatedSteps: 0,
+          ...freshCmdBuffers()
+        }))
+      };
+    }
+    return out;
   }
   function lerpTrack(arr, dt, t) {
     const f = clamp(t / dt, 0, arr.length - 1);
@@ -33536,6 +33717,9 @@
     const side = Math.sign(strategy.lateralOffsetM ?? 0);
     if (side > 0) return ["SLIGHT_LEFT", "MID_LEFT"];
     if (side < 0) return ["SLIGHT_RIGHT", "MID_RIGHT"];
+    if (strategy.family === SEQUENCE_FAMILY) {
+      return strategy.segments.every((s) => s.strategy.family === "maintain" || s.strategy.family === "decelerate") ? ["CENTER"] : [];
+    }
     return strategy.family === "maintain" || strategy.family === "decelerate" ? ["CENTER"] : [];
   }
   function corridorPassableMask(ws) {
@@ -33568,7 +33752,7 @@
       lastRiskScanTick: -999,
       deviationStreak: 0
     };
-    const corridorMap = (ws) => {
+    const corridorMap2 = (ws) => {
       const m = /* @__PURE__ */ Object.create(null);
       for (const c of ws.corridors) m[c.id] = c;
       return m;
@@ -33596,7 +33780,7 @@
       if (pred) {
         for (const part of pred.participants) predicted.set(part.trackId, { x: part.branches[0].x, z: part.branches[0].z, dt: pred.stepDt });
       }
-      const byId = corridorMap(ws);
+      const byId = corridorMap2(ws);
       const ids = plannedCorridorIds(strategy);
       st.plan = {
         strategy,
@@ -33617,6 +33801,12 @@
         committedPassable: ids.some((id) => byId[id]?.passable),
         initiallyAccepted: Boolean(rollout2.accepted),
         hadInitialHardViolation: (rollout2.hardViolations?.length ?? 0) > 0,
+        // Parallel Futures: a contingent plan executes only its shared trunk until the branch point, then
+        // re-decides with the newly observed state; PF plans also re-observe periodically.
+        reconsiderAtS: Number.isFinite(decision2.reconsiderAtS) ? decision2.reconsiderAtS : null,
+        branchPointHandled: false,
+        periodicReplanS: Number.isFinite(decision2.periodicReplanS) ? decision2.periodicReplanS : null,
+        lastPeriodicAgeS: 0,
         decision: decision2
       };
       st.deviationStreak = 0;
@@ -33630,12 +33820,20 @@
     function detectTrigger(ws, tS) {
       const plan = st.plan;
       const age = tS - plan.startTS;
+      if (plan.reconsiderAtS !== null && !plan.branchPointHandled && age >= plan.reconsiderAtS) {
+        plan.branchPointHandled = true;
+        return "contingency-branch-point";
+      }
+      if (plan.periodicReplanS !== null && age - plan.lastPeriodicAgeS >= plan.periodicReplanS) {
+        plan.lastPeriodicAgeS = age;
+        return "periodic-reobserve";
+      }
       if (age >= 0.36) {
         const shift2 = (ws.ego.x - plan.ctx.startX) * plan.ctx.refCos - (ws.ego.z - plan.ctx.startZ) * plan.ctx.refSin;
         const target = plan.ctx.targets[0] ?? 0;
         const headToward = angleDelta(ws.ego.heading, plan.ctx.refHeading) * Math.sign(target || 1);
         const enRoute = Math.abs(target) < 0.2 || Math.abs(shift2) < 0.78 * Math.abs(target);
-        const byId = corridorMap(ws);
+        const byId = corridorMap2(ws);
         const sameSideMergeClosing = Boolean(ws.hazards?.cutInThreat) && (ws.hazards?.cutInSide ?? 0) * target > 0;
         const noseAimedOpen = headToward > 0.08 && Math.abs(shift2) > 0.55 && Boolean(byId.CENTER?.passable) && (byId.CENTER?.freeDistanceM ?? 0) >= 24 && !sameSideMergeClosing;
         const corridorSafe = (id) => {
@@ -33830,11 +34028,11 @@
             st.deviationStreak = 0;
           }
           const sameScanAlreadyChecked = !fastCooldown && scanTick >= 0 && scanTick === st.lastReplanCheckScanTick && !worldState.sources?.camera && tS - st.lastReplanCheckTS < 0.11;
-          if (reason && reason !== "plan-horizon-complete" && sameScanAlreadyChecked) {
+          if (reason && reason !== "plan-horizon-complete" && reason !== "contingency-branch-point" && sameScanAlreadyChecked) {
             reason = null;
           }
           const inLaneBrakePlan = plan2.strategy.family === "brake";
-          if (inLaneBrakePlan && reason && reason !== "plan-horizon-complete" && !hzNow.hasLateralEscape && tS - st.lastRejectedReplanTS < 0.45) {
+          if (inLaneBrakePlan && reason && reason !== "plan-horizon-complete" && reason !== "contingency-branch-point" && !hzNow.hasLateralEscape && tS - st.lastRejectedReplanTS < 0.45) {
             const curMask = corridorPassableMask(worldState);
             if ((curMask & ~st.lastRejectedCorridorMask) === 0 && (!hzNow.cutInThreat || st.lastRejectedCutIn) && (!hzNow.vruInPath || st.lastRejectedVru)) {
               reason = null;
@@ -33874,11 +34072,13 @@
             const signFlip = curLat * nextLat < 0;
             const worsensOverlap = Boolean(nextRoll?.physicalOverlap) && !curRoll?.physicalOverlap;
             const cutInFromOpposite = Boolean(worldState.hazards?.cutInThreat) && (worldState.hazards?.cutInSide ?? 0) * curLat <= 0;
-            const abandoningLateralMidCutIn = plan2.planAgeS < 1.25 && Math.abs(curLat) > 1.5 && Math.abs(nextLat) < 0.2 && reason !== "corridor-closed" && (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
-            const unsafeSignFlip = plan2.planAgeS < 1.45 && signFlip && reason !== "corridor-closed" && !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
+            const planShiftM = (worldState.ego.x - plan2.ctx.startX) * plan2.ctx.refCos - (worldState.ego.z - plan2.ctx.startZ) * plan2.ctx.refSin;
+            const openBranchPoint = reason === "contingency-branch-point" && Math.abs(planShiftM) < 0.6;
+            const abandoningLateralMidCutIn = plan2.planAgeS < 1.25 && Math.abs(curLat) > 1.5 && Math.abs(nextLat) < 0.2 && reason !== "corridor-closed" && !openBranchPoint && (Boolean(nextRoll?.physicalOverlap) || nextHard > 0 || cutInFromOpposite);
+            const unsafeSignFlip = plan2.planAgeS < 1.45 && signFlip && reason !== "corridor-closed" && !openBranchPoint && !(Boolean(curRoll?.physicalOverlap) && nextHard === 0 && Boolean(nextRoll?.accepted));
             const blockedTransition = worsensOverlap || abandoningLateralMidCutIn || unsafeSignFlip;
             const shouldCommitReplan = Boolean(nextRoll) && (reason === "plan-horizon-complete" || // Explicit physical corridor closure or captured-lane blockage -> immediately switch to safe alternative!
-            (reason === "corridor-closed" || reason === "captured-lane-blocked") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
+            (reason === "corridor-closed" || reason === "captured-lane-blocked" || reason === "contingency-branch-point") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy || // Significant prediction deviation or risk spike with safer replacement -> switch cleanly
             (reason === "prediction-deviation" || reason === "risk-spike") && !blockedTransition && nextHard <= curHard && decision2.strategyId !== plan2.selectedStrategy && nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.08 || // Current plan now collides / violates a hard rule -> must replan if next is better or safer!
             curHard > 0 && !blockedTransition && (nextHard < curHard || nextRoll.cumulativeRisk < (curRoll?.cumulativeRisk ?? 99) - 0.05) || // Current plan has soft-only violation -> upgrade if next is fully accepted without worse hard violations
             !curRoll?.accepted && nextRoll.accepted && nextHard <= curHard && !blockedTransition || // Current plan is still safe -> only refine in same direction with substantial risk reduction
@@ -33942,7 +34142,7 @@
       }
     };
   }
-  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, _pairPool, _nearRollStatics, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, OBS_NAME_TO_INDEX, _tailFlatScratch, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, _tailVecScratch, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
+  var EMERGENCY_DECISION_SCHEMA, DEFAULT_HORIZON_S, DEFAULT_STEP_DT, PHASE_BOUNDS_S, VRU_SANCTUARY_M, VEHICLE_MIN_CLEARANCE_M, TANKER_CLIP_GAP_M, MAX_OFFROAD_STEPS, HIGH_RISK_ZONE_PROB, PHANTOM_SEVERITY_GATE, PED_MASS_KG, CAR_MASS_KG, POLICE_MASS_KG, isNum2, fin2, sat012, roundTo, STRATEGY_COUNT, STRATEGY_BY_ID, MAINTAIN_STRATEGY_INDEX, EMERGENCY_BRAKING_STRATEGY_INDEX, MINIMUM_RISK_STRATEGY_INDEX, REVERSE_STRATEGY_INDEX, HUMAN_CONTINUE_STRATEGY, REACTIVE_STEER_BRAKE_LEFT, REACTIVE_STEER_BRAKE_RIGHT, STRATEGY_INTRUSIVENESS, SEQUENCE_FAMILY, _surfaceScratch, _constSurface, RISK_DIMENSION_WEIGHTS, W, _eb, _pb, _pd, _pairPool, _nearRollStatics, COLLISION_REASONS, ARCHITECTURE_NAMES, INTERVENE_RISK_ON, INTERVENE_MARGIN, INTERVENE_HARM_FRACTION, TemporalObservationWindow, windowRegistry, OBS_NAME_TO_INDEX, _tailFlatScratch, BASELINE_TO_STRATEGY, CandidateA_ExistingBaselineAdapter, CandidateB_TemporalRlAdapter, CandidateC_ExplicitRiskPlanner, PRIOR_WEIGHT, VALUE_WEIGHT, _tailVecScratch, CandidateD_HybridRlDecisionModel, defaultResidualModel, CandidateE_LearnedWorldModelPlanner, AEB_TTC_THRESHOLD_S, REACTIVE_STEER_BRAKE_TTC_S, NO_ACTION_STRATEGY_ID, NoInterventionBaseline, ReactiveAebBaseline, ReactiveSteerBrakeBaseline, EMERGENCY_DECISION_CANDIDATES, selectedMultistepCandidateId, CANDIDATE_ALIASES, REPLAN_DEVIATION_M, REPLAN_RISK_SPIKE;
   var init_emergency_decision_candidates = __esm({
     "src/reinforcement/emergency-decision-candidates.js"() {
       init_config();
@@ -34005,6 +34205,7 @@
         "minimum-risk": 0.07,
         reverse: 0.09
       });
+      SEQUENCE_FAMILY = "sequence";
       _surfaceScratch = {};
       _constSurface = { surfaceKind: "custom", gripMultiplier: 1, gradeSin: 0, rollingDragMps2: 0, hydroDragCoeff: 0 };
       RISK_DIMENSION_WEIGHTS = Object.freeze({
@@ -34978,7 +35179,3328 @@
     }
   });
 
+  // src/reinforcement/parallel-futures-contracts.js
+  function uncertaintyLabel(spread, std) {
+    const s = Number.isFinite(spread) ? spread : 0;
+    const d = Number.isFinite(std) ? std : 0;
+    if (s >= PF_UNCERTAINTY_THRESHOLDS.highlyUncertainSpread) return "highly-uncertain";
+    if (s >= PF_UNCERTAINTY_THRESHOLDS.uncertainSpread || d >= PF_UNCERTAINTY_THRESHOLDS.uncertainStd) return "uncertain";
+    return "certain";
+  }
+  function classifyCandidateVerdict(candidate2, selectedId = null) {
+    if (selectedId !== null && candidate2.id === selectedId) return "selected";
+    if (candidate2.status === "pruned-prefix" || candidate2.status === "pruned-dominated") return "pruned";
+    if (candidate2.status === "unexplored" || !candidate2.evaluation) return "unexplored";
+    const ev = candidate2.evaluation;
+    if ((ev.hardViolations?.length ?? 0) > 0) return "rejected";
+    const unc = ev.uncertainty?.label ?? "certain";
+    if ((ev.softViolations?.length ?? 0) > 0 || unc !== "certain" || ev.uncertainty?.contactInSomeScenario === true) {
+      return "uncertain";
+    }
+    return "accepted";
+  }
+  function pfRound(v, d = 3) {
+    if (!Number.isFinite(v)) return 0;
+    const f = 10 ** d;
+    return Math.round(v * f) / f;
+  }
+  var PARALLEL_FUTURES_VERSION, PF_TRACE_SCHEMA, PF_SYSTEM_IDS, PF_CANDIDATE_ORIGINS, PF_CANDIDATE_STATUS, PF_VERDICTS, PF_COMPLEXITY_LEVELS, PF_STOP_REASONS, PF_MAJOR_REASONS, PF_RISK_KEYS, PF_UNCERTAINTY_THRESHOLDS, PF_TRACE_SAMPLE_S;
+  var init_parallel_futures_contracts = __esm({
+    "src/reinforcement/parallel-futures-contracts.js"() {
+      PARALLEL_FUTURES_VERSION = "parallel-futures-v1";
+      PF_TRACE_SCHEMA = "parallel-futures-trace-v1";
+      PF_SYSTEM_IDS = Object.freeze(["parallel-futures-v1", "parallel-futures-fixed", "parallel-futures-no-learning"]);
+      PF_CANDIDATE_ORIGINS = Object.freeze([
+        "rl-prior",
+        // proposed by the temporal GRU actor-critic prior
+        "rl-trim",
+        // the actor-critic's own continuous trim applied to a strategy
+        "learned-prior",
+        // proposed by the Futures Prior Network (expert iteration)
+        "coverage",
+        // structural direction coverage (brake / left / right / maintain ...)
+        "warm-start",
+        // continuation of the previously committed plan
+        "refine",
+        // local continuous refinement around a promising candidate
+        "sample",
+        // sampling-based optimiser draw
+        "branch",
+        // contingency continuation after an uncertainty branch point
+        "tree-expansion",
+        // tree-search child
+        "fallback"
+        // minimum-risk fallback guarantee
+      ]);
+      PF_CANDIDATE_STATUS = Object.freeze(["evaluated", "pruned-prefix", "pruned-dominated", "unexplored"]);
+      PF_VERDICTS = Object.freeze(["selected", "accepted", "uncertain", "rejected", "pruned", "unexplored"]);
+      PF_COMPLEXITY_LEVELS = Object.freeze(["simple", "moderate", "complex", "extreme"]);
+      PF_STOP_REASONS = Object.freeze([
+        "voi-converged",
+        "budget-exhausted",
+        "work-budget-exhausted",
+        "trivial-safe",
+        "no-candidates",
+        "max-iterations",
+        "tree-converged"
+      ]);
+      PF_MAJOR_REASONS = Object.freeze([
+        "initial-commit",
+        "strategy-switch",
+        "minimum-risk-fallback",
+        "committed-plan-unsafe"
+      ]);
+      PF_RISK_KEYS = Object.freeze([
+        "frontal",
+        "rear",
+        "lateral",
+        "vru",
+        "heavy",
+        "boundary",
+        "stability",
+        "feasibility",
+        "uncertainty",
+        "secondary"
+      ]);
+      PF_UNCERTAINTY_THRESHOLDS = Object.freeze({
+        uncertainSpread: 0.25,
+        // max - min cumulative risk across likely scenarios
+        highlyUncertainSpread: 0.5,
+        uncertainStd: 0.12
+      });
+      PF_TRACE_SAMPLE_S = 0.1;
+    }
+  });
+
+  // src/reinforcement/parallel-futures-core.js
+  function resolvePfConfig(overrides = {}) {
+    const base = PF_DEFAULT_CONFIG;
+    return {
+      ...base,
+      ...overrides,
+      costModel: { ...base.costModel, ...overrides.costModel ?? {} },
+      budgets: { ...base.budgets, ...overrides.budgets ?? {} },
+      branching: { ...base.branching, ...overrides.branching ?? {} },
+      learning: { ...base.learning, ...overrides.learning ?? {} }
+    };
+  }
+  function directionClass(strategyRef) {
+    const s = resolveStrategy(strategyRef);
+    if (!s) return "maintain";
+    if (s.family === SEQUENCE_FAMILY) {
+      const lat2 = s.lateralOffsetM ?? 0;
+      if (lat2 > 0.2) return "left";
+      if (lat2 < -0.2) return "right";
+      const last = s.segments[s.segments.length - 1].strategy;
+      return DIRECTION_OF_INDEX[last.index] ?? "maintain";
+    }
+    if (Number.isInteger(s.index) && s.index >= 0 && s.variantOf == null && s.lateralOffsetM === RECOVERY_STRATEGY_CATALOG[s.index]?.lateralOffsetM) {
+      return DIRECTION_OF_INDEX[s.index];
+    }
+    const lat = s.lateralOffsetM ?? 0;
+    if (lat > 0.2) return "left";
+    if (lat < -0.2) return "right";
+    return DIRECTION_OF_INDEX[s.variantOf ?? s.index] ?? "maintain";
+  }
+  function corridorMap(ws) {
+    const m = /* @__PURE__ */ Object.create(null);
+    for (const c of ws.corridors ?? []) m[c.id] = c;
+    return m;
+  }
+  function assessSituationComplexity(worldState) {
+    const hz = worldState.hazards ?? {};
+    const ego = worldState.ego;
+    const road4 = worldState.road ?? {};
+    const parts = worldState.participants ?? [];
+    const byId = corridorMap(worldState);
+    let interacting = 0;
+    let multiModal = 0;
+    let vru = 0;
+    let heavy = 0;
+    let posStdSum = 0;
+    for (const p of parts) {
+      const fwd = fin3(p.relForwardM);
+      const right = fin3(p.relRightM);
+      const near = Math.abs(fwd) < 45 && Math.abs(right) < 9;
+      const closing = fin3(p.ttcS, 6) < 6;
+      if (!(near && (closing || Math.abs(fwd) < 30 && Math.abs(right) < 6))) continue;
+      interacting++;
+      posStdSum += fin3(p.positionStdM, 0.3);
+      if (p.kind === "pedestrian" || p.isVru) vru++;
+      if (p.isHeavyVehicle) heavy++;
+      const moving = fin3(p.speed) > 1.5;
+      if (p.kind !== "pedestrian" && moving && (Math.abs(right) > 1.4 && Math.abs(right) < 6.5 || fwd > 2 && Math.abs(right) <= 1.6)) multiModal++;
+    }
+    const occlusion = (worldState.occlusionZones ?? []).filter((z) => fin3(z.phantomEntryProb) >= 0.12).length;
+    const hazardFlags = [
+      fin3(hz.frontTtcS, 6) < 3.5,
+      fin3(hz.rearTtcS, 6) < 3,
+      Boolean(hz.cutInThreat),
+      Boolean(hz.vruInPath),
+      Boolean(hz.centerBlocked),
+      fin3(hz.heavyVehicleProximity) > 0.4,
+      occlusion > 0,
+      Boolean(hz.driverWeaveConflict),
+      Boolean(hz.curbPinched),
+      Boolean(hz.pincerActive),
+      Boolean(hz.allForwardSealed),
+      fin3(hz.rearLaneClosingMps) > 2
+    ];
+    const hazardCount = hazardFlags.reduce((n, f) => n + (f ? 1 : 0), 0);
+    const minTtc = Math.min(
+      fin3(hz.frontTtcS, 6),
+      fin3(hz.rearTtcS, 6) * 1.2,
+      hz.cutInThreat ? fin3(hz.cutInTtcS, 6) : 6,
+      hz.driverWeaveConflict ? fin3(hz.driverProjectedTtcS, 6) : 6,
+      6
+    );
+    const urgency = sat013((3.2 - minTtc) / 2.6);
+    const sensorUnc = fin3(worldState.sensorHealth?.overallUncertainty);
+    const trackUnc = interacting ? sat013(posStdSum / interacting / 1.5) : 0;
+    const uncertainty = sat013(Math.max(sensorUnc, trackUnc, worldState.sensorHealth?.dropoutActive ? 0.6 : 0, occlusion ? 0.35 : 0));
+    const modeAmbiguity = interacting ? sat013(multiModal / Math.max(2, interacting)) : 0;
+    let feasibleDirections = 1;
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, fin3(worldState.surface?.gripFactor, 1)));
+    const leftRoom = road4.known ? fin3(road4.leftMarginM) - curb : 6;
+    const rightRoom = road4.known ? fin3(road4.rightMarginM) - curb : 6;
+    if (leftRoom > 1.6 && (byId.SLIGHT_LEFT?.passable || byId.MID_LEFT?.passable || byId.HARD_LEFT?.passable)) feasibleDirections++;
+    if (rightRoom > 1.6 && (byId.SLIGHT_RIGHT?.passable || byId.MID_RIGHT?.passable || byId.HARD_RIGHT?.passable)) feasibleDirections++;
+    if (byId.CENTER?.passable) feasibleDirections++;
+    const diversity = sat013((feasibleDirections - 1) / 3);
+    const score = sat013(
+      0.3 * Math.min(1, hazardCount / 4) + 0.18 * Math.min(1, interacting / 6) + 0.17 * uncertainty + 0.15 * modeAmbiguity + 0.1 * diversity + 0.1 * urgency
+    );
+    const level = score < 0.2 ? "simple" : score < 0.4 ? "moderate" : score < 0.62 ? "complex" : "extreme";
+    return {
+      score: pfRound(score, 4),
+      level,
+      hazardCount,
+      interactingParticipants: interacting,
+      vruCount: vru,
+      heavyCount: heavy,
+      occludedZones: occlusion,
+      urgency: pfRound(urgency, 4),
+      minTtcS: pfRound(minTtc, 3),
+      timeAvailableS: pfRound(minTtc, 3),
+      uncertainty: pfRound(uncertainty, 4),
+      modeAmbiguity: pfRound(modeAmbiguity, 4),
+      feasibleDirections,
+      diversity: pfRound(diversity, 4),
+      participantCount: parts.length
+    };
+  }
+  function modeledRolloutMs(worldState, config = PF_DEFAULT_CONFIG) {
+    const n = Math.min(12, (worldState.participants ?? []).length + (worldState.occlusionZones ?? []).length);
+    return config.costModel.rolloutBaseMs + config.costModel.rolloutPerParticipantMs * n;
+  }
+  function computeExplorationBudget(complexity, worldState, config = PF_DEFAULT_CONFIG) {
+    const perRollout = modeledRolloutMs(worldState, config);
+    const reserveMs = config.costModel.overheadMs + perRollout;
+    const deadlineMs = isNum3(config.availableComputeMs) ? Math.min(config.deadlineMs, config.availableComputeMs) : config.deadlineMs;
+    const valueReserveMs = config.learning?.useValue === false ? 0 : Math.max(0, fin3(config.valueCallReserve, 0)) * config.costModel.valueMs;
+    const affordable = Math.max(2, Math.floor((deadlineMs - reserveMs - valueReserveMs) / perRollout));
+    const satisficeRisk = 0.02 + 0.1 * sat013(complexity.urgency);
+    if (Number.isInteger(config.fixedFutures) && config.fixedFutures > 0) {
+      const n = config.fixedFutures;
+      return {
+        fixed: true,
+        minFutures: n,
+        initialFutures: n,
+        maxFutures: n,
+        maxDepth: 1,
+        branchingAllowed: false,
+        deadlineMs,
+        // Fixed-count comparison: room for exactly n evaluations (each with a prefix check and a value call).
+        workBudgetMs: Math.max(deadlineMs, reserveMs + n * (perRollout + config.costModel.prefixMs + config.costModel.valueMs)),
+        modeledRolloutMs: perRollout,
+        affordableFutures: affordable,
+        satisficeRisk
+      };
+    }
+    const base = config.budgets[complexity.level] ?? config.budgets.moderate;
+    let max = base.max;
+    if (complexity.uncertainty > 0.35 || complexity.modeAmbiguity > 0.3) max += config.uncertaintyBonusFutures;
+    if (complexity.diversity >= 0.66) max += config.diversityBonusFutures;
+    max = Math.min(Math.max(base.min, max), affordable);
+    const initial = Math.min(base.initial, max);
+    const branchingAllowed = (complexity.level === "complex" || complexity.level === "extreme") && (complexity.modeAmbiguity > 0.2 || complexity.uncertainty > 0.3 || complexity.hazardCount >= 3) && max >= base.min + 3;
+    return {
+      fixed: false,
+      minFutures: Math.min(base.min, max),
+      initialFutures: initial,
+      maxFutures: max,
+      maxDepth: branchingAllowed ? 2 : 1,
+      branchingAllowed,
+      deadlineMs,
+      workBudgetMs: deadlineMs,
+      modeledRolloutMs: perRollout,
+      affordableFutures: affordable,
+      satisficeRisk
+    };
+  }
+  function entropyOf(p) {
+    if (!p) return null;
+    let h = 0;
+    for (let i = 0; i < p.length; i++) if (p[i] > 0) h -= p[i] * Math.log(p[i]);
+    return h;
+  }
+  function temporalPolicyGuidance(worldState, context = {}) {
+    if (!context.temporalPolicy) return { available: false, probs: null, value: null, trims: null, topIndex: null, entropy: null, pc: null };
+    const pc = mappedPolicyContext(worldState, context);
+    const probs = pc.current?.probs ? Float64Array.from(pc.current.probs) : null;
+    let top = null;
+    if (probs) {
+      top = 0;
+      for (let i = 1; i < probs.length; i++) if (probs[i] > probs[top]) top = i;
+    }
+    return {
+      available: Boolean(pc.current),
+      probs,
+      value: isNum3(pc.current?.value) ? pc.current.value : null,
+      trims: pc.current?.continuousTrim ?? null,
+      topIndex: top,
+      entropy: entropyOf(probs),
+      pc
+    };
+  }
+  function buildFuturesPriorFeatures(worldState, complexity, gru, out = new Float32Array(PF_PRIOR_FEATURE_DIM)) {
+    out.fill(0);
+    const obs = worldState.observationVector;
+    if (obs) for (let i = 0; i < 48 && i < obs.length; i++) out[i] = clamp(fin3(obs[i]), -1, 1);
+    let o = 48;
+    out[o++] = complexity.score;
+    out[o++] = Math.min(1, complexity.hazardCount / 6);
+    out[o++] = Math.min(1, complexity.interactingParticipants / 8);
+    out[o++] = Math.min(1, complexity.vruCount / 3);
+    out[o++] = Math.min(1, complexity.heavyCount / 2);
+    out[o++] = Math.min(1, complexity.occludedZones / 3);
+    out[o++] = complexity.urgency;
+    out[o++] = Math.min(1, complexity.timeAvailableS / 6);
+    out[o++] = complexity.uncertainty;
+    out[o++] = complexity.modeAmbiguity;
+    out[o++] = complexity.diversity;
+    out[o++] = Math.min(1, complexity.participantCount / 12);
+    for (let i = 0; i < STRATEGY_COUNT; i++) out[o++] = gru?.probs ? gru.probs[i] : 1 / STRATEGY_COUNT;
+    out[o++] = gru?.value !== null && gru?.value !== void 0 ? clamp(gru.value / 50, -1, 1) : 0;
+    return out;
+  }
+  function futuresPriorGuidance(worldState, complexity, gru, context = {}, config = PF_DEFAULT_CONFIG) {
+    const net = context.futuresPrior;
+    if (!net || config.learning.useLearnedPrior === false || typeof net.infer !== "function") return null;
+    const res = net.infer(buildFuturesPriorFeatures(worldState, complexity, gru));
+    if (!res || !res.probs || res.probs.length !== STRATEGY_COUNT) return null;
+    return {
+      probs: Float64Array.from(res.probs),
+      value: isNum3(res.value) ? res.value : null,
+      deepSearchProb: isNum3(res.deepSearchProb) ? sat013(res.deepSearchProb) : null,
+      source: net.id ?? "futures-prior-net"
+    };
+  }
+  function combineProposalPrior(gru, learned, config = PF_DEFAULT_CONFIG) {
+    const useLearned = config.learning.useLearnedPrior !== false && learned?.probs;
+    const mix = useLearned ? clamp(fin3(config.rlPriorMix, 0), 0, 1) : 1;
+    const useRl = config.learning.useRlPrior !== false && gru?.probs && mix > 0;
+    const out = new Float64Array(STRATEGY_COUNT);
+    if (!useRl && !useLearned) {
+      out.fill(1 / STRATEGY_COUNT);
+      return { probs: out, source: "uniform", entropy: entropyOf(out) };
+    }
+    const wRl = useRl ? useLearned ? mix : 1 : 0;
+    const wL = useLearned ? 1 - wRl : 0;
+    let sum = 0;
+    for (let i = 0; i < STRATEGY_COUNT; i++) {
+      out[i] = 0.02 / STRATEGY_COUNT + wRl * (useRl ? gru.probs[i] : 0) + wL * (useLearned ? learned.probs[i] : 0);
+      sum += out[i];
+    }
+    for (let i = 0; i < STRATEGY_COUNT; i++) out[i] /= sum;
+    return { probs: out, source: useRl && useLearned ? "gru+futures-prior" : useRl ? "gru-ppo" : "futures-prior", entropy: entropyOf(out) };
+  }
+  function createFuture(strategy, meta = {}) {
+    const s = resolveStrategy(strategy);
+    if (!s) throw new TypeError(`Unknown strategy for future: ${String(strategy)}`);
+    return {
+      id: meta.id ?? null,
+      parentId: meta.parentId ?? null,
+      depth: meta.depth ?? (meta.parentId ? 1 : 0),
+      origin: meta.origin ?? "coverage",
+      strategy: s,
+      params: meta.params ? { ...meta.params } : {},
+      prior: isNum3(meta.prior) ? meta.prior : null,
+      priority: isNum3(meta.priority) ? meta.priority : 0,
+      status: "pending",
+      pruneReason: null,
+      evaluationOrder: null,
+      rollout: null,
+      prefix: null,
+      rlValue: null,
+      contingency: null,
+      branchTimeS: isNum3(meta.branchTimeS) ? meta.branchTimeS : null,
+      note: meta.note ?? null
+    };
+  }
+  function catalogFuture(index, meta = {}) {
+    return createFuture(RECOVERY_STRATEGY_CATALOG[index], meta);
+  }
+  function variantFuture(index, { lateralDeltaM = 0, steerScale = 1, brakeScale = 1 } = {}, meta = {}) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const lat = fin3(base.lateralOffsetM);
+    const side = Math.sign(lat);
+    const newLat = Math.abs(lat) > 0.2 ? side * Math.max(0.8, Math.abs(lat) + side * side * lateralDeltaM) : lat;
+    const tag = `${lateralDeltaM ? `lat${lateralDeltaM > 0 ? "+" : ""}${pfRound(lateralDeltaM, 2)}` : ""}${steerScale !== 1 ? `s${pfRound(steerScale, 2)}` : ""}${brakeScale !== 1 ? `b${pfRound(brakeScale, 2)}` : ""}` || "base";
+    const strategy = { ...base, lateralOffsetM: newLat, variantOf: base.index, id: `${base.id}~${tag}` };
+    const params = {};
+    if (steerScale !== 1) params.steerScale = steerScale;
+    if (brakeScale !== 1) params.brakeScale = brakeScale;
+    return createFuture(strategy, { origin: "refine", ...meta, params: { ...params, ...meta.params ?? {} } });
+  }
+  function sequenceFuture(segments, meta = {}) {
+    const strategy = createSequenceStrategy(
+      segments.map((s) => ({ strategy: s.strategy ?? RECOVERY_STRATEGY_CATALOG[s.index], startS: s.startS, params: s.params ?? {} })),
+      { id: meta.programId }
+    );
+    return createFuture(strategy, { origin: "sample", ...meta });
+  }
+  function branchFutures(trunk, branchTimeS, continuationIndices, meta = {}) {
+    const trunkStrategy = trunk.strategy;
+    const head = trunkStrategy.family === SEQUENCE_FAMILY ? trunkStrategy.segments[0].strategy : trunkStrategy;
+    const headParams = trunkStrategy.family === SEQUENCE_FAMILY ? trunkStrategy.segments[0].params : trunk.params;
+    const out = [];
+    for (const idx of continuationIndices) {
+      const cont = RECOVERY_STRATEGY_CATALOG[idx];
+      if (!cont) continue;
+      try {
+        const f = sequenceFuture(
+          [
+            { strategy: head, startS: 0, params: headParams },
+            { strategy: cont, startS: branchTimeS, params: {} }
+          ],
+          { origin: "branch", parentId: trunk.id, depth: (trunk.depth ?? 0) + 1, branchTimeS, ...meta }
+        );
+        out.push(f);
+      } catch {
+      }
+    }
+    return out;
+  }
+  function assignFutureId(future, state) {
+    if (future.id) return future.id;
+    state.nextId = (state.nextId ?? 0) + 1;
+    future.id = future.parentId ? `${future.parentId}.${state.nextId}` : `F${String(state.nextId).padStart(2, "0")}`;
+    return future.id;
+  }
+  function scenarioStatistics(rollout2) {
+    const risk = rollout2?._scenarioRisk;
+    const w = rollout2?._scenarioWeights;
+    const pred = rollout2?._pred;
+    if (!risk || !w || !pred) return { std: 0, min: rollout2?.cumulativeRisk ?? 0, max: rollout2?.cumulativeRisk ?? 0, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    let mean = 0;
+    let wSum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    let worst = null;
+    let count = 0;
+    for (let s = 0; s < risk.length; s++) {
+      if (pred.scenarios[s]?.phantom) continue;
+      count++;
+      mean += w[s] * risk[s];
+      wSum += w[s];
+      if (risk[s] < min) min = risk[s];
+      if (risk[s] > max) {
+        max = risk[s];
+        worst = pred.scenarios[s]?.id ?? null;
+      }
+    }
+    if (!count) return { std: 0, min: rollout2.cumulativeRisk, max: rollout2.cumulativeRisk, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    mean /= Math.max(1e-9, wSum);
+    let varSum = 0;
+    for (let s = 0; s < risk.length; s++) {
+      if (pred.scenarios[s]?.phantom) continue;
+      varSum += w[s] * (risk[s] - mean) ** 2;
+    }
+    const std = Math.sqrt(varSum / Math.max(1e-9, wSum));
+    return {
+      std,
+      min,
+      max,
+      spread: max - min,
+      count,
+      worstScenarioId: worst,
+      // A likely alternative scenario predicts (near) contact while the nominal one does not.
+      contactInSomeScenario: max >= 0.85 && rollout2.hardViolations.length === 0
+    };
+  }
+  function createFuturesEvaluator(worldState, context = {}, config = PF_DEFAULT_CONFIG, budget = null) {
+    const perRollout = modeledRolloutMs(worldState, config);
+    const evalOptions = {
+      predictor: config.predictor === "learned" && context.residualModel ? "learned" : "probabilistic",
+      residualModel: config.predictor === "learned" ? context.residualModel ?? null : null,
+      includeTrajectory: true,
+      predictorOptions: { maxAlternateParticipants: config.maxAlternateParticipants },
+      allowGroundTruthOracle: context.allowGroundTruthOracle === true
+    };
+    const scoreOpts = { egoSpeedMps: worldState.ego.speed, previousStrategyIndex: context.previousStrategyIndex };
+    const state = {
+      evaluated: [],
+      order: 0,
+      prefixChecks: 0,
+      valueCalls: 0,
+      modeledMs: config.costModel.overheadMs,
+      incumbent: null,
+      incumbentScore: Infinity,
+      humanContinue: null,
+      nextId: 0
+    };
+    const ev = {
+      worldState,
+      config,
+      budget,
+      evalOptions,
+      state,
+      get usedFutures() {
+        return state.evaluated.length;
+      },
+      get modeledLatencyMs() {
+        return state.modeledMs;
+      },
+      get incumbent() {
+        return state.incumbent;
+      },
+      /** True when no further full evaluation fits the futures or modelled-latency budget. */
+      exhausted() {
+        if (!budget) return false;
+        const reserve = state.humanContinue ? 0 : perRollout;
+        return state.evaluated.length >= budget.maxFutures || state.modeledMs + perRollout + reserve > budget.workBudgetMs + 1e-9;
+      },
+      assignId(future) {
+        return assignFutureId(future, state);
+      },
+      /** Full plant + world-model evaluation of one future. */
+      evaluate(future) {
+        if (future.status === "evaluated") return future.rollout;
+        if (budget && state.evaluated.length >= budget.maxFutures) throw new Error("Parallel Futures budget exceeded");
+        assignFutureId(future, state);
+        const r = rolloutCandidateStrategy(worldState, future.strategy, { ...evalOptions, params: future.params });
+        r.params = future.params;
+        future.rollout = r;
+        future.status = "evaluated";
+        future.evaluationOrder = state.order++;
+        future.scenarioStats = scenarioStatistics(r);
+        state.evaluated.push(future);
+        state.modeledMs += perRollout;
+        const score = strategySelectionScore(r, scoreOpts);
+        future.baseScore = score;
+        const better = !state.incumbent || r.hardViolations.length === 0 && state.incumbent.rollout.hardViolations.length > 0 || r.hardViolations.length === 0 === (state.incumbent.rollout.hardViolations.length === 0) && score < state.incumbentScore;
+        if (better) {
+          state.incumbent = future;
+          state.incumbentScore = score;
+        }
+        return r;
+      },
+      /** Cheap ego-only prefix check (static impact, road departure, certain early overlap). */
+      prefix(future) {
+        assignFutureId(future, state);
+        state.prefixChecks++;
+        state.modeledMs += config.costModel.prefixMs;
+        future.prefix = prefixFeasibilityCheck(worldState, future.strategy, { params: future.params, horizonS: config.prefixHorizonS });
+        return future.prefix;
+      },
+      /**
+       * Dominance pruning: only once an incumbent without hard violations exists can a future whose
+       * prefix already guarantees a hard violation never be selected (tiered objective). With
+       * `allowLikely`, a confident constant-velocity early overlap is also pruned (labelled as dominated).
+       */
+      pruneIfDominated(future, { allowLikely = false } = {}) {
+        if (!future.prefix) this.prefix(future);
+        const p = future.prefix;
+        const safeIncumbent = state.incumbent && state.incumbent.rollout.hardViolations.length === 0;
+        if (!safeIncumbent) return false;
+        if (p.guaranteedHardViolation) {
+          future.status = "pruned-prefix";
+          future.pruneReason = `prefix-${p.reasons.filter((r) => r !== "constant-velocity-early-overlap").join("+")}`;
+          return true;
+        }
+        if (allowLikely && p.likelyHardViolation) {
+          future.status = "pruned-dominated";
+          future.pruneReason = `prefix-constant-velocity-overlap-${p.overlapTrackId}`;
+          return true;
+        }
+        return false;
+      },
+      markDominated(future, reason) {
+        assignFutureId(future, state);
+        future.status = "pruned-dominated";
+        future.pruneReason = reason;
+      },
+      /** Counterfactual of not intervening (driver continues); separate from candidate futures. */
+      humanContinue() {
+        if (!state.humanContinue) {
+          state.humanContinue = rolloutCandidateStrategy(worldState, HUMAN_CONTINUE_STRATEGY, { ...evalOptions, includeTrajectory: true });
+          state.modeledMs += perRollout;
+        }
+        return state.humanContinue;
+      },
+      /**
+       * RL critic value at the rollout tail (long-term recovery value beyond the horizon). Charged against the
+       * work budget (skipped when it no longer fits) and evaluated without touching the policy's recurrent state.
+       */
+      tailValue(future, gru) {
+        if (!gru?.pc?.policy || !future.rollout || config.learning.useValue === false) return null;
+        if (future.rlValue !== null) return future.rlValue;
+        if (budget && state.modeledMs + config.costModel.valueMs > budget.workBudgetMs + 1e-9) return null;
+        state.valueCalls++;
+        state.modeledMs += config.costModel.valueMs;
+        const win = gru.pc.window;
+        const flat = Float32Array.from(win.flatten());
+        const dim = worldState.observationVector.length;
+        const tail = projectObservationAtTail(worldState, future.rollout);
+        flat.set(tail, flat.length - dim);
+        const hiddenState = gru.pc.current?.hiddenState ?? null;
+        const policy = gru.pc.policy;
+        const statelessPolicy = typeof policy.evaluateStateless === "function" ? { weights: policy.weights, forward: (stack, h) => policy.evaluateStateless(stack, h) } : policy;
+        const res = invokeTemporalPolicy(statelessPolicy, flat, tail, { worldState, context, tail: true, hiddenState });
+        future.rlValue = res && isNum3(res.value) ? res.value : null;
+        return future.rlValue;
+      }
+    };
+    return ev;
+  }
+  function contingencyRisk(members) {
+    const valid = members.filter((m) => m.rollout?._scenarioRisk && m.rollout?._scenarioWeights);
+    if (valid.length < 2) return null;
+    const ref = valid[0].rollout;
+    const n = ref._scenarioRisk.length;
+    if (valid.some((m) => m.rollout._scenarioRisk.length !== n)) return null;
+    let expected = 0;
+    const mins = new Float64Array(n);
+    const chooser = new Array(n);
+    for (let s = 0; s < n; s++) {
+      let best = Infinity;
+      let who = null;
+      for (const m of valid) {
+        const r = m.rollout._scenarioRisk[s];
+        if (r < best) {
+          best = r;
+          who = m.id;
+        }
+      }
+      mins[s] = best;
+      chooser[s] = who;
+      expected += ref._scenarioWeights[s] * best;
+    }
+    return { expectedRisk: expected, perScenarioMin: mins, chooser };
+  }
+  function sequenceIntrusiveness(strategy) {
+    if (strategy?.family !== SEQUENCE_FAMILY) return null;
+    let m = 0;
+    for (const seg of strategy.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[seg.strategy.family] ?? 0.05);
+    return m;
+  }
+  function selectionPriorPenalty(probs, pMax, idx, config = PF_DEFAULT_CONFIG) {
+    if (config.learning?.selectionTerms === false) return 0;
+    const logRatio = Math.log(pMax / Math.max(probs[idx], 1e-3));
+    return config.priorWeight * (isNum3(config.priorLogCap) ? Math.min(config.priorLogCap, logRatio) : logRatio);
+  }
+  function selectFuture(evaluator, futures, guidance = {}, options2 = {}) {
+    const config = evaluator.config;
+    const evaluated = futures.filter((f) => f.status === "evaluated");
+    if (!evaluated.length) throw new Error("Parallel Futures selection needs at least one evaluated future");
+    const prior = guidance.prior?.probs ?? null;
+    const pMax = prior ? Math.max(...prior) : 1;
+    const priorActive = prior && guidance.prior.source !== "uniform";
+    const values = /* @__PURE__ */ new Map();
+    for (const f of evaluated) if (isNum3(f.rlValue)) values.set(f.id, f.rlValue);
+    let vMean = 0;
+    let vRange = 0;
+    if (values.size > 1) {
+      const vals = [...values.values()];
+      vMean = vals.reduce((s, v) => s + v, 0) / vals.length;
+      vRange = Math.max(...vals) - Math.min(...vals);
+    }
+    const byRollout = new Map(evaluated.map((f) => [f.rollout, f]));
+    const adjust = (r) => {
+      const f = byRollout.get(r);
+      const parts = { sequence: 0, prior: 0, value: 0, contingency: 0 };
+      const seqIntr = sequenceIntrusiveness(r.strategyDef);
+      if (seqIntr !== null) parts.sequence = seqIntr - (STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05);
+      const idx = r.strategyDef?.family === SEQUENCE_FAMILY ? r.strategyDef.primaryIndex : r.variantOf ?? r.strategyIndex;
+      if (priorActive && idx >= 0 && idx < prior.length) parts.prior = selectionPriorPenalty(prior, pMax, idx, config);
+      const v = f ? values.get(f.id) : null;
+      if (isNum3(v) && vRange > 1e-6 && config.learning.selectionTerms !== false) parts.value = -config.valueWeight * clamp((v - vMean) / vRange * 2, -1, 1);
+      if (f?.contingency && isNum3(f.contingency.expectedRisk)) {
+        parts.contingency = 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+      }
+      if (f) f.scoreParts = parts;
+      return parts.sequence + parts.prior + parts.value + parts.contingency;
+    };
+    const rollouts = evaluated.map((f) => f.rollout);
+    const sel = selectBestRollout(rollouts, {
+      egoSpeedMps: evaluator.worldState.ego.speed,
+      previousStrategyIndex: options2.previousStrategyIndex,
+      scoreAdjust: adjust
+    });
+    const scoreOf = new Map(sel.ranking.map((x) => [x.r, x.score]));
+    for (const f of evaluated) f.score = scoreOf.get(f.rollout) ?? f.baseScore;
+    const selected = byRollout.get(sel.selected);
+    const selectionContext = {
+      previousStrategyIndex: Number.isInteger(options2.previousStrategyIndex) ? options2.previousStrategyIndex : null,
+      egoSpeedMps: evaluator.worldState.ego.speed,
+      priorActive: Boolean(priorActive),
+      selectionTerms: config.learning.selectionTerms !== false,
+      priorProbs: prior ? Array.from(prior, (p) => pfRound(p, 6)) : null,
+      priorWeight: config.priorWeight,
+      priorLogCap: isNum3(config.priorLogCap) ? config.priorLogCap : null,
+      valueWeight: config.valueWeight,
+      valueMean: vMean,
+      valueRange: vRange
+    };
+    return { ...sel, selectedFuture: selected, scoreOf, selectionContext };
+  }
+  function scenarioCvar90(riskVec, weights, scenarios) {
+    const vals = [];
+    const ws = [];
+    for (let s = 0; s < riskVec.length; s++) {
+      if (scenarios?.[s]?.phantom) continue;
+      vals.push(riskVec[s]);
+      ws.push(weights[s]);
+    }
+    if (!vals.length) return 0;
+    const idx = vals.map((_, i) => i).sort((a, b) => vals[b] - vals[a]);
+    let remaining = 0.1;
+    let acc = 0;
+    for (const i of idx) {
+      if (remaining <= 1e-12) break;
+      const take = Math.min(ws[i], remaining);
+      acc += take * vals[i];
+      remaining -= take;
+    }
+    return acc / Math.max(1e-9, 0.1 - remaining);
+  }
+  function annotateContingency(members) {
+    const c = contingencyRisk(members);
+    if (!c) return null;
+    const ref = members.find((m) => m.rollout)?.rollout;
+    const cvar = scenarioCvar90(c.perScenarioMin, ref._scenarioWeights, ref._pred?.scenarios);
+    const branchTimeS = members.find((m) => isNum3(m.branchTimeS))?.branchTimeS ?? null;
+    const info = { expectedRisk: c.expectedRisk, cvar90: cvar, chooser: c.chooser, members: members.map((m) => m.id), branchTimeS };
+    for (const m of members) if (m.status === "evaluated") m.contingency = info;
+    return info;
+  }
+  function describePhase(strategy, phaseIndex) {
+    const ph = phaseIndex === 0 ? strategy.phase1 : phaseIndex === 1 ? strategy.phase2 : strategy.phase3;
+    if (!ph) return strategy.label;
+    if (phaseIndex === 0) {
+      const steer = fin3(ph.steerBias);
+      const parts = [];
+      if (ph.gear === -1) parts.push("reverse");
+      if (fin3(ph.brake) > 0.05) parts.push(`brake ${Math.round(100 * ph.brake)}%`);
+      else if (fin3(ph.throttle) > 0.05) parts.push(`throttle ${Math.round(100 * ph.throttle)}%`);
+      if (Math.abs(steer) > 0.02) parts.push(`steer ${steer > 0 ? "left" : "right"} ${Math.abs(steer).toFixed(2)}`);
+      return parts.join(" + ") || "hold";
+    }
+    const speed = isNum3(ph.speedFactor) ? ` @${Math.round(100 * ph.speedFactor)}% speed` : "";
+    return `${ph.mode ?? "hold"}${speed}${fin3(ph.brake) > 0.05 ? ` brake ${Math.round(100 * ph.brake)}%` : ""}`;
+  }
+  function actionSequenceOf(strategy, horizonS) {
+    const out = [];
+    const pushPhases = (s, t0, t1, lateralTargetM, params) => {
+      const bounds = [0, PHASE_BOUNDS_S[0], PHASE_BOUNDS_S[1], Infinity];
+      for (let p = 0; p < 3; p++) {
+        const a = t0 + bounds[p];
+        const b = Math.min(t1, t0 + bounds[p + 1]);
+        if (b <= a + 1e-6) continue;
+        out.push({
+          strategyId: s.id,
+          label: `${s.label} \xB7 ${PHASE_NAMES[p]}: ${describePhase(s, p)}`,
+          family: s.family,
+          phase: PHASE_NAMES[p],
+          startS: pfRound(a, 3),
+          endS: pfRound(b, 3),
+          lateralTargetM: pfRound(lateralTargetM, 2),
+          steerScale: pfRound(fin3(params?.steerScale, 1), 3),
+          brakeScale: pfRound(fin3(params?.brakeScale, 1), 3)
+        });
+      }
+    };
+    if (strategy.family === SEQUENCE_FAMILY) {
+      const segs = strategy.segments;
+      for (let i = 0; i < segs.length; i++) {
+        const t0 = segs[i].startS;
+        const t1 = i + 1 < segs.length ? segs[i + 1].startS : horizonS;
+        if (t1 <= t0) continue;
+        const lat = isNum3(segs[i].strategy.secondOffsetM) ? segs[i].strategy.secondOffsetM : fin3(segs[i].strategy.lateralOffsetM);
+        pushPhases(segs[i].strategy, t0, t1, lat, segs[i].params);
+      }
+    } else {
+      pushPhases(strategy, 0, horizonS, fin3(strategy.lateralOffsetM), null);
+    }
+    return out;
+  }
+  function segmentIndexAt(actions, t) {
+    let idx = 0;
+    for (let i = 0; i < actions.length; i++) if (t + 1e-9 >= actions[i].startS) idx = i;
+    return idx;
+  }
+  function sampleTrajectory(rollout2, actions) {
+    const roll = rollout2._roll;
+    if (!roll) return [];
+    const stride = Math.max(1, Math.round(PF_TRACE_SAMPLE_S / roll.dt));
+    const out = [];
+    for (let k = 0; k <= roll.H; k += stride) {
+      const t = k * roll.dt;
+      out.push({
+        t: pfRound(t, 3),
+        x: pfRound(roll.ego.x[k], 3),
+        z: pfRound(roll.ego.z[k], 3),
+        heading: pfRound(roll.ego.heading[k], 4),
+        speed: pfRound(roll.ego.speed[k], 3),
+        segment: segmentIndexAt(actions, t)
+      });
+    }
+    if (roll.H % stride !== 0) {
+      const k = roll.H;
+      const t = k * roll.dt;
+      out.push({ t: pfRound(t, 3), x: pfRound(roll.ego.x[k], 3), z: pfRound(roll.ego.z[k], 3), heading: pfRound(roll.ego.heading[k], 4), speed: pfRound(roll.ego.speed[k], 3), segment: segmentIndexAt(actions, t) });
+    }
+    return out;
+  }
+  function predictedParticipantsOf(rollout2, egoX, egoZ, limit = 8) {
+    const pred = rollout2._pred;
+    if (!pred) return null;
+    const dt = pred.stepDt;
+    const H = pred.horizonSteps;
+    const stride = Math.max(1, Math.round(0.2 / dt));
+    const parts = pred.participants.map((p) => ({ p, d: Math.hypot(p.branches[0].x[0] - egoX, p.branches[0].z[0] - egoZ) })).sort((a, b) => a.d - b.d).slice(0, limit);
+    return parts.map(({ p }) => ({
+      trackId: String(p.trackId),
+      kind: p.kind,
+      width: pfRound(p.width ?? 1.9, 2),
+      length: pfRound(p.length ?? 4.5, 2),
+      isVru: Boolean(p.isVru),
+      isHeavy: Boolean(p.isHeavy),
+      branches: p.branches.filter((br) => !br.phantom).map((br) => {
+        const pts = [];
+        for (let k = 0; k <= H; k += stride) pts.push({ t: pfRound(k * dt, 3), x: pfRound(br.x[k], 2), z: pfRound(br.z[k], 2), heading: pfRound(br.heading?.[k] ?? 0, 3) });
+        if (H % stride !== 0) pts.push({ t: pfRound(H * dt, 3), x: pfRound(br.x[H], 2), z: pfRound(br.z[H], 2), heading: pfRound(br.heading?.[H] ?? 0, 3) });
+        return { id: String(br.id ?? "keep"), weight: pfRound(br.weight ?? 1, 3), altType: br.altType ?? null, points: pts, sigmaEndM: pfRound(br.sigma ? br.sigma[H] : 0.5, 2) };
+      })
+    }));
+  }
+  function predictedCollisionOf(rollout2) {
+    const impacts = rollout2?.harm?.impacts ?? [];
+    if (!impacts.length || !rollout2._roll) return null;
+    let first = impacts[0];
+    for (const im of impacts) if ((im.step ?? 999) < (first.step ?? 999)) first = im;
+    const roll = rollout2._roll;
+    const k = Math.min(roll.H, Math.max(0, first.step ?? 0));
+    let px = roll.ego.x[k];
+    let pz = roll.ego.z[k];
+    const part = rollout2._pred?.participants.find((p) => p.trackId === first.trackId);
+    if (part) {
+      px = (px + part.branches[0].x[k]) * 0.5;
+      pz = (pz + part.branches[0].z[k]) * 0.5;
+    }
+    return { t: pfRound(k * roll.dt, 3), x: pfRound(px, 2), z: pfRound(pz, 2), trackId: String(first.trackId), role: first.role ?? "front", relSpeedMps: pfRound(first.relSpeedMps ?? 0, 2) };
+  }
+  function evaluationRecord(f) {
+    const r = f.rollout;
+    const st = f.scenarioStats ?? { std: 0, min: r.cumulativeRisk, max: r.cumulativeRisk, spread: 0, count: 0, worstScenarioId: null, contactInSomeScenario: false };
+    return {
+      accepted: r.accepted,
+      rejectionReasons: r.rejectionReasons.slice(),
+      hardViolations: r.hardViolations.slice(),
+      softViolations: r.softViolations.slice(),
+      cumulativeRisk: pfRound(r.cumulativeRisk, 4),
+      cvar90Risk: pfRound(r.cvar90Risk, 4),
+      score: pfRound(f.score ?? f.baseScore ?? 0, 4),
+      // Selection objective = baseScore (risk, intrusiveness, speed loss, continuity) + scoreParts (unrounded sum).
+      baseScore: isNum3(f.baseScore) ? pfRound(f.baseScore, 6) : null,
+      scoreParts: f.scoreParts ? { sequence: pfRound(f.scoreParts.sequence, 6), prior: pfRound(f.scoreParts.prior, 6), value: pfRound(f.scoreParts.value, 6), contingency: pfRound(f.scoreParts.contingency, 6) } : null,
+      physicalOverlap: Boolean(r.physicalOverlap),
+      unavoidableCollision: Boolean(r.unavoidableCollision),
+      contingencyRisk: f.contingency ? pfRound(f.contingency.expectedRisk, 4) : null,
+      risks: {
+        frontal: r.frontalRisk,
+        rear: r.rearRisk,
+        lateral: r.lateralRisk,
+        vru: r.vruRisk,
+        heavy: r.heavyVehicleChainRisk,
+        boundary: r.roadBoundaryRisk,
+        stability: r.stabilityRisk,
+        feasibility: r.feasibilityViolation,
+        uncertainty: r.uncertaintyPenalty,
+        secondary: r.secondaryCollisionRisk
+      },
+      recoveryQuality: r.recoveryQuality,
+      harm: { societal: r.harm.societal, vru: r.harm.vru, tanker: r.harm.tanker, egoDeltaVMps: r.harm.egoDeltaVMps },
+      metrics: {
+        minVehicleGapM: pfRound(Math.min(r.metrics.minVehicleGapM, 99), 3),
+        minVruGapM: pfRound(Math.min(r.metrics.minVruGapM, 99), 3),
+        minStaticGapM: pfRound(Math.min(r.metrics.minStaticGapM, 99), 3),
+        endSpeedMps: r.metrics.endSpeedMps,
+        lateralShiftM: r.metrics.lateralShiftM,
+        forwardProgressM: r.metrics.forwardProgressM,
+        maxLateralAccelMps2: r.metrics.maxLateralAccelMps2,
+        lateralAccelUtilization: r.metrics.lateralAccelUtilization,
+        offRoadSteps: r.metrics.offRoadSteps
+      },
+      uncertainty: {
+        label: uncertaintyLabel(st.spread, st.std),
+        scenarioRiskStd: pfRound(st.std, 4),
+        scenarioRiskMin: pfRound(isNum3(st.min) ? st.min : 0, 4),
+        scenarioRiskMax: pfRound(isNum3(st.max) ? st.max : 0, 4),
+        scenarioCount: st.count,
+        worstScenarioId: st.worstScenarioId,
+        contactInSomeScenario: Boolean(st.contactInSomeScenario)
+      },
+      rlValue: isNum3(f.rlValue) ? pfRound(f.rlValue, 4) : null,
+      predictor: r.predictor,
+      horizonS: pfRound(r.horizonS, 3)
+    };
+  }
+  function snapshotInitialState(ws) {
+    const e = ws.ego;
+    const parts = (ws.participants ?? []).map((p) => ({ p, d: Math.hypot(fin3(p.relForwardM), fin3(p.relRightM)) })).sort((a, b) => a.d - b.d).slice(0, 16).map(({ p }) => ({
+      trackId: String(p.trackId),
+      kind: p.kind,
+      x: pfRound(p.x, 3),
+      z: pfRound(p.z, 3),
+      heading: pfRound(fin3(p.heading), 4),
+      speed: pfRound(fin3(p.speed), 3),
+      vx: pfRound(fin3(p.vx), 3),
+      vz: pfRound(fin3(p.vz), 3),
+      width: pfRound(fin3(p.width, 1.9), 2),
+      length: pfRound(fin3(p.length, 4.5), 2),
+      isVru: p.kind === "pedestrian",
+      isHeavy: Boolean(p.isHeavyVehicle),
+      positionStdM: pfRound(fin3(p.positionStdM, 0.3), 3),
+      observed: p.observed !== false,
+      source: p.source ?? null
+    }));
+    const hz = ws.hazards ?? {};
+    return {
+      ego: {
+        x: pfRound(e.x, 3),
+        z: pfRound(e.z, 3),
+        heading: pfRound(e.heading, 4),
+        speed: pfRound(e.speed, 3),
+        steer: pfRound(fin3(e.steer), 4),
+        width: pfRound(fin3(e.width, 1.85), 2),
+        length: pfRound(fin3(e.length, 4.2), 2),
+        vehicleModel: e.isMicrobus ? "king-long-microbus" : "suv"
+      },
+      road: {
+        known: Boolean(ws.road?.known),
+        referenceHeading: pfRound(fin3(ws.road?.referenceHeading, e.heading), 4),
+        leftMarginM: pfRound(fin3(ws.road?.leftMarginM), 3),
+        rightMarginM: pfRound(fin3(ws.road?.rightMarginM), 3),
+        widthM: pfRound(fin3(ws.road?.roadWidthM), 3)
+      },
+      participants: parts,
+      occlusionZones: (ws.occlusionZones ?? []).slice(0, 6).map((z) => ({
+        id: String(z.id),
+        x: pfRound(fin3(z.anchorX), 2),
+        z: pfRound(fin3(z.anchorZ), 2),
+        phantomEntryProb: pfRound(fin3(z.phantomEntryProb), 3)
+      })),
+      hazards: {
+        frontTtcS: pfRound(fin3(hz.frontTtcS, 6), 3),
+        rearTtcS: pfRound(fin3(hz.rearTtcS, 6), 3),
+        cutInThreat: Boolean(hz.cutInThreat),
+        vruInPath: Boolean(hz.vruInPath),
+        centerBlocked: Boolean(hz.centerBlocked),
+        criticalHazardScore: pfRound(fin3(hz.criticalHazardScore), 3),
+        emergingHazardScore: pfRound(fin3(hz.emergingHazardScore), 3)
+      },
+      sensorHealth: {
+        overallUncertainty: pfRound(fin3(ws.sensorHealth?.overallUncertainty), 3),
+        dropoutActive: Boolean(ws.sensorHealth?.dropoutActive),
+        visibilityRangeM: pfRound(fin3(ws.sensorHealth?.visibilityRangeM, 96), 2)
+      }
+    };
+  }
+  function finalizeParallelFuturesDecision({
+    worldState,
+    evaluator,
+    futures,
+    selection,
+    complexity,
+    budget,
+    guidance,
+    engine,
+    stopReason: stopReason2,
+    searchLog = [],
+    planningWallMs = 0,
+    extras = {}
+  }) {
+    const humanContinue = evaluator.humanContinue();
+    const selected = selection.selectedFuture;
+    if (!selected.rollout.predictedTrajectory) {
+    }
+    selected.rollout.prediction = selected.rollout._pred;
+    const plan = {
+      selected: selected.rollout,
+      ranking: selection.ranking,
+      unavoidableEmergency: selection.unavoidableEmergency,
+      relaxedConstraints: selection.relaxedConstraints,
+      tier: selection.tier,
+      rollouts: futures.filter((f) => f.status === "evaluated").map((f) => f.rollout),
+      humanContinue,
+      refinedFrom: selected.origin === "refine" || selected.origin === "branch" ? selected.parentId ?? null : null,
+      computeMs: planningWallMs
+    };
+    const decision2 = decisionFromPlan(PF_ARCHITECTURE_ID, worldState, plan, {
+      candidateName: `Parallel Futures \u2014 adaptive counterfactual search (${engine})`,
+      worldModel: { kind: evaluator.evalOptions.predictor, residualModelTrained: Boolean(evaluator.evalOptions.residualModel) },
+      rl: {
+        used: Boolean(guidance.gru?.available || guidance.learned),
+        priorSource: guidance.prior?.source ?? "uniform",
+        gruAvailable: Boolean(guidance.gru?.available),
+        learnedPriorAvailable: Boolean(guidance.learned),
+        stateValue: guidance.gru?.value ?? null,
+        deepSearchProb: guidance.learned?.deepSearchProb ?? null
+      },
+      ...extras
+    });
+    const contingent = selected.contingency && isNum3(selected.contingency.branchTimeS) ? selected.contingency.branchTimeS : null;
+    decision2.reconsiderAtS = contingent;
+    decision2.periodicReplanS = isNum3(evaluator.config.periodicReplanS) ? evaluator.config.periodicReplanS : null;
+    const horizon = selected.rollout.horizonS;
+    const candidates2 = [];
+    const informative = /* @__PURE__ */ new Set();
+    const evaluated = futures.filter((f) => f.status === "evaluated");
+    const byScore = evaluated.slice().sort((a, b) => (a.score ?? 9) - (b.score ?? 9));
+    const cap = evaluator.config.traceParticipantCandidates;
+    informative.add(selected.id);
+    const collided = byScore.filter((f) => f.rollout.hardViolations.length && f.rollout.harm.impacts.length);
+    const spread = byScore.filter((f) => (f.scenarioStats?.spread ?? 0) >= evaluator.config.branching.minSpread);
+    for (const f of collided.slice(0, 2)) if (informative.size < cap) informative.add(f.id);
+    for (const f of spread.slice(0, 2)) if (informative.size < cap) informative.add(f.id);
+    for (const f of byScore) {
+      if (informative.size >= cap) break;
+      informative.add(f.id);
+    }
+    const e0 = worldState.ego;
+    for (const f of futures) {
+      if (!f.id) continue;
+      const actions = actionSequenceOf(f.strategy, horizon);
+      const rec = {
+        id: f.id,
+        parentId: f.parentId ?? null,
+        depth: f.depth ?? 0,
+        origin: f.origin,
+        status: f.status === "pending" ? "unexplored" : f.status,
+        verdict: "unexplored",
+        evaluationOrder: f.status === "evaluated" ? f.evaluationOrder : null,
+        strategyId: f.strategy.id,
+        label: f.strategy.label,
+        family: f.strategy.family,
+        direction: directionClass(f.strategy),
+        segments: actions,
+        branchTimeS: f.branchTimeS,
+        prior: isNum3(f.prior) ? pfRound(f.prior, 4) : null,
+        priority: pfRound(fin3(f.priority), 4),
+        pruneReason: f.pruneReason ?? null,
+        evaluation: f.status === "evaluated" ? evaluationRecord(f) : null,
+        predictedEgo: f.status === "evaluated" ? sampleTrajectory(f.rollout, actions) : null,
+        predictedCollision: f.status === "evaluated" ? predictedCollisionOf(f.rollout) : null,
+        predictedParticipants: f.status === "evaluated" && informative.has(f.id) ? predictedParticipantsOf(f.rollout, e0.x, e0.z, evaluator.config.traceParticipantsPerCandidate ?? 6) : null
+      };
+      candidates2.push(rec);
+    }
+    for (const c of candidates2) c.verdict = classifyCandidateVerdict(c, selected.id);
+    const timing = {
+      planningWallMs: pfRound(planningWallMs, 3),
+      modeledLatencyMs: pfRound(evaluator.modeledLatencyMs, 3),
+      deadlineMs: pfRound(budget.deadlineMs, 3),
+      deadlineMet: evaluator.modeledLatencyMs <= budget.workBudgetMs + 1e-9
+    };
+    const oracle = worldState.provenance === OBSERVATION_PROVENANCE.GROUND_TRUTH_ORACLE;
+    const trace = {
+      schema: PF_TRACE_SCHEMA,
+      version: PARALLEL_FUTURES_VERSION,
+      traceId: `pf-${worldState.tick ?? 0}-${++_traceSerial}`,
+      tick: Number.isInteger(worldState.tick) ? worldState.tick : Math.round(fin3(worldState.tick)),
+      tS: pfRound(fin3(worldState.tS), 4),
+      timing,
+      engine,
+      provenance: worldState.provenance ?? null,
+      legalSensorOnly: worldState.legalSensorOnly !== false && !oracle,
+      oracle,
+      oracleLabel: oracle ? "ORACLE-GROUND-TRUTH-SNAPSHOT (offline experiment, not deployable)" : null,
+      initialState: snapshotInitialState(worldState),
+      complexity,
+      budget: {
+        fixed: budget.fixed,
+        minFutures: budget.minFutures,
+        initialFutures: budget.initialFutures,
+        maxFutures: budget.maxFutures,
+        maxDepth: budget.maxDepth,
+        branchingAllowed: budget.branchingAllowed,
+        workBudgetMs: pfRound(budget.workBudgetMs, 3),
+        used: {
+          futures: evaluated.length,
+          prefixChecks: evaluator.state.prefixChecks,
+          valueCalls: evaluator.state.valueCalls,
+          maxDepthReached: evaluated.reduce((m, f) => Math.max(m, f.depth ?? 0), 0),
+          pruned: futures.filter((f) => f.status === "pruned-prefix" || f.status === "pruned-dominated").length,
+          unexplored: futures.filter((f) => f.status === "pending" || f.status === "unexplored").length
+        },
+        stopReason: stopReason2
+      },
+      rl: {
+        guidanceUsed: Boolean(guidance.prior && guidance.prior.source !== "uniform"),
+        priorSource: guidance.prior?.source ?? "uniform",
+        priorEntropy: guidance.prior?.entropy !== null && guidance.prior?.entropy !== void 0 ? pfRound(guidance.prior.entropy, 4) : null,
+        priorTopStrategy: guidance.prior?.probs ? RECOVERY_STRATEGY_CATALOG[topIndexOf(guidance.prior.probs)].id : null,
+        gruStateValue: guidance.gru?.value !== null && guidance.gru?.value !== void 0 ? pfRound(guidance.gru.value, 4) : null,
+        deepSearchProb: guidance.learned?.deepSearchProb !== null && guidance.learned?.deepSearchProb !== void 0 ? pfRound(guidance.learned.deepSearchProb, 4) : null,
+        learnedPriorSource: guidance.learned?.source ?? null
+      },
+      candidates: candidates2,
+      selectedId: selected.id,
+      selectionTier: selection.tier,
+      selectionContext: selection.selectionContext ?? null,
+      unavoidable: Boolean(selection.unavoidableEmergency),
+      minimumRisk: Boolean(decision2.minimumRiskMitigation),
+      intervene: Boolean(decision2.intervene),
+      interventionReason: decision2.interventionReason,
+      contingency: selected.contingency ? { branchTimeS: selected.contingency.branchTimeS, expectedRisk: pfRound(selected.contingency.expectedRisk, 4), members: selected.contingency.members.slice() } : null,
+      noIntervention: {
+        cumulativeRisk: pfRound(humanContinue.cumulativeRisk, 4),
+        rejectionReasons: humanContinue.rejectionReasons.slice(),
+        harm: { societal: humanContinue.harm.societal, vru: humanContinue.harm.vru, tanker: humanContinue.harm.tanker },
+        predictedEgo: sampleTrajectory(humanContinue, [{ startS: 0 }]),
+        predictedCollision: predictedCollisionOf(humanContinue)
+      },
+      searchLog: searchLog.slice(0, 400),
+      major: false,
+      majorReason: null,
+      replan: null
+    };
+    decision2.parallelFutures = trace;
+    return { decision: decision2, trace };
+  }
+  function topIndexOf(p) {
+    let t = 0;
+    for (let i = 1; i < p.length; i++) if (p[i] > p[t]) t = i;
+    return t;
+  }
+  function rankByPrior(probs, indices = null) {
+    const idx = indices ? indices.slice() : Array.from({ length: STRATEGY_COUNT }, (_, i) => i);
+    return idx.sort((a, b) => probs[b] - probs[a] || a - b);
+  }
+  function coverageIndices(worldState, probs) {
+    const classes = /* @__PURE__ */ new Map();
+    for (const i of rankByPrior(probs)) {
+      const c = DIRECTION_OF_INDEX[i];
+      if (c === "reverse") {
+        const hz = worldState.hazards ?? {};
+        const centerFree = (worldState.corridors ?? []).find((x) => x.id === "CENTER")?.freeDistanceM ?? 99;
+        if (worldState.ego.speed > 4.2 || hz.forbidReverse || !(hz.allForwardSealed || centerFree < 9)) continue;
+      }
+      if (!classes.has(c)) classes.set(c, i);
+    }
+    return [...classes.values()];
+  }
+  var isNum3, fin3, sat013, PF_ARCHITECTURE_ID, PF_DEFAULT_CONFIG, DIRECTION_OF_INDEX, PF_PRIOR_FEATURE_DIM, PHASE_NAMES, _traceSerial;
+  var init_parallel_futures_core = __esm({
+    "src/reinforcement/parallel-futures-core.js"() {
+      init_config();
+      init_geometry();
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_contracts();
+      isNum3 = Number.isFinite;
+      fin3 = (v, d = 0) => isNum3(v) ? v : d;
+      sat013 = (v) => isNum3(v) ? v < 0 ? 0 : v > 1 ? 1 : v : 0;
+      PF_ARCHITECTURE_ID = "parallel-futures-adaptive";
+      PF_DEFAULT_CONFIG = Object.freeze({
+        predictor: "learned",
+        maxAlternateParticipants: 4,
+        // Modelled planning cost (deterministic; reported next to measured wall time). Calibrated on development
+        // frames: ~0.22 ms + 0.06 ms per tracked participant/occlusion zone per full rollout, plus the GRU
+        // guidance, selection, no-intervention counterfactual bookkeeping and trace construction overhead. A critic
+        // tail value runs the mirror-equivariant GRU twice (~0.75 ms; regression over sequential decisions gave
+        // ~3.2-3.5 rollout units per value call); `valueCallReserve` calls are kept inside the deadline.
+        costModel: Object.freeze({ overheadMs: 2.2, rolloutBaseMs: 0.22, rolloutPerParticipantMs: 0.06, prefixMs: 0.05, valueMs: 0.75 }),
+        valueCallReserve: 3,
+        deadlineMs: 1e3 / 60,
+        budgets: Object.freeze({
+          simple: Object.freeze({ min: 2, initial: 3, max: 5 }),
+          moderate: Object.freeze({ min: 3, initial: 5, max: 12 }),
+          complex: Object.freeze({ min: 6, initial: 8, max: 22 }),
+          extreme: Object.freeze({ min: 8, initial: 10, max: 30 })
+        }),
+        uncertaintyBonusFutures: 4,
+        diversityBonusFutures: 2,
+        branching: Object.freeze({ minSpread: PF_UNCERTAINTY_THRESHOLDS.uncertainSpread, branchTimesS: Object.freeze([0.45, 0.65]), maxBranchesPerTrunk: 3 }),
+        prefixHorizonS: 0.6,
+        fixedFutures: null,
+        learning: Object.freeze({ useRlPrior: true, useLearnedPrior: true, useValue: true, useDepthHead: true, selectionTerms: true }),
+        priorWeight: 0.03,
+        // The prior is a selection tie-breaker, never a risk override: the penalty is capped at priorWeight * priorLogCap.
+        priorLogCap: 1,
+        // Weight of the PPO policy prior in the proposal mixture when the Futures Prior Network is loaded. The
+        // network already receives the PPO probabilities as input features; on development seeds its own prior
+        // matched the large-budget reference better than the 0.4/0.6 mixture (see docs/PARALLEL_FUTURES.md).
+        rlPriorMix: 0,
+        valueWeight: 0.05,
+        traceParticipantCandidates: 6,
+        traceParticipantsPerCandidate: 6,
+        // Optional periodic re-observation of a committed Parallel Futures plan (s); null keeps trigger-only replanning.
+        // 0.25 s (4 Hz) re-plans from the latest legal estimate so that a betrayed promise is answered without
+        // waiting for an imminent-violation trigger; calibrated on development seeds only.
+        periodicReplanS: 0.25
+      });
+      DIRECTION_OF_INDEX = Object.freeze(
+        RECOVERY_STRATEGY_CATALOG.map((s) => {
+          if (s.family === "reverse") return "reverse";
+          if (s.family === "minimum-risk") return "min-risk";
+          const lat = s.lateralOffsetM ?? 0;
+          if (lat > 0.2) return "left";
+          if (lat < -0.2) return "right";
+          if (s.family === "brake") return "brake";
+          if (s.family === "decelerate") return "decelerate";
+          return "maintain";
+        })
+      );
+      PF_PRIOR_FEATURE_DIM = 48 + 12 + STRATEGY_COUNT + 1;
+      PHASE_NAMES = ["immediate", "capture", "stabilize"];
+      _traceSerial = 0;
+    }
+  });
+
+  // src/reinforcement/parallel-futures.js
+  function createParallelFuturesCandidate(engine, options2 = {}) {
+    if (!engine || typeof engine.searchFutures !== "function") throw new TypeError("Parallel Futures needs an engine with searchFutures()");
+    const config = resolvePfConfig(options2.config ?? {});
+    const id = options2.id ?? `parallel-futures-${engine.ENGINE_ID}`;
+    return Object.freeze({
+      id,
+      name: `Parallel Futures \u2014 adaptive counterfactual search (${engine.ENGINE_ID})`,
+      usesRolloutSearch: true,
+      engineId: engine.ENGINE_ID,
+      config,
+      decide(worldState, context = {}) {
+        const t0 = now2();
+        const ctx = options2.futuresPrior && !context.futuresPrior ? { ...context, futuresPrior: options2.futuresPrior } : context;
+        const res = engine.searchFutures(worldState, ctx, config);
+        const selection = selectFuture(res.evaluator, res.futures, res.guidance, { previousStrategyIndex: context.previousStrategyIndex });
+        const { decision: decision2, trace } = finalizeParallelFuturesDecision({
+          worldState,
+          evaluator: res.evaluator,
+          futures: res.futures,
+          selection,
+          complexity: res.complexity,
+          budget: res.budget,
+          guidance: res.guidance,
+          engine: engine.ENGINE_ID,
+          stopReason: res.stopReason,
+          searchLog: res.searchLog ?? [],
+          planningWallMs: 0
+        });
+        const wall2 = now2() - t0;
+        trace.timing.planningWallMs = pfRound(wall2, 3);
+        decision2.computeMs = pfRound(wall2, 2);
+        decision2.candidateId = id;
+        if (typeof options2.onTrace === "function") options2.onTrace(trace, decision2);
+        return decision2;
+      }
+    });
+  }
+  var now2;
+  var init_parallel_futures = __esm({
+    "src/reinforcement/parallel-futures.js"() {
+      init_parallel_futures_core();
+      init_parallel_futures_contracts();
+      now2 = () => typeof performance !== "undefined" ? performance.now() : Date.now();
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-cem.js
+  var parallel_futures_search_cem_exports = {};
+  __export(parallel_futures_search_cem_exports, {
+    ENGINE_ID: () => ENGINE_ID,
+    searchFutures: () => searchFutures
+  });
+  function sampler({ tick, ego }) {
+    let state = tick | 0;
+    for (const v of [ego.x, ego.z, ego.heading]) {
+      state = Math.imul(state ^ Math.round(v * 1e4), 2654435761);
+      state ^= state >>> 16;
+    }
+    if (!state) state = 1831565813;
+    return () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 4294967296;
+    };
+  }
+  function draw(modes2, random) {
+    let u = random();
+    for (const m of modes2) {
+      u -= m.p;
+      if (u < 0) return m;
+    }
+    return modes2[modes2.length - 1];
+  }
+  function roadBounds({ road: road4, surface, ego }) {
+    const grip = clamp(surface?.gripFactor ?? ego.gripFactor ?? 1, 0.3, 1.2);
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - grip);
+    return road4?.known ? [Math.max(0, road4.leftMarginM - curb), Math.max(0, road4.rightMarginM - curb)] : [6.5, 6.5];
+  }
+  function anchorOrder(world, context, prior, ranked, coverage, complexity) {
+    const hz = world.hazards ?? {};
+    const front = (hz.frontTtcS ?? 6) < 2.8 || hz.centerBlocked || hz.vruInPath;
+    const lane2 = front && !hz.forbidHardBrake ? EMERGENCY_BRAKING_STRATEGY_INDEX : front || complexity.occludedZones ? DECEL : MAINTAIN_STRATEGY_INDEX;
+    const allowed = new Set(ranked);
+    const order = /* @__PURE__ */ new Map();
+    const priorOrigin = prior.source === "uniform" ? "coverage" : prior.source === "futures-prior" ? "learned-prior" : "rl-prior";
+    const add = (i, origin = "coverage") => {
+      if (allowed.has(i) && !order.has(i)) order.set(i, { index: i, origin });
+    };
+    add(lane2);
+    if (prior.source === "futures-prior" || prior.source === "gru+futures-prior") {
+      for (const i of ranked.slice(0, LEARNED_LEAD_ANCHORS)) add(i, priorOrigin);
+    }
+    add(ranked[0], priorOrigin);
+    if (complexity.level === "simple") add(front ? DECEL : MAINTAIN_STRATEGY_INDEX);
+    if (ranked[0] === lane2) add(front ? MAINTAIN_STRATEGY_INDEX : DECEL);
+    for (const i of coverage) if (Math.abs(RECOVERY_STRATEGY_CATALOG[i].lateralOffsetM) > 0.2) add(i);
+    add(DECEL);
+    if (front) for (const i of rankByPrior(prior.probs, COMBINED)) add(i);
+    add(context.previousStrategyIndex, "warm-start");
+    add(MAINTAIN_STRATEGY_INDEX);
+    add(EMERGENCY_BRAKING_STRATEGY_INDEX);
+    add(MINIMUM_RISK_STRATEGY_INDEX, "fallback");
+    if (coverage.includes(REVERSE_STRATEGY_INDEX)) add(REVERSE_STRATEGY_INDEX);
+    for (const i of ranked) add(i, priorOrigin);
+    return [...order.values()];
+  }
+  function mixture(indices, probs, centre) {
+    const sum = indices.reduce((s, i) => s + probs[i], 0);
+    return indices.map((index) => {
+      const p0 = 0.45 / indices.length + 0.55 * (sum > 0 ? probs[index] / sum : 1 / indices.length);
+      return { index, p0, p: p0, ...centre?.(index) };
+    });
+  }
+  function centres(index, bounds, switchS = 0.6) {
+    return [switchS, Math.min(Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM), roomFor(index, bounds)), 1, 1, 1];
+  }
+  function lateralPrimitive(index, shift2, bounds) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    if (base.lateralOffsetM === 0) return base;
+    const target = Math.sign(base.lateralOffsetM) * shift2;
+    const second = isNum4(base.secondOffsetM) ? clamp(base.secondOffsetM, -bounds[1], bounds[0]) : void 0;
+    if (target === base.lateralOffsetM && second === base.secondOffsetM) return base;
+    return { ...base, lateralOffsetM: target, secondOffsetM: second, variantOf: index, id: `${base.id}~cem${target.toFixed(2)}` };
+  }
+  function primitiveKey(strategy, params) {
+    const noBrakeTrim = strategy.index === MAINTAIN_STRATEGY_INDEX || strategy.index === REVERSE_STRATEGY_INDEX;
+    const steer = strategy.phase1.steerBias === 0 || strategy.index === REVERSE_STRATEGY_INDEX ? 1 : params.steerScale ?? 1;
+    return `${strategy.index}/${strategy.lateralOffsetM}/${strategy.secondOffsetM ?? ""}/${steer}/${noBrakeTrim ? 1 : params.brakeScale ?? 1}`;
+  }
+  function programKey(f) {
+    const segments = f.strategy.segments;
+    if (!segments) return primitiveKey(f.strategy, f.params);
+    return segments.map((s) => `${s.startS}:${primitiveKey(s.strategy, s.params)}`).join("|");
+  }
+  function variant(mode, bounds, brakeScale, steerScale, shift2, prior) {
+    const { index } = mode;
+    const offset2 = Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM);
+    const room = roomFor(index, bounds);
+    const lateralDeltaM = offset2 > 0 && room >= 0.8 ? Math.max(0.8, shift2) - offset2 : 0;
+    const f = variantFuture(index, { lateralDeltaM, steerScale, brakeScale }, { origin: "sample", prior: prior.probs[index], priority: mode.p });
+    return { f, x: [mode.mean[0], Math.min(Math.abs(f.strategy.lateralOffsetM), room), brakeScale, steerScale, 1], index, head: null };
+  }
+  function makeSample(mode, heads2, bounds, random, minSwitchS, prior, urgentRear) {
+    const { index, mean, sigma, sequenceP } = mode;
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const room = roomFor(index, bounds);
+    const lateral2 = base.lateralOffsetM !== 0;
+    const isSequence = index !== REVERSE_STRATEGY_INDEX && (!lateral2 || room > 0.2) && random() < sequenceP;
+    const noise = (i) => mean[i] + sigma[i] * ((random() + random() + random()) * 2 - 3);
+    const brakeScale = clamp(hundredth(noise(2)), 0.48, 1.45);
+    const steerScale = lateral2 ? clamp(hundredth(noise(3)), 0.65, 1.3) : 1;
+    const shift2 = lateral2 ? clamp(hundredth(noise(1)), Math.min(room, isSequence ? 0.25 : 0.8), room) : 0;
+    const meta = { origin: "sample", prior: prior.probs[index], priority: mode.p };
+    if (!isSequence) return variant(mode, bounds, brakeScale, steerScale, shift2, prior);
+    const drawnHead = draw(heads2, random).index;
+    const head = urgentRear && lateral2 && Math.abs(RECOVERY_STRATEGY_CATALOG[drawnHead].lateralOffsetM) <= 0.2 ? COMBINED[base.lateralOffsetM > 0 ? 0 : 1] : drawnHead;
+    const switchS = clamp(Math.round(noise(0) * 20) / 20, minSwitchS, 1.1);
+    const headBrake = head === MAINTAIN_STRATEGY_INDEX ? 1 : clamp(hundredth(noise(4)), 0.45, 1.45);
+    const headStrategy = lateralPrimitive(head, Math.min(Math.abs(RECOVERY_STRATEGY_CATALOG[head].lateralOffsetM), roomFor(head, bounds)), bounds);
+    const tailStrategy = lateralPrimitive(index, shift2, bounds);
+    const f = sequenceFuture([
+      { strategy: headStrategy, startS: 0, params: { brakeScale: headBrake } },
+      { strategy: tailStrategy, startS: switchS, params: { brakeScale, steerScale } }
+    ], meta);
+    return { f, x: [switchS, shift2, brakeScale, steerScale, headBrake], index, head };
+  }
+  function refit(modes2, heads2, elites, samples) {
+    const total = elites.length * (elites.length + 1) / 2;
+    const adapted = [];
+    for (let i = 0; i < elites.length; i++) {
+      const sample = samples.get(elites[i]);
+      if (sample) adapted.push({ ...sample, w: (elites.length - i) / total });
+    }
+    const headTotal = adapted.reduce((s, a) => s + (heads2.some((h) => h.index === a.head) ? a.w : 0), 0);
+    for (const h of heads2) {
+      let w = 0;
+      for (const a of adapted) if (a.head === h.index) w += a.w;
+      h.p = headTotal > 0 ? 0.38 * h.p0 + 0.62 * w / headTotal : h.p0;
+    }
+    const mass2 = adapted.reduce((s, a) => s + a.w, 0);
+    for (const m of modes2) {
+      const hits = adapted.filter((a) => a.index === m.index);
+      const w = hits.reduce((s, a) => s + a.w, 0);
+      m.p = mass2 > 0 ? 0.4 * m.p0 + 0.6 * w / mass2 : m.p0;
+      if (!w) continue;
+      const ws = hits.reduce((s, a) => s + (a.head === null ? 0 : a.w), 0);
+      m.sequenceP = clamp(0.65 * m.sequenceP + 0.35 * ws / w, 0.3, 0.78);
+      for (let j = 0; j < m.mean.length; j++) {
+        const seqOnly = j === 0 || j === 4;
+        const wDim = seqOnly ? ws : w;
+        if (!wDim) continue;
+        let mean = 0;
+        for (const a of hits) if (!seqOnly || a.head !== null) mean += a.w * a.x[j] / wDim;
+        let variance = 0;
+        for (const a of hits) if (!seqOnly || a.head !== null) variance += a.w * (a.x[j] - mean) ** 2 / wDim;
+        m.mean[j] += 0.7 * (mean - m.mean[j]);
+        m.sigma[j] = clamp(0.64 * m.sigma[j] + 0.36 * Math.sqrt(variance), MIN_SIGMA[j], SIGMA[j]);
+      }
+    }
+  }
+  function selectElites(evaluator, guidance, previousStrategyIndex) {
+    const evaluated = evaluator.state.evaluated;
+    const selection = selectFuture(evaluator, evaluated, guidance, { previousStrategyIndex });
+    const best = selection.selectedFuture;
+    const limit = Math.min(4, Math.max(2, Math.ceil(evaluated.length * 0.3)));
+    const elites = [best];
+    if (selection.tier === 3) {
+      const rest = evaluated.filter((f) => f !== best);
+      while (rest.length && elites.length < limit) {
+        const { selected } = selectBestRollout(rest.map((f) => f.rollout));
+        const i = rest.findIndex((f) => f.rollout === selected);
+        elites.push(rest[i]);
+        rest.splice(i, 1);
+      }
+    } else {
+      const positions = evaluated.slice().sort((a, b) => a.score - b.score || a.evaluationOrder - b.evaluationOrder);
+      for (const f of positions) {
+        if (elites.length >= limit) break;
+        if (f !== best && (selection.tier === 1 ? f.rollout.accepted : f.rollout.hardViolations.length === 0)) elites.push(f);
+      }
+    }
+    return elites;
+  }
+  function searchFutures(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const guidance = { gru, learned, prior };
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    const futures = [];
+    const searchLog = [];
+    const visited = /* @__PURE__ */ new Map();
+    const log2 = (op, f, detail) => {
+      if (searchLog.length < (op === "stop" ? 200 : 199)) {
+        searchLog.push({ step: searchLog.length, op, candidateId: f?.id ?? null, detail });
+      }
+    };
+    const cap = Math.max(40, budget.maxFutures);
+    const fits2 = (extra, evaluations) => evaluator.modeledLatencyMs + extra + (1 + evaluations) * budget.modeledRolloutMs <= budget.workBudgetMs + 1e-9;
+    const consider = (f) => {
+      evaluator.assignId(f);
+      futures.push(f);
+      log2("propose", f, f.strategy.id);
+      if (evaluator.exhausted()) return false;
+      const key3 = !budget.fixed && f.origin !== "branch" ? programKey(f) : null;
+      const safeIncumbent = evaluator.incumbent?.rollout.hardViolations.length === 0;
+      const needed = Math.max(1, budget.minFutures - evaluator.usedFutures);
+      const equivalent = key3 !== null && visited.get(key3);
+      if (safeIncumbent && equivalent) {
+        evaluator.markDominated(f, `duplicate-program-${equivalent}`);
+        log2("prune", f, f.pruneReason);
+        return false;
+      }
+      if (!budget.fixed && safeIncumbent && fits2(config.costModel.prefixMs, needed)) {
+        const pruned = evaluator.pruneIfDominated(f);
+        log2("prefix", f, f.prefix.guaranteedHardViolation ? "hard-violation" : "no-exact-dominance");
+        if (pruned) {
+          log2("prune", f, f.pruneReason);
+          return false;
+        }
+      }
+      if (evaluator.exhausted()) return false;
+      evaluator.evaluate(f);
+      if (key3 !== null) visited.set(key3, f.id);
+      log2("evaluate", f, `${f.strategy.id} (${f.rollout.accepted ? "accepted" : "rejected"})`);
+      return true;
+    };
+    const coverage = coverageIndices(worldState, prior.probs);
+    const ranked = rankByPrior(prior.probs).filter((i) => i !== REVERSE_STRATEGY_INDEX || coverage.includes(i));
+    const anchors = anchorOrder(worldState, context, prior, ranked, coverage, complexity);
+    const bounds = roadBounds(worldState);
+    const hz = worldState.hazards ?? {};
+    const frontTtc = hz.frontTtcS ?? 6;
+    const rearTtc = hz.rearTtcS ?? 6;
+    const frontPressure = frontTtc < 2.8 || hz.vruInPath || hz.cutInThreat;
+    const rearPressure = rearTtc < 2 || hz.forbidHardBrake;
+    const urgentRear = rearTtc < Math.min(1.35, frontTtc - 0.2);
+    const deep = config.learning.useDepthHead === false ? null : learned?.deepSearchProb ?? null;
+    const branchTimes = config.branching.branchTimesS.filter((t) => isNum4(t) && t > 0 && t < DEFAULT_HORIZON_S).sort((a, b) => a - b);
+    const minSwitchS = budget.branchingAllowed && branchTimes[0] <= 1.1 ? Math.max(0.3, branchTimes[0]) : 0.3;
+    const random = sampler(worldState);
+    const samples = /* @__PURE__ */ new Map();
+    const valueChecked = /* @__PURE__ */ new Set();
+    let modes2;
+    let heads2;
+    let anchor = 0;
+    let branchDone = false;
+    let round = 0;
+    let lastBest = null;
+    let lastRisk = Infinity;
+    let stagnant = 0;
+    let stopReason2 = "no-candidates";
+    const extraDepth = deep !== null && deep >= 0.65 ? 1 : 0;
+    const branchLimit = Math.min(config.branching.maxBranchesPerTrunk, deep !== null && deep < 0.25 ? 1 : 2 + extraDepth);
+    const maxRounds = MAX_ROUNDS[complexity.level] + extraDepth + (complexity.uncertainty >= 0.45 ? 1 : 0);
+    const initial = Math.min(budget.maxFutures, budget.fixed ? STRATIFIED_BATCH[complexity.level] : complexity.level === "simple" ? budget.minFutures : budget.initialFutures);
+    const addAnchor = () => {
+      const { index, origin } = anchors[anchor++];
+      const f = catalogFuture(index, { origin, prior: prior.probs[index] });
+      if (consider(f)) samples.set(f, { x: centres(index, bounds), index, head: null });
+    };
+    const elitesWithValue = () => {
+      const elites = selectElites(evaluator, guidance, context.previousStrategyIndex);
+      let hasValue = false;
+      if (config.learning.useValue !== false && gru.pc?.policy) {
+        const need = Math.max(0, budget.minFutures - evaluator.usedFutures);
+        for (const f of elites.slice(0, 3)) {
+          if (valueChecked.has(f) || !fits2(config.costModel.valueMs, need)) continue;
+          valueChecked.add(f);
+          hasValue = isNum4(evaluator.tailValue(f, gru)) || hasValue;
+        }
+      }
+      return hasValue ? selectElites(evaluator, guidance, context.previousStrategyIndex) : elites;
+    };
+    const branch = (elites) => {
+      if (!budget.branchingAllowed || branchDone || branchLimit < 1 || evaluator.exhausted() || futures.length >= cap) return false;
+      for (const trunk of elites) {
+        if (trunk.scenarioStats.spread < config.branching.minSpread) continue;
+        const switchS = trunk.strategy.segments?.[1]?.startS ?? Infinity;
+        const available = branchTimes.filter((t) => t <= switchS + 1e-9);
+        if (!available.length) continue;
+        const time = complexity.urgency > 0.55 ? available[0] : available[available.length - 1];
+        const trunkDir = directionClass(trunk.strategy);
+        const alternates = [];
+        const dirs = /* @__PURE__ */ new Set([trunkDir]);
+        const order = rearPressure ? [...rankByPrior(prior.probs, COMBINED), ...coverage, ...ranked] : [...elites.map((f) => f.strategy.index), ...coverage, ...ranked];
+        for (const i of order) {
+          if (i === trunk.strategy.index || i === REVERSE_STRATEGY_INDEX || dirs.has(DIRECTION_OF_INDEX[i])) continue;
+          dirs.add(DIRECTION_OF_INDEX[i]);
+          alternates.push(i);
+          if (alternates.length >= Math.min(cap - futures.length, branchLimit)) break;
+        }
+        if (!alternates.length) continue;
+        const children = branchFutures(trunk, time, alternates);
+        if (!children.length) continue;
+        log2("branch", trunk, `scenario spread ${trunk.scenarioStats.spread.toFixed(3)} at ${time}s`);
+        branchDone = true;
+        for (const f of children) consider(f);
+        const info = annotateContingency([trunk, ...children]);
+        if (info) trunk.branchTimeS = time;
+        return Boolean(info);
+      }
+      return false;
+    };
+    while (evaluator.usedFutures < initial && anchor < anchors.length && !evaluator.exhausted() && futures.length < cap) {
+      addAnchor();
+    }
+    while (evaluator.usedFutures > 0) {
+      let elites = elitesWithValue();
+      if (branch(elites)) elites = elitesWithValue();
+      const best = elites[0];
+      const risk = physicalRisk(best);
+      const enough = evaluator.usedFutures >= budget.minFutures;
+      const stable = best.id === lastBest || best.rollout.accepted && Math.abs(risk - lastRisk) < 5e-3;
+      stagnant = stable ? stagnant + 1 : 0;
+      lastBest = best.id;
+      lastRisk = risk;
+      if (evaluator.usedFutures >= budget.maxFutures) {
+        stopReason2 = "budget-exhausted";
+        break;
+      }
+      if (evaluator.exhausted()) {
+        stopReason2 = "work-budget-exhausted";
+        break;
+      }
+      if (futures.length >= cap) break;
+      if (!budget.fixed && enough) {
+        const satisfices = best.rollout.accepted && risk <= budget.satisficeRisk;
+        if (satisfices && (round >= extraDepth || complexity.urgency >= 0.65)) {
+          stopReason2 = complexity.level === "simple" && round === 0 ? "trivial-safe" : "voi-converged";
+          break;
+        }
+        if (best.rollout.accepted && stagnant >= 1 + extraDepth && risk <= budget.satisficeRisk + 0.035) {
+          stopReason2 = "voi-converged";
+          break;
+        }
+        if (round >= maxRounds) {
+          stopReason2 = "max-iterations";
+          break;
+        }
+      }
+      if (!modes2) {
+        modes2 = mixture(ranked, prior.probs, (i) => ({
+          mean: centres(i, bounds, Math.max(0.6, minSwitchS)),
+          sigma: SIGMA.slice(),
+          sequenceP: 0.55
+        }));
+        const headModes = frontPressure ? [...HEADS2.filter((i) => i !== MAINTAIN_STRATEGY_INDEX), ...COMBINED] : HEADS2;
+        heads2 = mixture(headModes.filter((i) => !RECOVERY_STRATEGY_CATALOG[i].lateralOffsetM || roomFor(i, bounds) > 0.25), prior.probs);
+      }
+      refit(modes2, heads2, elites, samples);
+      round++;
+      const batch = Math.max(2, Math.round(2 + 5 * complexity.score + complexity.uncertainty + (deep === null ? 0 : deep - 0.5)));
+      log2("refine", best, `CEM generation ${round}, ${elites.length} elites, population ${batch}`);
+      const target = evaluator.usedFutures + batch;
+      if (anchor < anchors.length && (!best.rollout.accepted || budget.fixed)) addAnchor();
+      if (round === 1 && (frontPressure || urgentRear)) {
+        const axis = urgentRear ? COMBINED.find((i) => DIRECTION_OF_INDEX[i] === directionClass(best.strategy)) ?? rankByPrior(prior.probs, COMBINED).find((i) => roomFor(i, bounds) >= 0.8) : best.strategy.index;
+        const mode = modes2.find((m) => m.index === axis);
+        const phase = RECOVERY_STRATEGY_CATALOG[mode?.index]?.phase1;
+        if (phase?.brake > 0.05 && !evaluator.exhausted() && futures.length < cap) {
+          const probe = variant(mode, bounds, urgentRear ? 0.7 : 1.3, 1, mode.mean[1], prior);
+          if (consider(probe.f)) samples.set(probe.f, probe);
+        }
+      }
+      if (round === 1 && urgentRear && frontPressure) {
+        for (const index of rankByPrior(prior.probs, MOMENTUM)) {
+          if (evaluator.exhausted() || futures.length >= cap) break;
+          const room = roomFor(index, bounds);
+          if (room < 1.8) continue;
+          const head = COMBINED[RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM > 0 ? 0 : 1];
+          const switchS = Math.max(0.35, minSwitchS);
+          const shift2 = Math.min(room, Math.abs(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM));
+          const headStrategy = lateralPrimitive(head, Math.min(shift2, Math.abs(RECOVERY_STRATEGY_CATALOG[head].lateralOffsetM)), bounds);
+          const tailStrategy = lateralPrimitive(index, shift2, bounds);
+          const f = sequenceFuture([
+            { strategy: headStrategy, startS: 0, params: { brakeScale: 0.85 } },
+            { strategy: tailStrategy, startS: switchS }
+          ], { origin: "sample", prior: prior.probs[index] });
+          if (consider(f)) samples.set(f, { f, x: [switchS, shift2, 1, 1, 0.85], index, head });
+        }
+      }
+      let attempts = 0;
+      while (evaluator.usedFutures < target && !evaluator.exhausted() && futures.length < cap && attempts++ < 2 * batch) {
+        const sample = makeSample(draw(modes2, random), heads2, bounds, random, minSwitchS, prior, urgentRear);
+        if (consider(sample.f)) samples.set(sample.f, sample);
+      }
+    }
+    if (!evaluator.usedFutures && evaluator.exhausted()) stopReason2 = "work-budget-exhausted";
+    log2("stop", null, stopReason2);
+    return { futures, stopReason: stopReason2, searchLog, evaluator, complexity, budget, guidance };
+  }
+  var ENGINE_ID, indexOf, DECEL, WAIT_LEFT, WAIT_RIGHT, COMBINED_LEFT, COMBINED_RIGHT, COMBINED, MOMENTUM, HEADS2, STRATIFIED_BATCH, MAX_ROUNDS, LEARNED_LEAD_ANCHORS, SIGMA, MIN_SIGMA, isNum4, roomFor, hundredth, physicalRisk;
+  var init_parallel_futures_search_cem = __esm({
+    "src/reinforcement/parallel-futures-search-cem.js"() {
+      init_config();
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID = "cem";
+      indexOf = (id) => RECOVERY_STRATEGY_CATALOG.findIndex((s) => s.id === id);
+      DECEL = indexOf("CONTROLLED_DECELERATION");
+      WAIT_LEFT = indexOf("STAGED_DELAYED_BYPASS_LEFT");
+      WAIT_RIGHT = indexOf("STAGED_DELAYED_BYPASS_RIGHT");
+      COMBINED_LEFT = indexOf("COMBINED_BRAKE_STEER_LEFT");
+      COMBINED_RIGHT = indexOf("COMBINED_BRAKE_STEER_RIGHT");
+      COMBINED = [COMBINED_LEFT, COMBINED_RIGHT];
+      MOMENTUM = [indexOf("VERIFIED_ESCAPE_LEFT_MOMENTUM"), indexOf("VERIFIED_ESCAPE_RIGHT_MOMENTUM")];
+      HEADS2 = [MAINTAIN_STRATEGY_INDEX, DECEL, EMERGENCY_BRAKING_STRATEGY_INDEX, WAIT_LEFT, WAIT_RIGHT, MINIMUM_RISK_STRATEGY_INDEX];
+      STRATIFIED_BATCH = { simple: 2, moderate: 5, complex: 8, extreme: 10 };
+      MAX_ROUNDS = { simple: 2, moderate: 3, complex: 4, extreme: 5 };
+      LEARNED_LEAD_ANCHORS = 3;
+      SIGMA = [0.22, 1.15, 0.23, 0.18, 0.25];
+      MIN_SIGMA = [0.06, 0.18, 0.07, 0.05, 0.08];
+      isNum4 = Number.isFinite;
+      roomFor = (index, bounds) => bounds[(RECOVERY_STRATEGY_CATALOG[index].lateralOffsetM ?? 0) < 0 ? 1 : 0];
+      hundredth = (v) => Math.round(v * 100) / 100;
+      physicalRisk = (f) => Math.max(f.rollout.cumulativeRisk, f.rollout.cvar90Risk);
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-fixed.js
+  var parallel_futures_search_fixed_exports = {};
+  __export(parallel_futures_search_fixed_exports, {
+    ENGINE_ID: () => ENGINE_ID2,
+    searchFutures: () => searchFutures2
+  });
+  function searchFutures2(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    const futures = [];
+    const searchLog = [];
+    const evaluate3 = (f) => {
+      futures.push(f);
+      evaluator.evaluate(f);
+      searchLog.push({ step: searchLog.length, op: "evaluate", candidateId: f.id, detail: f.strategy.id });
+    };
+    for (const i of rankByPrior(prior.probs)) {
+      if (evaluator.usedFutures >= budget.maxFutures) break;
+      evaluate3(catalogFuture(i, { origin: prior.source === "uniform" ? "coverage" : "rl-prior", prior: prior.probs[i] }));
+    }
+    let round = 0;
+    while (evaluator.usedFutures < budget.maxFutures && round < 6) {
+      const ranked = futures.filter((f) => f.status === "evaluated" && f.depth === 0 && Math.abs(RECOVERY_STRATEGY_CATALOG[f.strategy.index]?.lateralOffsetM ?? 0) >= 0).sort((a, b) => a.rollout.hardViolations.length - b.rollout.hardViolations.length || a.baseScore - b.baseScore);
+      let added = 0;
+      for (const base of ranked.slice(0, 3)) {
+        for (const r of REFINEMENTS) {
+          if (evaluator.usedFutures >= budget.maxFutures) break;
+          const idx = base.strategy.index;
+          if (!(idx >= 0)) continue;
+          const lateral2 = Math.abs(RECOVERY_STRATEGY_CATALOG[idx].lateralOffsetM ?? 0) > 0.2;
+          if (r.lateralDeltaM && !lateral2) continue;
+          const key3 = `${idx}:${JSON.stringify(r)}:${round}`;
+          if (futures.some((f2) => f2.note === key3)) continue;
+          const scale = 1 + 0.5 * round;
+          const spec = r.lateralDeltaM ? { lateralDeltaM: r.lateralDeltaM * scale } : r.steerScale ? { steerScale: 1 + (r.steerScale - 1) * scale } : { brakeScale: 1 + (r.brakeScale - 1) * scale };
+          const f = variantFuture(idx, spec, { parentId: base.id, depth: 1, note: key3, origin: "refine" });
+          evaluate3(f);
+          added++;
+        }
+      }
+      if (!added) break;
+      round++;
+    }
+    return { futures, stopReason: "budget-exhausted", searchLog, evaluator, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID2, REFINEMENTS;
+  var init_parallel_futures_search_fixed = __esm({
+    "src/reinforcement/parallel-futures-search-fixed.js"() {
+      init_parallel_futures_core();
+      init_emergency_contracts();
+      ENGINE_ID2 = "fixed";
+      REFINEMENTS = Object.freeze([
+        { lateralDeltaM: -0.7 },
+        { lateralDeltaM: 0.7 },
+        { steerScale: 0.85 },
+        { steerScale: 1.12 },
+        { brakeScale: 0.7 },
+        { brakeScale: 1.3 }
+      ]);
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-tree.js
+  var parallel_futures_search_tree_exports = {};
+  __export(parallel_futures_search_tree_exports, {
+    ENGINE_ID: () => ENGINE_ID3,
+    TREE_DEFAULTS: () => TREE_DEFAULTS,
+    resolveTreeConfig: () => resolveTreeConfig,
+    runTreeSearch: () => runTreeSearch,
+    searchFutures: () => searchFutures3
+  });
+  function resolveTreeConfig(config = {}) {
+    const o = config.tree ?? {};
+    return {
+      ...TREE_DEFAULTS,
+      ...o,
+      widening: { ...TREE_DEFAULTS.widening, ...o.widening ?? {} },
+      stop: { ...TREE_DEFAULTS.stop, ...o.stop ?? {} }
+    };
+  }
+  function hardCost(r) {
+    const h = r.harm;
+    return (h.vru > 0 ? 0.4 : 0) + (r.physicalOverlap ? 0.25 : 0) + (h.tanker > 0 ? 0.1 : 0) + 0.15 * Math.min(1, h.societal / 60) + 0.1 * Math.min(1, r.cumulativeRisk);
+  }
+  function intrusivenessOf(strategy) {
+    if (strategy.family === SEQUENCE_FAMILY) {
+      let m = 0;
+      for (const s of strategy.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[s.strategy.family] ?? 0.05);
+      return m;
+    }
+    return STRATEGY_INTRUSIVENESS[strategy.family] ?? 0.05;
+  }
+  function reverseGate(ws, index) {
+    if (index !== REVERSE_STRATEGY_INDEX) return null;
+    const hz = ws.hazards ?? {};
+    if (ws.ego.speed > 4.2) return "reverse-above-speed-limit";
+    if (hz.forbidReverse) return "reverse-forbidden-closing-rear-traffic";
+    const centerFree = (ws.corridors ?? []).find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+    if (!(hz.allForwardSealed || centerFree < 9)) return "reverse-requires-sealed-forward-corridor";
+    return null;
+  }
+  function roadRoom(ws, side) {
+    const road4 = ws.road ?? {};
+    if (!road4.known) return 6.5;
+    const grip = clamp4(ws.surface?.gripFactor ?? ws.ego.gripFactor ?? 1, 0.3, 1.2);
+    const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+    return Math.max(0, (side > 0 ? road4.leftMarginM : road4.rightMarginM) - curb);
+  }
+  function refinementSpecs(ws, index, rollout2) {
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const lat = base.lateralOffsetM ?? 0;
+    const lateral2 = Math.abs(lat) > 0.2;
+    const hasBrake = (base.phase1?.brake ?? 0) > 0.05 || (base.phase3?.brake ?? 0) > 0.05;
+    const room = lateral2 ? roadRoom(ws, Math.sign(lat)) : 0;
+    const lateralOk = (delta) => {
+      const target = Math.abs(lat) + delta;
+      return target >= 0.8 && target <= room + 0.35;
+    };
+    const gentle = (rollout2.stabilityRisk ?? 0) > 0.1;
+    const specs = [];
+    if (lateral2 && lateralOk(-0.7)) specs.push({ lateralDeltaM: -0.7 });
+    if (hasBrake) specs.push({ brakeScale: 1.3 });
+    if (lateral2 && gentle) specs.push({ steerScale: 0.85 });
+    if (lateral2) specs.push({ steerScale: 1.12 });
+    if (lateral2 && lateralOk(0.7)) specs.push({ lateralDeltaM: 0.7 });
+    if (lateral2 && !gentle) specs.push({ steerScale: 0.85 });
+    if (hasBrake) specs.push({ brakeScale: 0.7 });
+    return specs;
+  }
+  function trimSpec(trims, index) {
+    if (!trims) return null;
+    const base = RECOVERY_STRATEGY_CATALOG[index];
+    const sideSign = Math.sign((base.lateralOffsetM ?? 0) || (base.phase1?.steerBias ?? 0)) || 1;
+    const steerScale = clamp4(1 + 0.3 * trims[0] * sideSign, 0.7, 1.3);
+    const brakeScale = clamp4(1 + 0.4 * trims[1], 0.6, 1.4);
+    return Math.abs(steerScale - 1) < 0.03 && Math.abs(brakeScale - 1) < 0.03 ? null : { steerScale, brakeScale };
+  }
+  function searchFutures3(worldState, context = {}, config) {
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, config);
+    const gru = temporalPolicyGuidance(worldState, context);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, context, config);
+    const prior = combineProposalPrior(gru, learned, config);
+    const evaluator = createFuturesEvaluator(worldState, context, config, budget);
+    return runTreeSearch({ worldState, context, config, complexity, budget, gru, learned, prior, evaluator });
+  }
+  function runTreeSearch(P) {
+    const { worldState: ws, context, config, complexity, budget, gru, learned, prior, evaluator: ev } = P;
+    const T = resolveTreeConfig(config);
+    const fixed = Boolean(budget.fixed);
+    const probs = prior.probs;
+    const priorActive = prior.source !== "uniform";
+    const prev = Number.isInteger(context.previousStrategyIndex) && context.previousStrategyIndex >= 0 ? context.previousStrategyIndex : null;
+    const deep = isNum5(learned?.deepSearchProb) ? learned.deepSearchProb : null;
+    const perRolloutMs = budget.modeledRolloutMs;
+    const valueInPlay = Boolean(gru?.pc?.policy) && config.learning.useValue !== false;
+    const valueReserveMs = valueInPlay ? T.maxValued * config.costModel.valueMs : 0;
+    const valueSlack = valueInPlay ? config.valueWeight : 0;
+    const minSpread = config.branching.minSpread * (deep === null ? 1 : deep >= 0.6 ? 0.6 : deep <= 0.2 ? 1.2 : 1);
+    const futures = [];
+    const log2 = [];
+    const logOp = (op, f, detail) => {
+      if (log2.length >= 199 && op !== "stop") return;
+      log2.push({ step: log2.length, op, candidateId: f?.id ?? null, detail });
+    };
+    let pMax = 0;
+    let topIndex = 0;
+    for (let i = 0; i < STRATEGY_COUNT; i++) {
+      if (probs[i] > pMax) {
+        pMax = probs[i];
+        topIndex = i;
+      }
+    }
+    const penaltyOfIndex = (idx) => priorActive && idx >= 0 && idx < STRATEGY_COUNT ? selectionPriorPenalty(probs, pMax, idx, config) : 0;
+    const pt = new Float64Array(STRATEGY_COUNT);
+    {
+      let sum = 0;
+      for (let i = 0; i < STRATEGY_COUNT; i++) {
+        pt[i] = priorActive ? Math.pow(Math.max(probs[i], 1e-9), 1 / T.priorTemperature) : 1;
+        if (i === prev) pt[i] *= T.warmStartBoost;
+        sum += pt[i];
+      }
+      for (let i = 0; i < STRATEGY_COUNT; i++) pt[i] /= sum;
+    }
+    let valueMean = 0;
+    let valueRange = 0;
+    const refreshValueStats = () => {
+      let n = 0;
+      let lo = Infinity;
+      let hi = -Infinity;
+      let sum = 0;
+      for (const f of futures) {
+        if (f.status !== "evaluated" || !isNum5(f.rlValue)) continue;
+        n++;
+        sum += f.rlValue;
+        if (f.rlValue < lo) lo = f.rlValue;
+        if (f.rlValue > hi) hi = f.rlValue;
+      }
+      valueMean = n > 1 ? sum / n : 0;
+      valueRange = n > 1 ? hi - lo : 0;
+    };
+    const objective = (f, withContingency = true) => {
+      const r = f.rollout;
+      let j = f.baseScore;
+      if (f.strategy.family === SEQUENCE_FAMILY) j += intrusivenessOf(f.strategy) - SEQUENCE_INTRUSIVENESS;
+      j += penaltyOfIndex(primaryIndexOf(f.strategy));
+      if (valueRange > 1e-6 && isNum5(f.rlValue) && config.learning.selectionTerms !== false) j -= config.valueWeight * clamp4((f.rlValue - valueMean) / valueRange * 2, -1, 1);
+      if (withContingency && f.contingency && isNum5(f.contingency.expectedRisk)) {
+        j += 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+      }
+      const t = tierOf(r);
+      return t === 0 ? j : t === 1 ? 1 + j : 2 + hardCost(r) + j;
+    };
+    const pool = [];
+    for (let i = 0; i < STRATEGY_COUNT; i++) pool.push({ index: i, p: pt[i], penalty: penaltyOfIndex(i), gate: reverseGate(ws, i), done: false });
+    pool.sort((a, b) => b.p - a.p || a.index - b.index);
+    const nodes = [];
+    let created = 0;
+    let rootVisits = 0;
+    let best = null;
+    let bestJ = Infinity;
+    let bestPenalty = 0;
+    const classSeen = /* @__PURE__ */ new Set();
+    const wideK = (T.widening.base + T.widening.perComplexity * complexity.score) * (deep === null ? 1 : 1 + T.widening.deepGain * (deep - 0.5) * 2);
+    const wideningLimit = (n) => Math.ceil(wideK * Math.pow(n + 1, T.widening.exponent));
+    const poolUndone = () => pool.reduce((k, e) => k + (e.done ? 0 : 1), 0);
+    const hasSafeIncumbent = () => Boolean(ev.incumbent) && ev.incumbent.rollout.hardViolations.length === 0;
+    const canEvaluate = () => {
+      if (ev.exhausted()) return false;
+      if (fixed) return true;
+      const reserve = ev.usedFutures >= budget.minFutures && best !== null && tierOf(best.rollout) <= 1 ? valueReserveMs : 0;
+      const hcReserve = ev.state.humanContinue ? 0 : perRolloutMs;
+      return ev.modeledLatencyMs + perRolloutMs + hcReserve + reserve <= budget.workBudgetMs + 1e-9;
+    };
+    const canValue = () => ev.modeledLatencyMs + config.costModel.valueMs + (ev.state.humanContinue ? 0 : perRolloutMs) <= budget.workBudgetMs + 1e-9;
+    const refreshObjective = () => {
+      refreshValueStats();
+      best = null;
+      bestJ = Infinity;
+      for (const f of futures) {
+        if (f.status !== "evaluated") continue;
+        f.J = objective(f);
+        if (f.J < bestJ - 1e-12) {
+          bestJ = f.J;
+          best = f;
+        }
+      }
+      bestPenalty = best ? penaltyOfIndex(primaryIndexOf(best.strategy)) : 0;
+      for (const n of nodes) n.J = n.future.J;
+    };
+    const addValue = (f) => {
+      if (!valueInPlay || isNum5(f.rlValue) || !canValue()) return;
+      ev.tailValue(f, gru);
+      refreshValueStats();
+    };
+    const afterEvaluate = (f) => {
+      refreshObjective();
+      if (valueInPlay && tierOf(f.rollout) === 0 && f.J <= bestJ + T.valueMargin) {
+        let valued = 0;
+        for (const x of futures) if (x.status === "evaluated" && isNum5(x.rlValue)) valued++;
+        if (valued < T.maxValued) {
+          addValue(f);
+          if (best && !isNum5(best.rlValue)) addValue(best);
+          refreshObjective();
+        }
+      }
+    };
+    const originFor = (idx) => idx === prev ? "warm-start" : prior.source === "uniform" ? "coverage" : learned ? "learned-prior" : "rl-prior";
+    const describe2 = (f) => `${tierOf(f.rollout) === 0 ? "accepted" : tierOf(f.rollout) === 1 ? "soft-only" : "hard"} risk=${f.rollout.cumulativeRisk.toFixed(3)} spread=${f.scenarioStats.spread.toFixed(2)}`;
+    const evaluateFuture = (f, op, label) => {
+      ev.assignId(f);
+      futures.push(f);
+      ev.evaluate(f);
+      rootVisits++;
+      logOp(op, f, `${label} -> ${describe2(f)}`);
+    };
+    let prefixTried = 0;
+    let prefixFlagged = 0;
+    const tryPrune = (f, mayPrune = true) => {
+      if (fixed || !mayPrune || !hasSafeIncumbent() || prefixFlagged === 0 && prefixTried >= T.prefixProbes) return false;
+      ev.assignId(f);
+      futures.push(f);
+      const p = ev.prefix(f);
+      prefixTried++;
+      if (!p.feasible) prefixFlagged++;
+      logOp("prefix", f, `${p.reasons.join("+") || "clear"} (${p.horizonS.toFixed(2)} s)`);
+      if (ev.pruneIfDominated(f, { allowLikely: T.allowLikelyPrefix })) {
+        logOp("prune", f, f.pruneReason);
+        return true;
+      }
+      futures.pop();
+      return false;
+    };
+    for (const e of pool) {
+      if (!e.gate) continue;
+      e.done = true;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: e.p });
+      ev.markDominated(f, `infeasible-${e.gate}`);
+      futures.push(f);
+      logOp("prune", f, f.pruneReason);
+    }
+    const expandProgram = (e, score) => {
+      e.done = true;
+      created++;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: score });
+      if (tryPrune(f, ev.usedFutures + poolUndone() >= budget.minFutures)) return null;
+      if (!canEvaluate()) {
+        ev.assignId(f);
+        futures.push(f);
+        return "unaffordable";
+      }
+      ev.assignId(f);
+      logOp("propose", f, `${f.strategy.id} P=${e.p.toFixed(3)} score=${score.toFixed(3)}`);
+      evaluateFuture(f, "evaluate", f.strategy.id);
+      classSeen.add(DIRECTION_OF_INDEX[e.index]);
+      nodes.push({ index: e.index, future: f, p: e.p, N: 1, J: f.J ?? 0, children: [], mode: null, tb: null, variantsUsed: 0, variantSpecs: null });
+      afterEvaluate(f);
+      return f;
+    };
+    const branchTimes = config.branching.branchTimesS;
+    const uncertaintyBranchTime = () => complexity.minTtcS < T.earlyBranchTtcS ? branchTimes[0] : branchTimes[branchTimes.length - 1];
+    const rescueBranchTime = branchTimes[0];
+    const unsafeIncumbent = () => !best || tierOf(best.rollout) === 2;
+    const contCount = (n) => n.children.reduce((k, c) => k + (c.kind === "cont" ? 1 : 0), 0);
+    const rescueGapS = (n) => {
+      const r = n.future.rollout;
+      let first = Infinity;
+      for (const im of r.harm.impacts ?? []) first = Math.min(first, (im.step ?? 999) * (r.dt ?? 0.05));
+      return Number.isFinite(first) ? first - rescueBranchTime : 1;
+    };
+    const rescueRank = (n) => {
+      const gap = rescueGapS(n);
+      return nodes.reduce((k, m) => {
+        if (m === n || tierOf(m.future.rollout) !== 2) return k;
+        const g = rescueGapS(m);
+        return k + (g > gap + 1e-9 || Math.abs(g - gap) <= 1e-9 && m.future.J < n.future.J - 1e-12 ? 1 : 0);
+      }, 0);
+    };
+    const branchMode = (n) => {
+      if (fixed || !budget.branchingAllowed || budget.maxDepth < 2) return null;
+      if (contCount(n) >= config.branching.maxBranchesPerTrunk) return null;
+      if (tierOf(n.future.rollout) <= 1) {
+        if (n.future.scenarioStats.spread < minSpread || n.future.J > bestJ + T.branchMargin) return null;
+        return "uncertainty";
+      }
+      if (!unsafeIncumbent() || rescueGapS(n) < RESCUE_MIN_GAP_S || rescueRank(n) >= T.rescueTrunks) return null;
+      return "rescue";
+    };
+    const estimateCont = (n, c) => {
+      const rt = n.future.rollout;
+      const rc = c.future.rollout;
+      if (n.mode === "uncertainty") {
+        if (!rt._scenarioRisk || !rc._scenarioRisk || rc._scenarioRisk.length !== rt._scenarioRisk.length) return n.future.J;
+        const w = rt._scenarioWeights;
+        let exp = 0;
+        for (let s = 0; s < rt._scenarioRisk.length; s++) {
+          let m = rt._scenarioRisk[s];
+          if (rc._scenarioRisk[s] < m) m = rc._scenarioRisk[s];
+          for (const k of n.children) if (k.kind === "cont" && k.future.status === "evaluated" && k.future.rollout._scenarioRisk[s] < m) m = k.future.rollout._scenarioRisk[s];
+          exp += w[s] * m;
+        }
+        const shrink = exp / Math.max(rt.cumulativeRisk, 1e-6);
+        return objective(n.future, false) + 0.5 * (exp - rt.cumulativeRisk) + 0.5 * (rt.cvar90Risk * shrink - rt.cvar90Risk) + Math.max(0, intrusivenessOf(c.future.strategy) - intrusivenessOf(n.future.strategy));
+      }
+      const pi = Math.min(0.5, rescueProbability(rescueGapS(n)) * (c.future.strategy.family === "brake" ? 2.5 : 0.8));
+      return pi * Math.min(0.35, n.future.J) + (1 - pi) * n.future.J;
+    };
+    const incumbentUnsatisfied = () => best !== null && tierOf(best.rollout) === 0 && riskPartOf(best.rollout) > budget.satisficeRisk;
+    const ensureVariantSpecs = (n) => {
+      if (n.variantSpecs !== null) return n.variantSpecs;
+      n.variantSpecs = [];
+      const trim = priorActive && n.index === topIndex ? trimSpec(gru?.trims, n.index) : null;
+      if (trim) n.variantSpecs.push({ ...trim, rlTrim: true });
+      for (const s of refinementSpecs(ws, n.index, n.future.rollout)) n.variantSpecs.push(s);
+      return n.variantSpecs;
+    };
+    const refinable = (n, forced) => {
+      if (n.variantsUsed >= (fixed || forced ? 99 : T.maxVariantsPerNode)) return false;
+      const t = tierOf(n.future.rollout);
+      let wanted = fixed || forced;
+      if (!wanted && t === 0 && incumbentUnsatisfied()) {
+        wanted = n.future.J - T.variantPotential * riskPartOf(n.future.rollout) <= bestJ + T.variantMargin;
+      }
+      if (!wanted && t > 0) wanted = n.future.J <= bestJ + 0.02;
+      return wanted && ensureVariantSpecs(n).length > 0;
+    };
+    const bestChild = (n, forced) => {
+      let out = null;
+      const mode = branchMode(n);
+      if (mode) {
+        n.mode = mode;
+        if (n.tb === null) n.tb = mode === "uncertainty" ? uncertaintyBranchTime() : rescueBranchTime;
+        const used = /* @__PURE__ */ new Set();
+        for (const c of n.children) if (c.kind === "cont") used.add(c.index);
+        for (const c of nodes) {
+          if (c === n || c.index === n.index || used.has(c.index) || c.index === REVERSE_STRATEGY_INDEX) continue;
+          if (mode === "uncertainty" && tierOf(c.future.rollout) === 2) continue;
+          const j = estimateCont(n, c);
+          if (!out || j < out.j - 1e-12) out = { kind: "cont", index: c.index, j, node: n };
+        }
+      }
+      if (refinable(n, forced)) {
+        const j = n.future.J - T.variantGain;
+        if (!out || j < out.j - 1e-12) out = { kind: "variant", spec: n.variantSpecs[0], j, node: n };
+      }
+      return out;
+    };
+    const annotateGroup = (n) => {
+      const kids = n.children.filter((k) => k.kind === "cont" && k.future.status === "evaluated").map((k) => k.future);
+      const first = annotateContingency([n.future, ...kids]);
+      if (!first) return;
+      const used = new Set(first.chooser.filter((id) => id !== null));
+      const retained = kids.filter((k) => used.has(k.id));
+      for (const k of kids) if (!used.has(k.id)) k.contingency = null;
+      if (retained.length === kids.length) return;
+      if (retained.length === 0) n.future.contingency = null;
+      else annotateContingency([n.future, ...retained]);
+    };
+    const expandChild = (n, child, score) => {
+      let f;
+      if (child.kind === "cont") {
+        [f] = branchFutures(n.future, n.tb, [child.index], { origin: n.mode === "uncertainty" ? "branch" : "tree-expansion", prior: probs[child.index], priority: score });
+        if (!f) {
+          n.children.push({ kind: "cont", index: child.index, future: { status: "pruned" } });
+          return null;
+        }
+      } else {
+        const { rlTrim, ...params } = n.variantSpecs.shift();
+        n.variantsUsed++;
+        f = variantFuture(n.index, params, { parentId: n.future.id, depth: (n.future.depth ?? 0) + 1, origin: rlTrim ? "rl-trim" : "refine", prior: probs[n.index], priority: score });
+      }
+      const entry2 = { kind: child.kind, index: child.index ?? n.index, future: f };
+      if (tryPrune(f)) {
+        n.children.push(entry2);
+        return null;
+      }
+      if (!canEvaluate()) {
+        ev.assignId(f);
+        futures.push(f);
+        return "unaffordable";
+      }
+      ev.assignId(f);
+      logOp("propose", f, `${child.kind} ${f.strategy.id} est=${child.j.toFixed(3)} score=${score.toFixed(3)}`);
+      evaluateFuture(f, child.kind === "cont" ? "branch" : "refine", f.strategy.id);
+      n.N++;
+      n.children.push(entry2);
+      if (child.kind === "cont" && n.mode === "uncertainty") annotateGroup(n);
+      afterEvaluate(f);
+      return f;
+    };
+    const newProgramEstimate = (e) => {
+      if (!best) return 0;
+      const t = tierOf(best.rollout);
+      if (t === 0) {
+        const optimism = clamp4(T.fpuSlope * (riskPartOf(best.rollout) - budget.satisficeRisk), -T.fpuAccepted, T.fpuMax);
+        return bestJ + (e.penalty - bestPenalty) - optimism;
+      }
+      return bestJ - (t === 1 ? T.fpuSoft : T.fpuHard);
+    };
+    const selectSlot = (forced) => {
+      const sqrtN = Math.sqrt(rootVisits + 1);
+      let slot = null;
+      let bestScore = -Infinity;
+      const allowed = Math.max(1, wideningLimit(rootVisits) - created);
+      let taken = 0;
+      for (const e of pool) {
+        if (e.done) continue;
+        if (taken++ >= allowed) break;
+        const s = -newProgramEstimate(e) + T.cPuct * e.p * sqrtN + (classSeen.has(DIRECTION_OF_INDEX[e.index]) ? 0 : T.diversityBonus);
+        if (s > bestScore + 1e-12) {
+          bestScore = s;
+          slot = { type: "new", entry: e, score: s };
+        }
+      }
+      for (const n of nodes) {
+        const c = bestChild(n, forced);
+        if (!c) continue;
+        const s = -c.j + T.cPuct * n.p * T.childShare * sqrtN / (1 + n.N);
+        if (s > bestScore + 1e-12) {
+          bestScore = s;
+          slot = { type: "child", node: n, child: c, score: s };
+        }
+      }
+      return slot;
+    };
+    const programBound = (e) => (STRATEGY_INTRUSIVENESS[RECOVERY_STRATEGY_CATALOG[e.index].family] ?? 0.05) + e.penalty - (e.index === prev ? CONTINUITY_CREDIT : 0) - valueSlack;
+    const dominated = (e) => programBound(e) >= bestJ + valueSlack + T.boundMargin;
+    const heuristicFloor = deep === null ? budget.initialFutures : clamp4(Math.round(budget.initialFutures * (0.6 + 0.8 * deep)), budget.minFutures, budget.maxFutures);
+    const deepNeed = () => deep !== null && deep >= 0.6 && ev.usedFutures < heuristicFloor;
+    const stopCheck = () => {
+      const used = ev.usedFutures;
+      if (used < budget.minFutures || !best || tierOf(best.rollout) !== 0) return null;
+      const r = best.rollout;
+      const riskPart = riskPartOf(r);
+      const certain = best.scenarioStats.spread < minSpread;
+      const structural = nodes.some((n) => branchMode(n) !== null);
+      const label = complexity.level === "simple" && riskPart <= budget.satisficeRisk ? "trivial-safe" : "tree-converged";
+      let allBounded = true;
+      for (const e of pool) {
+        if (!e.done && !dominated(e)) {
+          allBounded = false;
+          break;
+        }
+      }
+      if (allBounded && !structural && !nodes.some((n) => refinable(n, deepNeed()))) {
+        return { reason: label, detail: `bound: ${poolUndone()} unexpanded programs cannot beat J=${bestJ.toFixed(3)}` };
+      }
+      if (used < heuristicFloor) return null;
+      if (riskPart <= T.stop.floorRisk && certain) return { reason: label, detail: `risk floor ${riskPart.toFixed(4)}` };
+      if (!certain && structural) return null;
+      if (r.cumulativeRisk <= budget.satisficeRisk * T.stop.cumMult && r.cvar90Risk <= budget.satisficeRisk * T.stop.cvarMult) {
+        return { reason: label, detail: `satisficed: risk ${r.cumulativeRisk.toFixed(3)} <= ${(budget.satisficeRisk * T.stop.cumMult).toFixed(3)}` };
+      }
+      return null;
+    };
+    let stopReason2 = null;
+    let stopDetail = "";
+    for (let iter = 0; iter < T.maxIterations; iter++) {
+      if (!canEvaluate()) {
+        stopReason2 = ev.usedFutures >= budget.maxFutures ? "budget-exhausted" : "work-budget-exhausted";
+        break;
+      }
+      if (!fixed) {
+        const s = stopCheck();
+        if (s) {
+          stopReason2 = s.reason;
+          stopDetail = s.detail;
+          break;
+        }
+      }
+      const slot = selectSlot(ev.usedFutures < budget.minFutures || deepNeed());
+      if (!slot) {
+        stopReason2 = ev.usedFutures > 0 ? "tree-converged" : "no-candidates";
+        stopDetail = "no expandable child left";
+        break;
+      }
+      const res = slot.type === "new" ? expandProgram(slot.entry, slot.score) : expandChild(slot.node, slot.child, slot.score);
+      if (res === "unaffordable") {
+        stopReason2 = "work-budget-exhausted";
+        break;
+      }
+    }
+    if (stopReason2 === null) stopReason2 = "max-iterations";
+    if (valueInPlay && best && tierOf(best.rollout) <= 1) {
+      const bestTier = tierOf(best.rollout);
+      const ranked = futures.filter((f) => f.status === "evaluated" && tierOf(f.rollout) === bestTier).sort((a, b) => a.J - b.J);
+      for (const f of ranked.slice(0, T.maxValued)) addValue(f);
+      refreshObjective();
+    }
+    const incumbentSafe = best !== null && tierOf(best.rollout) === 0;
+    for (const e of pool) {
+      if (e.done) continue;
+      const f = catalogFuture(e.index, { origin: originFor(e.index), prior: probs[e.index], priority: e.p });
+      if (!fixed && incumbentSafe && dominated(e)) {
+        ev.markDominated(f, `selection-bound: lower bound ${(programBound(e) + valueSlack).toFixed(3)} >= incumbent ${bestJ.toFixed(3)}`);
+        logOp("prune", f, f.pruneReason);
+      } else {
+        ev.assignId(f);
+      }
+      futures.push(f);
+    }
+    if (futures.length > MAX_FUTURES_LISTED) {
+      const dropped = new Set(
+        futures.filter((f) => f.status !== "evaluated").sort((a, b) => (b.prior ?? 0) - (a.prior ?? 0)).slice(Math.max(0, MAX_FUTURES_LISTED - ev.usedFutures))
+      );
+      for (let i = futures.length - 1; i >= 0; i--) if (dropped.has(futures[i])) futures.splice(i, 1);
+    }
+    logOp("stop", best, `${stopReason2}${stopDetail ? ` (${stopDetail})` : ""}; ${ev.usedFutures} evaluated, modelled ${ev.modeledLatencyMs.toFixed(2)} ms`);
+    return { futures, stopReason: stopReason2, searchLog: log2, evaluator: ev, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID3, isNum5, clamp4, SEQUENCE_INTRUSIVENESS, CONTINUITY_CREDIT, MAX_FUTURES_LISTED, RESCUE_MIN_GAP_S, rescueProbability, TREE_DEFAULTS, tierOf, riskPartOf, primaryIndexOf;
+  var init_parallel_futures_search_tree = __esm({
+    "src/reinforcement/parallel-futures-search-tree.js"() {
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID3 = "tree";
+      isNum5 = Number.isFinite;
+      clamp4 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+      SEQUENCE_INTRUSIVENESS = STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05;
+      CONTINUITY_CREDIT = 0.04;
+      MAX_FUTURES_LISTED = 40;
+      RESCUE_MIN_GAP_S = 0.3;
+      rescueProbability = (gapS) => gapS >= 0.8 ? 0.084 : gapS >= RESCUE_MIN_GAP_S ? 0.02 : 0;
+      TREE_DEFAULTS = Object.freeze({
+        cPuct: 0.2,
+        priorTemperature: 2,
+        warmStartBoost: 2,
+        widening: Object.freeze({ base: 2, perComplexity: 6, exponent: 0.5, deepGain: 0.5 }),
+        fpuAccepted: 0.03,
+        fpuSlope: 0.6,
+        fpuMax: 0.4,
+        fpuSoft: 0.5,
+        fpuHard: 1,
+        childShare: 0.3,
+        variantGain: 0.01,
+        variantMargin: 0.08,
+        variantPotential: 0,
+        maxVariantsPerNode: 3,
+        branchMargin: 0.25,
+        rescueTrunks: 2,
+        earlyBranchTtcS: 1.6,
+        allowLikelyPrefix: true,
+        prefixProbes: 3,
+        maxValued: 5,
+        valueMargin: 0.2,
+        boundMargin: 0,
+        diversityBonus: 0.08,
+        stop: Object.freeze({ floorRisk: 0.012, cumMult: 1, cvarMult: 2 }),
+        maxIterations: 120
+      });
+      tierOf = (r) => r.hardViolations.length ? 2 : r.softViolations.length ? 1 : 0;
+      riskPartOf = (r) => 0.5 * r.cumulativeRisk + 0.5 * r.cvar90Risk;
+      primaryIndexOf = (strategy) => strategy.family === SEQUENCE_FAMILY ? strategy.primaryIndex : strategy.variantOf ?? strategy.index;
+    }
+  });
+
+  // src/reinforcement/parallel-futures-search-voi.js
+  var parallel_futures_search_voi_exports = {};
+  __export(parallel_futures_search_voi_exports, {
+    ENGINE_ID: () => ENGINE_ID4,
+    searchFutures: () => searchFutures4
+  });
+  function laplaceLower(c, m, b) {
+    const d = c - m;
+    return d <= 0 ? 0.5 * b * Math.exp(d / b) : d + 0.5 * b * Math.exp(-d / b);
+  }
+  function truncatedImprovement(a, f, m, b) {
+    return a > f ? Math.max(0, laplaceLower(a, m, b) - laplaceLower(f, m, b)) : 0;
+  }
+  function intrusivenessOf2(s) {
+    if (s.family !== SEQUENCE_FAMILY) return STRATEGY_INTRUSIVENESS[s.family] ?? 0.05;
+    let m = 0;
+    for (const seg of s.segments) m = Math.max(m, STRATEGY_INTRUSIVENESS[seg.strategy.family] ?? 0.05);
+    return m;
+  }
+  function sequenceAdjustOf(s) {
+    return s.family === SEQUENCE_FAMILY ? intrusivenessOf2(s) - (STRATEGY_INTRUSIVENESS[SEQUENCE_FAMILY] ?? 0.05) : 0;
+  }
+  function speedDropOf(s) {
+    const last = s.family === SEQUENCE_FAMILY ? s.segments[s.segments.length - 1].strategy : s;
+    if (last.family === "brake" || last.family === "reverse") return 1;
+    if (last.family === "minimum-risk") return 0.8;
+    const sf = last.phase3?.speedFactor;
+    return isNum6(sf) ? clamp5(1 - sf, 0, 1) : 0;
+  }
+  function priorIndexOf(s) {
+    return s.family === SEQUENCE_FAMILY ? s.primaryIndex : s.variantOf ?? s.index;
+  }
+  function verdictOf(f) {
+    const r = f.rollout;
+    if (r.hardViolations.length) return `rejected:${r.hardViolations[0]}`;
+    if (!r.accepted) return `soft:${r.softViolations[0] ?? "violation"}`;
+    return (f.scenarioStats?.spread ?? 0) >= 0.25 ? "accepted-uncertain" : "accepted";
+  }
+  function fin4(v, d = 0) {
+    return isNum6(v) ? v : d;
+  }
+  function specKey(idx, sp) {
+    return `v${idx}:${sp.lat.toFixed(2)}:${sp.steer.toFixed(3)}:${sp.brake.toFixed(3)}`;
+  }
+  function searchFutures4(worldState, context = {}, config = null) {
+    const cfg = config ?? resolvePfConfig();
+    const ctx = context ?? {};
+    const complexity = assessSituationComplexity(worldState);
+    const budget = computeExplorationBudget(complexity, worldState, cfg);
+    const gru = temporalPolicyGuidance(worldState, ctx);
+    const learned = futuresPriorGuidance(worldState, complexity, gru, ctx, cfg);
+    const prior = combineProposalPrior(gru, learned, cfg);
+    const evaluator = createFuturesEvaluator(worldState, ctx, cfg, budget);
+    const search = new VoiSearch(worldState, ctx, cfg, complexity, budget, { gru, learned, prior }, evaluator);
+    const stopReason2 = search.run();
+    const futures = search.traceFutures();
+    return { futures, stopReason: stopReason2, searchLog: search.log, evaluator, complexity, budget, guidance: { gru, learned, prior } };
+  }
+  var ENGINE_ID4, CATALOG, DECEL_INDEX, BRAKE_INDEX, HARD_PENALTY, SOFT_PENALTY, BATCH_BONUS, PROMISING_MARGIN, CLAMP_INFEASIBLE, REFINEMENT_EFFECT, SEQUENCE_FREE_RATE, SEQUENCE_ALL_HARD_FACTOR, GEOMETRIC_VIOLATIONS, BRANCH_FREE_RATE, CLASS_SCALE, CLASS_EVIDENCE_LOGIT, PRIOR_FREE_LOGIT, VOI_COST_FACTOR, SATISFICE_VOI_FACTOR, MAX_STAKES, MAX_TRACE_FUTURES, MAX_LOG, MAX_ITERATIONS, SEQUENCE_TAILS, isNum6, clamp5, sigmoid4, logit, fmt, INDEX_META, VoiSearch;
+  var init_parallel_futures_search_voi = __esm({
+    "src/reinforcement/parallel-futures-search-voi.js"() {
+      init_emergency_contracts();
+      init_emergency_decision_candidates();
+      init_parallel_futures_core();
+      ENGINE_ID4 = "voi";
+      CATALOG = RECOVERY_STRATEGY_CATALOG;
+      DECEL_INDEX = CATALOG.findIndex((s) => s.id === "CONTROLLED_DECELERATION");
+      BRAKE_INDEX = EMERGENCY_BRAKING_STRATEGY_INDEX;
+      HARD_PENALTY = 2;
+      SOFT_PENALTY = 0.5;
+      BATCH_BONUS = 0.05;
+      PROMISING_MARGIN = 0.2;
+      CLAMP_INFEASIBLE = 0.62;
+      REFINEMENT_EFFECT = Object.freeze({
+        "lat-": Object.freeze({ mu: 5e-3, b: 0.06, repair: 0.01, breaks: 0.04 }),
+        "lat+": Object.freeze({ mu: 0.03, b: 0.04, repair: 6e-3, breaks: 0.08 }),
+        "brake+": Object.freeze({ mu: 0, b: 0.021, repair: 3e-3, breaks: 0.03 }),
+        "brake-": Object.freeze({ mu: 3e-3, b: 0.018, repair: 2e-3, breaks: 0.04 }),
+        "steer+brake+": Object.freeze({ mu: 0, b: 0.018, repair: 2e-3, breaks: 0.03 }),
+        "steer-": Object.freeze({ mu: 0, b: 9e-3, repair: 2e-3, breaks: 0.03 }),
+        "steer+": Object.freeze({ mu: 3e-3, b: 5e-3, repair: 1e-3, breaks: 0.03 }),
+        trim: Object.freeze({ mu: 0, b: 0.02, repair: 3e-3, breaks: 0.04 }),
+        step2: Object.freeze({ mu: -5e-3, b: 0.02, repair: 5e-3, breaks: 0.05 })
+      });
+      SEQUENCE_FREE_RATE = Object.freeze({
+        FF: 0.92,
+        FH: 0.27,
+        FU: 0.43,
+        HF: 0.45,
+        HH: 0.07,
+        HU: 0.02,
+        UF: 0.5,
+        UH: 0.05,
+        UU: 0.3
+      });
+      SEQUENCE_ALL_HARD_FACTOR = 0.1;
+      GEOMETRIC_VIOLATIONS = /* @__PURE__ */ new Set(["leaves-drivable-road", "static-impact", "infeasible-strategy"]);
+      BRANCH_FREE_RATE = Object.freeze({ free: 0.8, hard: 0.03 });
+      CLASS_SCALE = 0.13;
+      CLASS_EVIDENCE_LOGIT = 2;
+      PRIOR_FREE_LOGIT = 0.2;
+      VOI_COST_FACTOR = 0.15;
+      SATISFICE_VOI_FACTOR = 0.25;
+      MAX_STAKES = 4;
+      MAX_TRACE_FUTURES = 40;
+      MAX_LOG = 200;
+      MAX_ITERATIONS = 240;
+      SEQUENCE_TAILS = Object.freeze({ left: Object.freeze([5, 3]), right: Object.freeze([6, 4]) });
+      isNum6 = Number.isFinite;
+      clamp5 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+      sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
+      logit = (p) => Math.log(p / (1 - p));
+      fmt = (v, d = 3) => isNum6(v) ? v.toFixed(d) : "-";
+      INDEX_META = Object.freeze(
+        CATALOG.map((s) => {
+          const lat = s.lateralOffsetM ?? 0;
+          return Object.freeze({
+            lateral: Math.abs(lat) > 0.2,
+            brakes: (s.phase1?.brake ?? 0) > 0.05 || (s.phase2?.brake ?? 0) > 0.05 || (s.phase3?.brake ?? 0) > 0.05
+          });
+        })
+      );
+      VoiSearch = class {
+        constructor(ws, context, cfg, complexity, budget, guidance, evaluator) {
+          this.ws = ws;
+          this.cfg = cfg;
+          this.cx = complexity;
+          this.budget = budget;
+          this.gru = guidance.gru;
+          this.learned = guidance.learned;
+          this.ev = evaluator;
+          const probs = guidance.prior.probs;
+          this.probs = probs;
+          this.priorActive = guidance.prior.source !== "uniform";
+          let pMax = 0;
+          for (let i = 0; i < probs.length; i++) if (probs[i] > pMax) pMax = probs[i];
+          this.pMax = pMax;
+          this.priorOrigin = guidance.prior.source === "gru-ppo" ? "rl-prior" : this.priorActive ? "learned-prior" : "coverage";
+          this.useValue = cfg.learning.useValue !== false && Boolean(guidance.gru?.pc?.policy);
+          this.dsp = cfg.learning.useDepthHead !== false && isNum6(guidance.learned?.deepSearchProb) ? guidance.learned.deepSearchProb : null;
+          const prev = context.previousStrategyIndex;
+          this.prevIndex = Number.isInteger(prev) && prev >= 0 && prev < STRATEGY_COUNT ? prev : null;
+          this.perRollout = budget.modeledRolloutMs;
+          this.speedTerm = ws.ego.speed > 5;
+          const road4 = ws.road ?? {};
+          const grip = clamp5(ws.surface?.gripFactor ?? ws.ego.gripFactor ?? 1, 0.3, 1.2);
+          const curb = 1.18 + 0.9 * Math.max(0, 1 - Math.min(1, grip));
+          this.leftClamp = road4.known ? Math.max(0.35, road4.leftMarginM - curb) : 6.5;
+          this.rightClamp = road4.known ? Math.max(0.35, road4.rightMarginM - curb) : 6.5;
+          const hz = ws.hazards ?? {};
+          const centerFree = (ws.corridors ?? []).find((c) => c.id === "CENTER")?.freeDistanceM ?? 99;
+          this.reverseInfeasible = ws.ego.speed > 4.2 || Boolean(hz.forbidReverse) || !(hz.allForwardSealed || centerFree < 9);
+          const reach = Math.max(0, ws.ego.speed) * 0.6 + 6;
+          this.mappedUnknownRoad = !road4.known && (ws.map?.roads?.length ?? 0) > 0;
+          this.staticNearby = false;
+          for (const st of ws.map?.statics ?? ws.staticObstacles ?? []) {
+            if (Math.hypot(fin4(st.x) - ws.ego.x, fin4(st.z) - ws.ego.z) <= reach + fin4(st.halfExtent, 4)) {
+              this.staticNearby = true;
+              break;
+            }
+          }
+          this.trackNearby = false;
+          for (const q of ws.participants ?? []) {
+            if (fin4(q.confidence) < 0.6 || fin4(q.positionStdM, 1) > 0.8 || q.observed === false) continue;
+            if (Math.hypot(fin4(q.relForwardM), fin4(q.relRightM)) <= reach + 0.6 * Math.abs(fin4(q.speed)) + 4) {
+              this.trackNearby = true;
+              break;
+            }
+          }
+          const costScale = clamp5(this.perRollout / 0.5, 0.6, 1.8);
+          const dspFactor = this.dsp === null ? 1 : 1.6 - 1.2 * this.dsp;
+          this.tau = VOI_COST_FACTOR * budget.satisficeRisk * costScale * dspFactor;
+          this.shrink = clamp5(1 - 0.35 * complexity.uncertainty - 0.25 * complexity.modeAmbiguity, 0.45, 1);
+          this.maxTrunks = this.dsp !== null && this.dsp >= 0.6 ? 2 : complexity.level === "extreme" ? 2 : 1;
+          this.proposals = [];
+          this.pool = [];
+          this.evaluated = [];
+          this.futures = [];
+          this.keys = /* @__PURE__ */ new Set();
+          this.catalog = new Array(STRATEGY_COUNT);
+          this.initialBatch = [];
+          this.log = [];
+          this.seq = 0;
+          this.classStats = /* @__PURE__ */ new Map();
+          this.inc = null;
+          this.incKey = Infinity;
+          this.incHard = false;
+          this.incAccepted = false;
+          this.nEval = 0;
+          this.nFree = 0;
+          this.meanRiskFree = 0;
+          this.incRiskPart = 1;
+          this._pred = new Float64Array(3);
+          this.hardMean = HARD_PENALTY + 1;
+          this.hardSd = 0.2;
+          this.vMean = 0;
+          this.vRange = 0;
+          this.maxEi = 0;
+          this.valueCalls = 0;
+          this.branchedTrunks = 0;
+          this.sequencesProposed = false;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Bookkeeping
+        // ------------------------------------------------------------------------------------------
+        logOp(op, candidateId, detail) {
+          if (this.log.length < MAX_LOG) this.log.push({ step: this.log.length, op, candidateId: candidateId ?? null, detail });
+        }
+        get used() {
+          return this.ev.usedFutures;
+        }
+        canAfford(ms) {
+          return this.ev.modeledLatencyMs + ms + this.perRollout <= this.budget.workBudgetMs + 1e-9;
+        }
+        clampLossOf(lat) {
+          if (!(Math.abs(lat) > 0.2)) return 0;
+          const t = clamp5(lat, -this.rightClamp, this.leftClamp);
+          return clamp5(1 - Math.abs(t) / Math.abs(lat), 0, 1);
+        }
+        gateOf(s) {
+          if (s.family === "reverse" && this.reverseInfeasible) return "gate-reverse-infeasible";
+          let loss = this.clampLossOf(s.lateralOffsetM ?? 0);
+          if (s.family === SEQUENCE_FAMILY) for (const seg of s.segments) loss = Math.max(loss, this.clampLossOf(seg.strategy.lateralOffsetM ?? 0));
+          return loss > CLAMP_INFEASIBLE ? "gate-lateral-target-clamped-by-road" : null;
+        }
+        priorAdjOf(idx) {
+          if (!this.priorActive || !(idx >= 0 && idx < STRATEGY_COUNT)) return 0;
+          return selectionPriorPenalty(this.probs, this.pMax, idx, this.cfg);
+        }
+        /**
+         * Expected selection key of a program apart from its predicted risk: intrusiveness, lateral and speed
+         * terms, continuity with the committed plan and the prior term of the selection.
+         */
+        baseKeyOf(s) {
+          let base = intrusivenessOf2(s) + 8e-3 * Math.min(1, Math.abs(s.lateralOffsetM ?? 0) / 5);
+          if (this.speedTerm) base += 0.016 * speedDropOf(s);
+          const prev = this.prevIndex;
+          if (prev !== null) {
+            const si = s.index;
+            const vo = s.variantOf ?? null;
+            if (si === prev || vo === prev) base -= 0.04;
+            else {
+              const a = CATALOG[prev].lateralOffsetM ?? 0;
+              const b = s.family === "maintain" ? 0 : CATALOG[vo ?? si]?.lateralOffsetM ?? 0;
+              if (a * b < 0) base += 0.03;
+            }
+          }
+          return base + this.priorAdjOf(priorIndexOf(s));
+        }
+        addProposal(f, kind, extra = {}) {
+          const base = this.baseKeyOf(f.strategy);
+          const p = {
+            f,
+            kind,
+            seq: this.seq++,
+            key: null,
+            idx: extra.idx ?? priorIndexOf(f.strategy),
+            cls: directionClass(f.strategy),
+            prior: isNum6(f.prior) ? f.prior : 1 / STRATEGY_COUNT,
+            base,
+            // Lowest key reachable with zero predicted risk (VOI improvement bound).
+            floor: base - 6e-3 - (this.useValue ? this.cfg.valueWeight : 0),
+            gate: this.gateOf(f.strategy),
+            parent: extra.parent ?? null,
+            components: extra.components ?? null,
+            spec: extra.spec ?? null,
+            effect: extra.effect ?? null,
+            round: extra.round ?? 0,
+            bonus: 0,
+            twin: null,
+            children: null,
+            ei: null,
+            q: null,
+            evaluated: false,
+            hard: false,
+            riskPart: 0,
+            refined: false,
+            branched: false,
+            rechecked: false
+          };
+          this.proposals.push(p);
+          this.pool.push(p);
+          return p;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Proposals
+        // ------------------------------------------------------------------------------------------
+        proposeInitial() {
+          const probs = this.probs;
+          for (let i = 0; i < STRATEGY_COUNT; i++) {
+            this.keys.add(`c${i}`);
+            this.catalog[i] = this.addProposal(catalogFuture(i, { origin: this.priorOrigin, prior: probs[i] }), "catalog", { idx: i });
+          }
+          const ranked = rankByPrior(probs);
+          const n0 = Math.max(1, this.budget.initialFutures);
+          const batch = [];
+          const take = (p, origin) => {
+            if (!p || p.gate || batch.includes(p) || batch.length >= n0) return;
+            p.f.origin = origin;
+            batch.push(p);
+          };
+          if (this.prevIndex !== null) take(this.catalog[this.prevIndex], "warm-start");
+          if (this.priorActive) take(this.catalog[ranked[0]], this.priorOrigin);
+          const trim = this.proposeTrim();
+          const covered = new Set(batch.map((p) => p.cls));
+          const coverage = [];
+          for (const i of coverageIndices(this.ws, probs)) {
+            let pick = this.catalog[i];
+            if (pick.gate) {
+              pick = null;
+              for (const j of ranked) {
+                if (DIRECTION_OF_INDEX[j] === DIRECTION_OF_INDEX[i] && !this.catalog[j].gate) {
+                  pick = this.catalog[j];
+                  break;
+                }
+              }
+            }
+            if (pick) coverage.push(pick);
+          }
+          for (const p of coverage) if (!covered.has(p.cls)) take(p, "coverage");
+          if (trim) take(trim, "rl-trim");
+          for (const p of coverage) take(p, "coverage");
+          for (const i of ranked) take(this.catalog[i], this.priorOrigin);
+          this.initialBatch = batch;
+          for (const p of this.initialBatch) p.bonus = BATCH_BONUS;
+          for (const p of this.catalog) if (!this.initialBatch.includes(p)) p.f.origin = this.priorOrigin;
+          this.logOp(
+            "propose",
+            null,
+            `batch ${this.initialBatch.map((p) => p.f.strategy.id).join(",")} | ${STRATEGY_COUNT} catalogue programs, prior=${this.priorActive ? this.priorOrigin : "uniform"}`
+          );
+        }
+        /** The actor-critic's own continuous action (trims) applied to its preferred program. */
+        proposeTrim() {
+          const g = this.gru;
+          if (this.cfg.learning.useRlPrior === false || !g?.available || !g.trims || !Number.isInteger(g.topIndex)) return null;
+          const idx = g.topIndex;
+          if (idx === MAINTAIN_STRATEGY_INDEX || idx === REVERSE_STRATEGY_INDEX) return null;
+          const base = CATALOG[idx];
+          const side = Math.sign((base.lateralOffsetM ?? 0) || (base.phase1?.steerBias ?? 0));
+          const steerScale = clamp5(1 + 0.3 * fin4(g.trims[0]) * side, 0.7, 1.3);
+          const brakeScale = clamp5(1 + 0.4 * fin4(g.trims[1]), 0.6, 1.4);
+          if (Math.abs(steerScale - 1) < 1e-3 && Math.abs(brakeScale - 1) < 1e-3) return null;
+          const spec = { lat: 0, steer: steerScale, brake: brakeScale };
+          const key3 = specKey(idx, spec);
+          if (this.keys.has(key3)) return null;
+          this.keys.add(key3);
+          const f = variantFuture(idx, { steerScale, brakeScale }, { origin: "rl-trim", prior: this.probs[idx] });
+          const p = this.addProposal(f, "trim", { idx, spec, effect: "trim" });
+          p.twin = this.catalog[idx];
+          return p;
+        }
+        /** Local refinements around an evaluated program (lateral target, steering and braking scales). */
+        proposeRefinements(base) {
+          base.refined = true;
+          const idx = base.idx;
+          if (base.kind === "sequence" || base.kind === "branch" || !(idx >= 0) || idx === REVERSE_STRATEGY_INDEX) return 0;
+          const depth = (base.f.depth ?? 0) + 1;
+          if (depth > this.budget.maxDepth) return 0;
+          const meta = INDEX_META[idx];
+          const s0 = base.spec ?? { lat: 0, steer: 1, brake: 1 };
+          const specs = [];
+          if (base.kind === "variant" && base.parent) {
+            const ps = base.parent.spec ?? { lat: 0, steer: 1, brake: 1 };
+            if (base.key < base.parent.key) {
+              specs.push({ lat: s0.lat + (s0.lat - ps.lat), steer: s0.steer * (s0.steer / ps.steer), brake: s0.brake * (s0.brake / ps.brake), effect: "step2" });
+            }
+          } else {
+            if (meta.lateral) {
+              specs.push({ lat: s0.lat - 0.7, steer: s0.steer, brake: s0.brake, effect: "lat-" });
+              specs.push({ lat: s0.lat + 0.7, steer: s0.steer, brake: s0.brake, effect: "lat+" });
+              if (meta.brakes) specs.push({ lat: s0.lat, steer: s0.steer * 1.22, brake: s0.brake * 1.25, effect: "steer+brake+" });
+              specs.push({ lat: s0.lat, steer: s0.steer * 0.85, brake: s0.brake, effect: "steer-" });
+              specs.push({ lat: s0.lat, steer: s0.steer * 1.12, brake: s0.brake, effect: "steer+" });
+            }
+            if (meta.brakes) {
+              specs.push({ lat: s0.lat, steer: s0.steer, brake: s0.brake * 1.3, effect: "brake+" });
+              specs.push({ lat: s0.lat, steer: s0.steer, brake: s0.brake * 0.7, effect: "brake-" });
+            }
+          }
+          let added = 0;
+          for (const sp of specs) {
+            sp.steer = clamp5(sp.steer, 0.6, 1.5);
+            sp.brake = clamp5(sp.brake, 0.5, 1.6);
+            if (!meta.lateral) sp.lat = 0;
+            const key3 = specKey(idx, sp);
+            if (this.keys.has(key3) || key3 === specKey(idx, { lat: 0, steer: 1, brake: 1 })) continue;
+            this.keys.add(key3);
+            const f = variantFuture(
+              idx,
+              { lateralDeltaM: sp.lat, steerScale: sp.steer, brakeScale: sp.brake },
+              { origin: "refine", parentId: base.f.id, depth, prior: this.probs[idx], note: key3 }
+            );
+            this.addProposal(f, "variant", { idx, parent: base, spec: sp, effect: sp.effect, round: base.round + 1 });
+            added++;
+          }
+          if (added) this.logOp("refine", base.f.id, `${added} local refinements of ${base.f.strategy.id}`);
+          return added;
+        }
+        /** Lateral side preference: evaluated lateral outcomes first, otherwise free corridor distance. */
+        sideOrder() {
+          const sides = [];
+          for (const side of ["left", "right"]) {
+            let best = null;
+            for (const p of this.evaluated) {
+              if (p.cls !== side || p.kind === "sequence" || p.kind === "branch") continue;
+              if (!best || p.key < best.key) best = p;
+            }
+            let free = 0;
+            for (const c of this.ws.corridors ?? []) {
+              const s = c.id === "HARD_LEFT" || c.id === "MID_LEFT" || c.id === "SLIGHT_LEFT" ? "left" : c.id === "HARD_RIGHT" || c.id === "MID_RIGHT" || c.id === "SLIGHT_RIGHT" ? "right" : null;
+              if (s === side && isNum6(c.freeDistanceM)) free = Math.max(free, c.freeDistanceM);
+            }
+            sides.push({ side, best, free });
+          }
+          sides.sort((a, b) => {
+            if (a.best && b.best) return a.best.key - b.best.key;
+            if (a.best || b.best) return a.best ? -1 : 1;
+            return b.free - a.free || (a.side === "left" ? -1 : 1);
+          });
+          return sides;
+        }
+        /** Multi-segment programs: brake or decelerate in lane first, then capture the freer lane. */
+        proposeSequences() {
+          this.sequencesProposed = true;
+          const times = this.cfg.branching.branchTimesS?.length ? this.cfg.branching.branchTimesS : [0.45, 0.65];
+          const tEarly = times[0];
+          const tLate = times[times.length - 1];
+          let added = 0;
+          const sides = this.sideOrder();
+          for (let si = 0; si < sides.length; si++) {
+            const { side, best } = sides[si];
+            let tailIdx = null;
+            if (best && best.idx >= 0 && !CATALOG[best.idx].secondOffsetM && !best.gate) tailIdx = best.idx;
+            if (tailIdx === null) {
+              for (const i of SEQUENCE_TAILS[side]) {
+                if (!this.catalog[i].gate) {
+                  tailIdx = i;
+                  break;
+                }
+              }
+            }
+            if (tailIdx === null) continue;
+            const combos = si === 0 ? [[BRAKE_INDEX, tEarly], [BRAKE_INDEX, tLate], [DECEL_INDEX, tEarly], [DECEL_INDEX, tLate]] : [[BRAKE_INDEX, tLate], [DECEL_INDEX, tEarly]];
+            const parent = best && !best.gate ? best : null;
+            for (const [headIdx, t] of combos) {
+              const key3 = `s${headIdx}@${t}>${tailIdx}`;
+              if (this.keys.has(key3)) continue;
+              this.keys.add(key3);
+              const depth = parent ? (parent.f.depth ?? 0) + 1 : 0;
+              const linked = parent && depth <= this.budget.maxDepth;
+              let f;
+              try {
+                f = sequenceFuture([{ index: headIdx, startS: 0 }, { index: tailIdx, startS: t }], {
+                  origin: "refine",
+                  parentId: linked ? parent.f.id : null,
+                  depth: linked ? depth : 0,
+                  prior: Math.sqrt(this.probs[headIdx] * this.probs[tailIdx]),
+                  note: key3
+                });
+              } catch {
+                continue;
+              }
+              const p = this.addProposal(f, "sequence", { idx: headIdx, parent: linked ? parent : null, components: [this.catalog[headIdx], this.catalog[tailIdx]] });
+              if (p.gate) {
+                this.pool.pop();
+                this.proposals.pop();
+                continue;
+              }
+              added++;
+            }
+          }
+          if (added) this.logOp("refine", sides[0]?.best?.f.id ?? null, `${added} multi-segment programs (brake/decelerate, then capture the ${sides[0]?.side ?? "free"} lane)`);
+          return added;
+        }
+        /**
+         * Generate refinements / sequences when the incumbent is unsatisfying (or when forced: fixed-count
+         * mode and an exhausted pool). Returns the number of new proposals.
+         */
+        expand(force) {
+          if (!this.inc) return 0;
+          if (!force && (!this.unsatisfying() || this.used < this.budget.minFutures)) return 0;
+          let added = 0;
+          const ranked = this.evaluated.filter((p) => p.kind !== "sequence" && p.kind !== "branch").sort((a, b) => a.key - b.key || a.seq - b.seq);
+          let bases = 0;
+          for (const p of ranked) {
+            if (bases >= 2) break;
+            if (!force && p.hard && !this.incHard) continue;
+            bases++;
+            if (!p.refined) added += this.proposeRefinements(p);
+          }
+          if (!this.sequencesProposed && (force || this.incHard || !this.incAccepted || this.incRiskPart > 2 * this.budget.satisficeRisk)) {
+            added += this.proposeSequences();
+          }
+          if (!added && force) {
+            for (const p of ranked) {
+              if (!p.refined) {
+                added += this.proposeRefinements(p);
+                if (added) break;
+              }
+            }
+          }
+          return added;
+        }
+        unsatisfying() {
+          if (!this.inc) return true;
+          if (this.incHard || !this.incAccepted) return true;
+          const st = this.inc.f.scenarioStats;
+          if (st?.contactInSomeScenario || (st?.spread ?? 0) >= this.cfg.branching.minSpread) return true;
+          return this.incRiskPart > this.budget.satisficeRisk;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Surrogate and value of information
+        // ------------------------------------------------------------------------------------------
+        keyOf(p) {
+          const f = p.f;
+          const r = f.rollout;
+          let k = f.baseScore + sequenceAdjustOf(f.strategy) + this.priorAdjOf(priorIndexOf(f.strategy));
+          if (r.hardViolations.length) k += HARD_PENALTY;
+          else if (!r.accepted) k += SOFT_PENALTY;
+          if (f.contingency && isNum6(f.contingency.expectedRisk)) {
+            k += 0.5 * (f.contingency.expectedRisk - r.cumulativeRisk) + 0.5 * (f.contingency.cvar90 - r.cvar90Risk);
+          }
+          if (isNum6(f.rlValue) && this.vRange > 1e-6 && this.cfg.learning.selectionTerms !== false) k -= this.cfg.valueWeight * clamp5((f.rlValue - this.vMean) / this.vRange * 2, -1, 1);
+          return k;
+        }
+        refreshStats() {
+          let vn = 0;
+          let vSum = 0;
+          let vMin = Infinity;
+          let vMax = -Infinity;
+          for (const p of this.evaluated) {
+            const v = p.f.rlValue;
+            if (!isNum6(v)) continue;
+            vn++;
+            vSum += v;
+            if (v < vMin) vMin = v;
+            if (v > vMax) vMax = v;
+          }
+          this.vMean = vn > 1 ? vSum / vn : 0;
+          this.vRange = vn > 1 ? vMax - vMin : 0;
+          let inc = null;
+          let incKey = Infinity;
+          let nCat = 0;
+          let nFree = 0;
+          let sumR = 0;
+          let nHard = 0;
+          let sumH = 0;
+          let sumH2 = 0;
+          const cls = this.classStats;
+          cls.clear();
+          for (const p of this.evaluated) {
+            p.key = this.keyOf(p);
+            if (p.key < incKey - 1e-12) {
+              inc = p;
+              incKey = p.key;
+            }
+            if (p.hard) {
+              nHard++;
+              sumH += p.key;
+              sumH2 += p.key * p.key;
+            }
+            if (p.kind !== "catalog") continue;
+            nCat++;
+            let c = cls.get(p.cls);
+            if (!c) {
+              c = { n: 0, free: 0, minRisk: Infinity };
+              cls.set(p.cls, c);
+            }
+            c.n++;
+            if (!p.hard) {
+              nFree++;
+              sumR += p.riskPart;
+              c.free++;
+              if (p.riskPart < c.minRisk) c.minRisk = p.riskPart;
+            }
+          }
+          this.nEval = nCat;
+          this.nFree = nFree;
+          this.meanRiskFree = nFree ? sumR / nFree : 0;
+          if (nHard) {
+            this.hardMean = sumH / nHard;
+            this.hardSd = 0.08 + (nHard > 1 ? Math.sqrt(Math.max(0, sumH2 / nHard - this.hardMean * this.hardMean)) : 0.12);
+          }
+          this.inc = inc;
+          this.incKey = incKey;
+          this.incHard = Boolean(inc && inc.hard);
+          this.incAccepted = Boolean(inc && inc.f.rollout.accepted);
+          this.incRiskPart = inc ? inc.riskPart : 1;
+        }
+        /** Evaluated program a proposal modifies (its parent, or the base program of the actor-critic trim). */
+        relativeOf(p) {
+          if (p.parent) return p.parent;
+          return p.twin && p.twin.evaluated ? p.twin : null;
+        }
+        /**
+         * Surrogate prediction for a pending proposal: [P(free of hard violations), median selection key if
+         * free, Laplace scale].
+         */
+        predict(p) {
+          const out = this._pred;
+          out[0] = 0;
+          out[1] = 0;
+          out[2] = 0.01;
+          if (p.gate) return out;
+          const pre = p.f.prefix;
+          if (pre?.guaranteedHardViolation) return out;
+          const cx = this.cx.score;
+          const rel = this.relativeOf(p);
+          let q;
+          let mu;
+          let b;
+          if (rel && (p.kind === "variant" || p.kind === "trim")) {
+            const eff = REFINEMENT_EFFECT[p.effect] ?? REFINEMENT_EFFECT.trim;
+            if (rel.hard) {
+              q = eff.repair;
+              mu = rel.key - HARD_PENALTY;
+              b = 0.12;
+            } else {
+              q = 1 - eff.breaks;
+              mu = rel.key + eff.mu;
+              b = eff.b;
+            }
+          } else if (rel && p.kind === "branch") {
+            q = rel.hard ? BRANCH_FREE_RATE.hard : BRANCH_FREE_RATE.free;
+            mu = rel.hard ? rel.key - HARD_PENALTY : rel.key;
+            b = 0.08;
+          } else if (p.kind === "sequence") {
+            const st = (c) => c && c.evaluated ? c.hard ? "H" : "F" : "U";
+            const [head, tail] = p.components ?? [null, null];
+            q = SEQUENCE_FREE_RATE[st(head) + st(tail)] * (this.incHard ? SEQUENCE_ALL_HARD_FACTOR : 1);
+            if (tail?.evaluated && tail.hard && tail.f.rollout.hardViolations.every((h) => GEOMETRIC_VIOLATIONS.has(h))) q *= 0.1;
+            let r = Infinity;
+            for (const c of p.components ?? []) if (c && c.evaluated && !c.hard && c.riskPart < r) r = c.riskPart;
+            mu = p.base + (isNum6(r) ? r - 0.03 : this.nFree ? this.meanRiskFree : 0.06 + 0.25 * cx);
+            b = 0.1;
+          } else {
+            let lg = logit((this.nFree + 1) / (this.nEval + 2));
+            if (this.priorActive) lg += PRIOR_FREE_LOGIT * clamp5(Math.log(p.prior * STRATEGY_COUNT), -2.5, 2.5);
+            const c = this.classStats.get(p.cls);
+            if (c) lg += clamp5(CLASS_EVIDENCE_LOGIT * (2 * c.free - c.n), -3.5, 3.5);
+            q = sigmoid4(lg * this.shrink);
+            if (c && c.free) {
+              mu = p.base + c.minRisk;
+              b = CLASS_SCALE;
+            } else {
+              mu = p.base + (this.nFree ? this.meanRiskFree : 0.06 + 0.25 * cx);
+              b = 0.18;
+            }
+          }
+          if (pre?.likelyHardViolation) q *= 0.2;
+          out[0] = q;
+          out[1] = mu;
+          out[2] = Math.max(3e-3, b);
+          return out;
+        }
+        /** Expected improvement of the incumbent's selection key from evaluating `p`. */
+        eiOf(p) {
+          if (!this.inc) return Infinity;
+          const a = this.incKey;
+          const pr = this.predict(p);
+          const q = pr[0];
+          p.q = q;
+          let ei = 0;
+          if (q > 0 && a > p.floor) ei = q * truncatedImprovement(a, p.floor, pr[1], pr[2]);
+          if (this.incHard && !p.gate) {
+            ei += (1 - q) * 0.3 * laplaceLower(a, this.hardMean, this.hardSd);
+            if (p.cls === "min-risk" || p.cls === "brake") ei += 0.02;
+          }
+          return ei;
+        }
+        /**
+         * Stakes of further search: improvements matter more while the incumbent's risk is far above what is
+         * acceptable to stop on under the current urgency (budget.satisficeRisk).
+         */
+        stakes() {
+          return clamp5(this.incRiskPart / Math.max(1e-3, this.budget.satisficeRisk), 1, MAX_STAKES);
+        }
+        pickBest(allowGated = false) {
+          let best = null;
+          let bestPr = -Infinity;
+          let maxEi = 0;
+          let w = 0;
+          for (let i = 0; i < this.pool.length; i++) {
+            const p = this.pool[i];
+            if (p.f.status !== "pending") continue;
+            this.pool[w++] = p;
+            if (p.gate && !allowGated) continue;
+            const ei = this.eiOf(p);
+            p.ei = ei;
+            if (ei > maxEi) maxEi = ei;
+            const pr = p.gate ? -1 : ei + p.bonus;
+            p.f.priority = isNum6(pr) ? pr : 1;
+            if (!best || pr > bestPr + 1e-12 || Math.abs(pr - bestPr) <= 1e-12 && (p.prior > best.prior + 1e-12 || Math.abs(p.prior - best.prior) <= 1e-12 && p.seq < best.seq)) {
+              best = p;
+              bestPr = pr;
+            }
+          }
+          this.pool.length = w;
+          this.maxEi = maxEi;
+          return best;
+        }
+        // ------------------------------------------------------------------------------------------
+        // Evaluation, RL value, pruning, branching
+        // ------------------------------------------------------------------------------------------
+        evaluate(p, why) {
+          const f = p.f;
+          if (why === "best-first" && this.incHard && p.kind === "catalog" && p.cls === "min-risk" && !this.initialBatch.includes(p)) f.origin = "fallback";
+          this.ev.evaluate(f);
+          p.evaluated = true;
+          p.hard = f.rollout.hardViolations.length > 0;
+          p.riskPart = 0.5 * f.rollout.cumulativeRisk + 0.5 * f.rollout.cvar90Risk;
+          this.evaluated.push(p);
+          this.futures.push(f);
+          if (p.kind === "branch" && p.parent) annotateContingency([p.parent.f, ...p.parent.children.filter((c) => c.evaluated).map((c) => c.f)]);
+          this.refreshStats();
+          this.logOp(
+            "evaluate",
+            f.id,
+            `${why} ${f.strategy.id} ei=${p.ei === null ? "init" : fmt(p.ei, 4)} q=${p.q === null ? "-" : fmt(p.q, 2)} risk=${fmt(f.rollout.cumulativeRisk)} spread=${fmt(f.scenarioStats?.spread ?? 0, 2)} ${verdictOf(f)}`
+          );
+          this.updateValues();
+          this.pruneGated();
+        }
+        /** Exact gates: once a hard-violation-free incumbent exists a gated program can never be selected. */
+        pruneGated() {
+          if (this.budget.fixed || !this.inc || this.incHard) return;
+          for (const p of this.pool) {
+            if (!p.gate || p.f.status !== "pending") continue;
+            this.ev.markDominated(p.f, p.gate);
+            this.futures.push(p.f);
+            this.logOp("prune", p.f.id, `${p.f.strategy.id} ${p.gate} (exact infeasible-strategy rule)`);
+          }
+        }
+        /** RL critic value at the rollout tail for the most promising hard-violation-free futures. */
+        updateValues() {
+          if (!this.useValue) return;
+          const top = this.evaluated.filter((p) => !p.hard).sort((a, b) => a.key - b.key || a.seq - b.seq);
+          let changed = false;
+          const reserve = this.used < this.budget.minFutures ? (this.budget.minFutures - this.used) * this.perRollout : 0;
+          for (let i = 0; i < top.length && i < 3; i++) {
+            const f = top[i].f;
+            if (f.rlValue !== null) continue;
+            if (!this.canAfford(this.cfg.costModel.valueMs + reserve)) break;
+            this.ev.tailValue(f, this.gru);
+            this.valueCalls++;
+            changed = true;
+          }
+          if (changed) this.refreshStats();
+        }
+        isWeak(p) {
+          if (p.kind === "variant" && p.parent && !p.parent.hard) return false;
+          if ((p.q ?? 0.5) < 0.5) return true;
+          if (this.priorActive && p.prior < 1 / STRATEGY_COUNT) return true;
+          const c = this.classStats.get(p.cls);
+          return Boolean(c && c.n > c.free);
+        }
+        /**
+         * A 0.6 s prefix can only prove a violation when the geometry is tight: a lateral target near the
+         * drivable edge, an unknown lane frame over mapped roads, a static obstacle within reach, or (for the
+         * likely-overlap rule) a confidently tracked participant close by. On the development scenarios the
+         * check never pruned outside these cases, so it is skipped there to save modelled latency.
+         */
+        prefixWorthwhile(p, allowLikely) {
+          const s = p.f.strategy;
+          let lat = s.lateralOffsetM ?? 0;
+          if (s.family === SEQUENCE_FAMILY) {
+            for (const seg of s.segments) if (Math.abs(seg.strategy.lateralOffsetM ?? 0) > Math.abs(lat)) lat = seg.strategy.lateralOffsetM ?? 0;
+          }
+          if (Math.abs(lat) > 0.2) {
+            const room = lat > 0 ? this.leftClamp : this.rightClamp;
+            if (Math.abs(lat) > room - 0.4 || this.mappedUnknownRoad) return true;
+          }
+          return this.staticNearby || allowLikely && this.trackNearby;
+        }
+        /** Exact prefix dominance of weak proposals, only once a hard-violation-free incumbent exists. */
+        tryPrune(p) {
+          if (this.budget.fixed || !this.inc || this.incHard || p.gate) return false;
+          const f = p.f;
+          if (f.prefix || !this.isWeak(p)) return false;
+          const allowLikely = this.incAccepted && this.inc.f.rollout.cvar90Risk <= 2 * this.budget.satisficeRisk;
+          if (!this.prefixWorthwhile(p, allowLikely)) return false;
+          const minLeft = Math.max(0, this.budget.minFutures - this.used);
+          if (!this.canAfford(this.cfg.costModel.prefixMs + (1 + minLeft) * this.perRollout)) return false;
+          const pruned = this.ev.pruneIfDominated(f, { allowLikely });
+          if (pruned) {
+            this.futures.push(f);
+            this.logOp("prune", f.id, `${f.strategy.id} ${f.pruneReason}`);
+            return true;
+          }
+          this.logOp("prefix", f.id, `${f.strategy.id} prefix ${f.prefix.feasible ? "feasible" : f.prefix.reasons.join("+")}`);
+          return false;
+        }
+        /** Contingency branching of promising futures (near the incumbent's tier and key) with a large cross-scenario risk spread. */
+        maybeBranch() {
+          if (this.budget.fixed || !this.budget.branchingAllowed || this.branchedTrunks >= this.maxTrunks || !this.inc) return;
+          const minSpread = this.cfg.branching.minSpread;
+          const ranked = this.evaluated.filter((p) => !p.branched && p.kind !== "branch" && p.kind !== "sequence").sort((a, b) => a.key - b.key || a.seq - b.seq);
+          for (const trunk of ranked) {
+            if (trunk.key > this.incKey + PROMISING_MARGIN) break;
+            if (trunk.hard && !this.incHard) continue;
+            if ((trunk.f.scenarioStats?.spread ?? 0) < minSpread) continue;
+            if ((trunk.f.depth ?? 0) + 1 > this.budget.maxDepth) continue;
+            this.branch(trunk);
+            if (this.branchedTrunks >= this.maxTrunks) return;
+          }
+        }
+        continuationsFor(trunk, k) {
+          const tCls = trunk.cls;
+          const cands = [];
+          for (let i = 0; i < STRATEGY_COUNT; i++) {
+            if (i === trunk.idx || i === REVERSE_STRATEGY_INDEX || this.catalog[i].gate) continue;
+            const cp = this.catalog[i];
+            cands.push({ i, cls: DIRECTION_OF_INDEX[i], rank: cp.evaluated ? cp.key : HARD_PENALTY + 2 - cp.prior, seq: cp.seq });
+          }
+          cands.sort((a, b) => a.rank - b.rank || a.seq - b.seq);
+          const out = [];
+          const usedCls = /* @__PURE__ */ new Set([tCls]);
+          if (tCls !== "brake" && !this.catalog[BRAKE_INDEX].gate && trunk.idx !== BRAKE_INDEX) {
+            out.push(BRAKE_INDEX);
+            usedCls.add("brake");
+          }
+          for (const c of cands) {
+            if (out.length >= k) break;
+            if (usedCls.has(c.cls) || out.includes(c.i)) continue;
+            out.push(c.i);
+            usedCls.add(c.cls);
+          }
+          for (const c of cands) {
+            if (out.length >= k) break;
+            if (!out.includes(c.i)) out.push(c.i);
+          }
+          return out;
+        }
+        branch(trunk) {
+          trunk.branched = true;
+          const remaining = this.budget.maxFutures - this.used;
+          if (remaining < 2 || this.ev.exhausted()) return;
+          const maxK = this.cfg.branching.maxBranchesPerTrunk ?? 3;
+          const k = Math.max(1, Math.min(maxK, remaining >= 5 ? maxK : 2, remaining));
+          const times = this.cfg.branching.branchTimesS?.length ? this.cfg.branching.branchTimesS : [0.45, 0.65];
+          const tb = this.cx.minTtcS < 2.2 ? times[0] : times[times.length - 1];
+          const conts = this.continuationsFor(trunk, k);
+          const childProps = [];
+          for (const ci of conts) {
+            const key3 = `b${trunk.seq}@${tb}>${ci}`;
+            if (this.keys.has(key3)) continue;
+            const [f] = branchFutures(trunk.f, tb, [ci], { prior: this.probs[ci] });
+            if (!f) continue;
+            this.keys.add(key3);
+            childProps.push(this.addProposal(f, "branch", { parent: trunk }));
+          }
+          if (!childProps.length) return;
+          trunk.children = childProps;
+          this.branchedTrunks++;
+          const members = [trunk.f];
+          let evaluatedChildren = 0;
+          for (const p of childProps) {
+            if (p.gate || this.ev.exhausted()) continue;
+            this.ev.evaluate(p.f);
+            p.evaluated = true;
+            p.hard = p.f.rollout.hardViolations.length > 0;
+            p.riskPart = 0.5 * p.f.rollout.cumulativeRisk + 0.5 * p.f.rollout.cvar90Risk;
+            this.evaluated.push(p);
+            this.futures.push(p.f);
+            members.push(p.f);
+            evaluatedChildren++;
+            this.logOp("evaluate", p.f.id, `branch ${p.f.strategy.id} risk=${fmt(p.f.rollout.cumulativeRisk)} spread=${fmt(p.f.scenarioStats?.spread ?? 0, 2)} ${verdictOf(p.f)}`);
+          }
+          const info = evaluatedChildren ? annotateContingency(members) : null;
+          this.refreshStats();
+          this.logOp(
+            "branch",
+            trunk.f.id,
+            `t=${tb}s spread=${fmt(trunk.f.scenarioStats?.spread ?? 0, 2)} continuations=${conts.map((i) => CATALOG[i].id).join(",")} evaluated=${evaluatedChildren} contingencyRisk=${info ? fmt(info.expectedRisk) : "n/a"} trunkRisk=${fmt(trunk.f.rollout.cumulativeRisk)}`
+          );
+          this.updateValues();
+          this.pruneGated();
+        }
+        // ------------------------------------------------------------------------------------------
+        // Search loops
+        // ------------------------------------------------------------------------------------------
+        exhaustReason() {
+          return this.used >= this.budget.maxFutures ? "budget-exhausted" : "work-budget-exhausted";
+        }
+        stop(reason) {
+          this.logOp(
+            "stop",
+            this.inc?.f.id ?? null,
+            `${reason} voi=${fmt(this.maxEi, 4)} stakes=${fmt(this.inc ? this.stakes() : 1, 2)} tau=${fmt(this.tau, 4)} used=${this.used}/${this.budget.maxFutures} incumbent=${this.inc ? `${this.inc.f.strategy.id} key=${fmt(this.incKey)}` : "none"}`
+          );
+          return reason;
+        }
+        /**
+         * Satisficing under urgency: an accepted, certain incumbent whose CVaR is within budget.satisficeRisk
+         * stops on a relaxed value-of-information test (remaining gains are mostly comfort/intrusiveness).
+         */
+        satisficed() {
+          if (!this.inc || !this.incAccepted) return false;
+          const st = this.inc.f.scenarioStats;
+          if (st?.contactInSomeScenario || (st?.spread ?? 0) >= this.cfg.branching.minSpread) return false;
+          const sat = this.budget.satisficeRisk;
+          return this.inc.f.rollout.cvar90Risk <= sat && this.maxEi < SATISFICE_VOI_FACTOR * sat;
+        }
+        run() {
+          this.proposeInitial();
+          return this.budget.fixed ? this.runFixed() : this.runAdaptive();
+        }
+        runAdaptive() {
+          const b = this.budget;
+          for (const p of this.initialBatch) {
+            if (this.used >= b.minFutures) break;
+            if (p.f.status !== "pending") continue;
+            if (this.ev.exhausted()) return this.stop(this.exhaustReason());
+            this.evaluate(p, "initial");
+            this.maybeBranch();
+          }
+          for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
+            if (this.ev.exhausted()) return this.stop(this.exhaustReason());
+            this.expand(false);
+            let pick = this.pickBest();
+            if (this.used >= b.minFutures && this.inc && !this.incHard) {
+              if (this.satisficed()) return this.stop(this.cx.level === "simple" ? "trivial-safe" : "voi-converged");
+              if (this.maxEi * this.stakes() < this.tau) return this.stop("voi-converged");
+            }
+            if (!pick) {
+              if (this.expand(true)) pick = this.pickBest();
+              if (!pick) return this.stop("no-candidates");
+            }
+            if (this.tryPrune(pick)) continue;
+            if (pick.f.prefix?.likelyHardViolation && !pick.rechecked) {
+              pick.rechecked = true;
+              continue;
+            }
+            this.evaluate(pick, pick.bonus > 0 ? "batch" : "best-first");
+            this.maybeBranch();
+          }
+          return this.stop("max-iterations");
+        }
+        /** Fixed-count ablation: the same ordering, exactly budget.maxFutures, no early stop / branching / pruning. */
+        runFixed() {
+          const n = this.budget.maxFutures;
+          for (const p of this.initialBatch) {
+            if (this.used >= n || this.ev.exhausted()) break;
+            if (p.f.status === "pending") this.evaluate(p, "initial");
+          }
+          for (let iter = 0; iter < MAX_ITERATIONS && this.used < n; iter++) {
+            if (this.ev.exhausted()) break;
+            let pick = this.pickBest(true);
+            if (!pick || this.pool.length < 3) {
+              if (this.expand(true)) pick = this.pickBest(true);
+              if (!pick) return this.stop("no-candidates");
+            }
+            this.evaluate(pick, "best-first");
+          }
+          return this.stop(this.exhaustReason());
+        }
+        /** Evaluated and pruned futures in order, then the best unexplored proposals (bounded list). */
+        traceFutures() {
+          const out = this.futures.slice();
+          const pending = this.pool.filter((p) => p.f.status === "pending");
+          for (const p of pending) if (p.ei === null) p.ei = this.inc ? this.eiOf(p) : 0;
+          pending.sort((a, b) => b.ei + b.bonus - (a.ei + a.bonus) || b.prior - a.prior || a.seq - b.seq);
+          for (const p of pending) {
+            if (out.length >= MAX_TRACE_FUTURES) break;
+            if (p.f.parentId && !p.parent?.f.id) continue;
+            p.f.priority = isNum6(p.ei) ? p.ei + p.bonus : 0;
+            this.ev.assignId(p.f);
+            out.push(p.f);
+          }
+          return out;
+        }
+      };
+    }
+  });
+
+  // src/reinforcement/parallel-futures-engines.js
+  function resolvePfEngine(id) {
+    return PF_ENGINES[id] ?? PF_ENGINES[PF_DEFAULT_ENGINE_ID];
+  }
+  var PF_ENGINES, PF_DEFAULT_ENGINE_ID;
+  var init_parallel_futures_engines = __esm({
+    "src/reinforcement/parallel-futures-engines.js"() {
+      init_parallel_futures_search_cem();
+      init_parallel_futures_search_fixed();
+      init_parallel_futures_search_tree();
+      init_parallel_futures_search_voi();
+      PF_ENGINES = Object.freeze({
+        [ENGINE_ID]: parallel_futures_search_cem_exports,
+        [ENGINE_ID4]: parallel_futures_search_voi_exports,
+        [ENGINE_ID3]: parallel_futures_search_tree_exports,
+        [ENGINE_ID2]: parallel_futures_search_fixed_exports
+      });
+      PF_DEFAULT_ENGINE_ID = ENGINE_ID;
+    }
+  });
+
   // src/reinforcement/emergency-integrated-controller.js
+  function createParallelFuturesFeedRecorder({ traceCapacity = 24, commitCapacity = 120, executionCapacity = 900 } = {}) {
+    const feed = {
+      traces: [],
+      commits: [],
+      executions: [],
+      lastTrace: null,
+      traceSerial: 0,
+      lastCommittedStrategyId: null,
+      lastCommitTraceId: null,
+      onTrace(trace) {
+        feed.traceSerial++;
+        feed.lastTrace = trace;
+        feed.traces.push(trace);
+        if (feed.traces.length > traceCapacity) feed.traces.shift();
+      },
+      recordCommit(trace, { tick, tS, reason, strategyId, minimumRisk }) {
+        const switched = strategyId !== feed.lastCommittedStrategyId;
+        let majorReason = null;
+        if (reason === "initial-commit") majorReason = "initial-commit";
+        else if (switched && minimumRisk) majorReason = "minimum-risk-fallback";
+        else if (switched && reason === "committed-plan-unsafe") majorReason = "committed-plan-unsafe";
+        else if (switched) majorReason = "strategy-switch";
+        trace.major = Boolean(majorReason);
+        trace.majorReason = majorReason;
+        trace.replan = { reason, previousStrategyId: feed.lastCommittedStrategyId, previousTraceId: feed.lastCommitTraceId };
+        const commit = { traceId: trace.traceId, tick, tS, reason, strategyId, selectedId: trace.selectedId, major: Boolean(majorReason), majorReason };
+        feed.commits.push(commit);
+        if (feed.commits.length > commitCapacity) feed.commits.shift();
+        feed.lastCommittedStrategyId = strategyId;
+        feed.lastCommitTraceId = trace.traceId;
+        return commit;
+      },
+      recordExecution(entry2) {
+        feed.executions.push(entry2);
+        if (feed.executions.length > executionCapacity) feed.executions.shift();
+      },
+      reset() {
+        feed.traces.length = 0;
+        feed.commits.length = 0;
+        feed.executions.length = 0;
+        feed.lastTrace = null;
+        feed.lastCommittedStrategyId = null;
+        feed.lastCommitTraceId = null;
+      }
+    };
+    return feed;
+  }
   function mirrorStrategyIndex(idx) {
     for (const [a, b] of MIRROR_SWAP_STRATEGY_PAIRS) {
       if (idx === a) return b;
@@ -35010,6 +38532,18 @@
       optimizerSteps: basePolicy.optimizerSteps,
       resetEquivariantState() {
         mirrorHidden = null;
+      },
+      /**
+       * Same output as forward() without advancing the mirror branch's recurrent memory, for hypothetical
+       * observations (Parallel Futures tail values) that must never change the policy's state for real ticks.
+       */
+      evaluateStateless(obsStack, hiddenState = null) {
+        const saved = mirrorHidden;
+        try {
+          return this.forward(obsStack, hiddenState);
+        } finally {
+          mirrorHidden = saved;
+        }
       },
       forward(obsStack, hiddenState = null) {
         const fwd = basePolicy.forward(obsStack, hiddenState);
@@ -35420,6 +38954,33 @@
           refineTopK: 3,
           worldModelMode: "probabilistic"
         };
+      case "parallel-futures-v1":
+      case "parallel-futures-fixed":
+      case "parallel-futures-no-learning": {
+        const hasWm = Boolean(options2.residualWorldModel ?? defaultResidualWorldModel);
+        const pfConfig = { ...options2.pfConfig ?? {} };
+        if (systemId === "parallel-futures-fixed" && !Number.isInteger(pfConfig.fixedFutures)) pfConfig.fixedFutures = 15;
+        if (systemId === "parallel-futures-no-learning") {
+          pfConfig.learning = { useRlPrior: false, useLearnedPrior: false, useValue: false, useDepthHead: false };
+        }
+        if (!hasWm) pfConfig.predictor = "probabilistic";
+        return {
+          kind: "candidate",
+          candidate: null,
+          pf: {
+            engineId: systemId === "parallel-futures-fixed" ? "fixed" : options2.pfEngine ?? null,
+            config: pfConfig,
+            useFuturesPrior: systemId !== "parallel-futures-no-learning"
+          },
+          useFsm: true,
+          useSafetyLayer: true,
+          useRlGuidance: systemId !== "parallel-futures-no-learning",
+          rawBeamObservationOnly: false,
+          predictor: hasWm ? "learned" : "probabilistic",
+          refineTopK: 3,
+          worldModelMode: hasWm ? "learned-residual" : "probabilistic"
+        };
+      }
       case DECISION_CANDIDATE_ARCHITECTURES.CANDIDATE_E_LEARNED_WORLD_MODEL_PLANNER:
       case "selected-multistep-decision-model":
       case "full-architecture-with-safety":
@@ -35439,7 +39000,17 @@
   }
   function createIntegratedEmergencyController(options2 = {}) {
     const systemId = options2.systemId ?? options2.mode ?? "selected-multistep-decision-model";
-    const modeCfg = mapSystemToModeConfig(systemId, options2);
+    const baseModeCfg = mapSystemToModeConfig(systemId, options2);
+    const pfFeed = createParallelFuturesFeedRecorder();
+    let pfCandidate = null;
+    if (baseModeCfg.pf) {
+      pfCandidate = createParallelFuturesCandidate(resolvePfEngine(baseModeCfg.pf.engineId ?? PF_DEFAULT_ENGINE_ID), {
+        config: baseModeCfg.pf.config,
+        futuresPrior: baseModeCfg.pf.useFuturesPrior ? options2.futuresPrior ?? defaultFuturesPrior : null,
+        onTrace: (trace) => pfFeed.onTrace(trace)
+      });
+    }
+    const modeCfg = options2.candidateOverride && typeof options2.candidateOverride.decide === "function" ? { ...baseModeCfg, kind: "candidate", candidate: options2.candidateOverride } : pfCandidate ? { ...baseModeCfg, candidate: pfCandidate } : baseModeCfg;
     const rawTemporalPolicy = modeCfg.useRlGuidance === false ? null : options2.temporalPolicy ?? defaultTemporalPolicy ?? null;
     const rawResidualWorldModel = modeCfg.worldModelMode === "learned-residual" ? options2.residualWorldModel ?? defaultResidualWorldModel ?? null : null;
     const temporalPolicy = wrapMirrorEquivariantPolicy(rawTemporalPolicy);
@@ -35630,7 +39201,8 @@
           ...lastLiveStepOut,
           replanned: false,
           replanReason: null,
-          decisionLatencyMs: latencyMs2
+          decisionLatencyMs: latencyMs2,
+          parallelFutures: lastLiveStepOut.parallelFutures ? { freshTraceId: null, commit: null } : null
         };
       }
       if (options2.passiveMonitoringMode === true && options2.recordTrace !== true && fsm.state === "MANUAL_DRIVING" && (fsm.authority ?? 0) === 0 && lastPassiveCalmState && latestEstimatedState && candidateScan && Number.isFinite(activeScan.tick) && activeScan.tick === lastPassiveCalmScanTick && tick >= lastPassiveCalmScanTick && tick - lastPassiveCalmScanTick < PURSUIT_SCAN_TICKS && Math.hypot((ego.x ?? 0) - lastPassiveCalmX, (ego.z ?? 0) - lastPassiveCalmZ) <= Math.max(2, Math.abs(lastPassiveCalmSpeed) * PURSUIT_SCAN_TICKS * dt * 1.35) && Math.abs(angleDelta(ego.heading ?? 0, lastPassiveCalmHeading)) <= 0.045 && Math.abs((ego.speed ?? 0) - lastPassiveCalmSpeed) <= 1.4 && !hasActiveCameraInput(worldObj) && Math.abs((humanCmd.steer ?? 0) - lastPassiveHumanSteer) <= 0.05 && (humanCmd.brake ?? 0) <= 0.08) {
@@ -35799,12 +39371,24 @@
         };
       }
       const safetyWs = adaptEstimatedToSafetyWorldState(estimated, options2.evalTruth ?? null);
+      const pfSerialBefore = pfFeed.traceSerial;
       const fsmStep = fsm.step({
         worldState: safetyWs,
         humanCommand: humanCmd,
         dt,
         tS: estimated.tS ?? tick * dt
       });
+      let pfCommit = null;
+      const pfFreshTrace = pfFeed.traceSerial !== pfSerialBefore ? pfFeed.lastTrace : null;
+      if (pfFreshTrace && fsmStep.replanned) {
+        pfCommit = pfFeed.recordCommit(pfFreshTrace, {
+          tick,
+          tS: estimated.tS ?? tick * dt,
+          reason: fsmStep.replanReason ?? "initial-commit",
+          strategyId: latestDecisionRecord?.strategyId ?? fsmStep.strategyId ?? null,
+          minimumRisk: Boolean(latestDecisionRecord?.minimumRiskMitigation)
+        });
+      }
       if (options2.passiveMonitoringMode === true && fsmStep.state === "MANUAL_DRIVING" && (fsmStep.authority ?? 0) === 0 && candidateScan && !estimated.sensorHealth?.dropoutActive && (estimated.sensorHealth?.scanAgeS ?? 0) < 0.12 && Math.min(estimated.road?.leftMarginM ?? 0, estimated.road?.rightMarginM ?? 0) >= 1.35 && (fsmStep.humanPrediction?.risk ?? fsmStep.risk?.predictedHumanRisk ?? 0) < 0.08 && isWorldStateCalmForMonitoring(estimated)) {
         lastPassiveCalmScanTick = Number.isFinite(activeScan.tick) ? activeScan.tick : -999;
         lastPassiveCalmState = lastPassiveCalmScanTick >= 0;
@@ -35897,6 +39481,23 @@
           decisionLatencyMs: latencyMs
         });
       }
+      const pfActive = Boolean(modeCfg.candidate?.engineId);
+      if (pfActive && takeover && pfFeed.lastCommitTraceId) {
+        pfFeed.recordExecution({
+          tick,
+          tS: Number((estimated.tS ?? tick * dt).toFixed(3)),
+          steer: Number((appliedCmd?.steer ?? 0).toFixed(4)),
+          targetSpeed: Number((appliedCmd?.targetSpeed ?? 0).toFixed(3)),
+          decelerationMps2: Number.isFinite(appliedCmd?.decelerationMps2) ? Number(appliedCmd.decelerationMps2.toFixed(3)) : null,
+          fsmState: fsmStep.state,
+          authority: Number((fsmStep.authority ?? 0).toFixed(3)),
+          traceId: pfFeed.lastCommitTraceId,
+          strategyId: dec?.strategyId ?? fsmStep.strategyId ?? null,
+          safetyOverride: Boolean(fsmStep.attribution?.safetyLayerOverrode),
+          x: Number((ego.x ?? 0).toFixed(3)),
+          z: Number((ego.z ?? 0).toFixed(3))
+        });
+      }
       const finalOut = {
         systemId,
         provenance: estimated.provenance,
@@ -35915,7 +39516,8 @@
         attribution: fsmStep.attribution ?? null,
         estimatedWorldState: estimated,
         decisionRecord: dec,
-        decisionLatencyMs: latencyMs
+        decisionLatencyMs: latencyMs,
+        parallelFutures: pfActive ? { freshTraceId: pfFreshTrace?.traceId ?? null, commit: pfCommit } : null
       };
       if (options2.liveUiShadow === true && options2.passiveMonitoringMode !== true) {
         lastLiveScanRef = activeScan;
@@ -35940,6 +39542,7 @@
         replanner.reset();
         fsm.reset();
         traceRecorder.reset();
+        pfFeed.reset();
         latestDecisionRecord = null;
         latestEstimatedState = null;
         lastNonFsmEvalTick = -999;
@@ -35956,6 +39559,8 @@
       },
       getFsmSummary: () => fsm.getSummary(),
       getAttributionSummary: () => fsm.getAttributionSummary(),
+      getParallelFuturesFeed: () => pfFeed,
+      isParallelFutures: () => Boolean(modeCfg.candidate?.engineId),
       getTraceRecorder: () => traceRecorder,
       getLatestTraceFrame: () => traceRecorder.getFrame(-1),
       getTraceFrame: (idx) => traceRecorder.getFrame(idx),
@@ -35972,7 +39577,7 @@
       }
     };
   }
-  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, _mirrorStackBuf192, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, EmergencyDecisionTraceRecorder;
+  var MIRROR_NEGATE_OBS_INDICES, MIRROR_SWAP_OBS_PAIRS, MIRROR_SWAP_STRATEGY_PAIRS, _mirrorStackBuf192, MIRROR_NEGATE_RES_INDICES, defaultResidualWorldModel, defaultTemporalPolicy, defaultFuturesPrior, EmergencyDecisionTraceRecorder;
   var init_emergency_integrated_controller = __esm({
     "src/reinforcement/emergency-integrated-controller.js"() {
       init_config();
@@ -35984,6 +39589,8 @@
       init_emergency_decision_candidates();
       init_emergency_temporal_ppo();
       init_emergency_world_state();
+      init_parallel_futures();
+      init_parallel_futures_engines();
       MIRROR_NEGATE_OBS_INDICES = Object.freeze([2, 3, 7, 10, 35, 47]);
       MIRROR_SWAP_OBS_PAIRS = Object.freeze([
         [8, 9],
@@ -36006,6 +39613,7 @@
       MIRROR_NEGATE_RES_INDICES = Object.freeze([1, 3, 5, 7, 14, 19]);
       defaultResidualWorldModel = null;
       defaultTemporalPolicy = null;
+      defaultFuturesPrior = null;
       EmergencyDecisionTraceRecorder = class {
         constructor(capacity = 720) {
           this.capacity = Math.max(32, capacity);
@@ -40291,7 +43899,7 @@
     return candidates2.map((candidate2) => ({ candidate: candidate2, order: rng.next() })).sort((a, b) => a.order - b.order).map((result) => result.candidate);
   }
   function vehicleEvent(kind, world, lead, road4, follower = null) {
-    const now2 = world.tick, rng = world.cityEncounters.rng;
+    const now3 = world.tick, rng = world.cityEncounters.rng;
     const hold = kind === "side-street-tuktuk" ? rng.range(0.65, 1.4) : rng.range(2.4, 3.8) + world.config.difficulty * 0.18;
     const landing = kind === "traffic-wave" ? rng.range(0.45, 1.35) : 0;
     return {
@@ -40304,8 +43912,8 @@
       followerSpeed: follower?.speed ?? 0,
       leadMin: lead.speed,
       followerMin: follower?.speed ?? 0,
-      capUntil: now2 + seconds(hold),
-      endTick: now2 + seconds(hold + 7)
+      capUntil: now3 + seconds(hold),
+      endTick: now3 + seconds(hold + 7)
     };
   }
   function chooseVehicle(kind, world, nearby) {
@@ -42699,16 +46307,16 @@
     }
   }
   var streetCitySpecs = /* @__PURE__ */ new WeakMap();
-  function beginStreetPursuit(world, level = 1, variant = "legacy", config) {
-    if (variant !== "gta" && config) {
+  function beginStreetPursuit(world, level = 1, variant2 = "legacy", config) {
+    if (variant2 !== "gta" && config) {
       for (const name of ["curbSupport", "patrolChainYield", "chasePresence", "tacticalPursuit", "cityPackPressure", "routeMemory", "crazyMode", "chaseWeavingProfile", "chasePaceProfile", "pursuitAggression", "surviveMode", "surviveSeed"])
         if (Object.hasOwn(config, name)) throw new TypeError(`${name} is only available in Metro Dispatch`);
     }
-    const rawGtaConfig = variant === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world.district?.surveillanceZones) ? { ...config, surveillanceZones: world.district.surveillanceZones } : config : null;
+    const rawGtaConfig = variant2 === "gta" ? config?.ruleset === "dispatch-v1" && !Object.hasOwn(config, "surveillanceZones") && Array.isArray(world.district?.surveillanceZones) ? { ...config, surveillanceZones: world.district.surveillanceZones } : config : null;
     const gtaConfig = rawGtaConfig !== null ? resolveGtaChaseConfig(rawGtaConfig, level) : null;
     if (gtaConfig) level = gtaConfig.wantedLevelStart;
     else validateLevel(level);
-    if (!["legacy", "rush", "cinematic", "arcade", "pack", "hunt", "survival", "gta"].includes(variant))
+    if (!["legacy", "rush", "cinematic", "arcade", "pack", "hunt", "survival", "gta"].includes(variant2))
       throw new Error("Unsupported street pursuit variant");
     if (world.environment !== "metro" || !world.district?.pursuitExits?.length)
       throw new Error("Street pursuit requires a metro district with pursuit exits");
@@ -42730,9 +46338,9 @@
     const occupiedIds = [...world.actors, ...world.statics].map((body) => body.id);
     let run = (world.pursuit?.run ?? 0) + 1;
     while (occupiedIds.some((id) => id.startsWith(`street-pursuit-${run}-`))) run++;
-    const rush = usesRushPace(variant);
-    const arcade = isRushPack(variant), pack = isPackPursuit(variant);
-    const rng = new Random(`${world.config.seed}:street-pursuit-${gtaConfig || arcade ? variant : rush ? "rush" : "v1"}:${world.tick}:${run}:${level}`);
+    const rush = usesRushPace(variant2);
+    const arcade = isRushPack(variant2), pack = isPackPursuit(variant2);
+    const rng = new Random(`${world.config.seed}:street-pursuit-${gtaConfig || arcade ? variant2 : rush ? "rush" : "v1"}:${world.tick}:${run}:${level}`);
     const state = {
       street: true,
       run,
@@ -42854,16 +46462,16 @@
         player.cursor = 0;
       } else if (rush) {
         const [initial, target] = (arcade ? ARCADE_WAVES : RUSH_WAVES)[level - 1];
-        state.variant = variant;
+        state.variant = variant2;
         if (pack) {
           initializePack(state, "running");
-          state.variant = variant;
-          if (isCityHunt(variant)) Object.assign(state.metrics, { pedestrianCost: 0, pedestrianDanger: 0 });
-        } else if (arcade || variant === "cinematic") state.response = createPursuitResponse();
+          state.variant = variant2;
+          if (isCityHunt(variant2)) Object.assign(state.metrics, { pedestrianCost: 0, pedestrianDanger: 0 });
+        } else if (arcade || variant2 === "cinematic") state.response = createPursuitResponse();
         state.targetPatrols = target;
         state.nextDispatchTick = world.tick + (arcade ? ARCADE_BACKUP_TICKS : ticks3(rng.range(2.4, 3.1)));
         if (arcade) state.wantedLevel = level;
-        if (isSurvival(variant)) {
+        if (isSurvival(variant2)) {
           state.survival = createSurvival(player, world.tick, config?.giantPhysics);
           state.wantedLevel = 1;
           state.manualAction = { steer: 0, throttle: 1, brake: 0, gear: 1 };
@@ -43221,7 +46829,7 @@
     return true;
   }
   function chooseBarrier(world, kind, player = world.player) {
-    const { rng, eventSerial, street, run, variant } = world.pursuit;
+    const { rng, eventSerial, street, run, variant: variant2 } = world.pursuit;
     const candidates2 = [];
     for (const r of world.drivingRoads) {
       if (street && (r.supportApron || r.parkingBay)) continue;
@@ -43233,7 +46841,7 @@
         if (d < (street ? 12 : 7) || d > 45 || world.drivingRoads.some((other) => other !== r && (other.axis !== r.axis || isDiagonalRoad(r)) && pointOnRoad(point2, [other], -2)) || world.pursuit.exits.some((goal) => distance(point2, goal) < 6))
           continue;
         const forward2 = Math.sin(player.heading) * (point2.x - player.x) + Math.cos(player.heading) * (point2.z - player.z);
-        if (usesRushPace(variant)) {
+        if (usesRushPace(variant2)) {
           const speed = Math.abs(player.speed);
           const reactionRoom = player.length + speed * 0.55 + speed ** 2 / (2 * 4.2);
           if (d < Math.max(17, reactionRoom)) continue;
@@ -43542,15 +47150,15 @@
   }
   function frontHazards(world, a, targetSpeed) {
     const sin = Math.sin(a.heading), cos = Math.cos(a.heading);
-    const { variant, response } = world.pursuit;
+    const { variant: variant2, response } = world.pursuit;
     const police = a.pursuitRole === "police";
     let cap = targetSpeed, lead = null, blockedBy = null;
     for (const b of nearbyForHazards(world, a, 21, 23)) {
       if (b === a) continue;
       const target = b === world.player && police;
-      if (target && isRushPack(variant)) continue;
+      if (target && isRushPack(variant2)) continue;
       if (police && world.pursuit.survival && world.pursuit.patrols.has(b)) continue;
-      if (target && !(response ? response.sightedBy.has(a) : variant === "rush")) continue;
+      if (target && !(response ? response.sightedBy.has(a) : variant2 === "rush")) continue;
       const measured2 = target && response ? response.lastSeen : b;
       const dx = measured2.x - a.x, dz = measured2.z - a.z;
       const front = dx * sin + dz * cos, side = dx * cos - dz * sin;
@@ -43564,7 +47172,7 @@
         continue;
       const gap = front - a.length / 2 - extent(b, sin, cos);
       if (crossingAt && gap > Math.max(3, a.speed) * (crossingAt + 1.1)) continue;
-      const floor = b.type === "pedestrian" ? 1.7 : b === world.player && usesRushPace(variant) ? 1.4 : 0.8;
+      const floor = b.type === "pedestrian" ? 1.7 : b === world.player && usesRushPace(variant2) ? 1.4 : 0.8;
       const desired = Math.max(0, otherAlong + (gap - floor) / (b.type === "pedestrian" ? 2 : 1.35));
       if (desired < cap) {
         cap = desired;
@@ -43637,10 +47245,10 @@
     return { x: end.x + Math.cos(heading2) * shift2, z: end.z - Math.sin(heading2) * shift2, heading: heading2 };
   }
   function updateLane(world, a, lead) {
-    const drive = a.pursuitDrive, now2 = world.tick;
-    if (now2 >= drive.laneUntil) drive.laneBiasM = 0;
-    if (!lead || now2 < drive.laneProbeAt || drive.laneBiasM) return;
-    drive.laneProbeAt = now2 + 30;
+    const drive = a.pursuitDrive, now3 = world.tick;
+    if (now3 >= drive.laneUntil) drive.laneBiasM = 0;
+    if (!lead || now3 < drive.laneProbeAt || drive.laneBiasM) return;
+    drive.laneProbeAt = now3 + 30;
     const close = nearbyForHazards(world, a, 18, 19);
     const side = a.phase < 0.5 ? -1 : 1;
     for (const shift2 of [side * 2.85, -side * 2.85]) {
@@ -43649,7 +47257,7 @@
       const next = { ...a, ...target };
       if (sweepSafe(a, next, close, world.drivingRoads).safe) {
         drive.laneBiasM = shift2;
-        drive.laneUntil = now2 + ticks3(2.6);
+        drive.laneUntil = now3 + ticks3(2.6);
         return;
       }
     }
@@ -44970,6 +48578,7 @@
       const nitroMaxSpeed = actor === world.player ? command.maxSpeed : void 0;
       const nitroAccelMult = actor === world.player ? command.accelMultiplier : void 0;
       if (survival && actor === world.player && world.mode === "manual") command.arcadeDrift = true;
+      if (actor === world.player && world.config?.emergencyPursuitProtection === true) command = world.protectManualCommand(actor, command);
       if (streetHooks) command = streetHooks.vehicleCommand(actor, command);
       else if (pack && actor === world.player) command = world.safeSpeed(actor, command, false);
       let pedSuppressedNitro = false;
@@ -48069,8 +51678,8 @@
     const opts = { minPlayerDistance: 22, actorGap: 1.4, zoneMargin: 0, roadMargin: 0.2 };
     search: for (const zoneMargin of ACCIDENT_ZONE_MARGINS) {
       opts.zoneMargin = zoneMargin;
-      for (const variant of WRECK_VARIANTS) {
-        const latW = wreckLat[variant];
+      for (const variant2 of WRECK_VARIANTS) {
+        const latW = wreckLat[variant2];
         for (const ahead of ACCIDENT_AHEAD_M) {
           const sL = ef.s + ahead;
           const sF = sL - (2.1 + 2.1 + gapM);
@@ -48114,19 +51723,19 @@
             rejected.region = (rejected.region ?? 0) + 1;
             continue;
           }
-          const bypassMin = variant === "inner" ? -ef.halfW : latW + 1.2;
-          const bypassMax = variant === "inner" ? latW - 1.2 : -0.2;
+          const bypassMin = variant2 === "inner" ? -ef.halfW : latW + 1.2;
+          const bypassMax = variant2 === "inner" ? latW - 1.2 : -0.2;
           if (!staticsClear(world, ef, sF - 1, sL + 9, latW - 1.6, latW + 1.6) || !staticsClear(world, ef, sF - 28, sL + 12, bypassMin, bypassMax)) {
             rejected.wreck_statics = (rejected.wreck_statics ?? 0) + 1;
             continue;
           }
-          site = { sL, sF, latW, variant };
+          site = { sL, sF, latW, variant: variant2 };
           break search;
         }
       }
     }
     if (site) {
-      const { sL, sF, latW, variant } = site;
+      const { sL, sF, latW, variant: variant2 } = site;
       const leadCar = makeEventVehicle(world, state, leadKind, ef, sL, latW, speedL, 260);
       const followCar = makeEventVehicle(world, state, followKind, ef, sF, latW, speedF, 260);
       addActor(world, leadCar);
@@ -48135,7 +51744,7 @@
       event2.tempIds.push(leadCar.id, followCar.id);
       state.accident = {
         eventId: event2.id,
-        variant,
+        variant: variant2,
         road: ef.road,
         d: ef.d,
         latW,
@@ -48161,7 +51770,7 @@
         phaseTick: world.tick,
         latW,
         skewTarget: state.rng.range(0.31, 0.42),
-        skewSign: variant === "inner" ? 1 : -1,
+        skewSign: variant2 === "inner" ? 1 : -1,
         done: false
       });
       registerManeuver(state, followCar, {
@@ -50658,7 +54267,11 @@
   init_emergency_scenario_library();
   init_emergency_contracts();
   init_emergency_integrated_controller();
+  init_parallel_futures_contracts();
   var SYSTEM_DISPLAY_LABELS = Object.freeze({
+    "parallel-futures-v1": "Parallel Futures \xB7 Adaptive Counterfactual Search + Safety",
+    "parallel-futures-fixed": "Parallel Futures \xB7 Fixed 15 Futures (comparison)",
+    "parallel-futures-no-learning": "Parallel Futures \xB7 Search Without Learning (ablation)",
     "selected-multistep-decision-model": "Selected \xB7 Multi-Step AI + Safety",
     "no-intervention": "Baseline 1 \xB7 No Intervention",
     "reactive-aeb": "Baseline 2 \xB7 Reactive AEB",
@@ -50666,7 +54279,78 @@
     "existing-yarab-baseline": "Baseline 4 \xB7 Existing Ya Rab v1",
     "temporal-model-free-rl": "Baseline 5 \xB7 Temporal RL (Model-Free)"
   });
+  var LIVE_SYSTEM_IDS = Object.freeze([...BENCHMARK_SYSTEM_IDS, ...PF_SYSTEM_IDS]);
   var worldSessions = /* @__PURE__ */ new WeakMap();
+  var ACTIVE_EMERGENCY_STATES = /* @__PURE__ */ new Set(["EMERGING_HAZARD", "CRITICAL_HAZARD", "AUTONOMOUS_INTERVENTION", "ACTIVE_RECOVERY", "STABILIZATION", "SAFE_HANDOVER"]);
+  var EMERGENCY_CALM_RESET_TICKS = 120;
+  var liveEmergencyIdSerial = 0;
+  var nextLiveEmergencyId = () => `emg-${++liveEmergencyIdSerial}`;
+  function createPfLiveState() {
+    return { emergencySerial: 0, emergencyId: null, calmTicks: 0, majorEvents: [], majorSerial: 0, predictionChecks: [], openCheck: null, eventsInEmergency: 0 };
+  }
+  function trackParallelFuturesTick(world, session, stepOut) {
+    if (!session.controller?.isParallelFutures?.()) return;
+    const pf = session.pf ??= createPfLiveState();
+    const tick = world.tick ?? 0;
+    const state = stepOut?.fsmState ?? "MANUAL_DRIVING";
+    if (ACTIVE_EMERGENCY_STATES.has(state)) {
+      if (!pf.emergencyId || pf.calmTicks >= EMERGENCY_CALM_RESET_TICKS) {
+        pf.emergencySerial++;
+        pf.emergencyId = nextLiveEmergencyId();
+        pf.eventsInEmergency = 0;
+      }
+      pf.calmTicks = 0;
+    } else if (pf.emergencyId) {
+      pf.calmTicks++;
+    }
+    const commit = stepOut?.parallelFutures?.commit ?? null;
+    if (commit?.major) {
+      const feed = session.controller.getParallelFuturesFeed();
+      const trace = feed.traces.find((t) => t.traceId === commit.traceId) ?? null;
+      if (trace) {
+        if (!pf.emergencyId) {
+          pf.emergencySerial++;
+          pf.emergencyId = nextLiveEmergencyId();
+          pf.eventsInEmergency = 0;
+        }
+        const kind = pf.eventsInEmergency === 0 ? "long" : "short";
+        pf.eventsInEmergency++;
+        pf.majorEvents.push({ traceId: trace.traceId, tick: commit.tick, reason: commit.majorReason, kind, emergencyId: pf.emergencyId, trace });
+        pf.majorSerial++;
+        if (pf.majorEvents.length > 16) pf.majorEvents.shift();
+        if (pf.openCheck) closePredictionCheck(pf);
+        const sel = trace.candidates.find((c) => c.id === trace.selectedId);
+        if (sel?.predictedEgo?.length) {
+          pf.openCheck = { traceId: trace.traceId, tick: commit.tick, predicted: sel.predictedEgo, actual: [] };
+        }
+      }
+    }
+    const p = world.player;
+    if (pf.openCheck && p) {
+      const t = (tick - pf.openCheck.tick) / 60;
+      pf.openCheck.actual.push({ t, x: p.x, z: p.z });
+      if (t >= pf.openCheck.predicted[pf.openCheck.predicted.length - 1].t) closePredictionCheck(pf);
+    }
+  }
+  function closePredictionCheck(pf) {
+    const chk = pf.openCheck;
+    pf.openCheck = null;
+    if (!chk || chk.actual.length < 2) return;
+    let sum = 0;
+    let n = 0;
+    let last = null;
+    for (const pr of chk.predicted) {
+      const a = chk.actual.reduce((best, q) => Math.abs(q.t - pr.t) < Math.abs(best.t - pr.t) ? q : best, chk.actual[0]);
+      if (Math.abs(a.t - pr.t) > 0.05) continue;
+      const d = Math.hypot(a.x - pr.x, a.z - pr.z);
+      sum += d;
+      n++;
+      last = d;
+    }
+    if (!n) return;
+    pf.predictionChecks.push({ traceId: chk.traceId, matchedPoints: n, egoAdeM: Number((sum / n).toFixed(3)), egoFdeM: Number(last.toFixed(3)), horizonCoveredS: Number(chk.actual[chk.actual.length - 1].t.toFixed(2)) });
+    if (pf.predictionChecks.length > 20) pf.predictionChecks.shift();
+  }
   function hasActiveLiveCameraAlert(world) {
     const vs = world?.visualState;
     const vd = world?.visualDecision;
@@ -50685,6 +54369,7 @@
       sampleLiveWorldRangeSensor(world, session);
       const stepOut = session.controller.step(world, manualCommand);
       session.lastStepOut = stepOut;
+      trackParallelFuturesTick(world, session, stepOut);
       if (stepOut.fsmState === "STABILIZATION" || stepOut.fsmState === "SAFE_HANDOVER") {
         notifyEmergencyDriverAlerted(world);
       }
@@ -50703,6 +54388,7 @@
     if (world.config?.emergencyIntelligenceProfile === EMERGENCY_INTELLIGENCE_VERSION) {
       let passive = worldSessions.get(world);
       if (!passive) {
+        const passiveSystemId = LIVE_SYSTEM_IDS.includes(world.config?.emergencyPassiveSystemId) ? world.config.emergencyPassiveSystemId : "selected-multistep-decision-model";
         passive = {
           active: false,
           scenarioId: null,
@@ -50710,12 +54396,12 @@
           titleAr: "\u062D\u0645\u0627\u064A\u0629 \u0627\u0644\u0642\u064A\u0627\u062F\u0629 \u0627\u0644\u064A\u062F\u0648\u064A\u0629 \u0627\u0644\u0630\u0643\u064A\u0629",
           disclaimer: AL_WARRAQ_SCENARIO_META.disclaimer,
           seed: world.config?.seed ?? "cairo-42",
-          systemId: "selected-multistep-decision-model",
+          systemId: passiveSystemId,
           initialWeaveInput: false,
           stagedRun: null,
           startedTick: world.tick ?? 0,
           controller: createIntegratedEmergencyController({
-            systemId: "selected-multistep-decision-model",
+            systemId: passiveSystemId,
             liveUiShadow: false,
             recordTrace: false,
             passiveMonitoringMode: true,
@@ -50741,6 +54427,7 @@
         sampleLiveWorldRangeSensor(world, passive);
         const stepOut = passive.controller.step(world, manualCommand);
         passive.lastStepOut = stepOut;
+        trackParallelFuturesTick(world, passive, stepOut);
         passive.lastCalmSteer = manualCommand.steer ?? 0;
         passive.lastCalmX = player.x ?? 0;
         passive.lastCalmZ = player.z ?? 0;
@@ -54613,6 +58300,16 @@
     // inflated circle around everything, including traffic in the opposite lane.
     safeSpeed(car, command, usePlannedPath = true) {
       return safeSpeed(this, car, command, usePlannedPath);
+    }
+    /**
+     * Passive emergency protection of the human-driven player for paths that own the player's physics
+     * themselves (pursuits). Only active with the emergency-intelligence profile; otherwise the command is unchanged.
+     */
+    protectManualCommand(actor, command) {
+      if (actor !== this.player || this.mode !== "manual" || this.config?.emergencyIntelligenceProfile !== EMERGENCY_INTELLIGENCE_VERSION) {
+        return command;
+      }
+      return stepLiveWorldEmergencySession(this, actor, command);
     }
     pedestrianMotion(p) {
       return pedestrianMotion(this, p);
@@ -77597,7 +81294,7 @@
   init_pursuit_controls();
   var HIDDEN = 24;
   var ACTIONS = 3;
-  var HEADS2 = ACTIONS + 1;
+  var HEADS3 = ACTIONS + 1;
   var POLICY_ID = "metro-dispatch-ppo-v2";
   var GAUSS_CONSTANT = Math.log(2 * Math.PI) / 2;
   var normal2 = (rng) => Math.sqrt(-2 * Math.log(1 - rng.next())) * Math.cos(2 * Math.PI * rng.next());
@@ -77613,7 +81310,7 @@
     PAKO_ENDPOINT_OBSERVATION
   ].map((schema) => {
     const INPUT2 = schema.length, HIDDEN_BIAS = INPUT2 * HIDDEN, OUTPUT_WEIGHTS = HIDDEN_BIAS + HIDDEN;
-    const OUTPUT_BIAS = OUTPUT_WEIGHTS + HIDDEN * HEADS2, PARAMETERS2 = OUTPUT_BIAS + HEADS2;
+    const OUTPUT_BIAS = OUTPUT_WEIGHTS + HIDDEN * HEADS3, PARAMETERS2 = OUTPUT_BIAS + HEADS3;
     return [schema.version, Object.freeze({
       schema,
       INPUT: INPUT2,
@@ -77654,8 +81351,8 @@
       preHidden[h] = sum;
       hidden[h] = Math.tanh(sum);
     }
-    const out = new Float64Array(HEADS2);
-    for (let head = 0; head < HEADS2; head++) {
+    const out = new Float64Array(HEADS3);
+    for (let head = 0; head < HEADS3; head++) {
       let sum = weights[OUTPUT_BIAS + head], offset2 = OUTPUT_WEIGHTS + head * HIDDEN;
       for (let h = 0; h < HIDDEN; h++) sum += hidden[h] * weights[offset2 + h];
       out[head] = sum;
@@ -77693,7 +81390,7 @@
   }
   function accumulate({ INPUT: INPUT2, HIDDEN_BIAS, OUTPUT_WEIGHTS, OUTPUT_BIAS }, weights, grad, obs, hidden, derivatives) {
     const hiddenGrad = new Float64Array(HIDDEN);
-    for (let head = 0; head < HEADS2; head++) {
+    for (let head = 0; head < HEADS3; head++) {
       const derivative = derivatives[head], offset2 = OUTPUT_WEIGHTS + head * HIDDEN;
       grad[OUTPUT_BIAS + head] += derivative;
       for (let h = 0; h < HIDDEN; h++) {
@@ -77801,8 +81498,8 @@
             const delta = ratio !== clipped && ratio * adv > clipped * adv ? 0 : -adv * ratio;
             const error = out[ACTIONS] - targets[i];
             loss += (-Math.min(adv * ratio, adv * clipped) + 0.25 * error * error) / batch.length;
-            const derivatives = new Float64Array(HEADS2);
-            for (let head = 0; head < HEADS2; head++) {
+            const derivatives = new Float64Array(HEADS3);
+            for (let head = 0; head < HEADS3; head++) {
               derivatives[head] = (head === ACTIONS ? 0.5 * error : delta * (raw[head] - out[head]) / std[head] ** 2) / batch.length;
             }
             accumulate(this.layout, this.weights, grad, obs, hidden, derivatives);
@@ -77841,7 +81538,7 @@
           const grad = new Float64Array(this.layout.PARAMETERS), batch = order.slice(start, start + 32);
           for (const index of batch) {
             const { obs, target } = samples[index], { hidden, out } = forward(this.layout, this.weights, obs);
-            const derivatives = new Float64Array(HEADS2);
+            const derivatives = new Float64Array(HEADS3);
             for (let head = 0; head < ACTIONS; head++) {
               const error = out[head] - target[head];
               const importance = head === 0 ? 4 : 1;
@@ -77993,7 +81690,7 @@
   function collectPursuitRollout(model, stage, trainingSeeds, observeStep) {
     const variants = pursuitStageVariants(stage);
     const { seed, select } = planPursuitRollout(model, trainingSeeds);
-    const results = variants.map((variant) => runPursuitEpisode(variant, seed, select, true, observeStep));
+    const results = variants.map((variant2) => runPursuitEpisode(variant2, seed, select, true, observeStep));
     return joinPursuitRollout(model, seed, results);
   }
   function pursuitStageVariants(stage) {
@@ -78096,8 +81793,8 @@
       pedestrianContacts: 0,
       ambientPedestrianContacts: 0
     };
-    const now2 = () => performance.now();
-    const elapsed = () => activeMs + (status === "running" ? now2() - startedAt : 0);
+    const now3 = () => performance.now();
+    const elapsed = () => activeMs + (status === "running" ? now3() - startedAt : 0);
     const expired = () => elapsed() >= budgetMs;
     function report({ includeEpisode, includeCheckpoint, reason, error } = {}) {
       const { updates: updates2, transitions: transitions2, optimizerSteps: optimizerSteps2 } = safe ?? identity;
@@ -78158,13 +81855,13 @@
     function startEpisode() {
       const order = training ? batch.next++ : allocated;
       const lane2 = order % width;
-      const variant = variants[Math.floor(order / width) % variants.length];
+      const variant2 = variants[Math.floor(order / width) % variants.length];
       const seed = training ? batch.legacy?.seed ?? batch.episodeSeeds[order] : seeds[(Math.floor(order / (width * variants.length)) * width + lane2) % seeds.length];
       const rngSeed = training && worlds > 1 ? `${model.seed}:batched-rollout:${worlds}:${model.updates}:${order}` : null;
       const rng = rngSeed && new Random(rngSeed);
       const select = training ? batch.legacy?.select ?? ((obs) => model.sample(obs, rng)) : frozen.action;
       const collisionMarkers = [], recorder = recordActorMotion ? createActorRecorder() : null;
-      const cursor = beginPursuitEpisode(variant, seed, select, {
+      const cursor = beginPursuitEpisode(variant2, seed, select, {
         collect: training,
         observeWorld: recorder?.capture,
         observeStep: ([poseTick, x, z], events) => {
@@ -78186,7 +81883,7 @@
         curriculumSha256,
         worldIndex: lane2 + 1,
         ...rngSeed && { rngSeed },
-        ...variant.scenario && { scenario: variant.scenario },
+        ...variant2.scenario && { scenario: variant2.scenario },
         policy: {
           algorithm: algorithm2,
           observation: observation3,
@@ -78197,7 +81894,7 @@
           selection: training ? "sampled" : "frozen"
         }
       };
-      const decisionCount = Math.ceil(variant.episodeSeconds / (STEP * PURSUIT_SCAN_TICKS));
+      const decisionCount = Math.ceil(variant2.episodeSeconds / (STEP * PURSUIT_SCAN_TICKS));
       const sampleTicks = Math.max(1, Math.ceil(decisionCount / (MAX_PATH_SAMPLES - 2))) * PURSUIT_SCAN_TICKS;
       const pose5 = cursor.pose();
       active3.push({
@@ -78211,7 +81908,7 @@
         recorder,
         due: normal3 ? elapsed() + decisionMs : 0
       });
-      if (active3.length === 1) progressAt = now2();
+      if (active3.length === 1) progressAt = now3();
       report();
     }
     function advance() {
@@ -78291,8 +81988,8 @@
         }
         current.due = normal3 ? start + (pose5[0] - fromTick) * STEP * 1e3 : 0;
         active3.push(current);
-        if (fromTick === 0 || now2() - progressAt >= PROGRESS_INTERVAL_MS) {
-          progressAt = now2();
+        if (fromTick === 0 || now3() - progressAt >= PROGRESS_INTERVAL_MS) {
+          progressAt = now3();
           report();
         }
         schedule2(Math.max(0, active3[0].due - elapsed()));
@@ -78303,7 +82000,7 @@
     return {
       start() {
         if (status !== "ready") return;
-        startedAt = now2();
+        startedAt = now3();
         status = "running";
         report();
         schedule2();
@@ -78319,7 +82016,7 @@
           timer = null;
           report({ includeCheckpoint: true });
         } else if (action === "resume" && status === "paused") {
-          startedAt = now2();
+          startedAt = now3();
           status = "running";
           report();
           schedule2();

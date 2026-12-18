@@ -139,9 +139,16 @@ function softShoulderChannel(c, highlightShoulder) {
   return Math.min(c, 0.78) + (0.22 * ex * shK) / (1 + ex * shK);
 }
 
+function freezeFocus(focusUv) {
+  return Number.isFinite(focusUv?.x) && Number.isFinite(focusUv?.y)
+    ? [clamp(focusUv.x, 0, 1), clamp(focusUv.y, 0, 1)]
+    : [.5, .5];
+}
+
 /**
  * Pure CPU reference implementation of the single-pass cinematic color grade.
  * Matches the GLSL fragment shader math on 0..1 sRGB inputs -> 0..1 sRGB outputs.
+ * Pass state.sampleScene([u, v]) to evaluate the ripple against nonuniform input.
  */
 export function evaluateCinematicGradePixel(
   rgb,
@@ -159,6 +166,22 @@ export function evaluateCinematicGradePixel(
   }
 
   const cfg = resolveGradeConfig(config);
+  const u = Array.isArray(uv) && Number.isFinite(uv[0]) ? uv[0] : 0.5;
+  const v = Array.isArray(uv) && Number.isFinite(uv[1]) ? uv[1] : 0.5;
+  const timeFreeze = clamp(state?.timeFreeze, 0, 1);
+  const distortion = state?.reducedMotion || state?.lensEffects === false ? 0 : clamp(state?.temporalDistortion, 0, 1);
+  if (distortion > 0 && typeof state.sampleScene === "function") {
+    const [fx, fy] = freezeFocus(state.focusUv);
+    const dx = u - fx, dy = v - fy, radius = Math.hypot(dx * 1.25, dy);
+    const ring = Math.exp(-(((radius - (.23 + .20 * distortion)) / .14) ** 2));
+    const zoom = distortion * (.008 + .022 * ring);
+    const fringe = distortion * (.002 + .006 * ring);
+    const sample = offset => state.sampleScene([clamp(u + dx * offset, .001, .999), clamp(v + dy * offset, .001, .999)]);
+    const center = sample(-zoom);
+    r = clamp(mix(Number(center?.[0]), Number(sample(-zoom + fringe)?.[0]), distortion), 0, 1);
+    g = clamp(Number(center?.[1]), 0, 1);
+    b = clamp(mix(Number(center?.[2]), Number(sample(-zoom - fringe)?.[2]), distortion), 0, 1);
+  }
 
   // 1. Selective saturation: mute washed pastels/greens while keeping emergency strobes & warm practicals
   const Y = LUMA_R * r + LUMA_G * g + LUMA_B * b;
@@ -190,8 +213,6 @@ export function evaluateCinematicGradePixel(
   b = softShoulderChannel(b, cfg.highlightShoulder);
 
   // 4. Anamorphic oval optical lens vignette
-  const u = Array.isArray(uv) && Number.isFinite(uv[0]) ? uv[0] : 0.5;
-  const v = Array.isArray(uv) && Number.isFinite(uv[1]) ? uv[1] : 0.5;
   const dx = (u - 0.5) * 1.12 * 2.0;
   const dy = (v - 0.5) * 0.94 * 2.0;
   const vig = 1.0 - cfg.vignette * smoothstep(0.38, 1.38, Math.hypot(dx, dy));
@@ -209,6 +230,19 @@ export function evaluateCinematicGradePixel(
     r += delta;
     g += delta;
     b += delta;
+  }
+
+  if (timeFreeze > 0) {
+    const [fx, fy] = freezeFocus(state.focusUv);
+    const surround = smoothstep(.10, .38, Math.hypot((u - fx) * 1.25, v - fy));
+    const desat = .65 * mix(.30, 1, surround);
+    const luma = clamp(LUMA_R * r + LUMA_G * g + LUMA_B * b, 0, 1);
+    const split = smoothstep(.16, .76, luma);
+    const shade = (1 - .09 * mix(.35, 1, surround)) *
+      (1 - .22 * smoothstep(.38, 1.38, Math.hypot(dx, dy)) * surround);
+    r = mix(r, mix(r, luma, desat) * mix(.82, .96, split) * shade, timeFreeze);
+    g = mix(g, mix(g, luma, desat) * mix(.94, 1.01, split) * shade, timeFreeze);
+    b = mix(b, mix(b, luma, desat) * mix(1.16, 1.06, split) * shade, timeFreeze);
   }
 
   return [clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)];
@@ -259,6 +293,9 @@ uniform float uNitroBoost;
 uniform float uImpactFlash;
 uniform float uGlowGain;
 uniform float uDriverRain;
+uniform float uTimeFreeze;
+uniform float uTemporalDistortion;
+uniform vec2 uFreezeFocus;
 
 varying vec2 vUv;
 
@@ -702,6 +739,19 @@ vec3 evaluateFiveTapHighlightGlow(vec2 uv, vec3 centerRaw) {
   return min(sum * (uGlowGain * 2.4), vec3(0.085));
 }
 
+vec3 applyFreezeGrade(vec3 color) {
+  if (uTimeFreeze <= 0.0) return color;
+  float radius = length((vUv - uFreezeFocus) * vec2(1.25, 1.0));
+  float surround = smoothstep(0.10, 0.38, radius);
+  float desat = 0.65 * mix(0.30, 1.0, surround);
+  float luma = clamp(dot(color, LUMA_WEIGHTS), 0.0, 1.0);
+  vec3 slate = mix(vec3(0.82, 0.94, 1.16), vec3(0.96, 1.01, 1.06), smoothstep(0.16, 0.76, luma));
+  vec2 d = (vUv - 0.5) * vec2(1.12, 0.94) * 2.0;
+  float shade = (1.0 - 0.09 * mix(0.35, 1.0, surround)) *
+    (1.0 - 0.22 * smoothstep(0.38, 1.38, length(d)) * surround);
+  return mix(color, mix(color, vec3(luma), desat) * slate * shade, uTimeFreeze);
+}
+
 void main() {
   vec2 sampleUv = vUv;
   vec3 dropAdd = vec3(0.0);
@@ -752,7 +802,20 @@ void main() {
     }
   }
 
+  vec2 timeFringe = vec2(0.0);
+  if (uTemporalDistortion > 0.0) {
+    vec2 radial = vUv - uFreezeFocus;
+    float radius = length(radial * vec2(1.25, 1.0));
+    float q = (radius - (0.23 + 0.20 * uTemporalDistortion)) / 0.14;
+    float ring = exp(-q * q);
+    sampleUv = clamp(sampleUv - radial * uTemporalDistortion * (0.008 + 0.022 * ring), 0.001, 0.999);
+    timeFringe = radial * uTemporalDistortion * (0.002 + 0.006 * ring);
+  }
   vec3 rawSample = sampleSceneRadial(sampleUv);
+  if (uTemporalDistortion > 0.0) {
+    rawSample.r = mix(rawSample.r, texture2D(tDiffuse, clamp(sampleUv + timeFringe, 0.001, 0.999)).r, uTemporalDistortion);
+    rawSample.b = mix(rawSample.b, texture2D(tDiffuse, clamp(sampleUv - timeFringe, 0.001, 0.999)).b, uTemporalDistortion);
+  }
   if (uGlowGain > 0.0005) {
     rawSample += evaluateFiveTapHighlightGlow(sampleUv, rawSample);
   }
@@ -773,13 +836,13 @@ void main() {
       col = mix(col, vec3(1.0, 0.96, 0.82), incandescentSpark * 0.80);
     }
     col = applyAnimeActionOverlays(col);
-    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(applyFreezeGrade(col), 0.0, 1.0), 1.0);
     return;
   }
 
   vec3 col = uLinearInput > 0.5 ? evaluateNeutralLinearToSrgb(rawSample) : clamp(rawSample, 0.0, 1.0);
   if (uFilmGrade < 0.5) {
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(applyFreezeGrade(col), 1.0);
     return;
   }
   // Preserve white-hot additive sparks (sRGB > 0.96) across film exposure & shoulder roll-off
@@ -824,7 +887,7 @@ void main() {
     col += vec3(n * uGrain * envelope);
   }
 
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(applyFreezeGrade(col), 0.0, 1.0), 1.0);
 }
 `;
 
@@ -851,7 +914,7 @@ export function createCinematicPost(renderer, options = {}) {
     : 0.0;
   const wantsOutlineDepth = Boolean(defaultCelMode && defaultOutlineStrength > 0.001);
   const hasDepthTexture = Boolean(
-    wantsOutlineDepth && isWebGL2 && typeof renderer?.getContext === "function",
+    (wantsOutlineDepth || options.depthSource === true) && isWebGL2 && typeof renderer?.getContext === "function",
   );
   const requestedSamples = isWebGL2 ? Math.max(0, Math.floor(options.samples ?? 4)) : 0;
   // Large supersampled passes with post edge smoothing resolve fewer MSAA samples:
@@ -952,6 +1015,9 @@ export function createCinematicPost(renderer, options = {}) {
     uImpactFlash: { value: 0 },
     uGlowGain: { value: gradeConfig.glowGain ?? 0 },
     uDriverRain: { value: 0 },
+    uTimeFreeze: { value: 0 },
+    uTemporalDistortion: { value: 0 },
+    uFreezeFocus: { value: new THREE.Vector2(.5, .5) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -989,6 +1055,7 @@ export function createCinematicPost(renderer, options = {}) {
   let speedLinesStrength = 0;
   let disposed = false;
   let hasValidTargetFrame = false;
+  let depthCamera = null;
   let sceneCalls = 0;
   let sceneTriangles = 0;
   let postCalls = enabled ? 1 : 0;
@@ -997,6 +1064,9 @@ export function createCinematicPost(renderer, options = {}) {
     turnNorm: 0,
     impactPulse: 0,
     nitroIntensity: 0,
+    timeFreeze: 0,
+    temporalDistortion: 0,
+    focusUv: null,
     timeS: 0,
     reducedMotion: false,
     enabled,
@@ -1097,6 +1167,7 @@ export function createCinematicPost(renderer, options = {}) {
     if (wanted === samples) return;
     samples = wanted;
     target.samples = samples;
+    hasValidTargetFrame = false;
     target.dispose(); // Recreates the multisampled attachments on the next bound render.
   }
 
@@ -1123,6 +1194,9 @@ export function createCinematicPost(renderer, options = {}) {
       : defaultOutlineStrength;
     const sensorClean =
       Boolean(state.sensorClean) || CEL_GLOBAL_UNIFORMS.uCelSensorClean.value > 0.5;
+    const timeFreeze = sensorClean || !nextEnabled ? 0 : clamp(state.timeFreeze, 0, 1);
+    const temporalDistortion = lensEffects && !sensorClean && nextEnabled ? clamp(state.temporalDistortion, 0, 1) : 0;
+    const [focusX, focusY] = freezeFocus(timeFreeze || temporalDistortion ? state.focusUv : null);
 
     enabled = nextEnabled;
     celMode = nextCelMode;
@@ -1146,6 +1220,9 @@ export function createCinematicPost(renderer, options = {}) {
     uniforms.uEdgeSmoothing.value = edgeSmoothing ? 1 : 0;
     uniforms.uCenter.value.set(0.5 + turnNorm * 0.06, 0.52);
     uniforms.uTime.value = timeS;
+    uniforms.uTimeFreeze.value = timeFreeze;
+    uniforms.uTemporalDistortion.value = temporalDistortion;
+    uniforms.uFreezeFocus.value.set(focusX, focusY);
     uniforms.uLinearInput.value =
       (renderer?.outputColorSpace ?? THREE.SRGBColorSpace) === THREE.SRGBColorSpace ? 1.0 : 0.0;
 
@@ -1190,6 +1267,9 @@ export function createCinematicPost(renderer, options = {}) {
       turnNorm,
       impactPulse,
       nitroIntensity,
+      timeFreeze,
+      temporalDistortion,
+      focusUv: timeFreeze || temporalDistortion ? { x: focusX, y: focusY } : null,
       timeS,
       reducedMotion,
       enabled,
@@ -1221,6 +1301,13 @@ export function createCinematicPost(renderer, options = {}) {
         renderer.setRenderTarget(target);
         measureSceneRender(scene, camera);
         hasValidTargetFrame = true;
+        if (hasDepthTexture) {
+          depthCamera = {
+            near: Number.isFinite(camera?.near) ? camera.near : camNear,
+            far: Number.isFinite(camera?.far) ? camera.far : camFar,
+            isOrthographic: Boolean(camera?.isOrthographicCamera),
+          };
+        }
       } else {
         sceneCalls = 0;
         sceneTriangles = 0;
@@ -1249,6 +1336,11 @@ export function createCinematicPost(renderer, options = {}) {
     statsSnapshot.sceneTriangles = sceneTriangles;
     statsSnapshot.postCalls = postCalls;
     return statsSnapshot;
+  }
+
+  function getDepthSource() {
+    if (disposed || !postCalls || !hasValidTargetFrame || !target.depthTexture || !depthCamera) return null;
+    return { texture: target.depthTexture, ...depthCamera, width, height };
   }
 
   function diagnostics() {
@@ -1289,6 +1381,7 @@ export function createCinematicPost(renderer, options = {}) {
     setSize,
     setGrade,
     render,
+    getDepthSource,
     diagnostics,
     stats,
     dispose,
