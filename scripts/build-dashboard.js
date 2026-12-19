@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { copyFile, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { threeParallelShaderCompile } from "./three-parallel-shader-compile.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
@@ -10,7 +11,7 @@ if (args.length && (args.length !== 1 || args[0] !== "--check")) {
   process.exit(2);
 }
 const check = args.length === 1;
-const script = { format: "iife", platform: "browser", target: "es2022" };
+const script = { format: "iife", platform: "browser", target: "es2022", plugins: [threeParallelShaderCompile()] };
 const jobs = [
   ["src/main.js", "public/threejs/game.bundle.js", script],
   ["src/reinforcement/pursuit-lab-worker.js", "public/threejs/pursuit-lab-worker.bundle.js", script],

@@ -152,6 +152,8 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: "high-performance",
 });
 const gl = renderer.getContext();
+// Lets the browser link shader programs on its own worker threads; startup polls them instead of waiting on each.
+const parallelShaderCompile = gl.getExtension("KHR_parallel_shader_compile");
 const hardwareInfo = gl.getExtension("WEBGL_debug_renderer_info");
 const graphicsAdapter = hardwareInfo ? gl.getParameter(hardwareInfo.UNMASKED_RENDERER_WEBGL) : null;
 // gl.getParameter is a synchronous GPU-process round trip; read driver strings once.
@@ -195,6 +197,15 @@ renderer.useLegacyLights = false;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.98;
+// Nothing is shown or simulated until the City's final (environment-mapped, skinned) programs are linked, so each
+// program compiles once, in parallel, and the first visible frame is already full quality.
+const startup = {
+  pending: true, phase: "assets", startMs: performance.now(), assetsMs: null, readyMs: null,
+  programs: 0, programsReady: 0,
+};
+renderer.compileOnly = true;
+renderer.domElement.style.visibility = "hidden";
+$("loadingStatus").textContent = "Preparing the City · loading models";
 let viewportWidth = document.documentElement.clientWidth;
 let viewportHeight = innerHeight;
 const drivingHud = document.querySelector(".driving-hud");
@@ -1007,6 +1018,7 @@ function activate(next) {
     scheduleAssetPrewarm(createdView);
   }
   view = views.get(world);
+  if (view.shaderAssetsReady) completeStartup(view);
   applyVisualCandidate(activeVisualCandidateId);
   markShadowMapDirty();
   if (isIntegratedApu && view.sun?.shadow) {
@@ -1264,7 +1276,7 @@ function scheduleAssetPrewarm(targetView) {
     targetView.shaderAssetsReady = true;
     return;
   }
-  targetView.whenAssetsReady?.then(() => {
+  targetView.whenAssetsReady?.then(async () => {
     if (targetView.disposed) return;
     if (targetView !== view) {
       targetView._allPeoplePrewarmed = true;
@@ -1275,13 +1287,116 @@ function scheduleAssetPrewarm(targetView) {
       uploadSceneTextures(targetView.scene);
       targetView._allPeoplePrewarmed = true;
       targetView.shaderAssetsReady = true;
+      completeStartup(targetView);
       return;
     }
-    prewarmSceneShaders(targetView.scene, targetView);
     _rendererProgramsPrewarmed = true;
+    await prewarmSceneShadersInParallel(targetView);
+    if (targetView.disposed) return;
     targetView._allPeoplePrewarmed = true;
     targetView.shaderAssetsReady = true;
+    completeStartup(targetView);
   });
+}
+// Queue every program the scene and its hidden startup frames need, let the browser link them all concurrently
+// while this thread stays free, then draw each prewarm variant once for real.
+async function prewarmSceneShadersInParallel(targetView) {
+  if (startup.pending && parallelShaderCompile) {
+    startup.phase = "compiling";
+    startup.assetsMs = performance.now();
+    prewarmSceneShaders(targetView.scene, targetView);
+    await whenProgramsLinked();
+    if (targetView.disposed || targetView !== view) return;
+    // Read each linked program's uniform and attribute tables while the GPU is idle, so the real draws below
+    // queue back to back instead of waiting for a round trip per program.
+    for (const program of renderer.info.programs ?? []) {
+      program.getUniforms();
+      program.getAttributes();
+    }
+  }
+  renderer.compileOnly = false;
+  prewarmSceneShaders(targetView.scene, targetView);
+  if (startup.pending) await warmStartupFrames(STARTUP_WARM_FRAMES);
+}
+// Hidden frames with real draws let the driver finish its first-draw work for the frame path before the reveal;
+// a GPU fence then shows the City only once that work has drained, so the first visible frames never wait on it.
+const STARTUP_WARM_FRAMES = 2;
+const STARTUP_WARM_TIMEOUT_MS = 8000;
+function warmStartupFrames(count) {
+  startup.phase = "warming";
+  // Compile-only frames drew nothing into the shadow map, reflections or preview; the warm frames redraw them.
+  lastPreviewRenderFrame = lastVisionCaptureTick = -999;
+  metroReflections.clear();
+  markShadowMapDirty();
+  const target = renderedFrames + count;
+  const startedMs = performance.now();
+  let fence = null;
+  return new Promise((resolve) => {
+    const finish = () => {
+      if (fence) gl.deleteSync(fence);
+      resolve();
+    };
+    const check = () => {
+      if (!startup.pending || performance.now() - startedMs > STARTUP_WARM_TIMEOUT_MS) return finish();
+      if (startup.phase === "warming" && renderedFrames >= target) {
+        startup.phase = "settling";
+        if (typeof gl.fenceSync !== "function") return finish();
+        fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+      }
+      if (fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) return finish();
+      setTimeout(check, 16);
+    };
+    setTimeout(check, 16);
+  });
+}
+const PROGRAM_LINK_TIMEOUT_MS = 90000;
+function whenProgramsLinked() {
+  const startedMs = performance.now();
+  const framesAtStart = renderedFrames;
+  let linked = 0;
+  let lastCount = -1;
+  return new Promise((resolve) => {
+    const poll = () => {
+      const programs = renderer.info.programs ?? [];
+      if (programs.length < lastCount) linked = 0;
+      // Links finish roughly in submission order; stopping at the first busy one keeps this to one query per poll.
+      while (linked < programs.length && programs[linked].isReady?.() !== false) linked++;
+      startup.programs = programs.length;
+      startup.programsReady = linked;
+      setText($("loadingStatus"), startupStatusText());
+      // A hidden frame must have run after every program linked, so the frame path has queued its own programs too.
+      const settled = linked === programs.length && programs.length === lastCount && renderedFrames > framesAtStart + 1;
+      lastCount = programs.length;
+      if (settled || !startup.pending || performance.now() - startedMs > PROGRAM_LINK_TIMEOUT_MS) resolve();
+      else setTimeout(poll, 16);
+    };
+    poll();
+  });
+}
+function startupStatusText() {
+  return startup.phase === "compiling"
+    ? `Preparing the City · linking GPU shaders ${startup.programsReady}/${startup.programs} in parallel`
+    : startup.phase === "warming" || startup.phase === "settling"
+      ? "Preparing the City · first frame"
+      : "Preparing the City · loading models";
+}
+function completeStartup(targetView) {
+  if (!startup.pending || targetView !== view) return;
+  if (startup.phase !== "warming" && startup.phase !== "settling") {
+    // Compile-only frames left the shadow map, reflections and preview without draws; redraw them.
+    lastPreviewRenderFrame = lastVisionCaptureTick = -999;
+    metroReflections.clear();
+    markShadowMapDirty();
+  }
+  startup.pending = false;
+  startup.phase = "ready";
+  startup.readyMs = performance.now();
+  renderer.compileOnly = false;
+  renderer.domElement.style.visibility = "";
+  lastTime = null;
+  clock = new FixedClock();
+  cameraSnap = true;
 }
 const uploadedTextures = new WeakSet();
 const MATERIAL_TEXTURE_SLOTS = ["map", "normalMap", "bumpMap", "roughnessMap", "metalnessMap", "emissiveMap", "alphaMap", "aoMap"];
@@ -1475,7 +1590,7 @@ function prewarmSceneShaders(scene, activeView) {
     tempGroup.add(node);
     tempPooled.push(node);
   }
-  uploadSceneTextures(scene);
+  if (!renderer.compileOnly) uploadSceneTextures(scene);
   // three.js skips InstancedMesh objects whose count is 0 and BufferGeometry meshes whose drawRange.count is 0,
   // so idle skid marks, debris, glass, spark, cel-streak and smoke batches would otherwise compile mid-pursuit.
   const forceAncestorsVisible = (node) => {
@@ -1577,7 +1692,7 @@ function prewarmSceneShaders(scene, activeView) {
   }
   // Pedestrian prototypes, traffic samples and pursuit prewarm meshes joined the scene above; push their
   // textures to the GPU too (compile alone never uploads them).
-  uploadSceneTextures(scene);
+  if (!renderer.compileOnly) uploadSceneTextures(scene);
   const apuHidden = [];
   if (isIntegratedApu) {
     for (const nm of [
@@ -1611,6 +1726,30 @@ function prewarmSceneShaders(scene, activeView) {
       }
     });
     tempGroup.updateMatrixWorld(true);
+    if (renderer.compileOnly) {
+      // Issue every program before any texture or geometry upload, so the browser links them on its worker
+      // threads while its GPU thread ingests the City's textures and buffers.
+      if (cinematicPost?.target) {
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.setRenderTarget(cinematicPost.target);
+      }
+      renderer.compile(scene, camera);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      setCelSensorCleanMode(true);
+      activeView.celAnimation?.setSensorCleanMode?.(true);
+      activeView.streetSurfaces?.setSensorCleanMode?.(true);
+      try {
+        renderer.setRenderTarget(frontPreviewTarget);
+        renderer.compile(scene, frontCamera);
+      } finally {
+        activeView.streetSurfaces?.setSensorCleanMode?.(false);
+        activeView.celAnimation?.setSensorCleanMode?.(false);
+        setCelSensorCleanMode(false);
+      }
+      renderer.toneMapping = prevToneMapping;
+      renderer.setRenderTarget(prevTarget);
+      uploadSceneTextures(scene);
+    }
     prewarmLiveReflectionPass(scene, activeView);
     if (cinematicPost?.target) {
       renderer.toneMapping = THREE.NoToneMapping;
@@ -1660,7 +1799,9 @@ function prewarmSceneShaders(scene, activeView) {
       setCelSensorCleanMode(false);
     }
     uploadParkedStreetCells(scene, activeView, tempGroup);
-    renderer.getContext?.()?.finish?.();
+    // While programs are still linking in parallel, a finish() would wait for them; during startup the reveal waits
+    // on a GPU fence instead, so the main thread stays free while the driver finishes these first draws.
+    if (!renderer.compileOnly && !startup.pending) renderer.getContext?.()?.finish?.();
   } catch {
     // ignore headless/mock renderer fallback
   } finally {
@@ -4617,6 +4758,7 @@ function updateUI() {
     lastMapDrawMs = nowMapMs;
     drawMinimap();
   }
+  if (startup.pending) setText($("loadingStatus"), startupStatusText());
 }
 let lastMapDrawMs = -999;
 let lastMapWorld = null;
@@ -5586,7 +5728,7 @@ let frameSkipScenePass = false;
 let avgDisplayDeltaS = 1 / 60;
 function frame(time) {
   requestAnimationFrame(frame);
-  if (graphicsSuspended) return;
+  if (graphicsSuspended || startup.phase === "assets" || startup.phase === "settling") return;
   frameSkipScenePass = false;
   const frameStartMs = performance.now();
   renderer.info.reset();
@@ -5625,7 +5767,7 @@ function frame(time) {
   const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
   const replayCity = perspective && views.get(worlds.metro);
   const inTimelineReview = directorTimeline.mode === "review";
-  if (!replayCity && !inTimelineReview && !surviveIntroDirector.active) {
+  if (!replayCity && !inTimelineReview && !surviveIntroDirector.active && !startup.pending) {
     stepInspectionSteering(delta);
     input();
   }
@@ -5650,7 +5792,7 @@ function frame(time) {
   if (clock.maxBacklogSeconds !== backlogLimit) clock.maxBacklogSeconds = backlogLimit;
   if (inTimelineReview) {
     directorTimeline.advance(world, delta);
-  } else if (!paused && !document.hidden) {
+  } else if (!paused && !document.hidden && !startup.pending) {
     if (
       surviveIntroDirector.active ||
       (environment === SURVIVE_PREVIEW &&
@@ -5837,7 +5979,7 @@ function frame(time) {
     }
   }
   const wantVisionSample = Boolean(
-    directorTimeline.mode !== "review" && visionAllowed &&
+    !startup.pending && directorTimeline.mode !== "review" && visionAllowed &&
     (visualClient.enabled || cameraScreenVisible || cityPerception.open || (neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision")) &&
       (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks * visionIntervalScale),
   );
@@ -6472,7 +6614,7 @@ function frame(time) {
     renderer.render(previewBlitScene, previewBlitCam);
     perceptionOverlay.setDisplayedFrame(displayedFrame);
     perceptionOverlay.setViewport(previewViewport);
-    if (time - lastFrame > 1000) {
+    if (time - lastFrame > 1000 && !startup.pending) {
       const asyncB64 = displayedFrame
         ? visualClient.getFrame(displayedFrame.streamId, displayedFrame.frameId)?.imageJpegBase64 ?? null
         : null;
@@ -6994,6 +7136,25 @@ window.sim = {
   carAction(action, value) { return carAction(action, value); },
   prewarmShaders() { prewarmSceneShaders(view?.scene, view); },
   get assetsReady() { return Boolean(view?.shaderAssetsReady); },
+  get startupDiagnostics() {
+    return {
+      phase: startup.phase,
+      parallelShaderCompile: Boolean(parallelShaderCompile),
+      assetsMs: startup.assetsMs === null ? null : Math.round(startup.assetsMs - startup.startMs),
+      readyMs: startup.readyMs === null ? null : Math.round(startup.readyMs - startup.startMs),
+      programs: startup.programs,
+      programsReady: startup.programsReady,
+      quality: {
+        environmentMap: Boolean(view?.scene?.environment),
+        shadowMapSize: view?.sun?.shadow?.mapSize?.x ?? null,
+        shadowMapType: renderer.shadowMap.type,
+        toneMapping: renderer.toneMapping,
+        pixelRatio: renderer.getPixelRatio(),
+        skinnedPrototypes: view?.metroSkinnedPrototypes?.size ?? 0,
+        failedAssets: view?.status?.failed?.length ?? 0,
+      },
+    };
+  },
   // Zero-allocation counters for frame-by-frame benchmark polling; the same object is returned each call.
   fastFrameMetrics() {
     const streets = view?.egyptStreets?.diagnostics;

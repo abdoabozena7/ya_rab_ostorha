@@ -42791,7 +42791,7 @@
     }
   });
 
-  // node_modules/three/build/three.module.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/build/three.module.js
   var three_module_exports = {};
   __export(three_module_exports, {
     ACESFilmicToneMapping: () => ACESFilmicToneMapping,
@@ -50831,7 +50831,10 @@
       const currentMinFilter = texture.minFilter;
       if (texture.minFilter === LinearMipmapLinearFilter) texture.minFilter = LinearFilter;
       const camera2 = new CubeCamera(1, 10, this);
+      const compileOnly = renderer2.compileOnly;
+      renderer2.compileOnly = false;
       camera2.update(renderer2, mesh);
+      renderer2.compileOnly = compileOnly;
       texture.minFilter = currentMinFilter;
       mesh.geometry.dispose();
       mesh.material.dispose();
@@ -52787,6 +52790,8 @@
     fromScene(scene, sigma = 0, near2 = 0.1, far = 100) {
       _oldTarget = this._renderer.getRenderTarget();
       this._setSize(256);
+      const compileOnly = this._renderer.compileOnly;
+      this._renderer.compileOnly = false;
       const cubeUVRenderTarget = this._allocateTargets();
       cubeUVRenderTarget.depthBuffer = true;
       this._sceneToCubeUV(scene, near2, far, cubeUVRenderTarget);
@@ -52795,6 +52800,7 @@
       }
       this._applyPMREM(cubeUVRenderTarget);
       this._cleanup(cubeUVRenderTarget);
+      this._renderer.compileOnly = compileOnly;
       return cubeUVRenderTarget;
     }
     /**
@@ -52867,10 +52873,13 @@
         this._setSize(texture.image.width / 4);
       }
       _oldTarget = this._renderer.getRenderTarget();
+      const compileOnly = this._renderer.compileOnly;
+      this._renderer.compileOnly = false;
       const cubeUVRenderTarget = renderTarget || this._allocateTargets();
       this._textureToCubeUV(texture, cubeUVRenderTarget);
       this._applyPMREM(cubeUVRenderTarget);
       this._cleanup(cubeUVRenderTarget);
+      this._renderer.compileOnly = compileOnly;
       return cubeUVRenderTarget;
     }
     _allocateTargets() {
@@ -55049,6 +55058,13 @@
     }
     gl2.deleteShader(glVertexShader);
     gl2.deleteShader(glFragmentShader);
+    let programReady = renderer2.extensions.has("KHR_parallel_shader_compile") === false;
+    this.isReady = function() {
+      if (programReady === false) {
+        programReady = gl2.getProgramParameter(program, 37297);
+      }
+      return programReady;
+    };
     let cachedUniforms;
     this.getUniforms = function() {
       if (cachedUniforms === void 0) {
@@ -59834,6 +59850,7 @@
         if (scene === null) scene = _emptyScene;
         const frontFaceCW = object2.isMesh && object2.matrixWorld.determinant() < 0;
         const program = setProgram(camera2, scene, geometry, material2, object2);
+        if (program === null) return;
         state.setMaterial(material2, frontFaceCW);
         let index = geometry.index;
         let rangeFactor = 1;
@@ -60232,10 +60249,8 @@
           uniforms.pointShadowMap.value = lights.state.pointShadowMap;
           uniforms.pointShadowMatrix.value = lights.state.pointShadowMatrix;
         }
-        const progUniforms = program.getUniforms();
-        const uniformsList = WebGLUniforms.seqWithValue(progUniforms.seq, uniforms);
         materialProperties.currentProgram = program;
-        materialProperties.uniformsList = uniformsList;
+        materialProperties.uniformsList = null;
         return program;
       }
       function updateCommonMaterialProperties(material2, parameters2) {
@@ -60252,6 +60267,13 @@
         materialProperties.vertexAlphas = parameters2.vertexAlphas;
         materialProperties.vertexTangents = parameters2.vertexTangents;
         materialProperties.toneMapping = parameters2.toneMapping;
+      }
+      function getUniformList(materialProperties) {
+        if (materialProperties.uniformsList === null) {
+          const progUniforms = materialProperties.currentProgram.getUniforms();
+          materialProperties.uniformsList = WebGLUniforms.seqWithValue(progUniforms.seq, materialProperties.uniforms);
+        }
+        return materialProperties.uniformsList;
       }
       function setProgram(camera2, scene, geometry, material2, object2) {
         if (scene.isScene !== true) scene = _emptyScene;
@@ -60319,6 +60341,7 @@
         if (needsProgramChange === true) {
           program = getProgram(material2, scene, object2);
         }
+        if (_this.compileOnly === true) return null;
         let refreshProgram = false;
         let refreshMaterial = false;
         let refreshLights = false;
@@ -60397,10 +60420,10 @@
             materials.refreshFogUniforms(m_uniforms, fog);
           }
           materials.refreshMaterialUniforms(m_uniforms, material2, _pixelRatio, _height, _transmissionRenderTarget);
-          WebGLUniforms.upload(_gl, materialProperties.uniformsList, m_uniforms, textures);
+          WebGLUniforms.upload(_gl, getUniformList(materialProperties), m_uniforms, textures);
         }
         if (material2.isShaderMaterial && material2.uniformsNeedUpdate === true) {
-          WebGLUniforms.upload(_gl, materialProperties.uniformsList, m_uniforms, textures);
+          WebGLUniforms.upload(_gl, getUniformList(materialProperties), m_uniforms, textures);
           material2.uniformsNeedUpdate = false;
         }
         if (material2.isSpriteMaterial) {
@@ -94137,7 +94160,7 @@
     }
   };
 
-  // node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
   function mergeGeometries(geometries, useGroups = false) {
     const isIndexed = geometries[0].index !== null;
     const attributesUsed = new Set(Object.keys(geometries[0].attributes));
@@ -94414,7 +94437,7 @@
     }
   }
 
-  // node_modules/three/examples/jsm/loaders/GLTFLoader.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/GLTFLoader.js
   var GLTFLoader = class extends Loader {
     constructor(manager) {
       super(manager);
@@ -96752,7 +96775,7 @@
     });
   }
 
-  // node_modules/three/examples/jsm/loaders/RGBELoader.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/RGBELoader.js
   var RGBELoader = class extends DataTextureLoader {
     constructor(manager) {
       super(manager);
@@ -97002,7 +97025,7 @@
     }
   };
 
-  // node_modules/three/examples/jsm/utils/SkeletonUtils.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/SkeletonUtils.js
   function clone(source) {
     const sourceLookup = /* @__PURE__ */ new Map();
     const cloneLookup = /* @__PURE__ */ new Map();
@@ -135255,7 +135278,7 @@ void main() {
     };
   }
 
-  // node_modules/three/examples/jsm/objects/Reflector.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/objects/Reflector.js
   var Reflector = class _Reflector extends Mesh {
     constructor(geometry, options2 = {}) {
       super(geometry);
@@ -136318,7 +136341,7 @@ void main() {
     };
   }
 
-  // node_modules/three/examples/jsm/controls/OrbitControls.js
+  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/controls/OrbitControls.js
   var _changeEvent = { type: "change" };
   var _startEvent = { type: "start" };
   var _endEvent = { type: "end" };
@@ -171721,6 +171744,7 @@ void main() {
     powerPreference: "high-performance"
   });
   var gl = renderer.getContext();
+  var parallelShaderCompile = gl.getExtension("KHR_parallel_shader_compile");
   var hardwareInfo = gl.getExtension("WEBGL_debug_renderer_info");
   var graphicsAdapter = hardwareInfo ? gl.getParameter(hardwareInfo.UNMASKED_RENDERER_WEBGL) : null;
   var glVersionString = gl.getParameter(gl.VERSION);
@@ -171767,6 +171791,18 @@ void main() {
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.98;
+  var startup = {
+    pending: true,
+    phase: "assets",
+    startMs: performance.now(),
+    assetsMs: null,
+    readyMs: null,
+    programs: 0,
+    programsReady: 0
+  };
+  renderer.compileOnly = true;
+  renderer.domElement.style.visibility = "hidden";
+  $2("loadingStatus").textContent = "Preparing the City \xB7 loading models";
   var viewportWidth = document.documentElement.clientWidth;
   var viewportHeight = innerHeight;
   var drivingHud = document.querySelector(".driving-hud");
@@ -172602,6 +172638,7 @@ void main() {
       scheduleAssetPrewarm(createdView);
     }
     view = views2.get(world);
+    if (view.shaderAssetsReady) completeStartup(view);
     applyVisualCandidate(activeVisualCandidateId);
     markShadowMapDirty();
     if (isIntegratedApu && view.sun?.shadow) {
@@ -172835,7 +172872,7 @@ void main() {
       targetView.shaderAssetsReady = true;
       return;
     }
-    targetView.whenAssetsReady?.then(() => {
+    targetView.whenAssetsReady?.then(async () => {
       if (targetView.disposed) return;
       if (targetView !== view) {
         targetView._allPeoplePrewarmed = true;
@@ -172846,13 +172883,102 @@ void main() {
         uploadSceneTextures(targetView.scene);
         targetView._allPeoplePrewarmed = true;
         targetView.shaderAssetsReady = true;
+        completeStartup(targetView);
         return;
       }
-      prewarmSceneShaders(targetView.scene, targetView);
       _rendererProgramsPrewarmed = true;
+      await prewarmSceneShadersInParallel(targetView);
+      if (targetView.disposed) return;
       targetView._allPeoplePrewarmed = true;
       targetView.shaderAssetsReady = true;
+      completeStartup(targetView);
     });
+  }
+  async function prewarmSceneShadersInParallel(targetView) {
+    if (startup.pending && parallelShaderCompile) {
+      startup.phase = "compiling";
+      startup.assetsMs = performance.now();
+      prewarmSceneShaders(targetView.scene, targetView);
+      await whenProgramsLinked();
+      if (targetView.disposed || targetView !== view) return;
+      for (const program of renderer.info.programs ?? []) {
+        program.getUniforms();
+        program.getAttributes();
+      }
+    }
+    renderer.compileOnly = false;
+    prewarmSceneShaders(targetView.scene, targetView);
+    if (startup.pending) await warmStartupFrames(STARTUP_WARM_FRAMES);
+  }
+  var STARTUP_WARM_FRAMES = 2;
+  var STARTUP_WARM_TIMEOUT_MS = 8e3;
+  function warmStartupFrames(count2) {
+    startup.phase = "warming";
+    lastPreviewRenderFrame = lastVisionCaptureTick = -999;
+    metroReflections.clear();
+    markShadowMapDirty();
+    const target3 = renderedFrames + count2;
+    const startedMs = performance.now();
+    let fence = null;
+    return new Promise((resolve) => {
+      const finish = () => {
+        if (fence) gl.deleteSync(fence);
+        resolve();
+      };
+      const check = () => {
+        if (!startup.pending || performance.now() - startedMs > STARTUP_WARM_TIMEOUT_MS) return finish();
+        if (startup.phase === "warming" && renderedFrames >= target3) {
+          startup.phase = "settling";
+          if (typeof gl.fenceSync !== "function") return finish();
+          fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+        }
+        if (fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) return finish();
+        setTimeout(check, 16);
+      };
+      setTimeout(check, 16);
+    });
+  }
+  var PROGRAM_LINK_TIMEOUT_MS = 9e4;
+  function whenProgramsLinked() {
+    const startedMs = performance.now();
+    const framesAtStart = renderedFrames;
+    let linked = 0;
+    let lastCount = -1;
+    return new Promise((resolve) => {
+      const poll = () => {
+        const programs = renderer.info.programs ?? [];
+        if (programs.length < lastCount) linked = 0;
+        while (linked < programs.length && programs[linked].isReady?.() !== false) linked++;
+        startup.programs = programs.length;
+        startup.programsReady = linked;
+        setText4($2("loadingStatus"), startupStatusText());
+        const settled = linked === programs.length && programs.length === lastCount && renderedFrames > framesAtStart + 1;
+        lastCount = programs.length;
+        if (settled || !startup.pending || performance.now() - startedMs > PROGRAM_LINK_TIMEOUT_MS) resolve();
+        else setTimeout(poll, 16);
+      };
+      poll();
+    });
+  }
+  function startupStatusText() {
+    return startup.phase === "compiling" ? `Preparing the City \xB7 linking GPU shaders ${startup.programsReady}/${startup.programs} in parallel` : startup.phase === "warming" || startup.phase === "settling" ? "Preparing the City \xB7 first frame" : "Preparing the City \xB7 loading models";
+  }
+  function completeStartup(targetView) {
+    if (!startup.pending || targetView !== view) return;
+    if (startup.phase !== "warming" && startup.phase !== "settling") {
+      lastPreviewRenderFrame = lastVisionCaptureTick = -999;
+      metroReflections.clear();
+      markShadowMapDirty();
+    }
+    startup.pending = false;
+    startup.phase = "ready";
+    startup.readyMs = performance.now();
+    renderer.compileOnly = false;
+    renderer.domElement.style.visibility = "";
+    lastTime = null;
+    clock = new FixedClock();
+    cameraSnap = true;
   }
   var uploadedTextures = /* @__PURE__ */ new WeakSet();
   var MATERIAL_TEXTURE_SLOTS = ["map", "normalMap", "bumpMap", "roughnessMap", "metalnessMap", "emissiveMap", "alphaMap", "aoMap"];
@@ -173041,7 +173167,7 @@ void main() {
       tempGroup.add(node5);
       tempPooled.push(node5);
     }
-    uploadSceneTextures(scene);
+    if (!renderer.compileOnly) uploadSceneTextures(scene);
     const forceAncestorsVisible = (node5) => {
       let cur = node5;
       while (cur && cur !== scene) {
@@ -173138,7 +173264,7 @@ void main() {
         }
       }
     }
-    uploadSceneTextures(scene);
+    if (!renderer.compileOnly) uploadSceneTextures(scene);
     const apuHidden = [];
     if (isIntegratedApu) {
       for (const nm of [
@@ -173172,6 +173298,28 @@ void main() {
         }
       });
       tempGroup.updateMatrixWorld(true);
+      if (renderer.compileOnly) {
+        if (cinematicPost?.target) {
+          renderer.toneMapping = NoToneMapping;
+          renderer.setRenderTarget(cinematicPost.target);
+        }
+        renderer.compile(scene, camera);
+        renderer.toneMapping = ACESFilmicToneMapping;
+        setCelSensorCleanMode(true);
+        activeView.celAnimation?.setSensorCleanMode?.(true);
+        activeView.streetSurfaces?.setSensorCleanMode?.(true);
+        try {
+          renderer.setRenderTarget(frontPreviewTarget);
+          renderer.compile(scene, frontCamera);
+        } finally {
+          activeView.streetSurfaces?.setSensorCleanMode?.(false);
+          activeView.celAnimation?.setSensorCleanMode?.(false);
+          setCelSensorCleanMode(false);
+        }
+        renderer.toneMapping = prevToneMapping;
+        renderer.setRenderTarget(prevTarget);
+        uploadSceneTextures(scene);
+      }
       prewarmLiveReflectionPass(scene, activeView);
       if (cinematicPost?.target) {
         renderer.toneMapping = NoToneMapping;
@@ -173214,7 +173362,7 @@ void main() {
         setCelSensorCleanMode(false);
       }
       uploadParkedStreetCells(scene, activeView, tempGroup);
-      renderer.getContext?.()?.finish?.();
+      if (!renderer.compileOnly && !startup.pending) renderer.getContext?.()?.finish?.();
     } catch {
     } finally {
       for (let i = savedTempCull.length - 1; i >= 0; i--) {
@@ -176046,6 +176194,7 @@ void main() {
       lastMapDrawMs = nowMapMs;
       drawMinimap();
     }
+    if (startup.pending) setText4($2("loadingStatus"), startupStatusText());
   }
   var lastMapDrawMs = -999;
   var lastMapWorld = null;
@@ -176932,7 +177081,7 @@ void main() {
   var avgDisplayDeltaS = 1 / 60;
   function frame(time) {
     requestAnimationFrame(frame);
-    if (graphicsSuspended) return;
+    if (graphicsSuspended || startup.phase === "assets" || startup.phase === "settling") return;
     frameSkipScenePass = false;
     const frameStartMs = performance.now();
     renderer.info.reset();
@@ -176965,7 +177114,7 @@ void main() {
     const perspective = environment === "lab" ? ghostPlayback.perspective() : null;
     const replayCity = perspective && views2.get(worlds.metro);
     const inTimelineReview = directorTimeline.mode === "review";
-    if (!replayCity && !inTimelineReview && !surviveIntroDirector.active) {
+    if (!replayCity && !inTimelineReview && !surviveIntroDirector.active && !startup.pending) {
       stepInspectionSteering(delta);
       input();
     }
@@ -176983,7 +177132,7 @@ void main() {
     if (clock.maxBacklogSeconds !== backlogLimit) clock.maxBacklogSeconds = backlogLimit;
     if (inTimelineReview) {
       directorTimeline.advance(world, delta);
-    } else if (!paused && !document.hidden) {
+    } else if (!paused && !document.hidden && !startup.pending) {
       if (surviveIntroDirector.active || environment === SURVIVE_PREVIEW && (survivePreviewSettlingFrames > 0 || performance.now() < survivePreviewHoldUntilMs)) {
         if (survivePreviewSettlingFrames > 0) survivePreviewSettlingFrames--;
         clock = new FixedClock({ maxBacklogSeconds: backlogLimit });
@@ -177129,7 +177278,7 @@ void main() {
       }
     }
     const wantVisionSample = Boolean(
-      directorTimeline.mode !== "review" && visionAllowed && (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks * visionIntervalScale)
+      !startup.pending && directorTimeline.mode !== "review" && visionAllowed && (visualClient.enabled || cameraScreenVisible || cityPerception.open || neuralNetPanel?.open && neuralNetPanel.activeTab === "cv-vision") && (world.tick < lastVisionCaptureTick || world.tick - lastVisionCaptureTick >= visionIntervalTicks * visionIntervalScale)
     );
     const currentImpactsPre = world.player?.vehicle?.damage?.impactCount ?? 0;
     const deferShadowOnHeavyTick = pursuitAiScanThisFrame || environment === "metro" && world === lastShadowWorld && renderedFrames - lastShadowFrame < shadowFrames + 16 && (stepsRanThisFrame > 0 || currentImpactsPre > lastImpactCount || lastFrameWorkMs > 11);
@@ -177712,7 +177861,7 @@ void main() {
       renderer.render(previewBlitScene, previewBlitCam);
       perceptionOverlay.setDisplayedFrame(displayedFrame);
       perceptionOverlay.setViewport(previewViewport);
-      if (time - lastFrame > 1e3) {
+      if (time - lastFrame > 1e3 && !startup.pending) {
         const asyncB64 = displayedFrame ? visualClient.getFrame(displayedFrame.streamId, displayedFrame.frameId)?.imageJpegBase64 ?? null : null;
         bridge.sendFrame(activePreviewTarget, asyncB64);
         lastFrame = time;
@@ -178255,6 +178404,25 @@ void main() {
     },
     get assetsReady() {
       return Boolean(view?.shaderAssetsReady);
+    },
+    get startupDiagnostics() {
+      return {
+        phase: startup.phase,
+        parallelShaderCompile: Boolean(parallelShaderCompile),
+        assetsMs: startup.assetsMs === null ? null : Math.round(startup.assetsMs - startup.startMs),
+        readyMs: startup.readyMs === null ? null : Math.round(startup.readyMs - startup.startMs),
+        programs: startup.programs,
+        programsReady: startup.programsReady,
+        quality: {
+          environmentMap: Boolean(view?.scene?.environment),
+          shadowMapSize: view?.sun?.shadow?.mapSize?.x ?? null,
+          shadowMapType: renderer.shadowMap.type,
+          toneMapping: renderer.toneMapping,
+          pixelRatio: renderer.getPixelRatio(),
+          skinnedPrototypes: view?.metroSkinnedPrototypes?.size ?? 0,
+          failedAssets: view?.status?.failed?.length ?? 0
+        }
+      };
     },
     // Zero-allocation counters for frame-by-frame benchmark polling; the same object is returned each call.
     fastFrameMetrics() {

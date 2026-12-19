@@ -184,12 +184,19 @@ Run `node .\tools\verify-performance-overhaul.mjs --mode verify-cpu-and-determin
 **King Long · Microbus** is selected on a fresh City load. The alternate player
 vehicle is an original **matte, visibly faceted off-road SUV**, inspired by
 the upright boxy proportions of Jetour T2 and styled to belong beside the
+- **Parallel startup shader compilation:** The City stays hidden, with its simulation held, until its final environment-mapped and skinned programs are ready, so every program compiles once. The renderer enables `KHR_parallel_shader_compile`. A build-time backport of three r158's non-blocking compile (`scripts/three-parallel-shader-compile.js`) adds a compile-only render mode that queues every program before any texture or geometry upload, so the browser links them on its worker threads instead of waiting on each one. Startup then polls readiness without blocking (`#loadingStatus` shows progress), draws every prewarm variant once, renders two hidden warm-up frames and reveals the City only after a GPU fence signals that the driver's first-draw work has drained. One-time PMREM and cube-map bakes always draw for real. `window.sim.startupDiagnostics` reports the phase, program counts and a quality fingerprint.
 game's existing low-poly traffic. It is not a branded replica or the earlier
 reflective sports-car model. Its body, cabin and running gear are authored
 locally in `src/render/suv-model.js`; the player needs no downloaded car model.
 Historical assets and their notices remain preserved.
 
 In **Tools → Car → Player vehicle**, choose **King Long · Microbus** to drive
+Measure startup on this machine's Edge and GPU with `node tools/measure-startup.mjs --runs=3`
+(add `--profile=1` for a CPU profile, `--disable-khr=1` to hide parallel compilation). To compare
+two commits in interleaved cold-start runs, with bundle parity, timing, stall and screenshot checks,
+run `node tools/verify-startup-performance.mjs --baseline=<ref> --candidate=HEAD --pairs=3`. It writes
+`result.json` and exits nonzero when a check fails.
+
 the white, short-nose Egyptian-market-style microbus. Its white high roof,
 sliding passenger door, dark side windows and road wheels are procedural 3D
 geometry, not a reskin of the Jetour-inspired SUV. Each swept front headlamp
@@ -650,7 +657,9 @@ The compatible `build:dashboard` command regenerates
 `check:dashboard` checks bundle parity without writing the files.
 `npm run test:decisions` executes 192 domain-randomized scenarios (`2,304` counterfactual branch rollouts across 12 tactical decisions and explicit rules `H1–H4` / `S1–S5`) in `< 1 s`, and `npm run train:decisions` runs closed-loop per-decision counterfactual training for the 3-specialist `TacticalDecisionEnsemble` (documented in [docs/DECISION_TESTING_AND_TRAINING.md](./docs/DECISION_TESTING_AND_TRAINING.md)).
 Three.js **0.152.2** is pinned locally; the game needs no CDN. `npm run build`
-is an alias for the same build.
+is an alias for the same build. The build applies `scripts/three-parallel-shader-compile.js`
+to the bundled three.js; each edit must match exactly, so a three.js upgrade fails the build
+until the patch is reviewed.
 
 The browser release check uses the shipped Metro profile, drives to the
 Bakery, transitions into Chase on the same City, and verifies a replay
