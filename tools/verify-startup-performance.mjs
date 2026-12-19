@@ -39,12 +39,14 @@ const EXPORT_PATHS = ["index.html", "package.json", "backend", "config", "script
   "assets/models", "assets/lighting", "assets/textures", "assets/LICENSES.md"];
 
 function exportRevision(commit) {
-  const dir = join(os.tmpdir(), "yro-startup-verify", commit.slice(0, 12));
+  // Byte-exact committed content: git archive would otherwise apply this checkout's CRLF conversion.
+  const dir = join(os.tmpdir(), "yro-startup-verify", `${commit.slice(0, 12)}-lf`);
   if (existsSync(join(dir, ".export-complete"))) return dir;
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const tar = join(dir, "export.tar");
-  execFileSync("git", ["archive", commit, "-o", tar, "--", ...EXPORT_PATHS], { cwd: ROOT });
+  execFileSync("git", ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", commit, "-o", tar, "--", ...EXPORT_PATHS],
+    { cwd: ROOT });
   execFileSync("tar", ["-xf", tar, "-C", dir]);
   rmSync(tar);
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"), "junction");
@@ -55,7 +57,7 @@ function exportRevision(commit) {
 // `build-dashboard.js --check` rebuilds every generated asset from the exported sources and compares bytes.
 function bundleParity(dir) {
   const run = spawnSync(process.execPath, ["scripts/build-dashboard.js", "--check"], { cwd: dir, encoding: "utf8" });
-  return { ok: run.status === 0, output: `${run.stdout}${run.stderr}`.trim().split("\n").slice(-3).join(" | ") };
+  return { ok: run.status === 0, output: `${run.stdout}${run.stderr}`.trim() };
 }
 
 function measure(dir, label, extra = []) {
