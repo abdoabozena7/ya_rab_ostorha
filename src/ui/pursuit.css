@@ -1,167 +1,615 @@
+/* Chase and Experiments panel: a right-side instrument for starting, watching and reviewing a pursuit.
+   Colours, type scale and spacing come from the shared --hud-* tokens; the shell publishes --hud-panel-top /
+   --hud-studio-top so the panel clears the top bar, mode strips and the AI Studio rail.
+   Teal marks a healthy or escaped state, amber a caution or selection, red only danger and stop actions.
+   The in-game mode strip (.chase-bar, nitro, touch controls) further down is styled by the shell. */
 .pursuit-panel {
-  --pursuit-line: rgba(216, 202, 178, 0.18);
-  --pursuit-text: #f6efe2;
-  --pursuit-muted: #bcae98;
+  --pursuit-line: var(--hud-line);
+  --pursuit-text: var(--hud-text);
+  --pursuit-muted: var(--hud-text-2);
+  --pursuit-amber-line: color-mix(in srgb, var(--hud-amber) 55%, transparent);
+  --pursuit-teal-line: color-mix(in srgb, var(--hud-teal) 40%, transparent);
+  --pursuit-red-line: color-mix(in srgb, var(--hud-red) 55%, transparent);
+  --pursuit-blue-line: color-mix(in srgb, var(--hud-blue) 42%, transparent);
+  --pursuit-dot: var(--hud-text-3);
   position: fixed;
-  z-index: 3;
-  top: 72px;
-  right: 14px;
-  width: min(292px, calc(100vw - 28px));
-  max-height: calc(100vh - 150px);
-  max-height: calc(100dvh - 150px);
-  overflow: auto;
+  z-index: 6;
+  top: var(--hud-panel-top, 72px);
+  right: var(--hud-edge);
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap-3);
+  width: min(400px, calc(100vw - 2 * var(--hud-edge)));
+  max-height: calc(100vh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  max-height: calc(100dvh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  padding: 0 var(--hud-gap-4) var(--hud-gap-4);
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #6b6154 #11100e;
-  padding: 11px 12px 10px;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-top: 2px solid #eba438;
-  border-radius: 6px;
+  scrollbar-color: var(--hud-line-strong) transparent;
   color: var(--pursuit-text);
-  background-color: rgba(24, 21, 18, 0.92);
-  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 230, 0.08),
-    0 3px 0 #0d0b0a,
-    0 10px 24px rgba(8, 7, 6, 0.54);
+  background: var(--hud-surface-strong);
+  background: color-mix(in srgb, var(--hud-surface-solid) 94%, transparent);
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius-l);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: var(--hud-blur);
+  backdrop-filter: var(--hud-blur);
+  font-family: var(--hud-font);
   font-size: 12.5px;
-  line-height: 1.4;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
   text-shadow: none;
+  animation: pursuitPanelIn var(--hud-med) var(--hud-ease);
+}
+
+.pursuit-panel:lang(ar),
+[dir="rtl"] .pursuit-panel {
+  font-family: var(--hud-font-ar);
 }
 
 .pursuit-panel[hidden],
 .pursuit-panel [hidden] {
+  display: none !important;
+}
+
+.pursuit-panel > * {
+  flex: none;
+  min-width: 0;
+}
+
+.pursuit-panel :is(p, dl, dd, h2) {
+  margin: 0;
+}
+
+.pursuit-panel p:empty {
   display: none;
 }
 
-.pursuit-panel ::selection {
-  color: #181410;
-  background-color: #eba438;
+/* Live chase: a narrower readout so the road stays visible. */
+.pursuit-panel--cinematic:is([data-phase="running"], [data-phase="paused"]) {
+  width: min(320px, calc(100vw - 2 * var(--hud-edge)));
 }
 
-.pursuit-panel header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 9px;
+/* Title bar: title and guidance on the left, phase chip on the right. */
+.pursuit-panel > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--hud-gap-1) var(--hud-gap-3);
+  margin: 0 calc(-1 * var(--hud-gap-4));
+  padding: var(--hud-gap-3) var(--hud-gap-4);
+  background: var(--hud-surface-solid);
+  border-bottom: 1px solid var(--hud-line);
+}
+
+.pursuit-panel > header > div {
+  display: contents;
 }
 
 .pursuit-panel h2 {
-  margin: 0;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 17.5px;
-  font-weight: 800;
-  font-style: italic;
-  letter-spacing: 0.03em;
-  line-height: 1.1;
-  text-transform: uppercase;
-  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
+  grid-column: 1;
+  grid-row: 1;
   color: var(--pursuit-text);
+  font: 650 16px/1.25 var(--hud-font-display);
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: none;
 }
 
 #pursuitScene {
-  margin: 3px 0 0;
+  grid-column: 1 / -1;
+  grid-row: 2;
   color: var(--pursuit-muted);
+  font-size: 12px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .pursuit-phase {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 2px 8px;
-  border: 1px solid rgba(216, 202, 178, 0.30);
-  border-radius: 4px;
-  background-color: #11100e;
-  color: #ede4d3;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
+  grid-column: 2;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  background: var(--hud-raised);
+  border: 1px solid var(--hud-line);
+  border-radius: 999px;
+  color: var(--pursuit-text);
   font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
   line-height: 1.3;
+  white-space: nowrap;
+}
+
+.pursuit-phase::before,
+.pursuit-error::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pursuit-dot);
 }
 
 .pursuit-panel:is([data-phase="running"], [data-phase="escaped"]) .pursuit-phase {
-  color: #7cdbc5;
-  border-color: rgba(56, 178, 154, 0.56);
-  background-color: #142521;
+  --pursuit-dot: var(--hud-teal);
+  background: var(--hud-teal-soft);
+  border-color: var(--pursuit-teal-line);
 }
 
-.pursuit-panel:is([data-phase="paused"], [data-phase="timeout"]) .pursuit-phase {
-  color: #f5bf64;
-  border-color: rgba(235, 164, 56, 0.58);
-  background-color: #261d11;
+.pursuit-panel:is([data-phase="paused"], [data-phase="timeout"]) .pursuit-phase,
+.pursuit-panel--cinematic[data-response="contact"] .pursuit-phase {
+  --pursuit-dot: var(--hud-amber);
+  background: var(--hud-amber-soft);
+  border-color: var(--pursuit-amber-line);
 }
 
-.pursuit-panel:is([data-phase="captured"], [data-phase="crashed"]) .pursuit-phase,
-.pursuit-error {
-  color: #ffd4cc;
+.pursuit-panel--cinematic[data-response="search"] .pursuit-phase {
+  --pursuit-dot: var(--hud-blue);
+  background: color-mix(in srgb, var(--hud-blue) 14%, transparent);
+  border-color: var(--pursuit-blue-line);
 }
 
-.pursuit-panel:is([data-phase="captured"], [data-phase="crashed"]) .pursuit-phase {
-  border-color: rgba(217, 59, 46, 0.62);
-  background-color: #291311;
+.pursuit-panel:is([data-phase="captured"], [data-phase="crashed"], [data-phase="busted"], [data-phase="wrecked"]) .pursuit-phase {
+  --pursuit-dot: var(--hud-red);
+  background: var(--hud-red-soft);
+  border-color: var(--pursuit-red-line);
+}
+
+/* Wanted level and patrol count */
+.pursuit-heat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hud-gap-3);
+  padding: var(--hud-gap-2) var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+  color: var(--pursuit-muted);
+  font-size: 12px;
+}
+
+#pursuitWanted {
+  font-size: 18px;
+  letter-spacing: 2px;
+  line-height: 1;
+}
+
+.pursuit-arcade dd,
+#pursuitUnitCount {
+  font-variant-numeric: tabular-nums;
+}
+
+#pursuitUnitCount {
+  color: var(--pursuit-text);
+  font-weight: 600;
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Live situation */
+.pursuit-situation {
+  padding: var(--hud-gap-2) var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+}
+
+.pursuit-situation dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content auto;
+  align-items: baseline;
+  gap: var(--hud-gap-1) var(--hud-gap-2);
+  font-size: 12px;
+}
+
+.pursuit-situation dt {
+  color: var(--pursuit-muted);
+}
+
+.pursuit-situation dd {
+  color: var(--pursuit-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#pursuitHealth {
+  grid-column: span 3;
+}
+
+/* Pack drill and impact feedback */
+.pursuit-pack-feedback {
+  padding: 0;
+  color: var(--hud-amber);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pursuit-pack-feedback[data-kind="impact"] {
+  --pursuit-dot: var(--hud-red);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  background: var(--hud-red-soft);
+  border: 1px solid var(--pursuit-red-line);
+  border-radius: var(--hud-radius-m);
+  color: var(--pursuit-text);
+}
+
+.pursuit-pack-feedback[data-kind="impact"]::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pursuit-dot);
+  transform: translateY(-1px);
+}
+
+.pursuit-pack-feedback[data-kind="clear"] {
+  color: var(--hud-teal);
+}
+
+.pursuit-pack-reward {
+  color: var(--pursuit-muted);
+  font-size: 12px;
+}
+
+/* Arcade clock and power-ups */
+.pursuit-arcade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--hud-gap-2);
+  padding: 10px var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+}
+
+.pursuit-arcade dl {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: var(--hud-gap-1) var(--hud-gap-2);
+}
+
+.pursuit-arcade dt {
+  color: var(--pursuit-muted);
+}
+
+.pursuit-arcade dd {
+  margin-inline-end: var(--hud-gap-3);
+  font-family: var(--hud-font-num);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#pursuitTime {
+  color: var(--hud-amber);
+}
+
+#pursuitPower {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hud-gap-1) var(--hud-gap-2);
+  font-weight: 600;
+}
+
+#pursuitPower[data-kind="giant"] {
+  color: var(--hud-amber);
+}
+
+#pursuitPower[data-kind="ghost"] {
+  color: var(--hud-teal);
+}
+
+#pursuitPower[data-kind="pulse"] {
+  color: var(--hud-blue);
+}
+
+#pursuitSoundNote {
+  grid-column: 1 / -1;
+  color: var(--pursuit-muted);
+}
+
+#pursuitCamStyleBtn[aria-pressed="true"],
+#pursuitCamStyleBtn[aria-pressed="true"]:not(:disabled):hover {
+  background: var(--hud-amber-soft);
+  border-color: var(--pursuit-amber-line);
+  color: var(--pursuit-text);
+}
+
+/* Controls */
+.pursuit-panel button,
+.pursuit-panel select {
+  min-height: 32px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius-s);
+  box-shadow: none;
+  color: var(--pursuit-text);
+  font: 600 12.5px/1.25 var(--hud-font);
+  letter-spacing: 0;
+  text-transform: none;
+  transition:
+    background-color var(--hud-fast) var(--hud-ease),
+    border-color var(--hud-fast) var(--hud-ease),
+    color var(--hud-fast) var(--hud-ease);
+}
+
+.pursuit-panel button {
+  padding: 6px var(--hud-gap-3);
+  background: var(--hud-raised);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.pursuit-panel button:not(:disabled):hover {
+  background: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+}
+
+.pursuit-panel button:not(:disabled):active {
+  background: var(--hud-pressed);
+  box-shadow: none;
+  transform: none;
+}
+
+.pursuit-panel button:disabled,
+.pursuit-panel select:disabled {
+  background-color: transparent;
+  border-color: var(--hud-line);
+  color: var(--hud-text-3);
+  cursor: not-allowed;
+}
+
+.pursuit-panel button:disabled {
+  background-image: none;
+}
+
+.pursuit-panel select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 30px 5px 10px;
+  background-color: var(--hud-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23b6bbc2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+[dir="rtl"] .pursuit-panel select {
+  padding: 5px 10px 5px 30px;
+  background-position: left 10px center;
+}
+
+.pursuit-panel select:not(:disabled):hover {
+  background-color: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+}
+
+.pursuit-panel option {
+  color: var(--pursuit-text);
+  background-color: var(--hud-surface-solid);
+}
+
+.pursuit-panel :is(button, select, input, summary):focus-visible {
+  outline: 2px solid var(--hud-amber);
+  outline-offset: 2px;
 }
 
 .pursuit-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.16fr) minmax(0, 0.89fr);
-  align-items: end;
-  gap: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--hud-gap-2);
+}
+
+.pursuit-controls > * {
+  flex: 1 1 calc(50% - var(--hud-gap-1));
+  min-width: 0;
+}
+
+.pursuit-controls > :is(.pursuit-style, .pursuit-pack-case, .pursuit-driver-toggle) {
+  flex-basis: 100%;
 }
 
 .pursuit-controls label {
   display: grid;
-  gap: 3px;
+  gap: 6px;
   color: var(--pursuit-muted);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.pursuit-controls .pursuit-style {
-  grid-column: 1 / -1;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .pursuit-controls .pursuit-evasion-choice {
   display: flex;
   align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--pursuit-text);
+  font-size: 12.5px;
+}
+
+.pursuit-evasion-choice input,
+.pursuit-practice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--hud-amber);
+  cursor: pointer;
+}
+
+.pursuit-controls #pursuitRunBtn:not(:disabled) {
+  background: var(--hud-amber);
+  border-color: transparent;
+  color: var(--hud-surface-solid);
+  font-weight: 700;
+}
+
+.pursuit-controls #pursuitRunBtn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--hud-amber) 86%, white);
+  border-color: transparent;
+}
+
+/* Ending a live chase is a stop action. */
+.pursuit-panel:is([data-phase="running"], [data-phase="paused"]) #pursuitRestartBtn:not(:disabled) {
+  background: var(--hud-red-soft);
+  border-color: var(--pursuit-red-line);
+}
+
+.pursuit-panel:is([data-phase="running"], [data-phase="paused"]) #pursuitRestartBtn:not(:disabled):hover {
+  background: var(--hud-red-soft);
+  border-color: var(--hud-red);
+}
+
+#pursuitSurviveScenario {
+  text-align: start;
+}
+
+/* Driver choice: a two-way segmented control. */
+.pursuit-controls .pursuit-driver-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  background: var(--hud-raised);
+  border: 0;
+  border-radius: var(--hud-radius-m);
+}
+
+.pursuit-controls .pursuit-driver-toggle button {
+  min-height: 30px;
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--hud-text-2);
+  line-height: 1.15;
+}
+
+.pursuit-controls .pursuit-driver-toggle button[aria-pressed="false"]:not(:disabled):hover {
+  background: var(--hud-raised-hover);
+  border-color: transparent;
+  color: var(--pursuit-text);
+}
+
+.pursuit-controls .pursuit-driver-toggle button[aria-pressed="true"],
+.pursuit-controls .pursuit-driver-toggle button[aria-pressed="true"]:not(:disabled):hover {
+  background: var(--hud-amber-soft);
+  border-color: var(--pursuit-amber-line);
+  color: var(--hud-amber);
+}
+
+.pursuit-controls .pursuit-driver-toggle button:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hud-text-3);
+  cursor: default;
+}
+
+.pursuit-controls .pursuit-driver-toggle button[aria-pressed="true"]:disabled {
+  background: var(--hud-amber-soft);
+  border-color: transparent;
+  color: color-mix(in srgb, var(--hud-amber) 60%, var(--hud-text-3));
+}
+
+.pursuit-controls .pursuit-driver-toggle button:focus-visible {
+  outline-offset: 1px;
+}
+
+/* Scenario picker for pack drills */
+.pursuit-pack-case {
+  display: grid;
   gap: 6px;
 }
 
-#pakoWorkflows {
-  grid-template-columns: 1fr;
-  margin-top: 7px;
-}
-
-.pursuit-panel--simple .pursuit-controls:first-of-type {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-}
-
-.pursuit-panel--simple:not([data-phase="running"]):not([data-phase="paused"]) #pursuitRunBtn {
-  background-color: #e05528;
-  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
-  border-color: #f2845a;
-  color: #16110d;
-  font-weight: 800;
-}
-
-.pursuit-panel--simple #pursuitRunBtn:hover {
-  background-color: #ec6436;
-}
-
-#pakoCheckpointChoice summary {
-  min-height: 28px;
-  padding: 5px 4px;
+#packCaseDescription {
   color: var(--pursuit-muted);
+  font-size: 12px;
+}
+
+/* Checkpoint file picker and the Pako workflows */
+#pursuitCheckpoint {
+  width: 100%;
+  min-width: 0;
+  color: var(--pursuit-muted);
+  font: inherit;
+  font-size: 12px;
+}
+
+#pursuitCheckpoint::file-selector-button {
+  margin-inline-end: var(--hud-gap-2);
+  padding: 5px 10px;
+  background: var(--hud-raised);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius-s);
+  color: var(--pursuit-text);
+  font: 600 12px/1.25 var(--hud-font);
   cursor: pointer;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-weight: 700;
-  letter-spacing: 0.02em;
+}
+
+#pursuitCheckpointStatus {
+  overflow-wrap: anywhere;
+}
+
+#pakoWorkflows {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#pakoWorkflows > * {
+  flex: none;
+}
+
+#pakoCheckpointChoice summary,
+#pursuitDiagnostics summary {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-gap-2);
+  min-height: 28px;
+  color: var(--pursuit-text);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  list-style: none;
+}
+
+#pakoCheckpointChoice summary::-webkit-details-marker,
+#pursuitDiagnostics summary::-webkit-details-marker {
+  display: none;
+}
+
+#pakoCheckpointChoice summary::before,
+#pursuitDiagnostics summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--hud-text-2);
+  border-bottom: 1.5px solid var(--hud-text-2);
+  transform: rotate(-45deg);
+  transition: transform var(--hud-fast) var(--hud-ease);
+}
+
+#pakoCheckpointChoice[open] > summary::before,
+#pursuitDiagnostics[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+#pakoCheckpointChoice > :not(summary),
+#pursuitDiagnostics > :not(summary) {
+  margin-top: var(--hud-gap-2);
 }
 
 #pakoCheckpointChoice input {
@@ -172,188 +620,242 @@
   margin: 8px 0;
 }
 
-#pakoEpisodeOutcomes {
-  padding-top: 7px;
-  border-top: 1px solid var(--pursuit-line);
-  color: var(--pursuit-text);
-  font-variant-numeric: tabular-nums;
-}
-
-#settingsPanel[data-pako-workspace] :is(#pakoPause, #pakoStop, #metroPpoUse):disabled {
-  display: none;
-}
-
 #pakoWatchLast {
   margin-bottom: 8px;
 }
 
-@media (max-width: 660px) {
-  .pursuit-panel.pursuit-panel--simple {
-    top: 106px;
-  }
-}
-
-.pako-session-limits,
-.pako-playback {
+/* Practice and policy choices */
+.pursuit-practice {
   display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 7px 10px;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  min-height: 32px;
+  color: var(--pursuit-text);
+  cursor: pointer;
+  font-size: 12.5px;
 }
 
-.pako-session-limits {
-  margin: 8px 0;
-  padding: 9px 11px;
-  border: 1px solid rgba(216, 202, 178, 0.24);
-  border-radius: 5px;
-  background-color: #11100e;
+.pursuit-pack-policy:has(input:disabled) {
+  color: var(--hud-text-3);
+  cursor: default;
 }
 
-.pako-session-limits legend {
-  padding: 0 5px;
-  color: #bcae98;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.pursuit-practice-status {
+  color: var(--pursuit-muted);
+  font-size: 12px;
 }
 
-#settingsPanel[data-pako-workspace] {
-  width: min(428px, calc(100vw - 32px));
-  background-color: #181614;
-  scrollbar-color: #6b6154 #11100e;
+.pursuit-panel--simple #pursuitLearning {
+  color: var(--pursuit-text);
+  font-variant-numeric: tabular-nums;
 }
 
-#settingsPanel[data-pako-workspace] > :not(.drawer-head, #labScenarios),
-#settingsPanel[data-pako-workspace] #labScenarios > :not(#metroPpoLab) {
+/* Telemetry */
+.pursuit-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap-2);
+}
+
+.pursuit-readings {
+  display: grid;
+  grid-template-columns: minmax(84px, 34%) minmax(0, 1fr);
+  column-gap: var(--hud-gap-3);
+  padding: 2px var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+  font-size: 12px;
+}
+
+.pursuit-readings:not(:has(dd:not([hidden]))) {
   display: none;
 }
 
-.pako-session-limits label {
-  flex: 1 1 76px;
-  min-width: 0;
+.pursuit-readings dt,
+.pursuit-readings dd {
+  padding: 6px 0;
 }
 
-.pako-session-limits input,
-.pako-session-limits select,
-#pakoGhostFocus {
-  width: 100%;
+.pursuit-readings dt:not([hidden]) ~ dt:not([hidden]),
+.pursuit-readings dt:not([hidden]) ~ dt:not([hidden]) + dd {
+  border-top: 1px solid var(--hud-line);
 }
 
-.pako-map-view {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-radius: 5px;
-  background-color: #11100e;
-}
-
-body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-label, #loadingStatus) {
-  visibility: hidden;
-}
-
-@media (max-width: 650px) {
-  body[data-pako-perspective] #settingsPanel[data-pako-workspace] {
-    top: auto;
-    bottom: 16px;
-    max-height: 40dvh;
-  }
-}
-
-#pursuitCheckpoint {
-  min-width: 0;
-  width: 100%;
+.pursuit-readings dt,
+.pursuit-danger dt,
+.pursuit-progress {
   color: var(--pursuit-muted);
-  font: inherit;
 }
 
-#pursuitCheckpoint::file-selector-button {
-  margin-inline-end: 6px;
-  padding: 4px 8px;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-radius: 4px;
-  background-color: #282420;
-  color: var(--pursuit-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-#pursuitCheckpointStatus {
+.pursuit-panel dd {
   overflow-wrap: anywhere;
 }
 
-.pursuit-arcade {
+#pursuitDiagnostics {
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
+}
+
+#pursuitDecisionTrace {
+  color: var(--pursuit-muted);
+  font-size: 12px;
+}
+
+.pursuit-danger {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 5px 8px;
-  margin: 0 0 8px;
-  padding: 6px 8px;
-  background-color: #11100e;
-  border: 1px solid var(--pursuit-line);
-  border-radius: 5px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--hud-gap-2);
+  padding: var(--hud-gap-2) var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
 }
 
-.pursuit-arcade dl {
+.pursuit-danger div {
   display: flex;
-  grid-column: 1 / -1;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pursuit-danger dt {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.pursuit-danger dd {
+  color: var(--pursuit-text);
+  font-family: var(--hud-font-num);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.pursuit-progress {
+  font-size: 12px;
+}
+
+.pursuit-error {
+  display: flex;
   align-items: baseline;
-  gap: 6px;
-  margin: 0;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  background: var(--hud-red-soft);
+  border: 1px solid var(--pursuit-red-line);
+  border-radius: var(--hud-radius-m);
+  color: var(--pursuit-text);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  --pursuit-dot: var(--hud-red);
 }
 
-.pursuit-arcade dt {
-  color: var(--pursuit-muted);
+@keyframes pursuitPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.pursuit-arcade dd {
-  margin: 0 10px 0 0;
-  font-weight: 800;
+@media (min-width: 641px) {
+  body[data-ui-context="studio"] .pursuit-panel {
+    top: var(--hud-studio-top, 120px);
+    max-height: calc(100vh - var(--hud-studio-top, 120px) - var(--hud-edge));
+    max-height: calc(100dvh - var(--hud-studio-top, 120px) - var(--hud-edge));
+  }
 }
 
-#pursuitTime {
-  color: #f5bf64;
+/* The survive intro banner sits at the top centre; keep a live panel clear of it. */
+body:has(.survive-intro-banner:not([hidden])) .pursuit-panel {
+  top: calc(var(--hud-panel-top, 72px) + 52px);
+  max-height: calc(100vh - var(--hud-panel-top, 72px) - 52px - var(--hud-edge));
+  max-height: calc(100dvh - var(--hud-panel-top, 72px) - 52px - var(--hud-edge));
 }
 
-#pursuitPower {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+/* Narrow screens: setup and result states are a bottom sheet. */
+@media (max-width: 640px) {
+  .pursuit-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: min(72vh, calc(100vh - var(--hud-studio-top, 120px)));
+    max-height: min(72dvh, calc(100dvh - var(--hud-studio-top, 120px)));
+    padding-bottom: calc(var(--hud-gap-4) + env(safe-area-inset-bottom, 0px));
+    border-bottom: 0;
+    border-radius: var(--hud-radius-l) var(--hud-radius-l) 0 0;
+  }
+
+  /* A live chase keeps the lower screen free for the touch controls: a compact card under the mode strips. */
+  .pursuit-panel:is([data-phase="running"], [data-phase="paused"]),
+  body:has(.survive-intro-banner:not([hidden])) .pursuit-panel:is([data-phase="running"], [data-phase="paused"]) {
+    top: var(--hud-panel-top, 72px);
+    right: var(--hud-edge);
+    bottom: auto;
+    left: var(--hud-edge);
+    width: auto;
+    max-height: min(34vh, calc(100vh - var(--hud-panel-top, 72px) - 200px));
+    max-height: min(34dvh, calc(100dvh - var(--hud-panel-top, 72px) - 200px));
+    padding-bottom: var(--hud-gap-3);
+    border-bottom: 1px solid var(--hud-line-strong);
+    border-radius: var(--hud-radius-l);
+  }
+
+  body:has(.survive-intro-banner:not([hidden])) .pursuit-panel:is([data-phase="running"], [data-phase="paused"]) {
+    top: calc(var(--hud-panel-top, 72px) + 52px);
+  }
+
+  body[data-ui-context="studio"] .pursuit-panel:is([data-phase="running"], [data-phase="paused"]) {
+    top: var(--hud-studio-top, 120px);
+  }
+
+  .pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) :is(#pursuitScene, #pursuitSituation),
+  .pursuit-panel--dispatch:not(.pursuit-panel--simple):is([data-phase="running"], [data-phase="paused"]) #pursuitScene {
+    display: none;
+  }
+
+  .pursuit-panel button,
+  .pursuit-panel select {
+    min-height: 40px;
+  }
 }
 
-#pursuitPower[data-kind="giant"] {
-  color: #f5bf64;
-}
+@media (max-width: 660px) {
+  .pursuit-panel--simple {
+    gap: var(--hud-gap-2);
+  }
 
-#pursuitPower[data-kind="ghost"] {
-  color: #7cdbc5;
-}
+  .pursuit-panel--simple #pursuitScene {
+    line-height: 1.3;
+  }
 
-#pursuitPower[data-kind="mine"] {
-  color: #ffd4cc;
-}
+  .pursuit-panel--simple:is([data-phase="running"], [data-phase="paused"]) #pursuitScene:not([hidden]) {
+    display: block;
+  }
 
-#pursuitPower[data-kind="pulse"] {
-  color: #f7b288;
-}
+  .pursuit-panel--simple .pursuit-controls {
+    gap: var(--hud-gap-1) var(--hud-gap-2);
+  }
 
-.pursuit-arcade button {
-  min-height: 30px;
-  padding: 3px 8px;
-  font-size: 11.5px;
-}
+  .pursuit-panel--simple .pursuit-controls :is(#pursuitLevel, #pursuitRunBtn, #pursuitRestartBtn, #pako-training) {
+    min-height: 36px;
+    padding-block: 4px;
+  }
 
-#pursuitSoundNote {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--pursuit-muted);
-}
+  .pursuit-panel--simple #pakoWorkflows {
+    gap: var(--hud-gap-1);
+  }
 
-#pursuitSoundNote:empty {
-  display: none;
+  .pursuit-panel--simple #pakoCheckpointChoice summary {
+    min-height: 28px;
+    padding: 3px 2px;
+  }
 }
 
 #pursuitTouch {
@@ -392,109 +894,52 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
     background-color: #e05528;
     color: #16110d;
   }
+}
+
+@media (pointer: coarse), (max-width: 660px) {
   .pursuit-arcade button {
-    min-height: 42px;
+    min-height: 40px;
   }
 }
 
 @media (max-width: 520px) {
-  .pursuit-panel.pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 6px 10px;
-    left: 12px;
-    right: 12px;
-    width: auto;
-  }
-  .pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) > :not([hidden]) {
-    margin: 0;
-  }
-  .pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) :is(header, #pursuitHeat, .pursuit-arcade, #pursuitLearning) {
-    grid-column: 1 / -1;
-  }
-  .pursuit-panel--city-arcade:is([data-phase="running"], [data-phase="paused"]) :is(#pursuitScene, #pursuitSituation) {
-    display: none;
-  }
-  .pursuit-panel--city-arcade .pursuit-arcade {
-    grid-template-columns: max-content minmax(0, 1fr) auto;
-    gap: 8px;
-    padding-block: 4px;
-  }
-  .pursuit-panel--city-arcade .pursuit-arcade dl {
-    grid-column: auto;
-    display: grid;
-    grid-template-columns: auto auto;
-    gap: 0 5px;
-  }
-  .pursuit-panel--city-arcade .pursuit-arcade dd {
-    margin: 0;
-  }
-  .pursuit-panel--city-arcade .pursuit-controls {
-    order: 2;
-  }
-  .pursuit-panel--city-arcade #pursuitDiagnostics {
-    order: 2;
-  }
   body:has(#pursuitTouch:not([hidden])) :is(#minimap, #mapLabel) {
     visibility: hidden;
   }
 }
 
-.pursuit-controls :is(button, select) {
+/* Pako workspace: the settings drawer shows only the lab. */
+#settingsPanel[data-pako-workspace] :is(#pakoPause, #pakoStop, #metroPpoUse):disabled {
+  display: none;
+}
+
+#settingsPanel[data-pako-workspace] {
+  width: min(428px, calc(100vw - 2 * var(--hud-edge)));
+}
+
+#settingsPanel[data-pako-workspace] > :not(.drawer-head, #labScenarios),
+#settingsPanel[data-pako-workspace] #labScenarios > :not(#metroPpoLab) {
+  display: none;
+}
+
+.pako-playback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--hud-gap-2) var(--hud-gap-3);
+}
+
+.pako-session-limits input,
+.pako-session-limits select,
+#pakoGhostFocus {
   width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-radius: 5px;
-  color: var(--pursuit-text);
-  background-color: #282420;
-  box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.06);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-align: center;
 }
 
-.pursuit-controls select {
-  padding-right: 24px;
-}
-
-.pursuit-controls :is(button, select):not(:disabled):hover {
-  background-color: #332e28;
-  border-color: rgba(216, 202, 178, 0.48);
-}
-
-.pursuit-controls :is(button, select):focus-visible {
-  outline: 2px solid #eba438;
-  outline-offset: 2px;
-}
-
-.pursuit-controls select option {
-  color: var(--pursuit-text);
-  background-color: #282420;
-}
-
-#pursuitSurviveScenario {
-  padding-inline: 8px 24px;
-  text-align: start;
-}
-
-.lab-survive-arena {
-  margin-top: 12px;
-  padding: 11px 12px;
-  border: 1px solid rgba(235, 164, 56, 0.38);
-  border-top: 2px solid #eba438;
-  border-radius: 5px;
-  background-color: #11100e;
-}
-
-.lab-survive-arena h3 {
-  margin: 0 0 4px;
-  font-size: 13.5px;
-  color: #f5bf64;
+#pakoEpisodeOutcomes {
+  padding-top: var(--hud-gap-2);
+  border-top: 1px solid var(--hud-line);
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .lab-survive-arena > p {
@@ -504,404 +949,17 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 
 .lab-survive-arena select {
   margin-block: 4px 8px;
-  padding: 6px 24px 6px 8px;
-  font-size: 12px;
 }
 
-.pursuit-controls #pursuitRunBtn:not(:disabled) {
-  border-color: #f2845a;
-  color: #16110d;
-  background-color: #e05528;
-  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
-  font-weight: 800;
-  text-transform: uppercase;
+body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-label, #loadingStatus) {
+  visibility: hidden;
 }
 
-.pursuit-controls #pursuitRunBtn:not(:disabled):hover {
-  background-color: #ec6436;
-}
-
-.pursuit-controls :is(button, select):disabled {
-  border-color: rgba(216, 202, 178, 0.14);
-  color: #8c806d;
-  background-color: #161412;
-  background-image: none;
-  box-shadow: none;
-  cursor: default;
-}
-
-.pursuit-readings {
-  display: grid;
-  grid-template-columns: 62px minmax(0, 1fr);
-  gap: 4px 8px;
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.pursuit-readings:has(dd:not([hidden])) {
-  margin-top: 9px;
-  padding: 7px 9px;
-  background-color: #11100e;
-  border: 1px solid var(--pursuit-line);
-  border-radius: 5px;
-}
-
-.pursuit-readings dt,
-.pursuit-danger dt,
-.pursuit-progress {
-  color: var(--pursuit-muted);
-}
-
-.pursuit-panel dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.pursuit-danger {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin: 8px 0 0;
-  padding: 7px 8px;
-  background-color: #11100e;
-  border: 1px solid var(--pursuit-line);
-  border-radius: 5px;
-}
-
-.pursuit-danger div {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-  gap: 1px;
-  min-width: 0;
-}
-
-.pursuit-danger dt {
-  font-size: 10.5px;
-  text-transform: uppercase;
-}
-
-.pursuit-danger dd {
-  color: #f5bf64;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 15px;
-  font-weight: 800;
-}
-
-.pursuit-progress,
-.pursuit-error {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-}
-
-@media (max-width: 850px) {
-  .pursuit-panel {
-    top: 102px;
-    right: 12px;
-    width: min(270px, calc(100vw - 24px));
-  }
-}
-
-@media (max-width: 520px) {
-  .pursuit-panel {
-    right: 10px;
-    width: min(252px, calc(100vw - 20px));
-    max-height: min(40vh, calc(100vh - 146px));
-    max-height: min(40dvh, calc(100dvh - 146px));
-    padding: 9px 10px;
-  }
-
-  .pursuit-panel header {
-    margin-bottom: 7px;
-  }
-
-  .pursuit-controls :is(button, select) {
-    min-height: 38px;
-  }
-
-  .pursuit-readings {
-    grid-template-columns: 54px minmax(0, 1fr);
-  }
-}
-
-@media (max-height: 560px) and (orientation: landscape) {
-  .pursuit-panel {
-    top: 88px;
-    max-height: calc(100dvh - 134px);
-  }
-}
-
-.pursuit-panel--cinematic {
-  display: flex;
-  flex-direction: column;
-  width: min(236px, calc(100vw - 28px));
-  max-height: calc(100dvh - 146px);
-  padding: 10px 11px 9px;
-}
-
-.pursuit-panel--cinematic > :not(#pursuitDiagnostics) {
-  flex: 0 0 auto;
-}
-
-@media (min-width: 521px) {
-  .pursuit-panel:has(#pursuitDiagnostics[open]) {
-    max-height: calc(100dvh - 370px);
-  }
-}
-
-@media (min-width: 521px) and (max-height: 740px) {
-  .pursuit-panel:has(#pursuitDiagnostics[open]) {
-    max-height: calc(100dvh - 242px);
-  }
-}
-
-.pursuit-panel--cinematic header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 3px 6px;
-  margin-bottom: 7px;
-}
-
-.pursuit-panel--cinematic h2 {
-  font-size: 16px;
-  line-height: 1.2;
-}
-
-.pursuit-panel--cinematic header > div {
-  display: contents;
-}
-
-.pursuit-panel--cinematic #pursuitScene {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.pursuit-panel--cinematic .pursuit-phase {
-  justify-self: end;
-  padding-block: 2px;
-}
-
-.pursuit-panel--cinematic[data-response="contact"] .pursuit-phase {
-  color: #f5bf64;
-  border-color: rgba(235, 164, 56, 0.58);
-  background-color: #261d11;
-}
-
-.pursuit-panel--cinematic[data-response="search"] .pursuit-phase {
-  color: #d6e4f2;
-  border-color: rgba(134, 180, 232, 0.48);
-  background-color: #18202b;
-}
-
-.pursuit-heat {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 7px;
-  padding: 4px 8px;
-  margin-bottom: 6px;
-  background-color: #11100e;
-  border: 1px solid var(--pursuit-line);
-  border-radius: 4px;
-  color: var(--pursuit-muted);
-  font-size: 11.5px;
-}
-
-#pursuitWanted {
-  color: #eba438;
-  font-size: 16.5px;
-  letter-spacing: 1px;
-  line-height: 1;
-}
-
-#pursuitWanted span + span {
-  color: #786d5e;
-}
-
-.pursuit-practice,
-.pursuit-practice-status {
-  margin: 7px 0 0;
-  color: var(--pursuit-muted);
-  font-size: 11.5px;
-}
-
-.pursuit-practice {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  cursor: pointer;
-}
-
-.pursuit-practice input {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: #e05528;
-}
-
-.pursuit-situation {
-  padding: 5px 8px;
-  margin-bottom: 6px;
-  background-color: #11100e;
-  border: 1px solid var(--pursuit-line);
-  border-radius: 4px;
-}
-
-.pursuit-situation dl {
-  display: grid;
-  grid-template-columns: max-content 1fr max-content auto;
-  align-items: baseline;
-  gap: 4px 6px;
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.pursuit-situation dt {
-  color: var(--pursuit-muted);
-}
-
-.pursuit-situation dd {
-  font-weight: 700;
-}
-
-#pursuitHealth {
-  grid-column: span 3;
-}
-
-.pursuit-panel--cinematic .pursuit-controls {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-}
-
-.pursuit-panel--cinematic:is([data-phase="running"], [data-phase="paused"]) .pursuit-controls {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pursuit-panel--cinematic #pursuitRestartBtn:not(:disabled) {
-  background-color: #282420;
-}
-
-.pursuit-panel--cinematic #pursuitRestartBtn:not(:disabled):hover {
-  background-color: #332e28;
-}
-
-#pursuitDiagnostics {
-  min-height: 0;
-  max-height: min(36dvh, 16rem);
-  margin-top: 4px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #6b6154 #11100e;
-}
-
-#pursuitDiagnostics summary {
-  padding: 6px 2px 3px;
-  border-radius: 3px;
-  color: var(--pursuit-muted);
-  cursor: pointer;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-#pursuitDiagnostics summary:hover {
-  color: var(--pursuit-text);
-}
-
-@media (max-width: 520px) {
-  .pursuit-panel--dispatch:is([data-phase="running"], [data-phase="paused"]) {
-    left: 12px;
-    right: 12px;
-    width: auto;
-    max-height: 23dvh;
-    padding: 8px 10px;
-  }
-  .pursuit-panel--dispatch:is([data-phase="running"], [data-phase="paused"]) #pursuitScene {
-    display: none;
-  }
-}
-
-#pursuitDiagnostics summary:focus-visible {
-  outline: 2px solid #eba438;
-  outline-offset: -2px;
-}
-
-#pursuitDiagnostics[open] summary {
-  position: sticky;
-  top: 0;
-  background-color: #181614;
-}
-
-#pursuitDiagnostics .pursuit-readings:has(dd:not([hidden])) {
-  margin-top: 4px;
-}
-
-.pursuit-pack-case {
-  grid-column: 1 / -1;
-  margin-bottom: 4px;
-}
-
-.pursuit-pack-case select {
-  padding-inline: 8px 24px;
-  text-align: start;
-}
-
-#packCaseDescription {
-  margin: 4px 0 0;
-  color: var(--pursuit-muted);
-  font-size: 11.5px;
-}
-
-.pursuit-panel--pack #pursuitUnitCount {
-  margin-inline-start: auto;
-  text-align: end;
-}
-
-.pursuit-pack-policy:has(input:disabled) {
-  cursor: default;
-}
-
-.pursuit-panel--pack .pursuit-practice input:focus-visible {
-  outline: 2px solid #eba438;
-  outline-offset: 2px;
-}
-
-.pursuit-pack-feedback,
-.pursuit-pack-reward {
-  margin: 0 0 6px;
-  font-size: 11.5px;
-}
-
-.pursuit-pack-feedback {
-  color: #f5bf64;
-  font-weight: 700;
-}
-
-.pursuit-pack-feedback[data-kind="impact"] {
-  padding: 5px 8px;
-  border: 1px solid rgba(217, 59, 46, 0.58);
-  border-radius: 4px;
-  color: #ffd4cc;
-  background-color: #291311;
-}
-
-.pursuit-pack-feedback[data-kind="clear"] {
-  color: #7cdbc5;
-}
-
-.pursuit-pack-reward {
-  color: var(--pursuit-muted);
-}
-
-@media (max-width: 520px) {
-  .pursuit-panel--pack {
-    max-height: min(45dvh, calc(100dvh - 150px));
+@media (max-width: 650px) {
+  body[data-pako-perspective] #settingsPanel[data-pako-workspace] {
+    top: auto;
+    bottom: var(--hud-edge);
+    max-height: 40dvh;
   }
 }
 
@@ -1231,23 +1289,20 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
 .survive-intro-banner {
   position: fixed;
   z-index: 4;
-  top: 66px;
+  top: var(--hud-panel-top, 72px);
   left: 50%;
   transform: translateX(-50%);
-  width: min(560px, calc(100vw - 24px));
-  padding: 2px 8px 3px 11px;
-  border: 1px solid rgba(235, 164, 56, 0.42);
-  border-top: 1.5px solid #eba438;
-  border-radius: 999px;
-  color: #f6efe2;
-  background-color: rgba(24, 21, 18, 0.84);
-  background-image: linear-gradient(90deg, rgba(40, 36, 32, 0.88) 0%, rgba(22, 19, 16, 0.92) 100%);
-  backdrop-filter: blur(4px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 230, 0.08),
-    0 2px 0 #0d0b0a,
-    0 6px 16px rgba(8, 7, 6, 0.44);
+  width: min(560px, calc(100vw - 2 * var(--hud-edge)));
+  padding: 6px var(--hud-gap-2) 8px var(--hud-gap-3);
+  color: var(--hud-text);
+  background: var(--hud-surface-strong);
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius-l);
+  box-shadow: var(--hud-shadow);
+  -webkit-backdrop-filter: var(--hud-blur);
+  backdrop-filter: var(--hud-blur);
   pointer-events: none;
+  font-family: var(--hud-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1259,14 +1314,14 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--hud-gap-2);
 }
 
 .survive-intro-banner__meta {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 7px;
+  gap: var(--hud-gap-3);
   min-width: 0;
   overflow: hidden;
 }
@@ -1275,91 +1330,85 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: #f5bf64;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  line-height: 1.1;
+  gap: 7px;
+  color: var(--hud-amber);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
 }
 
 .survive-intro-banner__tag::before {
   content: "";
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background-color: #e05528;
+  background-color: var(--hud-amber);
 }
 
 .survive-intro-banner__title {
   overflow: hidden;
-  color: #f6efe2;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 11.5px;
-  font-weight: 800;
-  font-style: italic;
-  letter-spacing: 0.02em;
-  text-shadow: 1px 1px 0 rgba(15, 13, 11, 0.94);
-  line-height: 1.1;
+  color: var(--hud-text);
+  font-family: var(--hud-font-display);
+  font-size: 12.5px;
+  font-weight: 650;
+  font-style: normal;
+  letter-spacing: 0;
+  text-shadow: none;
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .survive-intro-banner__skip {
   flex: 0 0 auto;
-  min-height: 18px;
-  padding: 1px 7px;
-  border: 1px solid rgba(235, 164, 56, 0.52);
+  min-height: 26px;
+  padding: 3px 12px;
+  background: var(--hud-raised);
+  border: 1px solid var(--hud-line);
   border-radius: 999px;
-  box-shadow: 0 1px 0 #0d0b0a;
-  color: #f5bf64;
-  background-color: #251e16;
-  background-image: none;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  box-shadow: none;
+  color: var(--hud-text);
+  font: 600 11.5px/1.25 var(--hud-font);
+  letter-spacing: 0;
+  text-transform: none;
   cursor: pointer;
   pointer-events: auto;
-  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color var(--hud-fast) var(--hud-ease), border-color var(--hud-fast) var(--hud-ease), color var(--hud-fast) var(--hud-ease);
 }
 
 .survive-intro-banner__skip:not(:disabled):hover,
 .survive-intro-banner__skip:hover {
-  border-color: #eba438;
-  color: #fff6e4;
-  background-color: #32281c;
+  background: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+  color: var(--hud-text);
 }
 
 .survive-intro-banner__skip:focus-visible {
-  outline: 2px solid #eba438;
+  outline: 2px solid var(--hud-amber);
   outline-offset: 2px;
 }
 
 .survive-intro-banner__progress {
   width: 100%;
-  height: 2px;
-  margin-top: 2px;
+  height: 3px;
+  margin-top: 6px;
   overflow: hidden;
   border-radius: 999px;
-  background-color: #11100e;
+  background-color: var(--hud-raised);
 }
 
 .survive-intro-banner__progress-fill {
   width: 0%;
   height: 100%;
-  background: linear-gradient(90deg, #e05528 0%, #eba438 100%);
+  background: var(--hud-amber);
   transition: width 70ms linear;
 }
 
 @media (max-width: 640px) {
   .survive-intro-banner {
-    top: 88px;
-    width: calc(100vw - 16px);
-    padding: 7px 9px 8px 11px;
+    width: calc(100vw - 2 * var(--hud-edge));
+    padding: 6px var(--hud-gap-2) 8px var(--hud-gap-3);
   }
 
   .survive-intro-banner__title {
@@ -1367,10 +1416,22 @@ body[data-pako-perspective] :is(.driving-hud, #minimap, .map-label, .camera-labe
   }
 
   .survive-intro-banner__skip {
-    min-height: 25px;
-    padding: 3px 8px;
-    font-size: 11px;
+    min-height: 32px;
+    padding: 3px 12px;
+    font-size: 11.5px;
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .pursuit-panel {
+    animation: none;
+    scroll-behavior: auto;
+  }
 
+  .pursuit-panel button,
+  .pursuit-panel select,
+  #pakoCheckpointChoice summary::before,
+  #pursuitDiagnostics summary::before {
+    transition: none;
+  }
+}

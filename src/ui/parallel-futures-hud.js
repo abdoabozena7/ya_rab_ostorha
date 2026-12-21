@@ -55,6 +55,12 @@ export function describeParallelFuturesFrame(frame, trace, { replay = false } = 
     tally: "",
     complexity: "",
     selected: "",
+    // Structured values for the compact cinematic indicator; null until the recorded trace provides them.
+    explored: null,
+    latencyMs: null,
+    deadlineMs: null,
+    counts: { accepted: 0, uncertain: 0, rejected: 0, pruned: 0 },
+    choice: "",
   };
   if (!trace) return out;
   const evaluated = trace.candidates.filter((c) => c.status === "evaluated");
@@ -64,18 +70,21 @@ export function describeParallelFuturesFrame(frame, trace, { replay = false } = 
   const shown = (frame.candidates ?? []).filter((c) => c.visible).length;
   const explored = trace.budget?.used?.futures ?? evaluated.length;
   const pruned = trace.candidates.filter((c) => c.verdict === "pruned").length;
+  out.explored = explored;
   out.stats = `${explored} future${explored === 1 ? "" : "s"} explored` +
     (pruned ? ` · ${pruned} pruned early` : "") +
     ` · sequences up to ${maxManeuvers} maneuver${maxManeuvers === 1 ? "" : "s"} (${maxPhases} phases)` +
     (maxDepth > 0 ? ` · branched ${maxDepth} level${maxDepth === 1 ? "" : "s"}` : "") +
     (shown ? ` · ${shown} on screen` : "");
   const timing = trace.timing ?? {};
+  out.latencyMs = Number.isFinite(timing.modeledLatencyMs) ? timing.modeledLatencyMs : null;
+  out.deadlineMs = Number.isFinite(timing.deadlineMs) ? timing.deadlineMs : null;
   const simText = Number.isFinite(trace.tS) ? trace.tS.toFixed(2) : "–";
   out.timing = `${phase === "compact" ? `Decided at sim ${simText} s` : `Sim clock held at ${simText} s`} · ` +
     `modelled planning ${fmtMs(timing.modeledLatencyMs)} ms of a ${fmtMs(timing.deadlineMs)} ms deadline` +
     (Number.isFinite(timing.planningWallMs) ? ` (measured ${fmtMs(timing.planningWallMs)} ms)` : "") + " · " +
     `replayed over ${(frame.cinematicTimeS ?? 0).toFixed(1)} s`;
-  const counts = { accepted: 0, uncertain: 0, rejected: 0, pruned: 0 };
+  const counts = out.counts;
   const byId = new Map(trace.candidates.map((c) => [c.id, c]));
   for (const fc of frame.candidates ?? []) {
     if (!fc.revealVerdict) continue;
@@ -87,9 +96,15 @@ export function describeParallelFuturesFrame(frame, trace, { replay = false } = 
   if (frame.selectedId) {
     const sel = byId.get(frame.selectedId);
     const names = maneuverNames(sel);
-    out.selected = `Chosen: ${names.length ? names.join(" → ") : frame.selectedId}`;
+    out.choice = names.length ? names.join(" → ") : frame.selectedId;
+    out.selected = `Chosen: ${out.choice}`;
   }
   return out;
+}
+
+/** Number shown in the compact indicator; an en dash when the trace does not report the value. */
+export function formatHudNumber(value, digits = 0) {
+  return Number.isFinite(value) ? value.toFixed(digits) : "–";
 }
 
 function setText(el, text) {
@@ -110,7 +125,10 @@ export function mountParallelFuturesHud({ root, modeSelect = null, skipButton = 
     tally: part("tally"),
     complexity: part("complexity"),
     selected: part("selected"),
+    count: part("count"),
+    latency: part("latency"),
   };
+  const verdictCounts = Object.fromEntries(VERDICT_ORDER.map((v) => [v, root?.querySelector?.(`[data-pf-count="${v}"]`) ?? null]));
   let shownSignature = "";
   let visible = false;
   let mode = "cinematic";
@@ -158,10 +176,15 @@ export function mountParallelFuturesHud({ root, modeSelect = null, skipButton = 
         setText(els.timing, model.timing);
         setText(els.tally, model.tally);
         setText(els.complexity, model.complexity);
-        setText(els.selected, model.selected);
+        // The compact indicator shows the chosen maneuver sequence; the "Prediction" tag sits beside it.
+        setText(els.selected, els.count ? model.choice : model.selected);
+        setText(els.count, formatHudNumber(model.explored));
+        setText(els.latency, formatHudNumber(model.latencyMs, model.latencyMs >= 10 ? 0 : 1));
+        for (const v of VERDICT_ORDER) setText(verdictCounts[v], String(model.counts[v]));
         if (root) {
           root.dataset.phase = model.phase;
           root.dataset.mode = model.phase === "compact" ? "compact" : "cinematic";
+          root.dataset.chosen = String(Boolean(model.choice));
         }
       }
       if (skipButton) {

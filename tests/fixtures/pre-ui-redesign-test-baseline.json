@@ -1,0 +1,18 @@
+{
+  "schema": "pre-change-test-baseline-v1",
+  "commit": "1269b7ca72fdd202bed3b0eb0a609feb85995e0c",
+  "source": "Full npm test run of the clean commit 1269b7c before the UI redesign (log: .runtime-proof/cinematic-ui-redesign-8b6c293e/baseline-npm-test-1269b7c.log): tests 1096, pass 1085, fail 10, cancelled 1. Every top-level test that did not pass at baseline is listed. They exercise simulation, decision-model and timing code; four are load-sensitive performance budgets.",
+  "persistentFailures": [
+    "createCityTerrain builds deterministic smooth Grand Cairo hills, surface zones, and O(1) spatial queries",
+    "Persisted 3-specialist Sequential TacticalDecisionEnsemble achieves >=95% legal compliance on unseen seeds including highway-weave-dilemma",
+    "audit \\#45: the fresh public Cairo-42 City clears the reserved turn and its long-wait tail",
+    "2. Grand Metro City v5 curb 24 m spatial hash grid runs 2,000 curb/courtyard calls in < 25 ms with 100% mathematical parity",
+    "6-vehicle multi-part pileup + 120 active crash FX frames average < 0.65 ms/frame while preserving all 17 SUV breakable part states",
+    "3. Performance benchmark: 180 PursuitScanner.sample calls average < 0.55 CPU ms (210 peds + 68 traffic + 14 patrols) and 10,000 querySurfaceKindFast calls finish in < 8 ms",
+    "recording captures accepted actors and exact session parity",
+    "smart route tracking completes a legally qualified, contact-free escape in the populated City",
+    "1. Strict sensor-only compliance: source audit & missing/trapped world.actors execution across planner, shield, and controller",
+    "accidents, ghorz and lane changes are driven physically from the default boulevard",
+    "Ghorz requested at tick 201 from the default Metro start weaves with no false rear-side emergency brake"
+  ]
+}

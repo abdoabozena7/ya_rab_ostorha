@@ -3696,7 +3696,10 @@ export class WorldView {
     return this.pursuitView?.diagnostics?.() ?? null;
   }
   applyVisualCandidate(candidateId = DEFAULT_DRIVE_CANDIDATE_ID) {
-    const cand = getDriveCandidate(candidateId);
+    // Scenario lighting passes a derived candidate object; profile ids still resolve through the catalogue.
+    const cand = candidateId && typeof candidateId === "object" && candidateId.id
+      ? candidateId
+      : getDriveCandidate(candidateId);
     this.activeCandidateId = cand.id;
     this._activeCandidateObj = cand;
     this._visualCandidateApplied = true;
@@ -3714,9 +3717,11 @@ export class WorldView {
     }
     if (this.sun) {
       this.sun.color.setHex(cand.sunColor);
-      this.sun.intensity = isLowKey
-        ? Math.max(0.28, cand.sunIntensity ?? 0.42)
-        : Math.max(3.0, cand.sunIntensity ?? 3.15);
+      this.sun.intensity = cand.exactLighting && Number.isFinite(cand.sunIntensity)
+        ? cand.sunIntensity
+        : isLowKey
+          ? Math.max(0.28, cand.sunIntensity ?? 0.42)
+          : Math.max(3.0, cand.sunIntensity ?? 3.15);
       const targetShadowSize = this.lowPower ? 1024 : 4096;
       if (
         this.sun.shadow.mapSize.x !== targetShadowSize ||

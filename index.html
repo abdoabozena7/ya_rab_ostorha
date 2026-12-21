@@ -3,62 +3,95 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#181614" />
+    <meta name="theme-color" content="#121417" />
     <link rel="icon" href="data:," />
     <title>Ya Rab Ostorha — Camera-First Driving Prototype</title>
     <link rel="stylesheet" href="/public/threejs/game.styles.css" />
   </head>
-  <body>
+  <body data-ui-context="driving">
     <header class="topbar">
       <div class="brand">
         <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <polygon points="3,19 10,5 15,5 8,19" fill="#eba438" />
-          <polygon points="11,19 18,5 21,5 14,19" fill="#e05528" />
+          <path d="M5 20 11 4M19 20 13 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M12 8.5v2.2M12 13.4v2.2M12 18.2V20" stroke="#e9a94b" stroke-width="1.8" stroke-linecap="round" />
         </svg>
         <div class="brand-copy">
-          <span class="brand-title-row">YA RAB OSTORHA <span class="brand-ar" dir="rtl" lang="ar">يا رب استرها</span></span>
+          <span class="brand-title-row">Ya Rab Ostorha <span class="brand-ar" dir="rtl" lang="ar">يا رب استرها</span></span>
           <small id="environmentLabel">Greater Cairo · Cairo Daylight</small>
         </div>
       </div>
-      <div id="districtHudBadge" class="district-hud-badge" role="status" aria-live="polite">
-        <span id="districtHudAr" class="district-hud-ar" dir="rtl" lang="ar">ميدان التحرير · شارع التحرير</span>
-        <span id="districtHudEn" class="district-hud-en">Tahrir Downtown</span>
+      <div class="trip-cluster" aria-label="Location and destination">
+        <div id="districtHudBadge" class="district-hud-badge" role="status" aria-live="polite">
+          <span id="districtHudAr" class="district-hud-ar" dir="rtl" lang="ar">ميدان التحرير · شارع التحرير</span>
+          <span id="districtHudEn" class="district-hud-en">Tahrir Downtown</span>
+        </div>
+        <div id="tripLabel" role="status">Choose a destination on the phone</div>
       </div>
-      <div id="tripLabel" role="status">Choose a destination on the phone</div>
-      <nav aria-label="Simulation tools">
-        <button
-          id="phoneToggleBtn"
-          aria-expanded="false"
-          aria-controls="inGamePhone"
-          title="Phone (P)"
-        >
-          Phone</button
-        ><button id="selfDrivingBtn" type="button">Self Driving</button
-        ><button id="pakoBtn" type="button" aria-expanded="false" aria-controls="pursuitPanelHost">Chase</button
-        ><button id="cairoChaosBtn" type="button" aria-expanded="false" aria-controls="chaosBar">Cairo Traffic</button
-        ><button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button
-        ><button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" title="Live Neural Network (U)">Neural Net</button
-        ><button id="directorViewBtn" type="button" aria-expanded="false" aria-controls="directorPanel" title="Director View — All Cameras, Zooms, 360° &amp; Timeline (M)">Director View</button
-        ><button id="daylightToggleBtn" type="button" class="daylight-toggle-btn" aria-pressed="true" title="Daylight Mode active — click or press L for 2 AM Rain">☀ Daylight</button>
-        <details id="cityTools">
-          <summary>Tools</summary>
-          <div id="cityToolItems">
-            <button id="presetDaylightBtn" type="button" data-atmosphere-preset="cairo-golden-drive" aria-pressed="true">☀ Cairo Daylight</button>
-            <button id="presetMorningBtn" type="button" data-atmosphere-preset="zamalek-crisp-morning">🌤 Zamalek Morning</button>
-            <button id="presetSunsetBtn" type="button" data-atmosphere-preset="mokattam-sunset-contra">🌅 Mokattam Sunset</button>
-            <button id="presetNightRainBtn" type="button" data-atmosphere-preset="cairo-noir-rain-2am">🌧 Cairo 2 AM Rain</button>
-            <hr class="tool-menu-divider" />
-            <button id="switchCarBtn" type="button">Switch car</button>
-            <button id="streetPursuitBtn" aria-expanded="false" aria-controls="pursuitPanelHost">Experiments</button>
-            <button id="labBtn">Lab</button>
-            <button id="inspectorBtn" aria-expanded="false" aria-controls="inspectorPanel">Decision lab</button>
-            <button id="settingsBtn" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
-          </div>
-        </details>
-        <button id="labAiSurviveBtn" type="button" hidden>Preview AI Survive</button>
-        <button id="labAiSurviveNextSeedBtn" type="button" hidden>Next seed</button>
-      </nav>
+      <div class="topbar-controls">
+        <span id="uiModeChip" class="mode-chip" role="status" aria-live="polite" data-tone="neutral">Manual</span>
+        <div class="hud-dock" role="group" aria-label="Camera and simulation controls">
+          <button id="reset360CamBtn" class="dock-btn" type="button" hidden title="Return from 360° mouse orbit to follow camera">Reset 360° cam</button>
+          <button id="chaseCamBtn" class="dock-btn" type="button" title="Switch Behind car / Chasing camera (V)">Behind car</button>
+          <button id="cameraBtn" class="dock-btn" type="button" aria-pressed="false" title="Pin the front camera picture-in-picture">Show camera</button>
+          <button id="pauseBtn" class="dock-btn" type="button" aria-pressed="false" title="Pause or resume the simulation">Pause</button>
+        </div>
+        <nav aria-label="Simulation tools">
+          <button
+            id="phoneToggleBtn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="inGamePhone"
+            aria-keyshortcuts="P"
+            title="Destination phone (P)"
+          >Destination</button>
+          <details id="cityTools">
+            <summary title="Modes, AI Studio and settings">Menu</summary>
+            <div id="cityToolItems" class="command-menu">
+              <section id="menuGroupDrive" class="menu-group" aria-labelledby="menuGroupDriveTitle">
+                <h3 id="menuGroupDriveTitle" class="menu-group__title">Drive</h3>
+                <button id="selfDrivingBtn" type="button" aria-keyshortcuts="I">Self Driving</button>
+                <button id="pakoBtn" type="button" aria-expanded="false" aria-controls="pursuitPanelHost" title="Police chase, AI Survive and Crazy Mode">Chase</button>
+                <button id="cairoChaosBtn" type="button" aria-expanded="false" aria-controls="chaosBar">Cairo Traffic</button>
+              </section>
+              <section id="menuGroupStudio" class="menu-group" aria-labelledby="menuGroupStudioTitle">
+                <h3 id="menuGroupStudioTitle" class="menu-group__title">AI Studio</h3>
+                <button id="driveSenseBtn" type="button" aria-expanded="false" aria-controls="driveSense">Car's view</button>
+                <button id="neuralNetBtn" type="button" aria-expanded="false" aria-controls="neuralNetPanel" aria-keyshortcuts="U" title="Live Neural Network (U)">Neural Net</button>
+                <button id="inspectorBtn" type="button" aria-expanded="false" aria-controls="inspectorPanel">Decision lab</button>
+                <button id="directorViewBtn" type="button" aria-expanded="false" aria-controls="directorPanel" aria-keyshortcuts="M" title="Director View — All Cameras, Zooms, 360° &amp; Timeline (M)">Director View</button>
+                <button id="streetPursuitBtn" type="button" aria-expanded="false" aria-controls="pursuitPanelHost">Experiments</button>
+                <button id="labBtn" type="button">Lab</button>
+              </section>
+              <section id="menuGroupSettings" class="menu-group" aria-labelledby="menuGroupSettingsTitle">
+                <h3 id="menuGroupSettingsTitle" class="menu-group__title">Settings</h3>
+                <div class="menu-atmosphere" role="group" aria-label="Atmosphere and daylight">
+                  <button id="daylightToggleBtn" type="button" class="daylight-toggle-btn" aria-pressed="true" aria-keyshortcuts="L" title="Daylight Mode active — click or press L for 2 AM Rain">Daylight</button>
+                  <button id="presetDaylightBtn" type="button" data-atmosphere-preset="cairo-golden-drive" aria-pressed="true">Cairo Daylight</button>
+                  <button id="presetMorningBtn" type="button" data-atmosphere-preset="zamalek-crisp-morning">Zamalek Morning</button>
+                  <button id="presetSunsetBtn" type="button" data-atmosphere-preset="mokattam-sunset-contra">Mokattam Sunset</button>
+                  <button id="presetNightRainBtn" type="button" data-atmosphere-preset="cairo-noir-rain-2am">Cairo 2 AM Rain</button>
+                </div>
+                <button id="switchCarBtn" type="button">Switch car</button>
+                <button id="settingsBtn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="Graphics, audio, vehicle speed, traffic and simulation">Settings</button>
+              </section>
+              <p class="menu-help" aria-label="Driving controls"><span id="drivingHelp">W A S D drive · Drag 360° cam · Space brake · L day/night · V chasing cam · C cockpit · M director · I auto</span></p>
+            </div>
+          </details>
+          <button id="labAiSurviveBtn" type="button" hidden>Preview AI Survive</button>
+          <button id="labAiSurviveNextSeedBtn" type="button" hidden>Next seed</button>
+        </nav>
+      </div>
     </header>
+    <nav id="studioRail" class="studio-rail" aria-label="AI Studio sections">
+      <span class="studio-rail__title">AI Studio</span>
+      <button type="button" data-studio-target="driveSenseBtn" title="Perception: radar and front/rear RGB with detector">Perception</button>
+      <button type="button" data-studio-target="neuralNetBtn" title="Intelligence: neural networks and policies">Intelligence</button>
+      <button type="button" data-studio-target="inspectorBtn" title="Decision trace: candidates, risks, replanning, frame scrubbing">Decision trace</button>
+      <button type="button" data-studio-target="directorViewBtn" title="Director: multi-camera views and timeline">Director</button>
+      <button type="button" data-studio-target="streetPursuitBtn" title="Lab: experiments, training, scenarios and checkpoints">Lab</button>
+      <button id="studioCloseBtn" type="button" class="studio-rail__close" aria-label="Close AI Studio and return to driving" title="Return to driving">Close</button>
+    </nav>
+    <div id="hudTopStack" class="hud-top-stack">
     <section id="chaseBar" class="chase-bar" role="region" aria-label="Active chase HUD" hidden>
       <span id="chaseStars" class="chase-bar__stars" role="img" aria-label="Wanted level 0 of 5">☆☆☆☆☆</span>
       <span id="chaseStatusText" class="chase-bar__status" role="status">In pursuit</span>
@@ -87,76 +120,115 @@
       <button id="stopChaseBtn" class="chase-bar__stop-btn" type="button" aria-label="End chase">End chase</button>
     </section>
     <section id="chaosBar" class="chase-bar chaos-bar" role="region" aria-label="Cairo Traffic HUD" hidden>
-      <strong class="chaos-bar__title">CAIRO TRAFFIC</strong>
-      <label class="chaos-bar__intensity" for="chaosIntensitySelect">Intensity
-        <select id="chaosIntensitySelect">
-          <option value="normal">Normal</option>
-          <option value="rush" selected>Rush Hour</option>
-          <option value="max">Cairo Max</option>
-        </select>
-      </label>
+      <strong class="chaos-bar__title">Cairo Traffic</strong>
       <button id="chaosDriverBtn" class="chaos-bar__driver" type="button" aria-pressed="false" data-chaos-driver="manual">Defensive AI</button>
       <span id="chaosHazardStatus" class="chaos-status chaos-status--hazard" role="status">Road watch</span>
       <span id="chaosReactionStatus" class="chaos-status chaos-status--reaction chaos-status--safe" role="status">Cruising</span>
       <span id="chaosStatsText" class="chaos-bar__stats">Trucks 0 &#183; Avoided 0 &#183; Contacts 0</span>
       <span id="chaosNotice" class="chaos-notice" role="status" aria-live="polite" hidden></span>
-      <div class="chaos-bar__events" aria-label="Cairo Traffic scenario controls">
-        <button id="chaosTriggerGhorzBtn" data-chaos-scenario="ghorz" type="button">+ Ghorz Cut-In</button>
-        <button id="chaosTriggerLaneBtn" data-chaos-scenario="lane-change" type="button">+ Lane Cut</button>
-        <button id="chaosTriggerAccidentBtn" data-chaos-scenario="accident" type="button">+ Accident Ahead</button>
-      </div>
+      <details id="chaosBarOptions" class="mode-options">
+        <summary title="Traffic intensity and scenario events">Events</summary>
+        <div class="mode-options__panel">
+          <label class="chaos-bar__intensity" for="chaosIntensitySelect">Intensity
+            <select id="chaosIntensitySelect">
+              <option value="normal">Normal</option>
+              <option value="rush" selected>Rush Hour</option>
+              <option value="max">Cairo Max</option>
+            </select>
+          </label>
+          <div class="chaos-bar__events" aria-label="Cairo Traffic scenario controls">
+            <button id="chaosTriggerGhorzBtn" data-chaos-scenario="ghorz" type="button">+ Ghorz Cut-In</button>
+            <button id="chaosTriggerLaneBtn" data-chaos-scenario="lane-change" type="button">+ Lane Cut</button>
+            <button id="chaosTriggerAccidentBtn" data-chaos-scenario="accident" type="button">+ Accident Ahead</button>
+          </div>
+        </div>
+      </details>
       <button id="stopChaosBtn" class="chaos-bar__stop" type="button">End mode</button>
     </section>
     <section id="emergencyHudBar" class="chase-bar emergency-hud-bar" role="region" aria-label="Emergency Intervention Intelligence HUD" hidden>
       <strong id="emergencyHudTitle" class="emergency-hud__title">Al-Warraq — Prevent the Chain Reaction · <span dir="rtl" lang="ar">حادث دائري الوراق — منع الكارثة المتسلسلة</span></strong>
-      <span id="emergencyHudState" class="emergency-hud__state" data-state="MANUAL_DRIVING" role="status">MANUAL_DRIVING</span>
-      <span id="emergencyHudAuthority" class="emergency-hud__authority">AI 0%</span>
-      <span id="emergencyHudStrategy" class="emergency-hud__strategy">Monitoring · Replans 0</span>
-      <label class="emergency-hud__select-wrap" for="emergencyBaselineSelect">System
-        <select id="emergencyBaselineSelect">
-          <option value="parallel-futures-v1" selected>Parallel Futures · Adaptive Counterfactual Search + Safety</option>
-          <option value="selected-multistep-decision-model">Multi-Step AI + Safety (previous selected)</option>
-          <option value="no-intervention">Baseline 1 · No Intervention</option>
-          <option value="reactive-aeb">Baseline 2 · Reactive AEB</option>
-          <option value="reactive-steer-brake">Baseline 3 · Steer + Brake</option>
-          <option value="existing-yarab-baseline">Baseline 4 · Existing Ya Rab v1</option>
-          <option value="temporal-model-free-rl">Baseline 5 · Temporal RL</option>
-          <option value="parallel-futures-fixed">Comparison · Parallel Futures, fixed count</option>
-          <option value="parallel-futures-no-learning">Ablation · Parallel Futures without learning</option>
-        </select>
-      </label>
-      <label class="emergency-hud__select-wrap" for="pfPresentationMode">Futures
-        <select id="pfPresentationMode">
-          <option value="cinematic" selected>Cinematic</option>
-          <option value="compact">Compact</option>
-          <option value="off">Off</option>
-        </select>
-      </label>
+      <span id="emergencyHudState" class="emergency-hud__state" data-state="MANUAL_DRIVING" role="status" title="MANUAL_DRIVING">Driver in control</span>
+      <span id="emergencyHudAuthority" class="emergency-hud__authority" title="Share of control currently exercised by the AI">AI 0%</span>
+      <span id="emergencyHudOutcome" class="emergency-hud__outcome" data-tone="neutral" role="status" title="Measured outcome of the running scenario so far">Outcome pending</span>
+      <details id="emergencyHudOptions" class="mode-options">
+        <summary title="System, Parallel Futures presentation and technical state">Options</summary>
+        <div class="mode-options__panel">
+          <label class="emergency-hud__select-wrap" for="emergencyBaselineSelect">System
+            <select id="emergencyBaselineSelect">
+              <option value="parallel-futures-v1" selected>Parallel Futures · Adaptive Counterfactual Search + Safety</option>
+              <option value="selected-multistep-decision-model">Multi-Step AI + Safety (previous selected)</option>
+              <option value="no-intervention">Baseline 1 · No Intervention</option>
+              <option value="reactive-aeb">Baseline 2 · Reactive AEB</option>
+              <option value="reactive-steer-brake">Baseline 3 · Steer + Brake</option>
+              <option value="existing-yarab-baseline">Baseline 4 · Existing Ya Rab v1</option>
+              <option value="temporal-model-free-rl">Baseline 5 · Temporal RL</option>
+              <option value="parallel-futures-fixed">Comparison · Parallel Futures, fixed count</option>
+              <option value="parallel-futures-no-learning">Ablation · Parallel Futures without learning</option>
+            </select>
+          </label>
+          <label class="emergency-hud__select-wrap" for="pfPresentationMode">Futures
+            <select id="pfPresentationMode">
+              <option value="cinematic" selected>Cinematic</option>
+              <option value="compact">Compact</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <p class="emergency-hud__tech">Strategy <span id="emergencyHudStrategy" class="emergency-hud__strategy">Monitoring · Replans 0</span></p>
+          <p class="emergency-hud__note">Changing the system replays this scenario from the same seed.</p>
+        </div>
+      </details>
+      <details id="emergencyLightingOptions" class="mode-options" hidden>
+        <summary title="Sun position, strength and shadows for this scenario">Lighting</summary>
+        <div class="mode-options__panel emergency-lighting">
+          <p class="emergency-hud__note">Display lighting only — the City, seed, traffic and AI stay the same. Saved for this scenario. Applies to daylight profiles.</p>
+          <div id="emergencyLightingSliders" class="emergency-lighting__sliders"></div>
+          <button id="emergencyLightingReset" type="button" class="emergency-hud__btn">Reset lighting</button>
+        </div>
+      </details>
+      <button
+        id="emergencyCrowdBtn"
+        class="chase-bar__crowd-btn"
+        type="button"
+        title="Spawn 20 random walking pedestrians ahead of the car (G)"
+        aria-label="Spawn 20 walking pedestrians ahead"
+        aria-keyshortcuts="G"
+      >+20 Pedestrians Ahead</button>
       <button id="emergencyReplayBtn" type="button" class="emergency-hud__btn">Replay Same Seed</button>
       <button id="emergencyTraceBtn" type="button" class="emergency-hud__btn">Inspect Trace</button>
       <button id="emergencyStopBtn" type="button" class="chaos-bar__stop">End mode</button>
     </section>
-    <section id="pfHud" class="pf-hud" role="region" aria-label="Parallel Futures decision replay" data-mode="cinematic" hidden>
+    <div id="loadingStatus" role="status">Loading scene…</div>
+    </div>
+    <section id="pfHud" class="pf-hud" role="region" aria-label="Parallel Futures decision" data-mode="cinematic" hidden>
       <div class="pf-hud__head">
-        <span class="pf-hud__badge">Parallel Futures</span>
+        <span class="pf-hud__badge"><span class="pf-hud__mark" aria-hidden="true"></span>Parallel Futures</span>
         <strong class="pf-hud__phase" data-pf="phase" aria-live="polite"></strong>
-        <button id="pfSkipBtn" class="pf-hud__skip" type="button" title="Enter or Escape skip at any time; Space skips while the City is frozen">Skip · Enter</button>
+        <button id="pfSkipBtn" class="pf-hud__skip" type="button" aria-keyshortcuts="Enter Escape" title="Enter or Escape skip at any time; Space skips while the City is frozen">Skip <kbd>Enter</kbd></button>
       </div>
-      <div class="pf-hud__stats" data-pf="stats"></div>
-      <div class="pf-hud__timing" data-pf="timing"></div>
-      <div class="pf-hud__row">
-        <ul class="pf-hud__legend" aria-label="Future verdict colours">
-          <li data-verdict="accepted">Safe</li>
-          <li data-verdict="uncertain">Uncertain</li>
-          <li data-verdict="rejected">Rejected</li>
-          <li data-verdict="selected">Chosen</li>
+      <div class="pf-hud__metrics">
+        <span class="pf-hud__metric" title="Futures the search actually explored (recorded planning trace)"><b data-pf="count">–</b> futures</span>
+        <span class="pf-hud__metric" title="Modelled planning latency of this decision (recorded planning trace)"><b data-pf="latency">–</b> ms planning</span>
+        <ul class="pf-hud__legend" aria-label="Future verdicts revealed so far">
+          <li data-verdict="accepted"><b data-pf-count="accepted">0</b> safe</li>
+          <li data-verdict="uncertain"><b data-pf-count="uncertain">0</b> uncertain</li>
+          <li data-verdict="rejected"><b data-pf-count="rejected">0</b> rejected</li>
+          <li data-verdict="selected">chosen</li>
         </ul>
-        <span class="pf-hud__tally" data-pf="tally"></span>
       </div>
-      <div class="pf-hud__row">
+      <div class="pf-hud__choice">
+        <span class="pf-hud__prediction">Prediction</span>
         <span class="pf-hud__selected" data-pf="selected"></span>
-        <span class="pf-hud__complexity" data-pf="complexity"></span>
       </div>
+      <details id="pfHudDetails" class="pf-hud__details">
+        <summary>Trace details</summary>
+        <div class="pf-hud__stats" data-pf="stats"></div>
+        <div class="pf-hud__timing" data-pf="timing"></div>
+        <div class="pf-hud__row">
+          <span class="pf-hud__tally" data-pf="tally"></span>
+          <span class="pf-hud__complexity" data-pf="complexity"></span>
+        </div>
+        <p class="pf-hud__note">Predicted outcomes from the recorded planning trace — not a confirmed result. Use Inspect Trace for every candidate.</p>
+      </details>
     </section>
     <div id="surviveIntroBanner" class="survive-intro-banner" hidden aria-live="polite">
       <div class="survive-intro-banner__body">
@@ -170,7 +242,6 @@
         <div id="surviveIntroProgressFill" class="survive-intro-banner__progress-fill" style="width: 0%"></div>
       </div>
     </div>
-    <div id="loadingStatus" role="status">Loading scene…</div>
     <aside id="pursuitPanelHost" hidden></aside>
     <aside id="neuralNetPanel" hidden aria-label="Live neural network visualizer"></aside>
     <section id="directorPanel" hidden aria-label="Director multi-camera and timeline view"></section>
@@ -699,7 +770,7 @@
       <div id="sensorReadout" class="sensor-readout"></div>
       <div id="inspectorMetrics" class="inspector-metrics"></div>
     </aside>
-    <section id="cameraLabel" class="camera-label" aria-label="Vehicle camera preview">
+    <section id="cameraLabel" class="camera-label" aria-label="Vehicle camera preview" hidden>
       Front camera <span>Rendered RGB</span>
       <small id="cvStatus">Detector off · open Camera to inspect</small>
       <small id="cameraDecision">Control: Ready</small>
@@ -717,36 +788,35 @@
       aria-label="Road and route map"
     ></canvas>
     <div class="map-label" id="mapLabel">City</div>
-    <section class="driving-hud">
-      <div class="speed"><strong id="speedVal">0</strong><span>km/h</span><span id="gearBadge" class="gear-badge" aria-label="Gear">N</span></div>
+    <section class="driving-hud" aria-label="Driving instruments">
+      <div class="speed"><strong id="speedVal">0</strong><span class="speed-unit">km/h</span><span id="gearBadge" class="gear-badge" aria-label="Gear">N</span></div>
       <div class="drive-state">
-        <button id="aiToggleBtn">Manual drive</button
+        <button id="aiToggleBtn" type="button" aria-keyshortcuts="I">Manual drive</button
         ><span id="safetyStatus">Ready</span>
       </div>
       <div id="vehicleSpeedHud" class="vehicle-speed-hud" role="group" aria-label="Physical vehicle speed control" title="Physical car speed (Hotkeys: [ slower · ] faster)">
-        <div class="vehicle-speed-hud__top">
-          <label class="vehicle-speed-hud__label" for="vehicleSpeedRange">Speed</label>
+        <button id="vehicleSpeedHudToggle" class="vehicle-speed-hud__toggle" type="button" aria-expanded="false" aria-controls="vehicleSpeedPanel" aria-keyshortcuts="BracketLeft BracketRight" title="Physical speed multiplier (not the current speed). Hotkeys: [ slower · ] faster">
+          <span class="vehicle-speed-hud__caption">Speed scale</span>
           <output id="vehicleSpeedValue" for="vehicleSpeedRange">1.45× · 102 km/h</output>
-          <button id="vehicleSpeedScopeBtn" type="button" aria-pressed="true" title="Toggle All Vehicles vs My Car Only">All Cars</button>
-        </div>
-        <div class="vehicle-speed-hud__controls">
-          <input id="vehicleSpeedRange" type="range" min="0.75" max="3.0" step="0.05" value="1.45" aria-label="Physical vehicle speed multiplier" />
-          <div class="vehicle-speed-presets" role="group" aria-label="Quick vehicle speed presets">
-            <button type="button" data-speed-preset="1">1×</button>
-            <button type="button" data-speed-preset="1.45" aria-pressed="true">1.45×</button>
-            <button type="button" data-speed-preset="2">2×</button>
-            <button type="button" data-speed-preset="2.5">2.5×</button>
+        </button>
+        <div id="vehicleSpeedPanel" class="vehicle-speed-hud__panel" hidden>
+          <div class="vehicle-speed-hud__top">
+            <label class="vehicle-speed-hud__label" for="vehicleSpeedRange">Physical speed multiplier</label>
+            <button id="vehicleSpeedScopeBtn" type="button" aria-pressed="true" title="Toggle All Vehicles vs My Car Only">All Cars</button>
           </div>
+          <div class="vehicle-speed-hud__controls">
+            <input id="vehicleSpeedRange" type="range" min="0.75" max="3.0" step="0.05" value="1.45" aria-label="Physical vehicle speed multiplier" />
+            <div class="vehicle-speed-presets" role="group" aria-label="Quick vehicle speed presets">
+              <button type="button" data-speed-preset="1">1×</button>
+              <button type="button" data-speed-preset="1.45" aria-pressed="true">1.45×</button>
+              <button type="button" data-speed-preset="2">2×</button>
+              <button type="button" data-speed-preset="2.5">2.5×</button>
+            </div>
+          </div>
+          <p class="vehicle-speed-hud__note">Scales top speed, acceleration and braking — not the simulation clock. <kbd>[</kbd> slower · <kbd>]</kbd> faster</p>
         </div>
       </div>
     </section>
-    <footer>
-      <span id="drivingHelp">W A S D drive · Drag 360° cam · Space brake · L day/night · V chasing cam · C cockpit · M director · I auto</span
-      ><button id="reset360CamBtn" type="button" hidden title="Return from 360° mouse orbit to follow camera">Reset 360° cam</button
-      ><button id="chaseCamBtn" type="button" title="Switch Behind car / Chasing camera (V)">Behind car</button
-      ><button id="cameraBtn">Hide camera</button
-      ><button id="pauseBtn">Pause</button>
-    </footer>
     <div id="touchControls" class="touch-controls-host">
       <div id="pursuitTouch" aria-label="Arcade steering" hidden>
         <button id="pursuitTouchLeft" type="button" aria-label="Steer left">Left</button>

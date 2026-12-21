@@ -6,6 +6,7 @@ import {
   evaluateEmergencyEpisodeOutcome,
   getActiveEmergencyScenarioRun,
   getEmergencyScenarioHumanCommand,
+  isEmergencyEventActor,
   isEmergencyScenarioId,
   notifyEmergencyDriverAlerted,
   releaseEmergencyScenarioActors,
@@ -260,6 +261,8 @@ export function startLiveEmergencyScenario(world, options = {}) {
     systemId,
     initialWeaveInput,
     stagedRun: staged?.run ?? getActiveEmergencyScenarioRun(world),
+    roadHeading: Number.isFinite(staged?.barriers?.frame?.heading) ? staged.barriers.frame.heading : world.player.heading ?? 0,
+    pedestrianContactIds: new Set(),
     startedTick: world.tick ?? 0,
     controller,
     lastStepOut: null,
@@ -311,12 +314,37 @@ export function replayLiveEmergencyWithSystem(world, nextSystemId = null) {
 }
 
 /**
+ * Read-only count of ego contacts with City pedestrians outside the scenario script (for example the
+ * "+20 Pedestrians Ahead" crowd). Scripted scenario pedestrians are already scored by the episode outcome.
+ */
+function trackLivePedestrianContacts(world, session) {
+  const ego = world.player;
+  const halfLen = (ego.length ?? 4.5) / 2;
+  const halfWidth = (ego.width ?? 1.8) / 2;
+  const s = Math.sin(ego.heading ?? 0);
+  const c = Math.cos(ego.heading ?? 0);
+  const actors = world.actors ?? [];
+  for (let i = 0; i < actors.length; i++) {
+    const a = actors[i];
+    if (a.type !== "pedestrian") continue;
+    const dx = a.x - ego.x;
+    const dz = a.z - ego.z;
+    if (Math.abs(dx) > 6 || Math.abs(dz) > 6 || session.pedestrianContactIds.has(a.id)) continue;
+    const fwd = Math.abs(dx * s + dz * c) - halfLen;
+    const lat = Math.abs(dx * c - dz * s) - halfWidth;
+    const gap = Math.hypot(Math.max(0, fwd), Math.max(0, lat)) - (a.radius ?? 0.35);
+    if (gap <= 0 && !isEmergencyEventActor(world, a)) session.pedestrianContactIds.add(a.id);
+  }
+}
+
+/**
  * Steps active live emergency actors and applies the 8-state Human-Driving Emergency Intervention
  * controller inside World.step(). Non-intrusive when no emergency session or co-pilot is configured.
  */
 export function stepLiveWorldEmergencySession(world, player, manualCommand) {
   const session = worldSessions.get(world);
   if (session?.active) {
+    trackLivePedestrianContacts(world, session);
     sampleLiveWorldRangeSensor(world, session);
     const stepOut = session.controller.step(world, manualCommand);
     session.lastStepOut = stepOut;
@@ -574,6 +602,18 @@ export function setLiveEmergencyTraceScrubIndex(world, frameIndex = -1) {
   return session.controller.getTraceFrame(session.scrubFrameIndex);
 }
 
+/** Cheap per-frame accessor: the running scenario id, or null when no scenario is active. */
+export function getLiveEmergencyScenarioId(world) {
+  const session = worldSessions.get(world);
+  return session?.active ? session.scenarioId ?? null : null;
+}
+
+/** Heading of the staged avenue (0 = travelling +Z), used to orient display-only scenario lighting. */
+export function getLiveEmergencyRoadHeading(world) {
+  const session = worldSessions.get(world);
+  return session?.active && Number.isFinite(session.roadHeading) ? session.roadHeading : null;
+}
+
 export function getLiveEmergencyDiagnostics(world) {
   const session = worldSessions.get(world);
   if (!session) return null;
@@ -586,6 +626,7 @@ export function getLiveEmergencyDiagnostics(world) {
   return {
     active: session.active,
     scenarioId: session.scenarioId,
+    pedestrianContacts: session.pedestrianContactIds?.size ?? 0,
     title: session.title,
     titleAr: session.titleAr,
     disclaimer: session.disclaimer,

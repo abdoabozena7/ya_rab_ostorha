@@ -25716,6 +25716,10 @@
     const sim = SIMS.get(world);
     return sim?.mode === "live" ? sim.run : null;
   }
+  function isEmergencyEventActor(world, actor) {
+    const sim = SIMS.get(world);
+    return Boolean(sim?.mode === "live" && sim.eventActors.has(actor));
+  }
   var entry, FAMILY_DESCRIPTORS, alWarraqEntries, EMERGENCY_SURVIVE_SCENARIO_CATALOG, EMERGENCY_SURVIVE_SCENARIO_IDS, ALL_SURVIVE_SCENARIO_CATALOG, HIGHWAY_DEFAULTS, URBAN_DEFAULTS, ranksWithNeighbours, FAMILY_BUILDERS, SIMS, PEOPLE, HALF_PI4, _ca, _cb, RESTITUTION, STATIC_RESTITUTION, CONTACT_LATCH_S, pairKey, MANEUVER_SPEEDS, CERTIFICATION_LIBRARY, unitHash;
   var init_emergency_scenario_library = __esm({
     "src/core/emergency-scenario-library.js"() {
@@ -54363,9 +54367,29 @@
   function getLiveEmergencySession(world) {
     return world ? worldSessions.get(world) ?? null : null;
   }
+  function trackLivePedestrianContacts(world, session) {
+    const ego = world.player;
+    const halfLen = (ego.length ?? 4.5) / 2;
+    const halfWidth = (ego.width ?? 1.8) / 2;
+    const s = Math.sin(ego.heading ?? 0);
+    const c = Math.cos(ego.heading ?? 0);
+    const actors = world.actors ?? [];
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      if (a.type !== "pedestrian") continue;
+      const dx = a.x - ego.x;
+      const dz = a.z - ego.z;
+      if (Math.abs(dx) > 6 || Math.abs(dz) > 6 || session.pedestrianContactIds.has(a.id)) continue;
+      const fwd = Math.abs(dx * s + dz * c) - halfLen;
+      const lat = Math.abs(dx * c - dz * s) - halfWidth;
+      const gap = Math.hypot(Math.max(0, fwd), Math.max(0, lat)) - (a.radius ?? 0.35);
+      if (gap <= 0 && !isEmergencyEventActor(world, a)) session.pedestrianContactIds.add(a.id);
+    }
+  }
   function stepLiveWorldEmergencySession(world, player, manualCommand) {
     const session = worldSessions.get(world);
     if (session?.active) {
+      trackLivePedestrianContacts(world, session);
       sampleLiveWorldRangeSensor(world, session);
       const stepOut = session.controller.step(world, manualCommand);
       session.lastStepOut = stepOut;

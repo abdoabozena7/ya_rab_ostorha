@@ -64,7 +64,9 @@ function runNode(args, timeoutMs) {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   mkdirSync(OUTPUT_DIR, { recursive: true });
-  const baseline = JSON.parse(readFileSync(join(ROOT, "tests/fixtures/pre-pf-test-baseline.json"), "utf8"));
+  // TEST_REGRESSION_BASELINE selects another frozen clean-commit baseline (relative to the repository root).
+  const baselinePath = process.env.TEST_REGRESSION_BASELINE || "tests/fixtures/pre-pf-test-baseline.json";
+  const baseline = JSON.parse(readFileSync(join(ROOT, baselinePath), "utf8"));
   const files = readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(".test.js")).sort();
   const full = runNode(["--test", "--test-reporter=tap", "tests/*.test.js"], 75 * 60 * 1000);
   writeFileSync(join(OUTPUT_DIR, "full-suite.tap.log"), full.stdout);
@@ -107,6 +109,7 @@ if (isMain) {
     newPersistentFailures: newPersistent,
     newPersistentFailureCount: newPersistent.length,
     loadSensitivePassedInIsolation: loadSensitive,
+    baselinePath,
     baselinePersistentFailures: baseline.persistentFailures,
     fixedSinceBaseline,
     noNewFailures: newPersistent.length === 0,

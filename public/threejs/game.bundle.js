@@ -28628,6 +28628,10 @@
     const sim = SIMS.get(world2);
     return sim?.mode === "live" ? sim.run : null;
   }
+  function isEmergencyEventActor(world2, actor) {
+    const sim = SIMS.get(world2);
+    return Boolean(sim?.mode === "live" && sim.eventActors.has(actor));
+  }
   function releaseEmergencyScenarioActors(world2, run) {
     const sim = SIMS.get(world2);
     if (!sim || sim.mode !== "live") return null;
@@ -42791,7 +42795,7 @@
     }
   });
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/build/three.module.js
+  // node_modules/three/build/three.module.js
   var three_module_exports = {};
   __export(three_module_exports, {
     ACESFilmicToneMapping: () => ACESFilmicToneMapping,
@@ -86885,6 +86889,8 @@
       systemId,
       initialWeaveInput,
       stagedRun: staged?.run ?? getActiveEmergencyScenarioRun(world2),
+      roadHeading: Number.isFinite(staged?.barriers?.frame?.heading) ? staged.barriers.frame.heading : world2.player.heading ?? 0,
+      pedestrianContactIds: /* @__PURE__ */ new Set(),
       startedTick: world2.tick ?? 0,
       controller,
       lastStepOut: null,
@@ -86933,9 +86939,29 @@
       initialWeaveInput: prev.initialWeaveInput
     });
   }
+  function trackLivePedestrianContacts(world2, session) {
+    const ego = world2.player;
+    const halfLen = (ego.length ?? 4.5) / 2;
+    const halfWidth = (ego.width ?? 1.8) / 2;
+    const s = Math.sin(ego.heading ?? 0);
+    const c = Math.cos(ego.heading ?? 0);
+    const actors = world2.actors ?? [];
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      if (a.type !== "pedestrian") continue;
+      const dx = a.x - ego.x;
+      const dz = a.z - ego.z;
+      if (Math.abs(dx) > 6 || Math.abs(dz) > 6 || session.pedestrianContactIds.has(a.id)) continue;
+      const fwd = Math.abs(dx * s + dz * c) - halfLen;
+      const lat = Math.abs(dx * c - dz * s) - halfWidth;
+      const gap = Math.hypot(Math.max(0, fwd), Math.max(0, lat)) - (a.radius ?? 0.35);
+      if (gap <= 0 && !isEmergencyEventActor(world2, a)) session.pedestrianContactIds.add(a.id);
+    }
+  }
   function stepLiveWorldEmergencySession(world2, player, manualCommand) {
     const session = worldSessions.get(world2);
     if (session?.active) {
+      trackLivePedestrianContacts(world2, session);
       sampleLiveWorldRangeSensor(world2, session);
       const stepOut = session.controller.step(world2, manualCommand);
       session.lastStepOut = stepOut;
@@ -87146,6 +87172,14 @@
     session.scrubFrameIndex = Number.isInteger(frameIndex) ? frameIndex : -1;
     return session.controller.getTraceFrame(session.scrubFrameIndex);
   }
+  function getLiveEmergencyScenarioId(world2) {
+    const session = worldSessions.get(world2);
+    return session?.active ? session.scenarioId ?? null : null;
+  }
+  function getLiveEmergencyRoadHeading(world2) {
+    const session = worldSessions.get(world2);
+    return session?.active && Number.isFinite(session.roadHeading) ? session.roadHeading : null;
+  }
   function getLiveEmergencyDiagnostics(world2) {
     const session = worldSessions.get(world2);
     if (!session) return null;
@@ -87157,6 +87191,7 @@
     return {
       active: session.active,
       scenarioId: session.scenarioId,
+      pedestrianContacts: session.pedestrianContactIds?.size ?? 0,
       title: session.title,
       titleAr: session.titleAr,
       disclaimer: session.disclaimer,
@@ -94160,7 +94195,7 @@
     }
   };
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
+  // node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
   function mergeGeometries(geometries, useGroups = false) {
     const isIndexed = geometries[0].index !== null;
     const attributesUsed = new Set(Object.keys(geometries[0].attributes));
@@ -94437,7 +94472,7 @@
     }
   }
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/GLTFLoader.js
+  // node_modules/three/examples/jsm/loaders/GLTFLoader.js
   var GLTFLoader = class extends Loader {
     constructor(manager) {
       super(manager);
@@ -96775,7 +96810,7 @@
     });
   }
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/loaders/RGBELoader.js
+  // node_modules/three/examples/jsm/loaders/RGBELoader.js
   var RGBELoader = class extends DataTextureLoader {
     constructor(manager) {
       super(manager);
@@ -97025,7 +97060,7 @@
     }
   };
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/utils/SkeletonUtils.js
+  // node_modules/three/examples/jsm/utils/SkeletonUtils.js
   function clone(source) {
     const sourceLookup = /* @__PURE__ */ new Map();
     const cloneLookup = /* @__PURE__ */ new Map();
@@ -131583,7 +131618,7 @@ ${CEL_PARS_CHUNK}`
       return this.pursuitView?.diagnostics?.() ?? null;
     }
     applyVisualCandidate(candidateId = DEFAULT_DRIVE_CANDIDATE_ID) {
-      const cand = getDriveCandidate(candidateId);
+      const cand = candidateId && typeof candidateId === "object" && candidateId.id ? candidateId : getDriveCandidate(candidateId);
       this.activeCandidateId = cand.id;
       this._activeCandidateObj = cand;
       this._visualCandidateApplied = true;
@@ -131598,7 +131633,7 @@ ${CEL_PARS_CHUNK}`
       }
       if (this.sun) {
         this.sun.color.setHex(cand.sunColor);
-        this.sun.intensity = isLowKey ? Math.max(0.28, cand.sunIntensity ?? 0.42) : Math.max(3, cand.sunIntensity ?? 3.15);
+        this.sun.intensity = cand.exactLighting && Number.isFinite(cand.sunIntensity) ? cand.sunIntensity : isLowKey ? Math.max(0.28, cand.sunIntensity ?? 0.42) : Math.max(3, cand.sunIntensity ?? 3.15);
         const targetShadowSize = this.lowPower ? 1024 : 4096;
         if (this.sun.shadow.mapSize.x !== targetShadowSize || this.sun.shadow.mapSize.y !== targetShadowSize) {
           this.sun.shadow.map?.dispose?.();
@@ -135278,7 +135313,7 @@ void main() {
     };
   }
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/objects/Reflector.js
+  // node_modules/three/examples/jsm/objects/Reflector.js
   var Reflector = class _Reflector extends Mesh {
     constructor(geometry, options2 = {}) {
       super(geometry);
@@ -136341,7 +136376,7 @@ void main() {
     };
   }
 
-  // D:/projects/Ai/ya_rab_ostorha/node_modules/three/examples/jsm/controls/OrbitControls.js
+  // node_modules/three/examples/jsm/controls/OrbitControls.js
   var _changeEvent = { type: "change" };
   var _startEvent = { type: "start" };
   var _endEvent = { type: "end" };
@@ -138417,7 +138452,13 @@ self.onmessage = (event) => {
       timing: "",
       tally: "",
       complexity: "",
-      selected: ""
+      selected: "",
+      // Structured values for the compact cinematic indicator; null until the recorded trace provides them.
+      explored: null,
+      latencyMs: null,
+      deadlineMs: null,
+      counts: { accepted: 0, uncertain: 0, rejected: 0, pruned: 0 },
+      choice: ""
     };
     if (!trace) return out;
     const evaluated = trace.candidates.filter((c) => c.status === "evaluated");
@@ -138427,11 +138468,14 @@ self.onmessage = (event) => {
     const shown = (frame2.candidates ?? []).filter((c) => c.visible).length;
     const explored = trace.budget?.used?.futures ?? evaluated.length;
     const pruned = trace.candidates.filter((c) => c.verdict === "pruned").length;
+    out.explored = explored;
     out.stats = `${explored} future${explored === 1 ? "" : "s"} explored` + (pruned ? ` \xB7 ${pruned} pruned early` : "") + ` \xB7 sequences up to ${maxManeuvers} maneuver${maxManeuvers === 1 ? "" : "s"} (${maxPhases} phases)` + (maxDepth > 0 ? ` \xB7 branched ${maxDepth} level${maxDepth === 1 ? "" : "s"}` : "") + (shown ? ` \xB7 ${shown} on screen` : "");
     const timing = trace.timing ?? {};
+    out.latencyMs = Number.isFinite(timing.modeledLatencyMs) ? timing.modeledLatencyMs : null;
+    out.deadlineMs = Number.isFinite(timing.deadlineMs) ? timing.deadlineMs : null;
     const simText = Number.isFinite(trace.tS) ? trace.tS.toFixed(2) : "\u2013";
     out.timing = `${phase === "compact" ? `Decided at sim ${simText} s` : `Sim clock held at ${simText} s`} \xB7 modelled planning ${fmtMs(timing.modeledLatencyMs)} ms of a ${fmtMs(timing.deadlineMs)} ms deadline` + (Number.isFinite(timing.planningWallMs) ? ` (measured ${fmtMs(timing.planningWallMs)} ms)` : "") + ` \xB7 replayed over ${(frame2.cinematicTimeS ?? 0).toFixed(1)} s`;
-    const counts = { accepted: 0, uncertain: 0, rejected: 0, pruned: 0 };
+    const counts = out.counts;
     const byId = new Map(trace.candidates.map((c) => [c.id, c]));
     for (const fc of frame2.candidates ?? []) {
       if (!fc.revealVerdict) continue;
@@ -138443,9 +138487,13 @@ self.onmessage = (event) => {
     if (frame2.selectedId) {
       const sel = byId.get(frame2.selectedId);
       const names = maneuverNames(sel);
-      out.selected = `Chosen: ${names.length ? names.join(" \u2192 ") : frame2.selectedId}`;
+      out.choice = names.length ? names.join(" \u2192 ") : frame2.selectedId;
+      out.selected = `Chosen: ${out.choice}`;
     }
     return out;
+  }
+  function formatHudNumber(value, digits = 0) {
+    return Number.isFinite(value) ? value.toFixed(digits) : "\u2013";
   }
   function setText(el, text6) {
     if (el && el.textContent !== text6) el.textContent = text6;
@@ -138458,8 +138506,11 @@ self.onmessage = (event) => {
       timing: part("timing"),
       tally: part("tally"),
       complexity: part("complexity"),
-      selected: part("selected")
+      selected: part("selected"),
+      count: part("count"),
+      latency: part("latency")
     };
+    const verdictCounts = Object.fromEntries(VERDICT_ORDER.map((v3) => [v3, root?.querySelector?.(`[data-pf-count="${v3}"]`) ?? null]));
     let shownSignature = "";
     let visible2 = false;
     let mode = "cinematic";
@@ -138504,10 +138555,14 @@ self.onmessage = (event) => {
           setText(els.timing, model.timing);
           setText(els.tally, model.tally);
           setText(els.complexity, model.complexity);
-          setText(els.selected, model.selected);
+          setText(els.selected, els.count ? model.choice : model.selected);
+          setText(els.count, formatHudNumber(model.explored));
+          setText(els.latency, formatHudNumber(model.latencyMs, model.latencyMs >= 10 ? 0 : 1));
+          for (const v3 of VERDICT_ORDER) setText(verdictCounts[v3], String(model.counts[v3]));
           if (root) {
             root.dataset.phase = model.phase;
             root.dataset.mode = model.phase === "compact" ? "compact" : "cinematic";
+            root.dataset.chosen = String(Boolean(model.choice));
           }
         }
         if (skipButton) {
@@ -142665,6 +142720,178 @@ void main() {
     };
   }
 
+  // src/ui/hud-shell.js
+  var UI_CONTEXTS = Object.freeze(["driving", "cinematic", "studio"]);
+  function deriveUiContext({ cinematic = false, studio = false } = {}) {
+    if (cinematic) return "cinematic";
+    if (studio) return "studio";
+    return "driving";
+  }
+  var EMERGENCY_STATE_LABELS = Object.freeze({
+    MANUAL_DRIVING: "Driver in control",
+    RISK_MONITORING: "Monitoring risk",
+    EMERGING_HAZARD: "Hazard developing",
+    CRITICAL_HAZARD: "Critical hazard",
+    AUTONOMOUS_INTERVENTION: "AI intervening",
+    ACTIVE_RECOVERY: "AI recovering",
+    STABILIZATION: "Stabilizing",
+    SAFE_HANDOVER: "Handing back control"
+  });
+  function emergencyStateLabel(state) {
+    return EMERGENCY_STATE_LABELS[state] ?? humanizeIdentifier(state);
+  }
+  function humanizeIdentifier(id2) {
+    const text6 = String(id2 ?? "").trim();
+    if (!text6) return "";
+    const words2 = text6.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[_\-\s]+/).filter(Boolean);
+    const sentence2 = words2.map((w) => w.toLowerCase()).join(" ");
+    return sentence2.charAt(0).toUpperCase() + sentence2.slice(1);
+  }
+  function emergencyOutcomeLabel(outcome) {
+    if (!outcome) return { text: "Outcome pending", tone: "neutral" };
+    if (outcome.chainReactionTriggered) return { text: "Chain reaction", tone: "danger" };
+    if (outcome.collisionFree === false) return { text: "Contact", tone: "danger" };
+    if (outcome.done && outcome.safeRecovery) return { text: "Recovered \xB7 no contact", tone: "ok" };
+    if (outcome.done) return { text: "Ended \xB7 no contact", tone: "ok" };
+    return { text: "No contact so far", tone: "neutral" };
+  }
+  function describeMode(state = {}) {
+    const {
+      environment: environment2 = "metro",
+      pursuing = false,
+      survive = false,
+      crazy = false,
+      cairo = false,
+      emergency = null,
+      auto = false,
+      rlActive = false,
+      paused: paused2 = false,
+      packLab = false
+    } = state;
+    let label;
+    let tone;
+    if (emergency) {
+      label = emergencyStateLabel(emergency);
+      tone = emergency === "CRITICAL_HAZARD" ? "danger" : emergency === "RISK_MONITORING" || emergency === "EMERGING_HAZARD" ? "caution" : emergency === "MANUAL_DRIVING" ? "neutral" : "ai";
+    } else if (pursuing) {
+      label = survive ? "AI Survive" : crazy ? "Crazy Mode" : packLab ? "Pursuit lab" : "Chase";
+      if (rlActive) label += " \xB7 RL AI";
+      tone = "chase";
+    } else if (cairo) {
+      label = auto ? "Cairo Traffic \xB7 AI" : "Cairo Traffic";
+      tone = auto ? "ai" : "neutral";
+    } else if (environment2 !== "metro" && environment2 !== "city") {
+      label = { lab: "Test lab", vehicle: "Vehicle bay", vision: "Vision lab", egypt: "District", pursuit: "Pursuit lab" }[environment2] ?? "Lab";
+      tone = "neutral";
+    } else {
+      label = auto ? "Self driving" : "Manual";
+      tone = auto ? "ai" : "neutral";
+    }
+    if (paused2) label += " \xB7 Paused";
+    return { label, tone };
+  }
+  function setText2(el, text6) {
+    if (el && el.textContent !== text6) el.textContent = text6;
+  }
+  function setAttr(el, name, value) {
+    if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
+  }
+  function mountHudShell({ doc = document, onStudioTarget, onStudioClose } = {}) {
+    const body2 = doc.body;
+    const chip = doc.getElementById("uiModeChip");
+    const rail = doc.getElementById("studioRail");
+    const speedToggle = doc.getElementById("vehicleSpeedHudToggle");
+    const speedPanel = doc.getElementById("vehicleSpeedPanel");
+    const speedHud = doc.getElementById("vehicleSpeedHud");
+    let context = body2?.dataset.uiContext ?? "driving";
+    function setSpeedPanelOpen(open2) {
+      if (!speedToggle || !speedPanel) return;
+      speedPanel.hidden = !open2;
+      speedToggle.setAttribute("aria-expanded", String(open2));
+    }
+    speedToggle?.addEventListener("click", (event2) => {
+      event2.preventDefault();
+      setSpeedPanelOpen(speedPanel.hidden);
+    });
+    doc.addEventListener("pointerdown", (event2) => {
+      if (speedPanel && !speedPanel.hidden && !speedHud?.contains(event2.target)) setSpeedPanelOpen(false);
+      for (const details of doc.querySelectorAll("details.mode-options[open]")) {
+        if (!details.contains(event2.target)) details.open = false;
+      }
+    }, true);
+    doc.addEventListener("keydown", (event2) => {
+      if (event2.code === "Escape" && speedPanel && !speedPanel.hidden && speedHud?.contains(event2.target)) {
+        setSpeedPanelOpen(false);
+        speedToggle?.focus();
+      }
+      const options2 = event2.code === "Escape" ? event2.target.closest?.("details.mode-options[open]") : null;
+      if (options2) {
+        options2.open = false;
+        options2.querySelector("summary")?.focus();
+      }
+    });
+    rail?.addEventListener("click", (event2) => {
+      const button = event2.target.closest?.("button");
+      if (!button) return;
+      button.blur?.();
+      if (button.id === "studioCloseBtn") {
+        onStudioClose?.();
+        return;
+      }
+      const target3 = button.dataset.studioTarget;
+      if (target3 && button.getAttribute("aria-current") !== "true") onStudioTarget?.(target3);
+    });
+    const stack = doc.getElementById("hudTopStack");
+    const cluster = doc.querySelector(".driving-hud");
+    let stackBottom = -1;
+    let clusterTop = -1;
+    function publishLayout() {
+      const view2 = doc.defaultView;
+      const nextStack = Math.round(stack?.getBoundingClientRect().bottom ?? 60);
+      const clusterRect = cluster?.getBoundingClientRect();
+      const nextCluster = clusterRect?.height ? Math.round((view2?.innerHeight ?? 0) - clusterRect.top) : 0;
+      if (nextStack !== stackBottom) {
+        stackBottom = nextStack;
+        body2?.style.setProperty("--hud-stack-bottom", `${nextStack}px`);
+      }
+      if (nextCluster !== clusterTop) {
+        clusterTop = nextCluster;
+        body2?.style.setProperty("--hud-cluster-height", `${Math.max(0, nextCluster)}px`);
+      }
+    }
+    const Observer = doc.defaultView?.ResizeObserver;
+    if (Observer) {
+      const observer = new Observer(publishLayout);
+      if (stack) observer.observe(stack);
+      if (cluster) observer.observe(cluster);
+    }
+    doc.defaultView?.addEventListener?.("resize", publishLayout);
+    publishLayout();
+    return {
+      get context() {
+        return context;
+      },
+      setContext(next) {
+        if (!UI_CONTEXTS.includes(next) || next === context) return context;
+        context = next;
+        if (body2) body2.dataset.uiContext = next;
+        if (next === "cinematic") setSpeedPanelOpen(false);
+        return context;
+      },
+      setMode({ label, tone }) {
+        setText2(chip, label);
+        setAttr(chip, "data-tone", tone);
+      },
+      /** Marks the rail section whose existing toggle currently reports an open panel. */
+      setStudioActive(targetId) {
+        for (const button of rail?.querySelectorAll("[data-studio-target]") ?? []) {
+          setAttr(button, "aria-current", String(button.dataset.studioTarget === targetId));
+        }
+      },
+      closeSpeedPanel: () => setSpeedPanelOpen(false)
+    };
+  }
+
   // src/main.js
   init_parallel_futures_contracts();
 
@@ -143038,6 +143265,152 @@ void main() {
       show(visible2) {
         root.hidden = !visible2;
       }
+    };
+  }
+
+  // src/ui/scenario-lighting-panel.js
+  var FIELD_LABELS = Object.freeze({
+    sunDirectionDeg: { label: "Sun direction \xB7 \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0634\u0645\u0633 (0\xB0 = behind the car)", unit: "\xB0" },
+    sunElevationDeg: { label: "Sun height \xB7 \u0627\u0631\u062A\u0641\u0627\u0639 \u0627\u0644\u0634\u0645\u0633", unit: "\xB0" },
+    sunIntensity: { label: "Sun strength \xB7 \u0642\u0648\u0629 \u0627\u0644\u0634\u0645\u0633", unit: "" },
+    sunWarmth: { label: "Sun colour \xB7 \u0644\u0648\u0646 \u0627\u0644\u0634\u0645\u0633 (white \u2192 golden)", unit: "%" },
+    ambient: { label: "Sky ambient \xB7 \u0627\u0644\u0625\u0636\u0627\u0621\u0629 \u0627\u0644\u0645\u062D\u064A\u0637\u0629", unit: "" },
+    shadowLift: { label: "Shadow lift \xB7 \u062A\u0641\u062A\u064A\u062D \u0627\u0644\u0636\u0644", unit: "%" },
+    exposure: { label: "Exposure \xB7 \u0627\u0644\u0633\u0637\u0648\u0639", unit: "%" }
+  });
+  function formatValue(key3, value, step) {
+    const unit3 = FIELD_LABELS[key3]?.unit ?? "";
+    const digits = step < 1 ? 2 : 0;
+    return `${Number(value).toFixed(digits)}${unit3}`;
+  }
+  function mountScenarioLightingPanel(doc, { fields: fields3, onInput, onReset }) {
+    const root = doc.getElementById("emergencyLightingOptions");
+    const host = doc.getElementById("emergencyLightingSliders");
+    const resetBtn = doc.getElementById("emergencyLightingReset");
+    if (!root || !host) return { sync() {
+    } };
+    const inputs = /* @__PURE__ */ new Map();
+    for (const [key3, spec] of Object.entries(fields3)) {
+      const wrap = doc.createElement("div");
+      wrap.className = "graphics-slider";
+      const id2 = `scenarioLighting-${key3}`;
+      const label = doc.createElement("label");
+      label.htmlFor = id2;
+      label.textContent = FIELD_LABELS[key3]?.label ?? key3;
+      const output = doc.createElement("output");
+      output.htmlFor = id2;
+      const input2 = doc.createElement("input");
+      input2.id = id2;
+      input2.type = "range";
+      input2.min = String(spec.min);
+      input2.max = String(spec.max);
+      input2.step = String(spec.step);
+      input2.dataset.lightingField = key3;
+      input2.addEventListener("input", () => {
+        output.textContent = formatValue(key3, input2.value, spec.step);
+        onInput?.(key3, Number(input2.value));
+      });
+      wrap.append(label, output, input2);
+      host.append(wrap);
+      inputs.set(key3, { input: input2, output, spec });
+    }
+    resetBtn?.addEventListener("click", () => onReset?.());
+    return {
+      sync(settings2) {
+        root.hidden = !settings2;
+        if (!settings2) {
+          root.open = false;
+          return;
+        }
+        for (const [key3, { input: input2, output, spec }] of inputs) {
+          const value = settings2[key3];
+          if (Number(input2.value) !== value) input2.value = String(value);
+          output.textContent = formatValue(key3, value, spec.step);
+        }
+      }
+    };
+  }
+
+  // src/render/scenario-lighting.js
+  var SCENARIO_LIGHTING_STORAGE_KEY = "ya-rab-ostorha:scenario-lighting-v1";
+  var SCENARIO_LIGHTING_FIELDS = Object.freeze({
+    sunDirectionDeg: Object.freeze({ min: -180, max: 180, step: 1 }),
+    sunElevationDeg: Object.freeze({ min: 10, max: 88, step: 1 }),
+    sunIntensity: Object.freeze({ min: 0.5, max: 6, step: 0.05 }),
+    sunWarmth: Object.freeze({ min: 0, max: 100, step: 1 }),
+    ambient: Object.freeze({ min: 0.2, max: 2.5, step: 0.05 }),
+    shadowLift: Object.freeze({ min: 0, max: 100, step: 1 }),
+    exposure: Object.freeze({ min: 60, max: 180, step: 1 })
+  });
+  var SCENARIO_DEFAULTS = Object.freeze({
+    // A high sun behind the driver, along the avenue, keeps the street canyon out of building shadow.
+    "al-warraq-prevent-chain-reaction": Object.freeze({
+      sunDirectionDeg: 0,
+      sunElevationDeg: 66,
+      sunIntensity: 3.6,
+      sunWarmth: 40,
+      ambient: 1.15,
+      shadowLift: 45,
+      exposure: 112
+    })
+  });
+  var SUN_DISTANCE_M = 137;
+  var NEUTRAL_SUN = 16775408;
+  var WARM_SUN = 16761466;
+  var LIFTED_SKY = 14872575;
+  var LIFTED_SHADOW = 10135224;
+  function hasScenarioLighting(scenarioId) {
+    return typeof scenarioId === "string" && Object.hasOwn(SCENARIO_DEFAULTS, scenarioId);
+  }
+  function scenarioLightingDefaults(scenarioId) {
+    return hasScenarioLighting(scenarioId) ? { ...SCENARIO_DEFAULTS[scenarioId] } : null;
+  }
+  function sanitizeScenarioLighting(scenarioId, raw = {}) {
+    const defaults = scenarioLightingDefaults(scenarioId);
+    if (!defaults) return null;
+    const out = {};
+    for (const [key3, spec] of Object.entries(SCENARIO_LIGHTING_FIELDS)) {
+      const value = Number(raw?.[key3]);
+      out[key3] = Number.isFinite(value) ? Math.min(spec.max, Math.max(spec.min, value)) : defaults[key3];
+    }
+    return out;
+  }
+  function sunOffsetFromAngles(azimuthDeg, elevationDeg, distance4 = SUN_DISTANCE_M) {
+    const az = azimuthDeg * Math.PI / 180;
+    const el = elevationDeg * Math.PI / 180;
+    const horizontal = Math.cos(el) * distance4;
+    return [Math.cos(az) * horizontal, Math.sin(el) * distance4, Math.sin(az) * horizontal];
+  }
+  function worldSunAzimuthDeg(sunDirectionDeg, roadHeadingRad = 0) {
+    const travelAzDeg = Math.atan2(Math.cos(roadHeadingRad), Math.sin(roadHeadingRad)) * 180 / Math.PI;
+    return travelAzDeg + 180 + sunDirectionDeg;
+  }
+  function mixHex(a, b, t) {
+    const k = Math.min(1, Math.max(0, t));
+    const ch = (shift2) => Math.round((a >> shift2 & 255) * (1 - k) + (b >> shift2 & 255) * k);
+    return ch(16) << 16 | ch(8) << 8 | ch(0);
+  }
+  function buildScenarioLightingCandidate(base, settings2, roadHeadingRad = 0) {
+    if (!base || !settings2 || base.isNight || (base.nightWeight ?? 0) >= 0.25) return base;
+    const lift = settings2.shadowLift / 100;
+    const azimuthDeg = worldSunAzimuthDeg(settings2.sunDirectionDeg, roadHeadingRad);
+    const sunOffset = sunOffsetFromAngles(azimuthDeg, settings2.sunElevationDeg);
+    const skySunOffset = sunOffsetFromAngles(azimuthDeg, Math.min(settings2.sunElevationDeg, 34), 150);
+    const sunColor = mixHex(NEUTRAL_SUN, WARM_SUN, settings2.sunWarmth / 100);
+    return {
+      ...base,
+      scenarioLighting: true,
+      exactLighting: true,
+      sunColor,
+      sunIntensity: settings2.sunIntensity,
+      sunOffset,
+      skySunOffset,
+      hemiIntensity: settings2.ambient,
+      hemiSkyColor: mixHex(base.hemiSkyColor, LIFTED_SKY, 0.6 * lift),
+      hemiGroundColor: mixHex(base.hemiGroundColor, 12101006, 0.5 * lift),
+      shadowHex: mixHex(base.shadowHex ?? 3686994, LIFTED_SHADOW, lift),
+      contactShadowOpacity: (base.contactShadowOpacity ?? 0.44) * (1 - 0.7 * lift),
+      lighting: { ...base.lighting, sunColor, sunIntensity: settings2.sunIntensity, sunOffset, skySunOffset }
     };
   }
 
@@ -145572,7 +145945,7 @@ void main() {
     crowdSpawnFeedbackMs = DEFAULT_CROWD_FEEDBACK_MS,
     now: now5 = Date.now
   }) {
-    const setText5 = (element, value) => {
+    const setText6 = (element, value) => {
       if (element && element.textContent !== value) element.textContent = value;
     };
     let chaseBar = findElementById("chaseBar", doc, chaseBarHost, root, doc?.body);
@@ -145605,22 +145978,22 @@ void main() {
       if (justBlockedUntilMs > now5()) {
         clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
         setDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked", "true");
-        setText5(spawnCrowdAheadBtn, "No Open Road Ahead");
+        setText6(spawnCrowdAheadBtn, "No Open Road Ahead");
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "spawnBlocked", "data-spawn-blocked");
       if (justSpawnedUntilMs > now5()) {
         setDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned", "true");
-        setText5(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
+        setText6(spawnCrowdAheadBtn, `${justSpawnedCount} Walking Ahead!`);
         return;
       }
       clearDataAttr(spawnCrowdAheadBtn, "justSpawned", "data-just-spawned");
       if (latestCrowdAheadCount > 0) {
         setDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count", String(latestCrowdAheadCount));
-        setText5(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
+        setText6(spawnCrowdAheadBtn, `${DEFAULT_CROWD_BTN_LABEL} (${latestCrowdAheadCount})`);
       } else {
         clearDataAttr(spawnCrowdAheadBtn, "crowdCount", "data-crowd-count");
-        setText5(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
+        setText6(spawnCrowdAheadBtn, DEFAULT_CROWD_BTN_LABEL);
       }
     }
     function flashCrowdBlocked() {
@@ -145708,7 +146081,7 @@ void main() {
         setDataAttr(chaseNitroMeter, "nitroState", "data-nitro-state", hud.nitroState);
       }
       if (chaseNitroLabel) {
-        setText5(chaseNitroLabel, hud.label);
+        setText6(chaseNitroLabel, hud.label);
       }
       if (chaseNitroFill) {
         const widthCss = `${hud.chargePercent}%`;
@@ -145751,14 +146124,14 @@ void main() {
             setDataAttr(chaseBar, "cooling", "data-cooling", cooling ? "true" : "false");
           }
           if (chaseStars) {
-            setText5(chaseStars, starsString);
+            setText6(chaseStars, starsString);
             setDataAttr(chaseStars, "level", "data-level", String(wanted));
             setDataAttr(chaseStars, "cooling", "data-cooling", cooling ? "true" : "false");
             chaseStars.setAttribute?.("aria-label", `Wanted level ${wanted} of 5`);
           }
         }
         if (chaseStatusText && (hasPhase || typeof status.statusText === "string")) {
-          setText5(chaseStatusText, buildChaseBarStatusText(status));
+          setText6(chaseStatusText, buildChaseBarStatusText(status));
         }
       }
       return hud;
@@ -145772,7 +146145,7 @@ void main() {
         setDataAttr(chaseBar, "level", "data-level", "0");
       }
       if (chaseStars) {
-        setText5(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
+        setText6(chaseStars, "\u2606\u2606\u2606\u2606\u2606");
         setDataAttr(chaseStars, "cooling", "data-cooling", "false");
         setDataAttr(chaseStars, "level", "data-level", "0");
         chaseStars.setAttribute?.("aria-label", "Wanted level 0 of 5");
@@ -146822,11 +147195,11 @@ void main() {
       statsText: `Trucks ${truckCount} \xB7 Avoided ${avoided} \xB7 Contacts ${contacts}`
     };
   }
-  var setText2 = (element, value) => {
+  var setText3 = (element, value) => {
     const text6 = String(value);
     if (element && element.textContent !== text6) element.textContent = text6;
   };
-  var setAttr = (element, name, value) => {
+  var setAttr2 = (element, name, value) => {
     const text6 = String(value);
     if (element && element.getAttribute?.(name) !== text6) element.setAttribute(name, text6);
   };
@@ -146853,16 +147226,16 @@ void main() {
       const next = formatCairoChaosHud(snapshot);
       current = next;
       setHidden(e.bar, !next.active);
-      setAttr(e.button, "aria-expanded", next.active);
-      setAttr(e.driver, "aria-pressed", next.driverMode === "manual");
-      setAttr(e.reaction, "title", next.reactionDetail);
-      setAttr(e.reaction, "aria-label", next.reactionDetail);
+      setAttr2(e.button, "aria-expanded", next.active);
+      setAttr2(e.driver, "aria-pressed", next.driverMode === "manual");
+      setAttr2(e.reaction, "title", next.reactionDetail);
+      setAttr2(e.reaction, "aria-label", next.reactionDetail);
       if (e.intensity && e.intensity.value !== next.intensity) e.intensity.value = next.intensity;
       if (e.bar?.dataset && e.bar.dataset.intensity !== next.intensity) e.bar.dataset.intensity = next.intensity;
-      setText2(e.driver, next.driverLabel);
-      setText2(e.hazard, next.hazardLabel);
-      setText2(e.reaction, next.reactionLabel);
-      setText2(e.stats, next.statsText);
+      setText3(e.driver, next.driverLabel);
+      setText3(e.hazard, next.hazardLabel);
+      setText3(e.reaction, next.reactionLabel);
+      setText3(e.stats, next.statsText);
       setClass(e.hazard, `chaos-status chaos-status--hazard${next.hazardActive ? " is-active" : ""}`);
       setClass(e.reaction, `chaos-status chaos-status--reaction chaos-status--${next.reactionTone}`);
       if (!next.noticeActive) {
@@ -146877,7 +147250,7 @@ void main() {
         const visible2 = now5() < noticeUntil;
         setHidden(e.notice, !visible2);
         if (visible2) {
-          setText2(e.notice, next.noticeText);
+          setText3(e.notice, next.noticeText);
           setClass(e.notice, `chaos-notice chaos-notice--${next.noticeStatus}`);
         }
       }
@@ -148387,7 +148760,7 @@ void main() {
     if (Math.abs(value) < 0.5 * 10 ** -digits) return 0 .toFixed(digits);
     return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
   }
-  function setText3(el, nextText) {
+  function setText4(el, nextText) {
     if (el && el.textContent !== nextText) {
       el.textContent = nextText;
     }
@@ -149043,16 +149416,16 @@ void main() {
       const focus = resolveFocusNode();
       currentLayout = renderNeuralNetworkCanvas(ctx, lastFrame2, { focusNode: focus });
       const auth = authorityBadgeText(lastFrame2);
-      setText3(badge, auth.text);
+      setText4(badge, auth.text);
       if (badge) badge.dataset.state = auth.state;
-      setText3(subtitle, lastFrame2.subtitle ?? "");
+      setText4(subtitle, lastFrame2.subtitle ?? "");
       if (startCvBtn) {
         const isStarting = Boolean(lastFrame2.meta?.starting);
         const isEnabled = Boolean(lastFrame2.meta?.enabled);
         startCvBtn.hidden = !(activeTab === "cv-vision" && !isEnabled && !lastFrame2.available && !isStarting && typeof onStartDetector === "function");
       }
       const updatedFocus = resolveFocusNode();
-      setText3(hoverReadout, buildInspectorDetail(lastFrame2, updatedFocus));
+      setText4(hoverReadout, buildInspectorDetail(lastFrame2, updatedFocus));
     }
     function show(visible2) {
       const nextOpen = Boolean(visible2);
@@ -171861,6 +172234,8 @@ void main() {
   var lastBannerTag = "";
   var lastBannerTitle = "";
   var lastBannerProgressPct = -1;
+  var hudShell = null;
+  var pfCinematicShown = false;
   function syncSurviveIntroBanner(introState) {
     const banner = $2("surviveIntroBanner");
     if (!banner) return;
@@ -171869,12 +172244,14 @@ void main() {
         banner.hidden = true;
         lastBannerHidden = true;
         lastBannerProgressPct = -1;
+        syncHudShell();
       }
       return;
     }
     if (lastBannerHidden || banner.hidden) {
       banner.hidden = false;
       lastBannerHidden = false;
+      syncHudShell();
     }
     const tagEl = $2("surviveIntroTag");
     if (tagEl && introState.bannerTag && introState.bannerTag !== lastBannerTag) {
@@ -171951,6 +172328,42 @@ void main() {
   var weatherRainOverride = null;
   var weatherWetnessOverride = null;
   applyDriveCandidateToShaderUniforms(getDriveCandidate(activeVisualCandidateId));
+  var scenarioLightingTarget = null;
+  var scenarioLightingRoadHeading = 0;
+  var scenarioLightingView = null;
+  var scenarioLightingRevision = 0;
+  var scenarioLightingAppliedRevision = 0;
+  var scenarioLightingSaved = readSavedScenarioLighting();
+  function readSavedScenarioLighting() {
+    try {
+      const raw = JSON.parse(window.localStorage?.getItem(SCENARIO_LIGHTING_STORAGE_KEY) ?? "{}");
+      return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+  function scenarioLightingFor(scenarioId) {
+    return sanitizeScenarioLighting(scenarioId, scenarioLightingSaved[scenarioId]);
+  }
+  function activeScenarioLighting() {
+    return scenarioLightingTarget ? scenarioLightingFor(scenarioLightingTarget) : null;
+  }
+  function scenarioExposureScale() {
+    const settings2 = activeScenarioLighting();
+    return settings2 && isDaylightCandidate() ? settings2.exposure / 100 : 1;
+  }
+  function updateScenarioLighting(scenarioId, next) {
+    if (!hasScenarioLighting(scenarioId)) return null;
+    const settings2 = next ? sanitizeScenarioLighting(scenarioId, next) : scenarioLightingDefaults(scenarioId);
+    if (next) scenarioLightingSaved[scenarioId] = settings2;
+    else delete scenarioLightingSaved[scenarioId];
+    try {
+      window.localStorage?.setItem(SCENARIO_LIGHTING_STORAGE_KEY, JSON.stringify(scenarioLightingSaved));
+    } catch {
+    }
+    scenarioLightingRevision++;
+    return settings2;
+  }
   function isDaylightCandidate(cand = getDriveCandidate(activeVisualCandidateId)) {
     return !cand?.isNight && (cand?.nightWeight ?? 0) < 0.25;
   }
@@ -171988,7 +172401,7 @@ void main() {
     if (dayBtn) {
       const inDaylight = isDaylightCandidate(cand);
       dayBtn.setAttribute("aria-pressed", String(inDaylight));
-      dayBtn.textContent = "\u2600 Daylight";
+      dayBtn.textContent = "Daylight";
       dayBtn.title = inDaylight ? "Daylight Mode active \u2014 click or press L for 2 AM Rain" : "Switch to Cairo Daylight Mode (L)";
     }
     for (const btn of document.querySelectorAll("[data-atmosphere-preset]")) {
@@ -172010,7 +172423,7 @@ void main() {
       }
     }
     applyDriveCandidateToShaderUniforms(cand);
-    view?.applyVisualCandidate?.(cand.id);
+    view?.applyVisualCandidate?.(buildScenarioLightingCandidate(cand, activeScenarioLighting(), scenarioLightingRoadHeading));
     const colorMode = typeof graphics !== "undefined" ? graphics?.value?.color ?? "cinematic" : "cinematic";
     if (colorMode === "cinematic") {
       cinematicPost?.setGrade?.(cand.grade);
@@ -172070,7 +172483,7 @@ void main() {
   var paused = false;
   var cameraMode = "chase";
   var chaseCameraStyle = "follow";
-  var showCamera = true;
+  var showCamera = false;
   var lastInput = "";
   var lastTime = performance.now();
   var lastUI = 0;
@@ -172231,6 +172644,7 @@ void main() {
     if (label.hidden === visible2) label.hidden = !visible2;
     const button = $2("cameraBtn"), title = visible2 ? "Hide camera" : "Show camera";
     if (button.textContent !== title) button.textContent = title;
+    if (button.getAttribute("aria-pressed") !== String(visible2)) button.setAttribute("aria-pressed", String(visible2));
     const overlay = visible2 && sensorCamera === "front";
     if (overlay !== overlayPreview) {
       perceptionOverlay.setVisible(overlay);
@@ -172661,8 +173075,8 @@ void main() {
     const settingsButton = $2("settingsBtn");
     labButton.textContent = isCity(next) ? "Lab" : next === SURVIVE_PREVIEW ? "Back to Lab" : "Return to city";
     if (isCity(next)) {
-      $2("cityToolItems").insertBefore(labButton, $2("inspectorBtn"));
-      $2("cityToolItems").append(settingsButton);
+      $2("menuGroupStudio").append(labButton);
+      $2("menuGroupSettings").append(settingsButton);
     } else {
       $2("cityTools").before(labButton, settingsButton);
     }
@@ -172952,7 +173366,7 @@ void main() {
         while (linked < programs.length && programs[linked].isReady?.() !== false) linked++;
         startup.programs = programs.length;
         startup.programsReady = linked;
-        setText4($2("loadingStatus"), startupStatusText());
+        setText5($2("loadingStatus"), startupStatusText());
         const settled = linked === programs.length && programs.length === lastCount && renderedFrames > framesAtStart + 1;
         lastCount = programs.length;
         if (settled || !startup.pending || performance.now() - startedMs > PROGRAM_LINK_TIMEOUT_MS) resolve();
@@ -173586,18 +174000,18 @@ void main() {
     getPlaces: placesForWorld
   });
   vehiclePanel = mountVehiclePanel({
-    toolbar: $2("cityToolItems"),
+    toolbar: $2("menuGroupStudio"),
     onAction: carAction
   });
   document.querySelector('[data-car-view="running-gear"]')?.setAttribute("data-car-action", "running-gear");
   $2("carImpactBayBtn")?.setAttribute("data-car-action", "impact-bay");
   $2("carReturnBtn")?.setAttribute("data-car-action", "return-city");
   visionPanel = mountVisionPanel({
-    toolbar: $2("cityToolItems"),
+    toolbar: $2("menuGroupStudio"),
     onAction: visionAction
   });
   cameraScreen = mountCameraScreen({
-    navigation: $2("cityToolItems"),
+    navigation: $2("menuGroupStudio"),
     onAction: cameraAction,
     onVisibilityChange: (visible2) => {
       cameraScreenVisible = visible2;
@@ -173614,7 +174028,7 @@ void main() {
     }
   });
   peoplePanel = mountPeoplePanel({
-    navigation: $2("cityToolItems"),
+    navigation: $2("menuGroupStudio"),
     onAction: peopleAction,
     onClose: () => {
       if (focusedPersonId) setCarView("chase");
@@ -173703,6 +174117,10 @@ void main() {
       updateUI();
     }
   });
+  hudShell = mountHudShell({
+    onStudioTarget: (id2) => $2(id2)?.click(),
+    onStudioClose: closeStudioPanels
+  });
   {
     let mainOrbitPointerId = null;
     let mainOrbitMoved = false;
@@ -173775,6 +174193,65 @@ void main() {
       updatePursuitNavigation();
     }
     if (keep !== "vision") visionPanel?.close();
+  }
+  function studioSection() {
+    if (directorPanel?.open) return "directorViewBtn";
+    if (neuralNetPanel?.open) return "neuralNetBtn";
+    if (cityPerception?.open) return "driveSenseBtn";
+    if ($2("inspectorPanel") && !$2("inspectorPanel").hidden) return "inspectorBtn";
+    if (streetPursuitOpen && !pakoPanelOpen) return "streetPursuitBtn";
+    return null;
+  }
+  function studioOpen(section = studioSection()) {
+    const shown = (id2) => Boolean($2(id2) && !$2(id2).hidden);
+    return Boolean(section || cameraScreenVisible || shown("carPanel") || shown("peoplePanel") || shown("visionPanel"));
+  }
+  function syncHudShell(emergencyDiag) {
+    if (!hudShell) return;
+    const section = studioSection();
+    hudShell.setStudioActive(section);
+    hudShell.setContext(deriveUiContext({
+      cinematic: pfCinematicShown || surviveIntroDirector.active,
+      studio: studioOpen(section)
+    }));
+    if (emergencyDiag === void 0) return;
+    const cairoState = world.streetChaos?.active ? world.streetChaos : null;
+    hudShell.setMode(describeMode({
+      environment,
+      pursuing: isPursuing(),
+      survive: Boolean(world.pursuit?.survive),
+      crazy: Boolean(world.pursuit?.crazy),
+      packLab: Boolean(world.pursuit?.packLab),
+      cairo: Boolean(cairoState),
+      auto: cairoState ? cairoState.driverMode !== "manual" : world.mode === "auto",
+      rlActive: world.pursuit?.frozenDriver?.status === "active",
+      emergency: emergencyDiag?.active ? emergencyDiag.fsmState : null,
+      paused
+    }));
+  }
+  function syncParallelFuturesCinematic() {
+    const shown = pfHud.visible && $2("pfHud").dataset.mode !== "compact";
+    if (shown === pfCinematicShown) return;
+    pfCinematicShown = shown;
+    syncHudShell();
+  }
+  function closeStudioPanels() {
+    directorPanel?.show(false);
+    neuralNetPanel?.show(false);
+    cityPerception?.show(false);
+    cameraScreen?.close();
+    vehiclePanel?.close();
+    peoplePanel?.close();
+    visionPanel?.close();
+    if ($2("inspectorPanel")) {
+      $2("inspectorPanel").hidden = true;
+      $2("inspectorBtn")?.setAttribute("aria-expanded", "false");
+    }
+    if (streetPursuitOpen && !pakoPanelOpen) {
+      streetPursuitOpen = false;
+      updatePursuitNavigation();
+    }
+    updateUI();
   }
   $2("carToggleBtn")?.addEventListener("click", () => {
     if (!$2("carPanel")?.hidden) {
@@ -173849,6 +174326,15 @@ void main() {
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
       button.addEventListener(type, (event2) => touchPursuit.delete(event2.pointerId));
   }
+  var PRIMARY_MODE_BUTTON_IDS = /* @__PURE__ */ new Set([
+    "phoneToggleBtn",
+    "selfDrivingBtn",
+    "pakoBtn",
+    "cairoChaosBtn",
+    "driveSenseBtn",
+    "neuralNetBtn",
+    "directorViewBtn"
+  ]);
   document.querySelector(".topbar nav").addEventListener("click", (event2) => {
     const btn = event2.target.closest("button");
     const id2 = btn?.id;
@@ -173857,7 +174343,7 @@ void main() {
     if (isAtmoControl) return;
     if (id2 && id2 !== "cameraScreenToggleBtn") cameraScreen.close();
     if (id2 && id2 !== "peopleToggleBtn") peoplePanel.close();
-    if (id2 && $2("cityToolItems").contains(event2.target)) {
+    if (id2 && !PRIMARY_MODE_BUTTON_IDS.has(id2) && $2("cityToolItems").contains(event2.target)) {
       cityPerception.show(false);
       neuralNetPanel?.show(false);
     }
@@ -173966,6 +174452,7 @@ void main() {
     if (event2.code === "KeyE") usePursuitPower();
     if (event2.code === "KeyG" && environment === "metro") {
       if (isPursuing()) pursuitPanel.triggerSpawnCrowdAhead({ count: 20 });
+      else if (getLiveEmergencyScenarioId(world)) triggerEmergencyCrowd();
       else spawnChaseCrowdAhead(20);
     }
     if (event2.code === "KeyR" && world.pursuit?.survival && !isPursuing() && streetPursuitOpen && streetPursuitStyle === "survival") $2("pursuitRunBtn").click();
@@ -175863,12 +176350,12 @@ void main() {
     const words2 = baseKey.replace(/[-_]+/g, " ").trim();
     return words2 ? words2.charAt(0).toUpperCase() + words2.slice(1) : "Ready";
   }
-  function setText4(el, val) {
+  function setText5(el, val) {
     if (!el) return;
     const str = String(val ?? "");
     if (el.textContent !== str) el.textContent = str;
   }
-  function setAttr2(el, name, val) {
+  function setAttr3(el, name, val) {
     if (!el) return;
     const str = String(val ?? "");
     if (el.getAttribute(name) !== str) el.setAttribute(name, str);
@@ -175887,7 +176374,7 @@ void main() {
     const pursuitTouch = $2("pursuitTouch");
     setHidden2(pursuitTouch, !touchDriving);
     const touchLabel = cairoManual ? "Cairo Traffic driving controls" : dispatchDriving ? "Pursuit driving controls" : "Arcade steering";
-    setAttr2(pursuitTouch, "aria-label", touchLabel);
+    setAttr3(pursuitTouch, "aria-label", touchLabel);
     const hideTouchThrottle = !(dispatchDriving || cairoManual);
     setHidden2($2("pursuitTouchReverse"), hideTouchThrottle);
     setHidden2($2("pursuitTouchThrottle"), hideTouchThrottle);
@@ -175899,13 +176386,14 @@ void main() {
     saveVisionComparison();
     if (pursuitPreview && pursuitPreview.run !== activeCinematic()) pursuitPreview = null;
     updatePreview();
-    setText4($2("pauseBtn"), paused ? "Resume" : "Pause");
+    setText5($2("pauseBtn"), paused ? "Resume" : "Pause");
+    setAttr3($2("pauseBtn"), "aria-pressed", String(paused));
     cairoChaosHud?.update(cairoState ? {
       ...cairoState,
       egoSpeedMps: world.player.speed,
       egoReason: world.player.reason
     } : null);
-    setAttr2($2("chaosDriverBtn"), "data-chaos-driver", cairoState?.driverMode === "manual" ? "auto" : "manual");
+    setAttr3($2("chaosDriverBtn"), "data-chaos-driver", cairoState?.driverMode === "manual" ? "auto" : "manual");
     document.body.classList.toggle("cairo-active", Boolean(cairoState?.active));
     document.body.classList.toggle("chase-active", isPursuing());
     const phoneDisabled = environment === "vehicle" || environment === "vision" || environment === "pursuit" || isPursuing();
@@ -175914,17 +176402,17 @@ void main() {
     }
     if (isPursuing() && !$2("inGamePhone").hidden) {
       setHidden2($2("inGamePhone"), true);
-      setAttr2($2("phoneToggleBtn"), "aria-expanded", "false");
+      setAttr3($2("phoneToggleBtn"), "aria-expanded", "false");
     }
     setHidden2($2("cairoChaosBtn"), environment !== "metro");
-    setText4($2("speedVal"), Math.round(Math.abs(world.player.speed) * 3.6));
+    setText5($2("speedVal"), Math.round(Math.abs(world.player.speed) * 3.6));
     syncVehicleSpeedUi();
     const signedPlayerSpeed = world.player.signedSpeed ?? world.player.speed ?? 0;
     const rawGear = world.player.vehicle?.controls?.gear;
     const gearLabel = rawGear === "D" || rawGear === "N" || rawGear === "R" ? rawGear : rawGear === -1 ? "R" : rawGear === 1 ? signedPlayerSpeed > 0.05 ? "D" : "N" : signedPlayerSpeed < -0.05 ? "R" : (world.player.speed ?? 0) > 0.05 ? "D" : "N";
     const gearBadge = $2("gearBadge");
     if (gearBadge) {
-      setText4(gearBadge, gearLabel);
+      setText5(gearBadge, gearLabel);
       if (gearBadge.dataset.gear !== gearLabel) gearBadge.dataset.gear = gearLabel;
     }
     const frozen = drivingPursuit?.frozenDriver;
@@ -175935,12 +176423,12 @@ void main() {
     if ($2("selfDrivingBtn") && $2("selfDrivingBtn").disabled !== selfDriveDisabled) {
       $2("selfDrivingBtn").disabled = selfDriveDisabled;
     }
-    setText4($2("aiToggleBtn"), frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive");
-    setAttr2($2("aiToggleBtn"), "aria-pressed", String(frozen ? frozen.status === "active" : world.mode === "auto"));
-    setText4($2("drivingHelp"), frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto");
+    setText5($2("aiToggleBtn"), frozen?.status === "active" ? "RL AI \xB7 Take over" : canResumeRl ? "Manual drive \xB7 RL AI" : frozen?.status === "fault" ? "RL AI stopped \xB7 Take over" : frozen?.status === "waiting-for-scan" ? "RL AI \xB7 Waiting for scan" : world.mode === "auto" ? "Autonomous drive" : "Manual drive");
+    setAttr3($2("aiToggleBtn"), "aria-pressed", String(frozen ? frozen.status === "active" : world.mode === "auto"));
+    setText5($2("drivingHelp"), frozen ? "W A S D drive \xB7 Shift nitro \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I takes over" : "W A S D drive \xB7 Shift nitro \xB7 Space brake \xB7 L day/night \xB7 G +20 people \xB7 V exterior cam \xB7 C cycle cams \xB7 I auto");
     if ($2("chaseCamBtn")) {
-      setText4($2("chaseCamBtn"), chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car");
-      setAttr2($2("chaseCamBtn"), "aria-pressed", String(chaseCameraStyle === "chasing"));
+      setText5($2("chaseCamBtn"), chaseCameraStyle === "chasing" ? "Chasing cam" : "Behind car");
+      setAttr3($2("chaseCamBtn"), "aria-pressed", String(chaseCameraStyle === "chasing"));
     }
     setHidden2($2("reset360CamBtn"), !directorCameras.orbit.userActive);
     const coldBootVisionStarting = Boolean(
@@ -175948,35 +176436,36 @@ void main() {
     );
     const resolvedSafetyReason = signedPlayerSpeed < -0.05 && ["driving", "ready"].includes(world.player.reason) ? "Reversing" : formatSafetyReason(world.player.reason);
     const curbGuardNoticeActive = performance.now() < curbGuardNoticeUntilMs && Boolean(world.player.curbSupportId) && world.mode !== "auto" && !isPursuing();
-    setText4($2("safetyStatus"), graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason);
+    setText5($2("safetyStatus"), graphicsSuspended ? "Graphics lost \xB7 waiting for restoration" : paused ? "Simulation paused" : curbGuardNoticeActive ? "Steer back onto the road before Self Driving" : frozen?.status === "fault" ? `PPO stopped: ${frozen.error} \xB7 Take over with I` : frozen?.status === "waiting-for-scan" ? "Braking while waiting for a fresh pursuit scan" : frozen?.status === "active" && frozen.cameraBrake ? "Camera forecast: braking for a person" : world.destination && !world.player.path.length && !(environment === "metro" && world.pursuit?.resumeTrip && !world.pursuit.tripResumed) ? "Destination reached" : coldBootVisionStarting ? "Starting local camera detector\u2026" : resolvedSafetyReason);
     const controlBasis = frozen?.status === "active" ? "Frozen PPO" : isPursuing() ? world.mode === "auto" ? "Virtual ranging" : "Manual" : "Control";
     const cameraControlReason = isPursuing() && world.player.reason === "driving" ? "Driving" : resolvedSafetyReason;
-    setText4(
+    setText5(
       $2("cameraDecision"),
       `${controlBasis}: ${cameraControlReason}${world.player.blockedBy ? ` \xB7 ${world.player.blockedBy}` : ""}`
     );
-    setText4($2("tripLabel"), world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone");
-    setText4(
+    setText5($2("tripLabel"), world.destination ? `${world.destination.name ?? "Destination"} \xB7 ${world.player.path.length ? "En route" : "Arrived"}` : "Choose a destination on the phone");
+    setText5(
       $2("diagnostics"),
       `Seed: ${world.config.seed} \xB7 Tick ${world.tick} | ${world.capacity.traffic} vehicles / ${world.capacity.pedestrians} pedestrians | ${Math.round(world.metrics.distance)} m | Safety interventions: ${world.metrics.interventions} | Player wait: ${world.metrics.waitSeconds.toFixed(1)} s`
     );
-    setText4($2("scenarioStatus"), world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule");
+    setText5($2("scenarioStatus"), world.scenario ? `${{ crossing: "Pedestrian crossing", "side-traffic": "Side street tuk-tuk", barrier: "Road barrier" }[world.scenario.kind]} \xB7 ${world.scenario.applied ? "Active" : "Deferred: no free space"}` : "Seeded scenarios run on a replayable schedule");
     const encounter = world.cityEncounters?.events.findLast((event2) => event2.phase === "applied");
     setHidden2($2("cityDriverSettings"), !hasCityCameraDriver(world));
     if ($2("cityDriver") && $2("cityDriver").value !== cityDriver) $2("cityDriver").value = cityDriver;
-    if (hasCityCameraDriver(world)) setText4(
+    if (hasCityCameraDriver(world)) setText5(
       $2("cityDriverStatus"),
       cityDriver === "sensors-only" ? "Camera does not control speed in this comparison." : cityCameraError ? `${cityCameraError} Retry from Camera, or use Sensors only.` : cameraStartup ? "Starting the local detector. The car waits for fresh frames." : "The local detector starts when you choose a destination or switch to autopilot."
     );
     setHidden2($2("streetEncounterStatus"), environment !== "metro");
-    setText4($2("streetEncounterStatus"), world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.");
-    setText4($2("graphicsAdapter"), graphicsAdapter ?? "Adapter not reported by this browser");
-    setText4($2("loadingStatus"), view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`);
+    setText5($2("streetEncounterStatus"), world.config.chaos === 0 ? "Scheduled street events are off." : encounter ? `Latest: ${streetEncounterLabels[encounter.kind]} \xB7 ${world.metrics.scenarios} street events so far.` : "Street events vary with the seed, traffic and location.");
+    setText5($2("graphicsAdapter"), graphicsAdapter ?? "Adapter not reported by this browser");
+    setText5($2("loadingStatus"), view.status.failed.length ? `${view.status.failed.length} models failed to load \xB7 fallback shapes shown` : `${environment === "lab" ? "Test lab" : "City"} \xB7 ${world.config.seed} \xB7 ${world.capacity.traffic} vehicles \xB7 ${world.capacity.pedestrians} pedestrians`);
     inspector.update(world, perceptionOverlay.latest, {
       checkpointAvailable: Boolean(dispatchCheckpoint),
       decisionEnsemble: tacticalDecisionEnsemble
     });
-    updateEmergencyHud();
+    const emergencyDiag = updateEmergencyHud();
+    syncHudShell(emergencyDiag);
     updateNeuralNetworkPanel();
     vehiclePanel?.update({
       world,
@@ -175993,7 +176482,7 @@ void main() {
       const targetWorld = inMetro ? world : worlds.metro;
       const isMicrobus = targetWorld?.player?.vehicleModel === KING_LONG_MICROBUS_ID;
       const chaseActive = inMetro && (world.pursuit?.phase === "running" || Boolean(world.pursuit?.reviewUntilTick));
-      setText4(switchCarBtn, isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus");
+      setText5(switchCarBtn, isMicrobus ? "Switch car \xB7 SUV" : "Switch car \xB7 Microbus");
       if (switchCarBtn.disabled !== chaseActive) switchCarBtn.disabled = chaseActive;
       const nextSwitchTitle = chaseActive ? "End Chase before switching vehicle" : !inMetro ? "Return to City and switch vehicle" : isMicrobus ? "Switch from King Long microbus to Jetour T2 SUV" : "Switch from Jetour T2 SUV to King Long microbus";
       if (switchCarBtn.title !== nextSwitchTitle) switchCarBtn.title = nextSwitchTitle;
@@ -176022,11 +176511,11 @@ void main() {
       });
     }
     if (environment === "vision")
-      setText4($2("loadingStatus"), world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`);
-    setText4($2("cameraLabel")?.firstChild, sensorCamera === "rear" ? "Rear camera " : "Front camera ");
+      setText5($2("loadingStatus"), world.visionLab.error ?? `Visual prediction \xB7 ${world.visionLab.phase} \xB7 live camera pixels`);
+    setText5($2("cameraLabel")?.firstChild, sensorCamera === "rear" ? "Rear camera " : "Front camera ");
     const driveSenseCaption = $2("driveSenseCameraCaption") ?? document.querySelector("#driveSense .drive-sense-views figure:nth-child(2) figcaption");
     if (driveSenseCaption) {
-      setText4(driveSenseCaption, sensorCamera === "rear" ? "Rear camera" : "Front camera");
+      setText5(driveSenseCaption, sensorCamera === "rear" ? "Rear camera" : "Front camera");
     }
     if (environment === "metro") {
       const roadReading = onRoadLimit(world, world.player);
@@ -176053,14 +176542,14 @@ void main() {
       }
       const streetNameAr = roadIdentity?.nameAr ?? districtInfo.shortAr;
       setHidden2($2("districtHudBadge"), false);
-      setText4($2("districtHudAr"), `${districtInfo.shortAr} \xB7 ${streetNameAr}`);
-      setText4($2("districtHudEn"), `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`);
-      setText4($2("loadingStatus"), `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`);
-      setText4($2("mapLabel"), isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`);
+      setText5($2("districtHudAr"), `${districtInfo.shortAr} \xB7 ${streetNameAr}`);
+      setText5($2("districtHudEn"), `${districtInfo.shortEn}${roadIdentity?.nameEn ? ` \xB7 ${roadIdentity.nameEn}` : ""}`);
+      setText5($2("loadingStatus"), `${districtInfo.shortEn} \xB7 ${street}${pace} \xB7 ${world.capacity.traffic} vehicles \xB7 ${livePeopleCount} people`);
+      setText5($2("mapLabel"), isPursuing() ? `${districtInfo.shortAr} \xB7 \u0645\u0637\u0627\u0631\u062F\u0629` : `${districtInfo.shortAr} \xB7 ${roadIdentity?.nameAr ?? streetNameAr}`);
       if (isPursuing())
-        setText4($2("tripLabel"), world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits");
+        setText5($2("tripLabel"), world.pursuit.route ? `Pursuit \xB7 ${world.pursuit.route.id.replace(/^metro-exit-/, "").replaceAll("-", " ")}` : world.pursuit.survive ? `${world.pursuit.survive.brokenOut ? "AI Survive \xB7 Broke out" : "AI Survive \xB7 Encircled"}${world.pursuit.frozenDriver?.status === "active" && world.pursuit.frozenDriver.tacticalMode ? ` \xB7 ${formatTacticalMode(world.pursuit.frozenDriver.tacticalMode)}` : ""}` : world.pursuit.crazy ? "Crazy Mode \xB7 live City streets" : world.pursuit.cityChase ? "Chase \xB7 live City streets" : world.pursuit.gta?.config.ruleset === "dispatch-v1" ? "Metro Dispatch \xB7 live City streets" : world.pursuit.gta ? "GTA Chase \xB7 live City streets" : world.pursuit.survival ? "Pursuit \xB7 live City streets" : "Pursuit \xB7 checking exits");
       else if (world.destination && !world.player.path.length && world.pursuit?.resumeTrip && !world.pursuit.tripResumed)
-        setText4($2("tripLabel"), "Trip paused \xB7 choose a destination");
+        setText5($2("tripLabel"), "Trip paused \xB7 choose a destination");
       setHidden2($2("pursuitPanelHost"), !streetPursuitOpen);
       const rushCity = (world.config.cityVersion ?? 0) >= 4;
       const selectedLevel = pako && world.config.cityVersion >= 5 ? grandCityChaseLevel : streetPursuitLevel;
@@ -176181,8 +176670,8 @@ void main() {
     }
     if (vehicleSwitchNotice) {
       if (performance.now() < vehicleSwitchNotice.until && !isPursuing()) {
-        setText4($2("tripLabel"), vehicleSwitchNotice.text);
-        if (viewportWidth <= 1050) setText4($2("safetyStatus"), vehicleSwitchNotice.text);
+        setText5($2("tripLabel"), vehicleSwitchNotice.text);
+        if (viewportWidth <= 1050) setText5($2("safetyStatus"), vehicleSwitchNotice.text);
       } else {
         vehicleSwitchNotice = null;
       }
@@ -176194,7 +176683,7 @@ void main() {
       lastMapDrawMs = nowMapMs;
       drawMinimap();
     }
-    if (startup.pending) setText4($2("loadingStatus"), startupStatusText());
+    if (startup.pending) setText5($2("loadingStatus"), startupStatusText());
   }
   var lastMapDrawMs = -999;
   var lastMapWorld = null;
@@ -176486,31 +176975,91 @@ void main() {
   }
   function updateEmergencyHud() {
     const hud = $2("emergencyHudBar");
-    if (!hud) return;
+    if (!hud) return null;
     const diag = getLiveEmergencyDiagnostics(world);
     if (!diag?.active) {
       setHidden2(hud, true);
-      return;
+      return diag ?? null;
     }
     setHidden2(hud, false);
     const titleEl = $2("emergencyHudTitle");
     const stateEl = $2("emergencyHudState");
     const authEl = $2("emergencyHudAuthority");
     const stratEl = $2("emergencyHudStrategy");
+    const outcomeEl = $2("emergencyHudOutcome");
     const sysSel = $2("emergencyBaselineSelect");
-    setText4(titleEl, `${diag.title} \xB7 ${diag.titleAr}`);
+    setText5(titleEl, `${diag.title} \xB7 ${diag.titleAr}`);
     if (stateEl) {
-      setText4(stateEl, diag.fsmState);
-      setAttr2(stateEl, "data-state", diag.fsmState);
+      setText5(stateEl, emergencyStateLabel(diag.fsmState));
+      setAttr3(stateEl, "data-state", diag.fsmState);
+      setAttr3(stateEl, "title", diag.fsmState);
     }
-    setText4(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
+    setText5(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
+    if (outcomeEl) {
+      const outcome = diag.pedestrianContacts > 0 ? { text: `Pedestrian contact (${diag.pedestrianContacts})`, tone: "danger" } : emergencyOutcomeLabel(diag.outcome);
+      setText5(outcomeEl, outcome.text);
+      setAttr3(outcomeEl, "data-tone", outcome.tone);
+    }
+    syncEmergencyCrowdButton();
     if (stratEl) {
-      const outTag = diag.outcome ? diag.outcome.collisionFree ? "Safe" : diag.outcome.chainReactionTriggered ? "Chain Reaction!" : "Contact!" : "Live";
-      setText4(stratEl, `${diag.selectedStrategyId} \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`);
+      const outTag = diag.pedestrianContacts > 0 ? "Pedestrian contact!" : diag.outcome ? diag.outcome.collisionFree ? "Safe" : diag.outcome.chainReactionTriggered ? "Chain Reaction!" : "Contact!" : "Live";
+      setText5(stratEl, `${humanizeIdentifier(diag.selectedStrategyId)} (${diag.selectedStrategyId}) \xB7 Replans ${diag.replanCount} \xB7 ${outTag}`);
     }
     if (sysSel && sysSel.value !== diag.systemId) {
       sysSel.value = diag.systemId;
     }
+    return diag;
+  }
+  var EMERGENCY_CROWD_LABEL = "+20 Pedestrians Ahead";
+  var emergencyCrowdFlash = null;
+  var emergencyCrowdFlashTimer = null;
+  function syncEmergencyCrowdButton() {
+    const btn = $2("emergencyCrowdBtn");
+    if (!btn) return;
+    const count2 = world?.crowdAheadCount ?? 0;
+    setText5(btn, emergencyCrowdFlash?.text ?? (count2 > 0 ? `${EMERGENCY_CROWD_LABEL} (${count2})` : EMERGENCY_CROWD_LABEL));
+    if (emergencyCrowdFlash?.spawned) btn.dataset.justSpawned = "true";
+    else delete btn.dataset.justSpawned;
+  }
+  function triggerEmergencyCrowd() {
+    const result = spawnChaseCrowdAhead(20);
+    const spawned = result?.spawned ?? 0;
+    emergencyCrowdFlash = { text: spawned > 0 ? `${spawned} Walking Ahead!` : "No Open Road Ahead", spawned: spawned > 0 };
+    clearTimeout(emergencyCrowdFlashTimer);
+    emergencyCrowdFlashTimer = setTimeout(() => {
+      emergencyCrowdFlash = null;
+      syncEmergencyCrowdButton();
+    }, 1600);
+    syncEmergencyCrowdButton();
+    return result;
+  }
+  $2("emergencyCrowdBtn")?.addEventListener("click", () => triggerEmergencyCrowd());
+  var scenarioLightingPanel = mountScenarioLightingPanel(document, {
+    fields: SCENARIO_LIGHTING_FIELDS,
+    onInput(key3, value) {
+      if (!scenarioLightingTarget) return;
+      updateScenarioLighting(scenarioLightingTarget, { ...scenarioLightingFor(scenarioLightingTarget), [key3]: value });
+    },
+    onReset() {
+      if (!scenarioLightingTarget) return;
+      scenarioLightingPanel.sync(updateScenarioLighting(scenarioLightingTarget, null));
+    }
+  });
+  function syncScenarioLighting() {
+    const scenarioId = hasMetroGraphics(world) ? getLiveEmergencyScenarioId(world) : null;
+    const target3 = hasScenarioLighting(scenarioId) ? scenarioId : null;
+    const roadHeading = target3 ? getLiveEmergencyRoadHeading(world) ?? 0 : 0;
+    if (target3 === scenarioLightingTarget && (!target3 || view === scenarioLightingView && roadHeading === scenarioLightingRoadHeading && scenarioLightingAppliedRevision === scenarioLightingRevision)) {
+      return;
+    }
+    const entering = target3 !== scenarioLightingTarget;
+    scenarioLightingTarget = target3;
+    scenarioLightingRoadHeading = roadHeading;
+    scenarioLightingView = view;
+    scenarioLightingAppliedRevision = scenarioLightingRevision;
+    applyVisualCandidate(activeVisualCandidateId, { preserveWeatherOverrides: true });
+    markShadowMapDirty();
+    if (entering) scenarioLightingPanel.sync(activeScenarioLighting());
   }
   if ($2("emergencyReplayBtn")) {
     $2("emergencyReplayBtn").onclick = () => {
@@ -176835,6 +177384,7 @@ void main() {
     const trace = frame2?.active ? pfDirector.currentTrace() : null;
     pfLastFrame = frame2;
     pfHud.update({ frame: frame2, trace, replay: frame2?.mode === "replay" });
+    syncParallelFuturesCinematic();
     if (!trace || !frame2?.active || pfMode === "off" && frame2.mode !== "replay") {
       clearParallelFuturesView();
       return;
@@ -177541,6 +178091,7 @@ void main() {
     }
     const simVisualTimeS = time * 1e-3 - pfTimeOffsetS;
     updateCelShaderTime(simVisualTimeS);
+    syncScenarioLighting();
     view.updateNoirEnvironment?.({
       camera,
       cameraMode,
@@ -177727,7 +178278,8 @@ void main() {
           metroReflections.clear();
         }
         view.metroMaterialDetail?.setEnabled(settings2.detail === "fine");
-        renderer.toneMappingExposure = baseExposure * settings2.exposure / 100;
+        const scenarioExposure = scenarioExposureScale();
+        renderer.toneMappingExposure = baseExposure * settings2.exposure / 100 * scenarioExposure;
         pursuitRecoveryView.group.visible = pursuitRecoveryView.update(
           view.scene,
           recoveryCue,
@@ -177755,7 +178307,7 @@ void main() {
         postState.timeS = time * 1e-3;
         postState.reducedMotion = Boolean(reducedMotion?.matches);
         postState.color = settings2.color;
-        postState.exposureScale = settings2.exposure / 100;
+        postState.exposureScale = settings2.exposure / 100 * scenarioExposure;
         postState.celMode = true;
         postState.outlineStrength = 0;
         postState.lensEffects = settings2.lensEffects;
@@ -177813,6 +178365,7 @@ void main() {
       pfLastFrame = null;
       clearParallelFuturesView();
       pfHud.update({});
+      syncParallelFuturesCinematic();
     }
     if (pfRecorder && pfRecorder.frames.length < pfRecorder.maxFrames) {
       pfRecorder.frames.push({
@@ -178315,6 +178868,29 @@ void main() {
     listVisualCandidates: () => listDriveCandidates().map((c) => ({ id: c.id, label: c.label, shortLabel: c.shortLabel })),
     getVisualCandidate: () => activeVisualCandidateId,
     setVisualCandidate: (id2) => applyVisualCandidate(id2),
+    scenarioLighting: {
+      diagnostics: () => ({
+        activeScenarioId: scenarioLightingTarget,
+        roadHeading: scenarioLightingTarget ? scenarioLightingRoadHeading : null,
+        settings: activeScenarioLighting(),
+        exposureScale: scenarioExposureScale(),
+        panelVisible: $2("emergencyLightingOptions") ? !$2("emergencyLightingOptions").hidden : false,
+        atmosphere: view?.atmosphereDiagnostics?.() ?? null,
+        sunOffset: view?.sunOffset ? [view.sunOffset.x, view.sunOffset.y, view.sunOffset.z] : null,
+        sunColorHex: view?.sun?.color?.getHex?.() ?? null
+      }),
+      defaults: (scenarioId) => scenarioLightingDefaults(scenarioId),
+      set: (scenarioId, partial = {}) => {
+        const next = updateScenarioLighting(scenarioId, { ...scenarioLightingFor(scenarioId), ...partial });
+        if (scenarioId === scenarioLightingTarget) scenarioLightingPanel.sync(next);
+        return next;
+      },
+      reset: (scenarioId) => {
+        const next = updateScenarioLighting(scenarioId, null);
+        if (scenarioId === scenarioLightingTarget) scenarioLightingPanel.sync(next);
+        return next;
+      }
+    },
     driveVisualDiagnostics: () => ({
       styleId: DRIVE_STYLE_ID,
       activeCandidate: activeVisualCandidateId,

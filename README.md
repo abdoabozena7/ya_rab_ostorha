@@ -44,26 +44,37 @@ fails visibly; the launcher never reuses or stops somebody else's server.
 | WASD / arrow keys | Manual driving and steering |
 | Space | Brake and take manual control |
 | I / Manual drive button | Toggle autonomous driving |
-| P / Phone | Choose an Arabic destination from the place buttons |
+| P / Destination | Choose an Arabic destination from the place buttons |
 | C | Cycle behind car / in-cabin driver / elevated chasing camera |
-| Tools → Car | Choose the player vehicle, inspect its running gear, cabin and mounted virtual sensors |
-| Camera | Inspect the actual vehicle-front pixels, exact-frame recognition and observed-motion forecast |
-| People | Inspect real human bodies and explicit world-reference walk/jog/stop controls |
-| Self Driving / Chase | Drive autonomously with a cursor-trimmed 3D route ribbon, dynamic ego avoidance arc, and forward-ranked 3-horizon pedestrian forecast silhouettes (automatically falling back to virtual sensors when the optional local CV worker is absent), or pick a pursuit difficulty (`Level 1` to `5 · Max`) and watch the preloaded RL PPO driver evade visible police across roads and clear curbs (press `I` to toggle between manual takeover and RL PPO) |
+| Menu → AI Studio → Car | Choose the player vehicle, inspect its running gear, cabin and mounted virtual sensors |
+| Menu → AI Studio → Camera | Inspect the actual vehicle-front pixels, exact-frame recognition and observed-motion forecast |
+| Menu → AI Studio → People | Inspect real human bodies and explicit world-reference walk/jog/stop controls |
+| Menu → Drive → Self Driving / Chase | Drive autonomously with a cursor-trimmed 3D route ribbon, dynamic ego avoidance arc, and forward-ranked 3-horizon pedestrian forecast silhouettes (automatically falling back to virtual sensors when the optional local CV worker is absent), or pick a pursuit difficulty (`Level 1` to `5 · Max`) and watch the preloaded RL PPO driver evade visible police across roads and clear curbs (press `I` to toggle between manual takeover and RL PPO) |
 | Chase → Crazy Mode | Nearby traffic and tuk-tuks actively pursue the car with velocity-lead interception, including parked vehicles that physically pull out when clear. Pursuers can make contact with the player car and still yield to pedestrians. Choose `RL AI` or `Manual`. |
 | Chase → AI Survive | Opens with a 2.65 s 360° 3-Act Cinematic Establishing Camera Orbit (`Aerial Siege Scan → Hero Orbit → Elevated Chasing Cam`, skippable with `Space` / `Skip intro`) while physics holds and the new episode's elapsed time stays at `0`, revealing **19–20 smartly arranged 3-layer police/SWAT siege vehicles** (`<= 8.1 m` inner box + staggered middle & outer gates), **plus** the **Autonomous Emergency Decision Intelligence (`emergency-intelligence-v1`)** scenarios led by **`Al-Warraq — Prevent the Chain Reaction (A/B/C)`** and 13 multi-vehicle highway emergency families (with zero runtime oracle leakage, 8-state human-AI handover FSM, live `#emergencyHudBar`, sensor-clean 3D recovery ribbons, frame-by-frame Decision Lab trace scrubber, and 1-click same-seed baseline replay; see [`docs/EMERGENCY_DECISION_INTELLIGENCE.md`](./docs/EMERGENCY_DECISION_INTELLIGENCE.md)). Pick **Auto Mix**, any of the 6 hard survival scenarios, or any Al-Warraq / emergency scenario; repeated runs advance to fresh seeds on the same live City without rewinding its clock or earlier commands. |
-| Tools → Lab → Preview AI Survive | Preview any of the 6 hard survival scenarios in the **AI Survive · Multi-Seed Crisis Arena** (**Settings → Test scenarios**) without changing the live City, with **Physics speed** (`1×` / `0.5×` / `0.25×`), **Step +1 Tick**, **Replay Same Seed**, **Next seed**, `window.sim.scenarioControl`, and **AI Survive** PPO training/evaluation under **Train & test in Metro**. |
-| Emergency HUD → System / Futures | Emergency scenarios default to **Parallel Futures** (`parallel-futures-v1`): adaptive counterfactual search over complete multi-step recovery programs from one legal snapshot, guided by the GRU actor-critic and the Futures Prior Network. **Futures: Cinematic** freezes the City at the first major decision and replays the real planning trace (translucent ego futures that fail, stay uncertain or pass; the chosen one reintegrates and the controller executes it); **Compact** draws the same futures while time runs; **Off** hides them. `Enter` / **Skip** (or `Space` while the City is frozen) ends a cinematic; **Decision lab → Parallel Futures decisions → Replay** re-presents a recorded decision. See [`docs/PARALLEL_FUTURES.md`](./docs/PARALLEL_FUTURES.md). |
-| Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, live cut-in hazard trajectory ribbons, dynamic accidents ahead, and Defensive AI avoidance. Use `I` or WASD to take over, or select `Manual` to show the touch driving controls on touch-sized layouts. |
-| Car's view | Inspect all-around virtual range returns and exact front-camera recognition alongside the live 3D pedestrian forecast silhouettes (retained across Pause and hidden from clean sensor passes) |
+| Menu → AI Studio → Lab → Preview AI Survive | Preview any of the 6 hard survival scenarios in the **AI Survive · Multi-Seed Crisis Arena** (**Settings → Test scenarios**) without changing the live City, with **Physics speed** (`1×` / `0.5×` / `0.25×`), **Step +1 Tick**, **Replay Same Seed**, **Next seed**, `window.sim.scenarioControl`, and **AI Survive** PPO training/evaluation under **Train & test in Metro**. |
+| Emergency strip → Options → System / Futures | Emergency scenarios default to **Parallel Futures** (`parallel-futures-v1`): adaptive counterfactual search over complete multi-step recovery programs from one legal snapshot, guided by the GRU actor-critic and the Futures Prior Network. **Futures: Cinematic** freezes the City at the first major decision and replays the real planning trace (translucent ego futures that fail, stay uncertain or pass; the chosen one reintegrates and the controller executes it); **Compact** draws the same futures while time runs; **Off** hides them. `Enter` / **Skip** (or `Space` while the City is frozen) ends a cinematic; **Decision lab → Parallel Futures decisions → Replay** re-presents a recorded decision. See [`docs/PARALLEL_FUTURES.md`](./docs/PARALLEL_FUTURES.md). |
+| Menu → Drive → Cairo Traffic | Launch Egyptian aggressive traffic & defensive avoidance inside the live Metro City (`Normal` / `Rush Hour` / `Cairo Max`) with heavy freight trucks (`8.2 × 2.45 × 3.35 m`, `14.5 t`), class-specific vehicle physics, ghorz weaving cut-ins, sudden unsignaled lane changes, live cut-in hazard trajectory ribbons, dynamic accidents ahead, and Defensive AI avoidance. Use `I` or WASD to take over, or select `Manual` to show the touch driving controls on touch-sized layouts. |
+| Menu → AI Studio → Car's view | Inspect all-around virtual range returns and exact front-camera recognition alongside the live 3D pedestrian forecast silhouettes (retained across Pause and hidden from clean sensor passes) |
 | Neural Net / U | Inspect the live neural network activation and synaptic-flux graph (`RL · PPO Network` 24-`tanh` hidden layer, `RL · Q-Policy` 14-action Q-table, and `CV · Vision Net` YOLOX-Tiny FPN + Kalman crossing pipeline) in real time without altering vehicle physics or camera inputs |
 | Director View / M | Open the simultaneous 6-camera & multi-zoom investigation wall (`360° Free Orbit`, `Overhead Space Check`, `3.2× Clearance Zoom`, `Front Hood Wide`, `Side Passing Zoom`, and `Rear Tail Wide`), drag any viewport for a full 360° camera angle, adjust synchronized or per-camera optical zooms, inspect live pedestrian & vehicle surface-clearance telemetry (`safe-space-v1`), and reverse or scrub the rolling 60 s timeline at `-2×` to `+2×` speeds |
-| ☀ Daylight / L | Toggle instantly between **Cairo Daylight Mode** (`cairo-golden-drive`) and **2 AM Rainy Night Mode** (`cairo-noir-rain-2am`) from the top navigation bar or press `L` (or pick `Cairo Daylight`, `Zamalek Morning`, `Mokattam Sunset`, or `Cairo 2 AM Rain` inside **Tools**); interactive choices persist across reloads |
+| Menu → Settings → Daylight / L | Toggle instantly between **Cairo Daylight Mode** (`cairo-golden-drive`) and **2 AM Rainy Night Mode** (`cairo-noir-rain-2am`), or press `L` (or pick `Cairo Daylight`, `Zamalek Morning`, `Mokattam Sunset`, or `Cairo 2 AM Rain` in the same menu section); interactive choices persist across reloads |
 | Mouse drag / Scroll | Orbit the driving camera 360° around the vehicle and zoom in/out at any time (`Reset 360° cam` or `C`/`V` returns to follow camera) |
-| Tools | Open Settings, Decision lab, the Lab or the preserved experimental chase variants |
-| Tools → Settings → Graphics | Choose a quality preset or adjust Metro's display without restarting the current drive |
+| Menu | Drive modes (Self Driving, Chase, Cairo Traffic), AI Studio (Car's view, Neural Net, Decision lab, Director View, Experiments, Car, Camera, People, Lab) and Settings (atmosphere, Switch car, Settings) |
+| Speed scale (instrument cluster) / `[` `]` | Expand the physical vehicle speed multiplier (`0.75×`–`3×`, presets, All Cars / My Car scope); the large number is always the car's actual speed |
+| Show camera / Behind car / Pause (top-right dock) | Pin the front-camera picture-in-picture (off by default; detector and sensors are unaffected), switch the follow camera, pause or resume |
+| Menu → Settings → Graphics | Choose a quality preset or adjust Metro's display without restarting the current drive |
 | Return to city | Resume the same City after a Lab or inspection visit |
 | Pause / Resume | Pause and resume the browser world |
+
+The interface has three presentation contexts derived from the game state. **Driving** shows only the
+brand, location and destination, a mode chip, the camera/pause dock, the menu, the instrument cluster and the
+minimap. **Cinematic** (Parallel Futures time freeze or the AI Survive intro) fades everything except the
+safety status, instrument speed and the compact Parallel Futures indicator (phase, explored futures and
+modelled planning latency from the recorded trace, revealed verdicts, Skip `Enter`, and the chosen sequence
+labelled as a prediction; **Trace details** and **Inspect Trace** hold the internals). **AI Studio** opens when
+any inspection panel is open and adds a section rail (Perception, Intelligence, Decision trace, Director, Lab).
+Contexts only change presentation; simulation, controls, sensors and replay are unaffected.
 
 Place buttons work without an NLP model. Typed/voice NLP and the explicitly
 started local camera perception worker are not prerequisites for manual driving. The front
@@ -132,7 +143,7 @@ decision samples and recordings under `.runtime-proof/`.
 
 ### Graphics settings
 
-Open **Tools → Settings → Graphics** in Grand Metro City. Changes apply
+Open **Menu → Settings → Graphics** in Grand Metro City. Changes apply
 immediately to the driving view and save in this browser. **Reset to Auto**
 restores the recommended settings. The current drive, replay state and
 front-camera RGB input to the driver do not change.
@@ -146,7 +157,7 @@ front-camera RGB input to the driver do not change.
 
 Change **Render scale**, **Surface detail**, **Water reflections**, **Color**,
 **Exposure**, **Edge smoothing**, or **Lens effects** to make your own preset, and open
-**Cairo Atmosphere & Rain** and **Egyptian Soundscape Mixer** in **Tools → Settings** to switch
+**Cairo Atmosphere & Rain** and **Egyptian Soundscape Mixer** in **Menu → Settings** to switch
 time-of-day/weather profiles and mix spatial audio layers in real time.
 
 ### Egyptian Cinematic World Transformation (`cairo-golden-drive` default + `cairo-noir-rain-2am`)
@@ -170,33 +181,33 @@ ray tracing or a change to tire grip. Select **Balanced** or
 
 ### High-VRAM GPU residency, crash pooling & RAM streaming
 
-On discrete GPUs (`gpuTier: "high-vram"`, surfaced at the top of **Tools → Settings → Graphics** and via `window.sim.renderDiagnostics()` / `window.sim.fastFrameMetrics()`), the standalone launcher (`Start-YA-RAB-OSTORHA.ps1` / `python -m backend.threejs.server --open-browser`) passes `--force_high_performance_gpu` to bind WebGL2 to the dedicated adapter and activates a high-headroom memory and GPU pipeline:
+On discrete GPUs (`gpuTier: "high-vram"`, surfaced at the top of **Menu → Settings → Graphics** and via `window.sim.renderDiagnostics()` / `window.sim.fastFrameMetrics()`), the standalone launcher (`Start-YA-RAB-OSTORHA.ps1` / `python -m backend.threejs.server --open-browser`) passes `--force_high_performance_gpu` to bind WebGL2 to the dedicated adapter and activates a high-headroom memory and GPU pipeline:
 
 - **Persistent VRAM residency cache:** Grand Metro v5 street cells (`src/render/egypt-streets.js`, up to 128 cells on high-VRAM GPUs) and built city-prop sites (`src/render/city-props-view.js`, up to 512 sites) stay resident in an off-scene LRU cache instead of disposing buffers on boundary crossings, eliminating geometry rebuilds and GPU re-uploads during high-speed chases.
+- **Parallel startup shader compilation:** The City stays hidden, with its simulation held, until its final environment-mapped and skinned programs are ready, so every program compiles once. The renderer enables `KHR_parallel_shader_compile`. A build-time backport of three r158's non-blocking compile (`scripts/three-parallel-shader-compile.js`) adds a compile-only render mode that queues every program before any texture or geometry upload, so the browser links them on its worker threads instead of waiting on each one. Startup then polls readiness without blocking (`#loadingStatus` shows progress), draws every prewarm variant once, renders two hidden warm-up frames and reveals the City only after a GPU fence signals that the driver's first-draw work has drained. One-time PMREM and cube-map bakes always draw for real. `window.sim.startupDiagnostics` reports the phase, program counts and a quality fingerprint.
 - **Multi-pass shader & texture pre-warming:** Startup pre-uploads procedural textures (`renderer.initTexture`) and compiles graded display, clean sensor (`uCelSensorClean = 1`), live puddle reflection, survival siege, and instanced crash/FX shader variants upfront so mid-chase and mid-crash transitions avoid WebGL compilation stalls.
 - **Heavy crash & pileup pooling:** Deformable vehicle shells (`src/render/unified-traffic-model.js`, `src/render/player-vehicle.js`, `src/render/pursuit-view.js`), Cairo accident flashers/smoke, and instanced detached debris (`src/render/crash-effects.js`) pre-warm in VRAM/RAM, use localized impact-zone normal updates with conservative bounds, and coalesce multi-burst GPU uploads per frame while resetting pooled shells cleanly on release.
 - **Zero-GC RAM arenas & binned 10 Hz scanner:** `DirectorTimeline` (`src/core/director-timeline.js`) records into a pre-allocated 3,600-slot circular ring buffer without `shift()` or per-tick object churn; `PursuitScanner` (`src/signal_processing/pursuit-scanner.js`) pairs TypedArray SoA candidates with a 144-sector angular index; and `SpatialIndex` / `geometry.js` reuse bucket arrays and spatial road-grid lookups while preserving 100% deterministic simulation and replay parity.
 
 Run `node .\tools\verify-performance-overhaul.mjs --mode verify-cpu-and-determinism` for offline determinism and CPU/RAM arena checks, or `--mode verify-live-rtx` for the 5-scenario live WebGL2 GPU benchmark.
 
-## Player car
-
-**King Long · Microbus** is selected on a fresh City load. The alternate player
-vehicle is an original **matte, visibly faceted off-road SUV**, inspired by
-the upright boxy proportions of Jetour T2 and styled to belong beside the
-- **Parallel startup shader compilation:** The City stays hidden, with its simulation held, until its final environment-mapped and skinned programs are ready, so every program compiles once. The renderer enables `KHR_parallel_shader_compile`. A build-time backport of three r158's non-blocking compile (`scripts/three-parallel-shader-compile.js`) adds a compile-only render mode that queues every program before any texture or geometry upload, so the browser links them on its worker threads instead of waiting on each one. Startup then polls readiness without blocking (`#loadingStatus` shows progress), draws every prewarm variant once, renders two hidden warm-up frames and reveals the City only after a GPU fence signals that the driver's first-draw work has drained. One-time PMREM and cube-map bakes always draw for real. `window.sim.startupDiagnostics` reports the phase, program counts and a quality fingerprint.
-game's existing low-poly traffic. It is not a branded replica or the earlier
-reflective sports-car model. Its body, cabin and running gear are authored
-locally in `src/render/suv-model.js`; the player needs no downloaded car model.
-Historical assets and their notices remain preserved.
-
-In **Tools → Car → Player vehicle**, choose **King Long · Microbus** to drive
 Measure startup on this machine's Edge and GPU with `node tools/measure-startup.mjs --runs=3`
 (add `--profile=1` for a CPU profile, `--disable-khr=1` to hide parallel compilation). To compare
 two commits in interleaved cold-start runs, with bundle parity, timing, stall and screenshot checks,
 run `node tools/verify-startup-performance.mjs --baseline=<ref> --candidate=HEAD --pairs=3`. It writes
 `result.json` and exits nonzero when a check fails.
 
+## Player car
+
+**King Long · Microbus** is selected on a fresh City load. The alternate player
+vehicle is an original **matte, visibly faceted off-road SUV**, inspired by
+the upright boxy proportions of Jetour T2 and styled to belong beside the
+game's existing low-poly traffic. It is not a branded replica or the earlier
+reflective sports-car model. Its body, cabin and running gear are authored
+locally in `src/render/suv-model.js`; the player needs no downloaded car model.
+Historical assets and their notices remain preserved.
+
+In **Menu → Car → Player vehicle**, choose **King Long · Microbus** to drive
 the white, short-nose Egyptian-market-style microbus. Its white high roof,
 sliding passenger door, dark side windows and road wheels are procedural 3D
 geometry, not a reskin of the Jetour-inspired SUV. Each swept front headlamp
@@ -357,7 +368,7 @@ retained or reused from the earlier work and what remains engine-specific.
 
 ## One connected city
 
-The game opens directly in **Grand Metro City (`cityVersion: 5`)** with the `cairo-dense-v1` profile: **128 moving vehicles, 280 pedestrians and 122 physical curbside parked vehicles**. Parking leaves junctions, crossings and drivable gaps open. The original connected map (`~960 × 800 m`) still includes both broad avenues and **3.6–6.4 m** local streets and alleys, with the same Phone destinations. The default counts can be adjusted in **Tools → Settings**. Unprofiled v5 recordings retain their original population and parking template; older City versions are unchanged. Switch between **Behind car** and **Chasing** with **V** or the Chase camera button; **C** also cycles through the cockpit.
+The game opens directly in **Grand Metro City (`cityVersion: 5`)** with the `cairo-dense-v1` profile: **128 moving vehicles, 280 pedestrians and 122 physical curbside parked vehicles**. Parking leaves junctions, crossings and drivable gaps open. The original connected map (`~960 × 800 m`) still includes both broad avenues and **3.6–6.4 m** local streets and alleys, with the same Phone destinations. The default counts can be adjusted in **Menu → Settings**. Unprofiled v5 recordings retain their original population and parking template; older City versions are unchanged. Switch between **Behind car** and **Chasing** with **V** or the Chase camera button; **C** also cycles through the cockpit.
 
 The public City uses `cairo-flyover-v2`. On Clot Bey Avenue near the Ramses diagonal, the **Ramses Flyover** rises **2.9 m** between two open ramps. The four tire heights determine chassis support and the grade that affects acceleration and suspension. The concrete entrance edges and sides are real collision surfaces in regular driving and Chase; the adjacent lower junction stays open on its own pavement. Other sloping streets are still terrain, not decorative walls. Saved v5 drives with `cairo-surfaces-v1` or no terrain profile retain their original behavior.
 
@@ -403,7 +414,7 @@ green cross-platform acceptance result. The standalone game does not require
 that native harness.
 See the [25-frame live City gallery](docs/screenshots/smart-city-escape/README.md).
 
-Use **Tools → Experiments → Arcade chase → Start pursuit** to start the original arcade variant on the
+Use **Menu → Experiments → Arcade chase → Start pursuit** to start the original arcade variant on the
 street you are already on. The same city, original SUV and civilian actors
 keep running. Two cruisers open the chase, then backup joins from available
 streets, including heavier vans. Patrol collisions produce wrecks. The raised
@@ -444,13 +455,13 @@ available from that heading, choose a destination again.
 See the [PAKO Forever / GTA V comparison and implementation checklist](docs/CITY_PURSUIT_REVIEW.md)
 for the decisions behind this mode.
 
-Under **Tools → Experiments**, **GTA Chase** is a separate manual variant on the same City streets.
+Under **Menu → Experiments**, **GTA Chase** is a separate manual variant on the same City streets.
 Select the opening wanted level (1–5); use **W / S** for throttle or reverse,
 **A / D** to steer, and **Space** to brake. Impacts can shove or damage cars
 without ending the chase on the first hit. Higher heat brings faster units,
 heavy vans, and temporary roadblocks. End the chase without resetting traffic.
 
-Under **Tools → Experiments**, **Metro Dispatch** is the original manual ruleset on those same
+Under **Menu → Experiments**, **Metro Dispatch** is the original manual ruleset on those same
 streets. Police share reports while your SUV is inside a surveillance zone.
 Outside coverage they need a sighting to update your position; the HUD shows
 the current tracking state and Chase diagnostics lists the active zones. Losing

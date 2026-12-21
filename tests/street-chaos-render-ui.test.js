@@ -295,7 +295,10 @@ test("Cairo active layout separates status and mode highlights", () => {
   const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
   assert.match(html, /id="chaosNotice"[^>]*role="status"[^>]*aria-live="polite"/);
   assert.match(main, /classList\.toggle\("cairo-active", Boolean\(cairoState\?\.active\)\)/);
-  assert.match(css, /body\.cairo-active #loadingStatus\s*\{\s*top:\s*150px/);
+  // Mode strips and the status caption share one top stack, so the Cairo strip can never cover the status.
+  const stack = html.match(/<div id="hudTopStack"[\s\S]*?id="loadingStatus"/);
+  assert.ok(stack && stack[0].includes('id="chaosBar"'), "chaosBar precedes loadingStatus inside #hudTopStack");
+  assert.match(css, /\.hud-top-stack\s*\{[^}]*flex-direction:\s*column/s);
   assert.match(css, /@media \(max-width: 660px\)[\s\S]*body\.cairo-active #loadingStatus\s*\{\s*display:\s*none/);
   assert.match(css, /#cairoChaosBtn\[aria-expanded="true"\]/);
   assert.match(css, /body\.cairo-active #pakoBtn/);

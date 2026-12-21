@@ -74,6 +74,8 @@ import {
   EMERGENCY_INTELLIGENCE_VERSION,
   buildEmergencyGruNetworkFrame,
   getLiveEmergencyDiagnostics,
+  getLiveEmergencyRoadHeading,
+  getLiveEmergencyScenarioId,
   getLiveParallelFuturesFeed,
   getLiveParallelFuturesMajorSerial,
   isEmergencyScenarioId,
@@ -87,9 +89,21 @@ import { createParallelFuturesDirector } from "./render/parallel-futures-directo
 import { createParallelFuturesView } from "./render/parallel-futures-view.js";
 import { createParallelFuturesAudio } from "./ui/parallel-futures-audio.js";
 import { mountParallelFuturesHud } from "./ui/parallel-futures-hud.js";
+import {
+  deriveUiContext, describeMode, emergencyOutcomeLabel, emergencyStateLabel, humanizeIdentifier, mountHudShell,
+} from "./ui/hud-shell.js";
 import { validatePlanningTrace } from "./reinforcement/parallel-futures-contracts.js";
 import { loadFuturesPrior } from "./reinforcement/parallel-futures-learning.js";
 import { mountGraphicsSettings } from "./ui/graphics-settings.js";
+import { mountScenarioLightingPanel } from "./ui/scenario-lighting-panel.js";
+import {
+  SCENARIO_LIGHTING_FIELDS,
+  SCENARIO_LIGHTING_STORAGE_KEY,
+  buildScenarioLightingCandidate,
+  hasScenarioLighting,
+  sanitizeScenarioLighting,
+  scenarioLightingDefaults,
+} from "./render/scenario-lighting.js";
 import { bodyOnRoad, distance, isDiagonalRoad } from "./core/geometry.js";
 import { mountVehiclePanel } from "./ui/vehicle-panel.js";
 import { mountVisionPanel } from "./ui/vision-panel.js";
@@ -264,6 +278,8 @@ let lastBannerHidden = true;
 let lastBannerTag = "";
 let lastBannerTitle = "";
 let lastBannerProgressPct = -1;
+// Context-aware HUD shell (presentation only); mounted once every panel exists.
+let hudShell = null, pfCinematicShown = false;
 
 function syncSurviveIntroBanner(introState) {
   const banner = $("surviveIntroBanner");
@@ -273,12 +289,14 @@ function syncSurviveIntroBanner(introState) {
       banner.hidden = true;
       lastBannerHidden = true;
       lastBannerProgressPct = -1;
+      syncHudShell();
     }
     return;
   }
   if (lastBannerHidden || banner.hidden) {
     banner.hidden = false;
     lastBannerHidden = false;
+    syncHudShell();
   }
   const tagEl = $("surviveIntroTag");
   if (tagEl && introState.bannerTag && introState.bannerTag !== lastBannerTag) {
@@ -361,6 +379,43 @@ let weatherRainOverride = null;
 let weatherWetnessOverride = null;
 applyDriveCandidateToShaderUniforms(getDriveCandidate(activeVisualCandidateId));
 
+// Scenario lighting re-lights the daylight profile only while its live City scenario runs.
+let scenarioLightingTarget = null;
+let scenarioLightingRoadHeading = 0;
+let scenarioLightingView = null;
+let scenarioLightingRevision = 0;
+let scenarioLightingAppliedRevision = 0;
+const scenarioLightingSaved = readSavedScenarioLighting();
+function readSavedScenarioLighting() {
+  try {
+    const raw = JSON.parse(window.localStorage?.getItem(SCENARIO_LIGHTING_STORAGE_KEY) ?? "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+function scenarioLightingFor(scenarioId) {
+  return sanitizeScenarioLighting(scenarioId, scenarioLightingSaved[scenarioId]);
+}
+function activeScenarioLighting() {
+  return scenarioLightingTarget ? scenarioLightingFor(scenarioLightingTarget) : null;
+}
+function scenarioExposureScale() {
+  const settings = activeScenarioLighting();
+  return settings && isDaylightCandidate() ? settings.exposure / 100 : 1;
+}
+function updateScenarioLighting(scenarioId, next) {
+  if (!hasScenarioLighting(scenarioId)) return null;
+  const settings = next ? sanitizeScenarioLighting(scenarioId, next) : scenarioLightingDefaults(scenarioId);
+  if (next) scenarioLightingSaved[scenarioId] = settings;
+  else delete scenarioLightingSaved[scenarioId];
+  try {
+    window.localStorage?.setItem(SCENARIO_LIGHTING_STORAGE_KEY, JSON.stringify(scenarioLightingSaved));
+  } catch {}
+  scenarioLightingRevision++;
+  return settings;
+}
+
 function isDaylightCandidate(cand = getDriveCandidate(activeVisualCandidateId)) {
   return !cand?.isNight && (cand?.nightWeight ?? 0) < 0.25;
 }
@@ -402,7 +457,7 @@ function syncAtmosphereControlsUi(cand = getDriveCandidate(activeVisualCandidate
   if (dayBtn) {
     const inDaylight = isDaylightCandidate(cand);
     dayBtn.setAttribute("aria-pressed", String(inDaylight));
-    dayBtn.textContent = "☀ Daylight";
+    dayBtn.textContent = "Daylight";
     dayBtn.title = inDaylight
       ? "Daylight Mode active — click or press L for 2 AM Rain"
       : "Switch to Cairo Daylight Mode (L)";
@@ -426,7 +481,7 @@ function applyVisualCandidate(id = activeVisualCandidateId, { preserveWeatherOve
     } catch {}
   }
   applyDriveCandidateToShaderUniforms(cand);
-  view?.applyVisualCandidate?.(cand.id);
+  view?.applyVisualCandidate?.(buildScenarioLightingCandidate(cand, activeScenarioLighting(), scenarioLightingRoadHeading));
   const colorMode = typeof graphics !== "undefined" ? (graphics?.value?.color ?? "cinematic") : "cinematic";
   if (colorMode === "cinematic") {
     cinematicPost?.setGrade?.(cand.grade);
@@ -478,7 +533,9 @@ let view,
   paused = false,
   cameraMode = "chase",
   chaseCameraStyle = "follow",
-  showCamera = true,
+  // The front-camera picture-in-picture is on demand (Show camera / Car's view); hiding it never changes
+  // vision sampling for the front sensor, which is driven by the detector and inspection panels.
+  showCamera = false,
   lastInput = "",
   lastTime = performance.now(),
   lastUI = 0,
@@ -613,6 +670,7 @@ function updatePreview() {
   if (label.hidden === visible) label.hidden = !visible;
   const button = $("cameraBtn"), title = visible ? "Hide camera" : "Show camera";
   if (button.textContent !== title) button.textContent = title;
+  if (button.getAttribute("aria-pressed") !== String(visible)) button.setAttribute("aria-pressed", String(visible));
   const overlay = visible && sensorCamera === "front";
   if (overlay !== overlayPreview) {
     perceptionOverlay.setVisible(overlay);
@@ -1044,8 +1102,8 @@ function activate(next) {
   const settingsButton = $("settingsBtn");
   labButton.textContent = isCity(next) ? "Lab" : next === SURVIVE_PREVIEW ? "Back to Lab" : "Return to city";
   if (isCity(next)) {
-    $("cityToolItems").insertBefore(labButton, $("inspectorBtn"));
-    $("cityToolItems").append(settingsButton);
+    $("menuGroupStudio").append(labButton);
+    $("menuGroupSettings").append(settingsButton);
   } else {
     $("cityTools").before(labButton, settingsButton);
   }
@@ -2034,18 +2092,18 @@ phone = mountPhone({
   getPlaces: placesForWorld,
 });
 vehiclePanel = mountVehiclePanel({
-  toolbar: $("cityToolItems"),
+  toolbar: $("menuGroupStudio"),
   onAction: carAction,
 });
 document.querySelector('[data-car-view="running-gear"]')?.setAttribute("data-car-action", "running-gear");
 $("carImpactBayBtn")?.setAttribute("data-car-action", "impact-bay");
 $("carReturnBtn")?.setAttribute("data-car-action", "return-city");
 visionPanel = mountVisionPanel({
-  toolbar: $("cityToolItems"),
+  toolbar: $("menuGroupStudio"),
   onAction: visionAction,
 });
 cameraScreen = mountCameraScreen({
-  navigation: $("cityToolItems"),
+  navigation: $("menuGroupStudio"),
   onAction: cameraAction,
   onVisibilityChange: (visible) => {
     cameraScreenVisible = visible;
@@ -2062,7 +2120,7 @@ cameraScreen = mountCameraScreen({
   },
 });
 peoplePanel = mountPeoplePanel({
-  navigation: $("cityToolItems"),
+  navigation: $("menuGroupStudio"),
   onAction: peopleAction,
   onClose: () => {
     if (focusedPersonId) setCarView("chase");
@@ -2151,6 +2209,10 @@ directorPanel = mountDirectorPanel({
     updateUI();
   },
 });
+hudShell = mountHudShell({
+  onStudioTarget: (id) => $(id)?.click(),
+  onStudioClose: closeStudioPanels,
+});
 {
   let mainOrbitPointerId = null;
   let mainOrbitMoved = false;
@@ -2224,6 +2286,67 @@ function closeRightSidePanels(keep) {
   }
   if (keep !== "vision") visionPanel?.close();
 }
+/** The existing toggle whose AI Studio section is open (drives the section rail), or null. */
+function studioSection() {
+  if (directorPanel?.open) return "directorViewBtn";
+  if (neuralNetPanel?.open) return "neuralNetBtn";
+  if (cityPerception?.open) return "driveSenseBtn";
+  if ($("inspectorPanel") && !$("inspectorPanel").hidden) return "inspectorBtn";
+  if (streetPursuitOpen && !pakoPanelOpen) return "streetPursuitBtn";
+  return null;
+}
+function studioOpen(section = studioSection()) {
+  const shown = (id) => Boolean($(id) && !$(id).hidden);
+  return Boolean(section || cameraScreenVisible || shown("carPanel") || shown("peoplePanel") || shown("visionPanel"));
+}
+/** Presentation context only: which surfaces are emphasised. Never touches simulation, control or sensors. */
+function syncHudShell(emergencyDiag) {
+  if (!hudShell) return;
+  const section = studioSection();
+  hudShell.setStudioActive(section);
+  hudShell.setContext(deriveUiContext({
+    cinematic: pfCinematicShown || surviveIntroDirector.active,
+    studio: studioOpen(section),
+  }));
+  if (emergencyDiag === undefined) return;
+  const cairoState = world.streetChaos?.active ? world.streetChaos : null;
+  hudShell.setMode(describeMode({
+    environment,
+    pursuing: isPursuing(),
+    survive: Boolean(world.pursuit?.survive),
+    crazy: Boolean(world.pursuit?.crazy),
+    packLab: Boolean(world.pursuit?.packLab),
+    cairo: Boolean(cairoState),
+    auto: cairoState ? cairoState.driverMode !== "manual" : world.mode === "auto",
+    rlActive: world.pursuit?.frozenDriver?.status === "active",
+    emergency: emergencyDiag?.active ? emergencyDiag.fsmState : null,
+    paused,
+  }));
+}
+function syncParallelFuturesCinematic() {
+  const shown = pfHud.visible && $("pfHud").dataset.mode !== "compact";
+  if (shown === pfCinematicShown) return;
+  pfCinematicShown = shown;
+  syncHudShell();
+}
+function closeStudioPanels() {
+  directorPanel?.show(false);
+  neuralNetPanel?.show(false);
+  cityPerception?.show(false);
+  cameraScreen?.close();
+  vehiclePanel?.close();
+  peoplePanel?.close();
+  visionPanel?.close();
+  if ($("inspectorPanel")) {
+    $("inspectorPanel").hidden = true;
+    $("inspectorBtn")?.setAttribute("aria-expanded", "false");
+  }
+  if (streetPursuitOpen && !pakoPanelOpen) {
+    streetPursuitOpen = false;
+    updatePursuitNavigation();
+  }
+  updateUI();
+}
 $("carToggleBtn")?.addEventListener("click", () => {
   if (!$("carPanel")?.hidden) {
     neuralNetPanel?.show(false);
@@ -2284,6 +2407,11 @@ for (const [id, control] of [["pursuitTouchLeft", "ArrowLeft"], ["pursuitTouchRi
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
     button.addEventListener(type, event => touchPursuit.delete(event.pointerId));
 }
+// These entry points were top-level toolbar buttons before the menu consolidation; opening them from the menu
+// keeps their original behaviour (they do not close Car's view or the neural network panel).
+const PRIMARY_MODE_BUTTON_IDS = new Set([
+  "phoneToggleBtn", "selfDrivingBtn", "pakoBtn", "cairoChaosBtn", "driveSenseBtn", "neuralNetBtn", "directorViewBtn",
+]);
 document.querySelector(".topbar nav").addEventListener("click", (event) => {
   const btn = event.target.closest("button");
   const id = btn?.id;
@@ -2292,7 +2420,7 @@ document.querySelector(".topbar nav").addEventListener("click", (event) => {
   if (isAtmoControl) return;
   if (id && id !== "cameraScreenToggleBtn") cameraScreen.close();
   if (id && id !== "peopleToggleBtn") peoplePanel.close();
-  if (id && $("cityToolItems").contains(event.target)) {
+  if (id && !PRIMARY_MODE_BUTTON_IDS.has(id) && $("cityToolItems").contains(event.target)) {
     cityPerception.show(false);
     neuralNetPanel?.show(false);
   }
@@ -2413,6 +2541,7 @@ addEventListener("keydown", (event) => {
   if (event.code === "KeyE") usePursuitPower();
   if (event.code === "KeyG" && environment === "metro") {
     if (isPursuing()) pursuitPanel.triggerSpawnCrowdAhead({ count: 20 });
+    else if (getLiveEmergencyScenarioId(world)) triggerEmergencyCrowd();
     else spawnChaseCrowdAhead(20);
   }
   if (event.code === "KeyR" && world.pursuit?.survival && !isPursuing() && streetPursuitOpen &&
@@ -4405,6 +4534,7 @@ function updateUI() {
   if (pursuitPreview && pursuitPreview.run !== activeCinematic()) pursuitPreview = null;
   updatePreview();
   setText($("pauseBtn"), paused ? "Resume" : "Pause");
+  setAttr($("pauseBtn"), "aria-pressed", String(paused));
   cairoChaosHud?.update(cairoState ? {
     ...cairoState,
     egoSpeedMps: world.player.speed,
@@ -4533,7 +4663,8 @@ function updateUI() {
     checkpointAvailable: Boolean(dispatchCheckpoint),
     decisionEnsemble: tacticalDecisionEnsemble,
   });
-  updateEmergencyHud();
+  const emergencyDiag = updateEmergencyHud();
+  syncHudShell(emergencyDiag);
   updateNeuralNetworkPanel();
   vehiclePanel?.update({
     world,
@@ -5082,37 +5213,109 @@ async function loadDefaultEmergencyModels() {
 
 function updateEmergencyHud() {
   const hud = $("emergencyHudBar");
-  if (!hud) return;
+  if (!hud) return null;
   const diag = getLiveEmergencyDiagnostics(world);
   if (!diag?.active) {
     setHidden(hud, true);
-    return;
+    return diag ?? null;
   }
   setHidden(hud, false);
   const titleEl = $("emergencyHudTitle");
   const stateEl = $("emergencyHudState");
   const authEl = $("emergencyHudAuthority");
   const stratEl = $("emergencyHudStrategy");
+  const outcomeEl = $("emergencyHudOutcome");
   const sysSel = $("emergencyBaselineSelect");
   setText(titleEl, `${diag.title} · ${diag.titleAr}`);
   if (stateEl) {
-    setText(stateEl, diag.fsmState);
+    // Human-readable label for play; the original FSM identifier stays in data-state, the tooltip and the trace.
+    setText(stateEl, emergencyStateLabel(diag.fsmState));
     setAttr(stateEl, "data-state", diag.fsmState);
+    setAttr(stateEl, "title", diag.fsmState);
   }
   setText(authEl, `AI ${Math.round((diag.authority ?? 0) * 100)}%`);
+  if (outcomeEl) {
+    const outcome = diag.pedestrianContacts > 0
+      ? { text: `Pedestrian contact (${diag.pedestrianContacts})`, tone: "danger" }
+      : emergencyOutcomeLabel(diag.outcome);
+    setText(outcomeEl, outcome.text);
+    setAttr(outcomeEl, "data-tone", outcome.tone);
+  }
+  syncEmergencyCrowdButton();
   if (stratEl) {
-    const outTag = diag.outcome
+    const outTag = diag.pedestrianContacts > 0
+      ? "Pedestrian contact!"
+      : diag.outcome
       ? diag.outcome.collisionFree
         ? "Safe"
         : diag.outcome.chainReactionTriggered
           ? "Chain Reaction!"
           : "Contact!"
       : "Live";
-    setText(stratEl, `${diag.selectedStrategyId} · Replans ${diag.replanCount} · ${outTag}`);
+    setText(stratEl, `${humanizeIdentifier(diag.selectedStrategyId)} (${diag.selectedStrategyId}) · Replans ${diag.replanCount} · ${outTag}`);
   }
   if (sysSel && sysSel.value !== diag.systemId) {
     sysSel.value = diag.systemId;
   }
+  return diag;
+}
+
+const EMERGENCY_CROWD_LABEL = "+20 Pedestrians Ahead";
+let emergencyCrowdFlash = null;
+let emergencyCrowdFlashTimer = null;
+function syncEmergencyCrowdButton() {
+  const btn = $("emergencyCrowdBtn");
+  if (!btn) return;
+  const count = world?.crowdAheadCount ?? 0;
+  setText(btn, emergencyCrowdFlash?.text ?? (count > 0 ? `${EMERGENCY_CROWD_LABEL} (${count})` : EMERGENCY_CROWD_LABEL));
+  if (emergencyCrowdFlash?.spawned) btn.dataset.justSpawned = "true";
+  else delete btn.dataset.justSpawned;
+}
+/** Adds 20 walking City pedestrians ahead of the car during a live emergency scenario. */
+function triggerEmergencyCrowd() {
+  const result = spawnChaseCrowdAhead(20);
+  const spawned = result?.spawned ?? 0;
+  emergencyCrowdFlash = { text: spawned > 0 ? `${spawned} Walking Ahead!` : "No Open Road Ahead", spawned: spawned > 0 };
+  clearTimeout(emergencyCrowdFlashTimer);
+  emergencyCrowdFlashTimer = setTimeout(() => {
+    emergencyCrowdFlash = null;
+    syncEmergencyCrowdButton();
+  }, 1600);
+  syncEmergencyCrowdButton();
+  return result;
+}
+$("emergencyCrowdBtn")?.addEventListener("click", () => triggerEmergencyCrowd());
+
+const scenarioLightingPanel = mountScenarioLightingPanel(document, {
+  fields: SCENARIO_LIGHTING_FIELDS,
+  onInput(key, value) {
+    if (!scenarioLightingTarget) return;
+    updateScenarioLighting(scenarioLightingTarget, { ...scenarioLightingFor(scenarioLightingTarget), [key]: value });
+  },
+  onReset() {
+    if (!scenarioLightingTarget) return;
+    scenarioLightingPanel.sync(updateScenarioLighting(scenarioLightingTarget, null));
+  },
+});
+
+/** Applies or removes the scenario lighting when the live scenario or its settings change. */
+function syncScenarioLighting() {
+  const scenarioId = hasMetroGraphics(world) ? getLiveEmergencyScenarioId(world) : null;
+  const target = hasScenarioLighting(scenarioId) ? scenarioId : null;
+  const roadHeading = target ? getLiveEmergencyRoadHeading(world) ?? 0 : 0;
+  if (target === scenarioLightingTarget &&
+      (!target || (view === scenarioLightingView && roadHeading === scenarioLightingRoadHeading &&
+        scenarioLightingAppliedRevision === scenarioLightingRevision))) {
+    return;
+  }
+  const entering = target !== scenarioLightingTarget;
+  scenarioLightingTarget = target;
+  scenarioLightingRoadHeading = roadHeading;
+  scenarioLightingView = view;
+  scenarioLightingAppliedRevision = scenarioLightingRevision;
+  applyVisualCandidate(activeVisualCandidateId, { preserveWeatherOverrides: true });
+  markShadowMapDirty();
+  if (entering) scenarioLightingPanel.sync(activeScenarioLighting());
 }
 
 if ($("emergencyReplayBtn")) {
@@ -5485,6 +5688,7 @@ function renderParallelFuturesOverlay(nowMs, playerObj) {
   const trace = frame?.active ? pfDirector.currentTrace() : null;
   pfLastFrame = frame;
   pfHud.update({ frame, trace, replay: frame?.mode === "replay" });
+  syncParallelFuturesCinematic();
   if (!trace || !frame?.active || pfMode === "off" && frame.mode !== "replay") {
     clearParallelFuturesView();
     return;
@@ -6264,6 +6468,7 @@ function frame(time) {
   }
   const simVisualTimeS = time * 0.001 - pfTimeOffsetS;
   updateCelShaderTime(simVisualTimeS);
+  syncScenarioLighting();
   view.updateNoirEnvironment?.({
     camera,
     cameraMode,
@@ -6468,7 +6673,8 @@ function frame(time) {
         metroReflections.clear();
       }
       view.metroMaterialDetail?.setEnabled(settings.detail === "fine");
-      renderer.toneMappingExposure = baseExposure * settings.exposure / 100;
+      const scenarioExposure = scenarioExposureScale();
+      renderer.toneMappingExposure = baseExposure * settings.exposure / 100 * scenarioExposure;
       pursuitRecoveryView.group.visible = pursuitRecoveryView.update(
         view.scene, recoveryCue, world.player, view.sampleRoadElevationAt ?? world.terrainElevationAt);
       const emgLiveDiag = getLiveEmergencyDiagnostics(world);
@@ -6492,7 +6698,7 @@ function frame(time) {
       postState.timeS = time * 0.001;
       postState.reducedMotion = Boolean(reducedMotion?.matches);
       postState.color = settings.color;
-      postState.exposureScale = settings.exposure / 100;
+      postState.exposureScale = settings.exposure / 100 * scenarioExposure;
       postState.celMode = true;
       postState.outlineStrength = 0;
       postState.lensEffects = settings.lensEffects;
@@ -6550,6 +6756,7 @@ function frame(time) {
     pfLastFrame = null;
     clearParallelFuturesView();
     pfHud.update({});
+    syncParallelFuturesCinematic();
   }
   if (pfRecorder && pfRecorder.frames.length < pfRecorder.maxFrames) {
     pfRecorder.frames.push({
@@ -7059,6 +7266,29 @@ window.sim = {
     listDriveCandidates().map((c) => ({ id: c.id, label: c.label, shortLabel: c.shortLabel })),
   getVisualCandidate: () => activeVisualCandidateId,
   setVisualCandidate: (id) => applyVisualCandidate(id),
+  scenarioLighting: {
+    diagnostics: () => ({
+      activeScenarioId: scenarioLightingTarget,
+      roadHeading: scenarioLightingTarget ? scenarioLightingRoadHeading : null,
+      settings: activeScenarioLighting(),
+      exposureScale: scenarioExposureScale(),
+      panelVisible: $("emergencyLightingOptions") ? !$("emergencyLightingOptions").hidden : false,
+      atmosphere: view?.atmosphereDiagnostics?.() ?? null,
+      sunOffset: view?.sunOffset ? [view.sunOffset.x, view.sunOffset.y, view.sunOffset.z] : null,
+      sunColorHex: view?.sun?.color?.getHex?.() ?? null,
+    }),
+    defaults: (scenarioId) => scenarioLightingDefaults(scenarioId),
+    set: (scenarioId, partial = {}) => {
+      const next = updateScenarioLighting(scenarioId, { ...scenarioLightingFor(scenarioId), ...partial });
+      if (scenarioId === scenarioLightingTarget) scenarioLightingPanel.sync(next);
+      return next;
+    },
+    reset: (scenarioId) => {
+      const next = updateScenarioLighting(scenarioId, null);
+      if (scenarioId === scenarioLightingTarget) scenarioLightingPanel.sync(next);
+      return next;
+    },
+  },
   driveVisualDiagnostics: () => ({
     styleId: DRIVE_STYLE_ID,
     activeCandidate: activeVisualCandidateId,

@@ -1,29 +1,45 @@
+/* People inspector: world-reference facts about the selected game human. Right-anchored like the other studio
+   panels; colours, type scale and spacing come from the shared --hud-* tokens, and the shell publishes
+   --hud-panel-top / --hud-studio-top so the panel clears the top bar, mode strips and the AI Studio rail. */
 .people-panel {
+  --people-amber-line: color-mix(in srgb, var(--hud-amber) 55%, transparent);
+  --people-blue-line: color-mix(in srgb, var(--hud-blue) 42%, transparent);
+  --people-red-line: color-mix(in srgb, var(--hud-red) 55%, transparent);
+  --people-dot: var(--hud-text-3);
   position: fixed;
-  z-index: 8;
-  top: 74px;
-  right: 16px;
-  width: min(312px, calc(100vw - 28px));
-  max-height: calc(100vh - 238px);
-  max-height: calc(100dvh - 238px);
-  overflow: auto;
+  z-index: 6;
+  top: var(--hud-panel-top, 72px);
+  right: var(--hud-edge);
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap-3);
+  width: min(400px, calc(100vw - 2 * var(--hud-edge)));
+  max-height: calc(100vh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  max-height: calc(100dvh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  padding: 0 var(--hud-gap-4) var(--hud-gap-4);
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 13px 14px;
-  color: #f6efe2;
-  background-color: #181614;
-  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-top: 2px solid #eba438;
-  border-radius: 6px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 230, 0.08),
-    0 3px 0 #0d0b0a,
-    0 12px 26px rgba(8, 7, 6, 0.56);
-  font: 12px/1.45 var(--font-ui, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  scrollbar-width: thin;
+  scrollbar-color: var(--hud-line-strong) transparent;
+  color: var(--hud-text);
+  background: var(--hud-surface-strong);
+  background: color-mix(in srgb, var(--hud-surface-solid) 94%, transparent);
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius-l);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: var(--hud-blur);
+  backdrop-filter: var(--hud-blur);
+  font-family: var(--hud-font);
+  font-size: 12.5px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
   text-shadow: none;
-  scrollbar-width: thin;
-  scrollbar-color: #6b6154 #11100e;
+  animation: peoplePanelIn var(--hud-med) var(--hud-ease);
+}
+.people-panel:lang(ar),
+[dir="rtl"] .people-panel {
+  font-family: var(--hud-font-ar);
 }
 .people-panel,
 .people-panel * {
@@ -31,177 +47,336 @@
 }
 .people-panel[hidden],
 .people-panel [hidden] {
+  display: none !important;
+}
+.people-panel > * {
+  flex: none;
+  min-width: 0;
+}
+.people-panel :is(p, dl, dd, h2) {
+  margin: 0;
+}
+.people-panel p:empty {
   display: none;
 }
-.people-panel ::selection {
-  color: #181410;
-  background-color: #eba438;
-}
+
+/* Title bar stays reachable while the panel scrolls. */
 .people-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--hud-gap-3);
+  margin: 0 calc(-1 * var(--hud-gap-4));
+  padding: var(--hud-gap-3) var(--hud-gap-4);
+  background: var(--hud-surface-solid);
+  border-bottom: 1px solid var(--hud-line);
 }
 .people-panel h2 {
-  margin: 0;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 17.5px;
-  font-weight: 800;
-  font-style: italic;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
+  font: 650 16px/1.25 var(--hud-font-display);
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: none;
+  color: var(--hud-text);
 }
+
+/* Controls */
 .people-panel button,
 .people-panel select {
-  min-height: 31px;
-  padding: 5px 8px;
-  color: #f6efe2;
-  background-color: #282420;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-radius: 5px;
-  box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.06);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-}
-.people-panel select {
-  padding-right: 24px;
+  min-height: 32px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius-s);
+  box-shadow: none;
+  color: var(--hud-text);
+  font: 600 12.5px/1.25 var(--hud-font);
+  letter-spacing: 0;
+  text-transform: none;
+  transition:
+    background-color var(--hud-fast) var(--hud-ease),
+    border-color var(--hud-fast) var(--hud-ease),
+    color var(--hud-fast) var(--hud-ease);
 }
 .people-panel button {
-  cursor: pointer;
-  text-transform: uppercase;
+  padding: 6px var(--hud-gap-3);
+  background: var(--hud-raised);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
-.people-panel button:not(:disabled):hover,
-.people-panel select:not(:disabled):hover {
-  background-color: #332e28;
-  border-color: rgba(216, 202, 178, 0.48);
+.people-panel button:not(:disabled):hover {
+  background: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
 }
 .people-panel button:not(:disabled):active {
-  background-color: #e05528;
-  color: #16110d;
-}
-.people-panel button:focus-visible,
-.people-panel select:focus-visible,
-.people-panel summary:focus-visible {
-  outline: 2px solid #eba438;
-  outline-offset: 2px;
+  background: var(--hud-pressed);
+  box-shadow: none;
+  transform: none;
 }
 .people-panel button:disabled,
 .people-panel select:disabled {
-  color: #8c806d;
-  background-color: #161412;
-  box-shadow: none;
-  border-color: rgba(216, 202, 178, 0.14);
+  background-color: transparent;
+  border-color: var(--hud-line);
+  color: var(--hud-text-3);
   cursor: not-allowed;
 }
-.people-panel option {
-  color: #f6efe2;
-  background-color: #282420;
+.people-panel button:disabled {
+  background-image: none;
 }
-#peopleCloseBtn {
-  min-height: 27px;
-  padding: 3px 8px;
-  color: #bcae98;
-  font-size: 11px;
-}
-.people-boundary {
-  margin: 6px 0;
-  color: #f5bf64;
-  font-weight: 700;
-}
-.people-note,
-.people-help {
-  margin: 5px 0 10px;
-  color: #bcae98;
-  font-size: 11.5px;
-}
-.people-status {
-  margin: 9px 0;
-  color: #ede4d3;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.people-select {
-  display: grid;
-  gap: 3px;
-  margin: 8px 0;
-  color: #bcae98;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-.people-select select {
+.people-panel select {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
   min-width: 0;
+  padding: 5px 30px 5px 10px;
+  background-color: var(--hud-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23b6bbc2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+[dir="rtl"] .people-panel select {
+  padding: 5px 10px 5px 30px;
+  background-position: left 10px center;
+}
+.people-panel select:not(:disabled):hover {
+  background-color: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+}
+.people-panel option {
+  color: var(--hud-text);
+  background-color: var(--hud-surface-solid);
+}
+.people-panel :is(button, select, input, summary):focus-visible {
+  outline: 2px solid var(--hud-amber);
+  outline-offset: 2px;
+}
+.people-panel-head button {
+  min-height: 28px;
+  padding: 3px var(--hud-gap-3);
+  background: transparent;
+  border-color: transparent;
+  color: var(--hud-text-2);
+  font-weight: 500;
+}
+.people-panel-head button:not(:disabled):hover {
+  background: var(--hud-raised);
+  border-color: var(--hud-line);
+  color: var(--hud-text);
+}
+
+/* Reference boundary: an honest label, not a warning. */
+.people-boundary {
+  --people-dot: var(--hud-blue);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  background: color-mix(in srgb, var(--hud-blue) 12%, transparent);
+  border: 1px solid var(--people-blue-line);
+  border-radius: var(--hud-radius-m);
+  color: var(--hud-text);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.people-boundary::before,
+.people-error::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--people-dot);
+  transform: translateY(-1px);
+}
+
+/* Copy */
+.people-note,
+.people-help {
+  color: var(--hud-text-2);
   font-size: 12px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.people-help {
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
+}
+.people-status {
+  color: var(--hud-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.people-boundary + .people-note {
+  margin-top: calc(-1 * var(--hud-gap-1));
+}
+
+/* Person and motion pickers */
+.people-select {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--hud-text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .people-view-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin: 7px 0 11px;
+  gap: var(--hud-gap-2);
 }
+.people-select + .people-note {
+  margin-top: calc(-1 * var(--hud-gap-1));
+}
+
+/* World readings */
 .people-readings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 6px 8px;
-  margin: 10px 0;
-  padding: 8px 9px;
-  background-color: #11100e;
-  border: 1px solid rgba(216, 202, 178, 0.18);
-  border-radius: 5px;
-  font-size: 11.5px;
+  grid-template-columns: minmax(104px, 40%) minmax(0, 1fr);
+  column-gap: var(--hud-gap-3);
+  padding: 2px var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+}
+.people-readings dt,
+.people-readings dd {
+  padding: 7px 0;
+}
+.people-readings > :nth-child(n + 3) {
+  border-top: 1px solid var(--hud-line);
 }
 .people-readings dt {
-  color: #bcae98;
+  color: var(--hud-text-2);
 }
 .people-readings dd {
-  margin: 0;
-  color: #f6efe2;
-  font-weight: 700;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+  color: var(--hud-text);
+  font-weight: 600;
   overflow-wrap: anywhere;
+}
+#peopleActor,
+#peoplePosition {
+  font-family: var(--hud-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Body dimensions */
+.people-body {
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
 }
 .people-body summary {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-gap-2);
   min-height: 28px;
-  color: #f5bf64;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  color: var(--hud-text);
   cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  list-style: none;
+}
+.people-body summary::-webkit-details-marker {
+  display: none;
+}
+.people-body summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--hud-text-2);
+  border-bottom: 1.5px solid var(--hud-text-2);
+  transform: rotate(-45deg);
+  transition: transform var(--hud-fast) var(--hud-ease);
+}
+.people-body[open] > summary::before {
+  transform: rotate(45deg);
 }
 .people-body .people-readings {
-  margin-top: 4px;
+  margin-top: var(--hud-gap-2);
 }
 .people-error {
-  margin: 8px 0;
-  padding: 6px 9px;
-  background-color: #291311;
-  border: 1px solid rgba(217, 59, 46, 0.58);
-  border-radius: 4px;
-  color: #ffd4cc;
+  --people-dot: var(--hud-red);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  background: var(--hud-red-soft);
+  border: 1px solid var(--people-red-line);
+  border-radius: var(--hud-radius-m);
+  color: var(--hud-text);
+  font-size: 12px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.people-help {
-  margin-bottom: 0;
-  padding-top: 8px;
-  border-top: 1px solid rgba(216, 202, 178, 0.18);
+
+/* The toolbar toggle keeps the shell's own active style; this only guarantees a restrained fallback. */
+:where(#peopleToggleBtn)[aria-expanded="true"] {
+  background: var(--hud-amber-soft);
+  border-color: var(--hud-amber);
+  color: var(--hud-text);
 }
-@media (max-width: 1000px) {
+
+@keyframes peoplePanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 641px) {
+  body[data-ui-context="studio"] .people-panel {
+    top: var(--hud-studio-top, 120px);
+    max-height: calc(100vh - var(--hud-studio-top, 120px) - var(--hud-edge));
+    max-height: calc(100dvh - var(--hud-studio-top, 120px) - var(--hud-edge));
+  }
+}
+
+/* Narrow screens: a bottom sheet that never covers the top bar. */
+@media (max-width: 640px) {
   .people-panel {
-    top: 104px;
-    right: 12px;
-    width: min(296px, calc(100vw - 24px));
-    max-height: calc(100vh - 238px);
-    max-height: calc(100dvh - 238px);
-    padding: 11px 12px;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: min(72vh, calc(100vh - var(--hud-studio-top, 120px)));
+    max-height: min(72dvh, calc(100dvh - var(--hud-studio-top, 120px)));
+    padding-bottom: calc(var(--hud-gap-4) + env(safe-area-inset-bottom, 0px));
+    border-bottom: 0;
+    border-radius: var(--hud-radius-l) var(--hud-radius-l) 0 0;
+  }
+  .people-panel button,
+  .people-panel select {
+    min-height: 40px;
+  }
+}
+
+@media (max-height: 520px) and (min-width: 641px) {
+  .people-panel {
+    gap: var(--hud-gap-2);
+    padding-inline: var(--hud-gap-3);
+    padding-bottom: var(--hud-gap-3);
+  }
+  .people-panel-head {
+    margin-inline: calc(-1 * var(--hud-gap-3));
+    padding: var(--hud-gap-2) var(--hud-gap-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .people-panel {
+    animation: none;
+    scroll-behavior: auto;
+  }
+  .people-panel button,
+  .people-panel select,
+  .people-body summary::before {
+    transition: none;
   }
 }

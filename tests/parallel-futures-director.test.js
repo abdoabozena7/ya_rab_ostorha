@@ -244,6 +244,11 @@ test("the caption reports only revealed verdicts and names each maneuver once", 
   const late = describeParallelFuturesFrame(presentationFrameAt(timeline, trace, phaseAt(timeline, "selection").endS - .01), trace);
   assert.match(late.tally, /1 rejected/);
   assert.equal(late.selected, "Chosen: Escape right → Firm brake");
+  assert.equal(late.choice, "Escape right → Firm brake");
+  assert.equal(late.explored, 4, "the compact count is the trace's explored futures, not a constant");
+  assert.equal(late.latencyMs, trace.timing.modeledLatencyMs);
+  assert.equal(late.counts.rejected, 1);
+  assert.equal(early.choice, "", "nothing is announced as chosen before the selection beat");
   assert.match(late.stats, /^4 futures explored · 1 pruned early · sequences up to 2 maneuvers \(4 phases\)/);
   assert.match(late.timing, /^Sim clock held at 0\.67 s · modelled planning 8\.00 ms of a 16\.7 ms deadline \(measured 12\.3 ms\) · /,
     "modelled planning time is labelled as modelled and shown next to the measured wall time");

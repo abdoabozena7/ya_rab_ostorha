@@ -4,7 +4,7 @@
 
 **Style Identity:** `drive-cinematic-lowpoly-v1` — **Cinematic Stylized Low-Poly 3D with Retro Automotive Art Direction**  
 **Primary Benchmark:** *#DRIVE* by Pixel Perfect Dude, authentically translated into **Cairo, Egypt (`Grand Metro City v5`)**.  
-**Interface Register:** Cairo 1978 Rally Chronograph & Touring Map (`operate` mode).
+**Interface Register:** Cinematic context-aware automotive HUD (`operate` mode): the 3D City leads, the interface recedes.
 
 The design system replaces heavy anime cel-shading, inverted-hull black outlines, 18-tap Sobel ink passes, neon turquoise curbs, and glowing cyberpunk HUD panels with a cohesive animated road-movie aesthetic:
 - **Geometry & Form Lead:** Sculpted low-poly silhouettes, selective bevels, recessed architectural bays, and crisp value contrast communicate shape without black comic outlines (`outlinedMeshes = 0`, `outlinePassActive = false`).
@@ -36,36 +36,48 @@ The design system replaces heavy anime cel-shading, inverted-hull black outlines
 | Civilian Fleet | `trafficPaletteHex` | `#d6453a` · `#386fa4` · `#468966` · `#e07a2c` · `#e8b238` · `#f2ede2` · `#8c5a44` | 1970s/80s retro satin automotive lacquers |
 | Egyptian Police | `policeNavyLivery` / `policeCrispWhite` | `#1d3557` / `#f4f2ec` | Royal navy & chalk-white interceptor livery with `#ff3328` / `#3898ff` lightbars |
 
-### Automotive Instrument UI Tokens (`src/ui/styles.css` & `DRIVE_UI_TOKENS`)
+### Automotive HUD Tokens (`src/ui/styles.css` `:root`)
 
-| Role | CSS Custom Property / Token | Value | Usage |
+| Role | CSS Custom Property | Value | Usage |
 | --- | --- | --- | --- |
-| Instrument Housing | `--panel` / `panelBg` | `rgba(27, 25, 23, 0.92)` / `#1b1917` | Floating HUD pods, top bar plaque, and technical drawers |
-| Elevated Surface | `--panel-elevated` | `#24211d` | Interactive buttons, selects, and cards |
-| Inset Gauge Well | `--panel-well` | `#131110` | Speedometer well, neural graph canvas, and input fields |
-| Hairline Seam | `--border-subtle` | `rgba(216, 202, 178, 0.24)` | 1px machined sandstone dividers (replaces glowing cyan borders) |
-| Primary Ivory Ink | `--ink` | `#f6efe2` | Primary headings, labels, and tabular readouts (`>= 4.5:1` AA) |
-| Warm Sand Secondary | `--muted` | `#c4b69e` | Hue-tinted secondary captions and metadata (never neutral gray) |
-| Signal Orange | `--accent-orange` / `Signal Orange` | `#e85d2a` | Primary CTAs, active pursuit triggers, and Nitro boost |
-| Rally Amber | `--gold` / `Rally Amber` | `#f0a830` | Destination wayfinding pill (`#tripLabel`), wanted stars, excitatory flux |
-| Wayfinding Sage | `--mint` / `Wayfinding Sage` | `#38b29a` | Autonomous `Self Driving` active state & pedestrian-clear indicators |
-| Brake Crimson | `--coral` | `#dc3c32` | Spatially isolated stop/destructive actions (`End chase`, `End mode`) |
+| HUD surface | `--hud-surface` / `--hud-surface-strong` | `rgba(16, 18, 21, 0.8)` / `0.9` | Top-bar pills, instrument cluster, mode strips, menus and panels (no backdrop blur: it halved the frame rate over the live WebGL canvas) |
+| Raised control | `--hud-raised` / `--hud-raised-hover` / `--hud-pressed` | white at `6%` / `11%` / `16%` | Flat buttons; no bevels or drop slabs |
+| Hairline | `--hud-line` / `--hud-line-strong` | white at `9%` / `18%` | 1px separators and control borders (no gold frames) |
+| Text | `--hud-text` / `--hud-text-2` / `--hud-text-3` | `#f3f4f5` / `#b6bbc2` / `#80868e` | Primary, secondary and tertiary type |
+| Cairo amber | `--hud-amber` (+ `-soft`) | `#e9a94b` | Destination, active selections, focus ring, wanted stars, nitro |
+| AI teal | `--hud-teal` (+ `-soft`) | `#4cd3b4` | Valid AI states: self driving, RL AI, AI intervening/recovering |
+| Danger red | `--hud-red` (+ `-soft`) | `#f0604f` | Only danger, errors and stop/end actions |
+| Geometry | `--hud-radius-s/m/l`, `--hud-gap-1..5`, `--hud-edge` | `6/10/14px`, `4?24px`, `clamp(12px, 1.6vw, 24px)` | Consistent spacing and screen margins |
+| Motion | `--hud-ease`, `--hud-fast`, `--hud-med` | `cubic-bezier(.2,.8,.2,1)`, `140ms`, `240ms` | Fades and short translations only; `prefers-reduced-motion` disables them |
 
----
+Legacy tokens used by older panel code (`--panel`, `--ink`, `--muted`, `--gold`, `--mint`, `--coral`, `--accent`,
+`--border-sandstone`, `--shadow-*`, `--bevel-top`) are remapped onto this palette.
+
+### Presentation contexts (`body[data-ui-context]`, `src/ui/hud-shell.js`)
+
+- **driving** ? brand, location/destination, mode chip, camera/pause dock, Destination and Menu (Drive ? AI Studio ?
+  Settings), instrument cluster (actual speed dominant; gear, control state, safety message; expandable physical speed
+  multiplier), minimap. Mode strips (Chase, Cairo Traffic, Emergency) stack under the top bar with their secondary
+  controls behind an Events/Options disclosure; stop actions are the only red controls.
+- **cinematic** ? Parallel Futures freeze or AI Survive intro: chrome fades (opacity/visibility only), leaving the
+  emergency state, speed and the compact Parallel Futures indicator. All values shown come from the recorded trace;
+  the chosen sequence is labelled a prediction. The previous context returns when the cinematic ends or is skipped.
+- **studio** ? any inspection panel open: a section rail (Perception, Intelligence, Decision trace, Director, Lab)
+  replaces the minimap area; panels scroll independently below `--hud-studio-top`.
+
+Contexts are derived from game state each UI update and never write to the simulation, controls or sensors.
 
 ## Typography & Numeric Rhythm
 
-- **Display Voice (`--font-display`):** `"Bahnschrift"`, `"DIN Condensed"`, `"Franklin Gothic Medium"`, `"Segoe UI Variable Display"`, sans-serif — condensed geometric automotive lettering for `YA RAB OSTORHA`, `km/h` speedometer, gear indicators, and drawer headers.
-- **Interface Voice (`--font-ui`):** `"Segoe UI Variable Text"`, `"Segoe UI"`, system-ui, sans-serif — high-legibility sentence-case labels and controls.
-- **Telemetry Voice (`--font-mono`):** `"Cascadia Mono"`, `"Consolas"`, ui-monospace, monospace — reserved strictly for numeric sensor distances, coordinates, and neural weights.
-- **Tabular Numerals:** `font-variant-numeric: tabular-nums` enforced across all dynamic readouts (`km/h`, range cells, timers, FPS, PPO activations) to eliminate layout jitter at 60 Hz.
-
----
+- **Interface (`--hud-font`):** `Segoe UI Variable Text`, `Segoe UI`, `Noto Sans Arabic` ? sentence case, no forced uppercase.
+- **Instrument numerals (`--hud-font-num`):** `Bahnschrift` for the speed readout and gear, always `tabular-nums` with fixed widths.
+- **Arabic (`--hud-font-ar`):** `Segoe UI` / `Noto Naskh Arabic`; Arabic labels keep `dir="rtl"` and isolated bidi.
+- **Telemetry (`--hud-font-mono`):** `Cascadia Mono` only for raw identifiers and numeric traces in AI Studio.
 
 ## Component & Surface Rules
 
-1. **Machined Automotive Controls:** Buttons, selects, and badges use `5px` (`8px` on pods/drawers) machined radii with `1px` sandstone borders and subtle `inset 0 1px 0 rgba(255, 248, 235, 0.07)` top bevels—never sci-fi polygon `clip-path` cuts or zero-blur neobrutalist block shadows.
-2. **Spatial Isolation of Stop Actions:** `End chase` and `End mode` maintain deliberate margin separation and Brake Crimson outline styling so players never trigger them accidentally while switching views.
+1. **Flat Automotive Controls:** Buttons, selects and badges use `6?14px` radii, hairline borders and translucent charcoal fills with mask-drawn line icons ? no bevels, extruded shadows, gradients or polygon cuts.
+2. **Spatial Isolation of Stop Actions:** `End chase` and `End mode` maintain deliberate margin separation and red (`--hud-red`) styling so players never trigger them accidentally while switching views.
 3. **Technical Canvas Hierarchy:**
    - **Cairo Touring Radar (`city-perception.js`):** Matte `#181614` ground, `#3b3834` avenues, `#f0a830` route ribbon, ivory ego chevron with `#e85d2a` stroke, and magnitude-scaled entity dots.
    - **Live Neural Network (`neural-network-panel.js`):** Excitatory weights in Rally Amber (`#f0a830`), inhibitory weights in dusty slate-blue (`#5b8ec9`), and ivory activation nodes ranked by magnitude.

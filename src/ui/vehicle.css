@@ -1,240 +1,291 @@
+/* Car controls: a right-side inspection instrument. Surfaces, type and state colours come from the shared
+   --hud-* tokens in styles.css. The shell publishes --hud-panel-top / --hud-studio-top so the panel clears the
+   top bar, mode strips and the AI Studio rail. */
 .car-panel {
-  --car-line: rgba(216, 202, 178, 0.18);
-  --car-ink: #f6efe2;
-  --car-muted: #bcae98;
+  --car-amber-line: color-mix(in srgb, var(--hud-amber) 55%, transparent);
+  --car-teal-line: color-mix(in srgb, var(--hud-teal) 40%, transparent);
+  --car-red-line: color-mix(in srgb, var(--hud-red) 55%, transparent);
+  --car-dot: var(--hud-text-3);
   position: fixed;
-  z-index: 8;
-  top: 74px;
-  right: 16px;
-  width: min(292px, calc(100vw - 28px));
-  max-height: calc(100vh - 136px);
-  max-height: calc(100dvh - 136px);
-  overflow: auto;
+  z-index: 6;
+  top: var(--hud-panel-top, 72px);
+  right: var(--hud-edge);
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap-3);
+  width: min(400px, calc(100vw - 2 * var(--hud-edge)));
+  max-height: calc(100vh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  max-height: calc(100dvh - var(--hud-panel-top, 72px) - var(--hud-edge));
+  padding: 0 var(--hud-gap-4) var(--hud-gap-4);
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 13px 14px;
-  color: var(--car-ink);
-  background-color: #181614;
-  background-image: linear-gradient(180deg, rgba(40, 36, 32, 0.96) 0%, rgba(24, 21, 18, 0.98) 100%);
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-top: 2px solid #eba438;
-  border-radius: 6px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 230, 0.08),
-    0 3px 0 #0d0b0a,
-    0 12px 26px rgba(8, 7, 6, 0.56);
   scrollbar-width: thin;
-  scrollbar-color: #6b6154 #11100e;
-  font-size: 12px;
+  scrollbar-color: var(--hud-line-strong) transparent;
+  color: var(--hud-text);
+  background: var(--hud-surface-strong);
+  background: color-mix(in srgb, var(--hud-surface-solid) 94%, transparent);
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius-l);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: var(--hud-blur);
+  backdrop-filter: var(--hud-blur);
+  font-family: var(--hud-font);
+  font-size: 12.5px;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
   text-shadow: none;
+  animation: carPanelIn var(--hud-med) var(--hud-ease);
 }
-.car-panel::selection,
-.car-panel ::selection {
-  color: #181410;
-  background-color: #eba438;
+.car-panel:lang(ar),
+[dir="rtl"] .car-panel {
+  font-family: var(--hud-font-ar);
 }
-.car-panel::-webkit-scrollbar {
-  width: 6px;
+.car-panel[hidden],
+.car-panel [hidden] {
+  display: none !important;
 }
-.car-panel::-webkit-scrollbar-track {
-  background-color: #11100e;
+.car-panel > * {
+  flex: none;
+  min-width: 0;
 }
-.car-panel::-webkit-scrollbar-thumb {
-  background-color: #5e5549;
-  border: 1px solid #11100e;
-  border-radius: 3px;
+.car-panel :is(p, dl, dd, h2, h3, fieldset) {
+  margin: 0;
 }
+.car-panel p:empty {
+  display: none;
+}
+
+/* Title bar stays reachable while the panel scrolls. */
 .car-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--hud-gap-3);
+  margin: 0 calc(-1 * var(--hud-gap-4));
+  padding: var(--hud-gap-3) var(--hud-gap-4);
+  background: var(--hud-surface-solid);
+  border-bottom: 1px solid var(--hud-line);
 }
 .car-panel h2 {
-  margin: 0;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 17.5px;
-  font-weight: 800;
-  font-style: italic;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-shadow: 2px 2px 0 rgba(15, 13, 11, 0.94);
+  font: 650 16px/1.25 var(--hud-font-display);
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: none;
+  color: var(--hud-text);
+}
+.car-panel h3 {
+  font: 600 13px/1.3 var(--hud-font-display);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--hud-text);
+}
+
+/* Controls */
+.car-panel button,
+.car-panel select {
+  min-height: 32px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius-s);
+  box-shadow: none;
+  color: var(--hud-text);
+  font: 600 12.5px/1.25 var(--hud-font);
+  letter-spacing: 0;
+  text-transform: none;
+  transition:
+    background-color var(--hud-fast) var(--hud-ease),
+    border-color var(--hud-fast) var(--hud-ease),
+    color var(--hud-fast) var(--hud-ease);
 }
 .car-panel button {
-  min-height: 31px;
-  padding: 5px 8px;
-  border-radius: 5px;
-  background-color: #282420;
-  background-image: linear-gradient(180deg, #2e2924 0%, #221e1a 100%);
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  box-shadow: 0 2px 0 #0d0b0a, inset 0 1px 0 rgba(255, 248, 230, 0.06);
-  color: var(--car-ink);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  line-height: 1.3;
+  padding: 6px var(--hud-gap-3);
+  background: var(--hud-raised);
   text-align: center;
+  overflow-wrap: anywhere;
 }
-.car-panel button:focus-visible,
-.car-panel input:focus-visible,
-.car-panel select:focus-visible {
-  outline: 2px solid #eba438;
-  outline-offset: 2px;
+.car-panel button:not(:disabled):hover {
+  background: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+}
+.car-panel button:not(:disabled):active {
+  background: var(--hud-pressed);
+  box-shadow: none;
+  transform: none;
+}
+.car-panel button:disabled,
+.car-panel select:disabled {
+  background-color: transparent;
+  border-color: var(--hud-line);
+  color: var(--hud-text-3);
+  cursor: not-allowed;
 }
 .car-panel button:disabled {
-  cursor: not-allowed;
-  color: #8c806d;
-  background-color: #161412;
   background-image: none;
-  box-shadow: none;
-  border-color: rgba(216, 202, 178, 0.14);
 }
-.car-panel button:disabled:hover {
-  background-color: #161412;
+.car-panel select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 30px 5px 10px;
+  background-color: var(--hud-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23b6bbc2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  font-weight: 500;
+  text-overflow: ellipsis;
 }
-#carCloseBtn {
-  min-height: 27px;
-  padding: 3px 8px;
-  color: var(--car-muted);
-  font-size: 11px;
+[dir="rtl"] .car-panel select {
+  padding: 5px 10px 5px 30px;
+  background-position: left 10px center;
 }
-.car-panel-note {
-  margin: 5px 0 10px;
-  color: var(--car-muted);
-  font-size: 11.5px;
+.car-panel select:not(:disabled):hover {
+  background-color: var(--hud-raised-hover);
+  border-color: var(--hud-line-strong);
+}
+.car-panel option {
+  color: var(--hud-text);
+  background-color: var(--hud-surface-solid);
+}
+.car-panel :is(button, select, input, summary):focus-visible {
+  outline: 2px solid var(--hud-amber);
+  outline-offset: 2px;
+}
+.car-panel-head button {
+  min-height: 28px;
+  padding: 3px var(--hud-gap-3);
+  background: transparent;
+  border-color: transparent;
+  color: var(--hud-text-2);
+  font-weight: 500;
+}
+.car-panel-head button:not(:disabled):hover {
+  background: var(--hud-raised);
+  border-color: var(--hud-line);
+  color: var(--hud-text);
+}
+
+/* Copy */
+.car-panel-note,
+.car-panel-help {
+  color: var(--hud-text-2);
+  font-size: 12px;
   line-height: 1.45;
+  text-wrap: pretty;
 }
+.car-camera-select + .car-panel-note {
+  margin-top: calc(-1 * var(--hud-gap-2));
+}
+.car-panel-help {
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
+  color: var(--hud-text-2);
+}
+
+/* Player vehicle and camera pickers */
+.car-camera-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hud-gap-3);
+  color: var(--hud-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.car-camera-select select {
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 0;
+}
+
+/* View modes */
 .car-views {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin: 0;
+  gap: var(--hud-gap-2);
+  min-width: 0;
   padding: 0;
   border: 0;
 }
 .car-views legend {
-  margin-bottom: 5px;
+  margin-bottom: var(--hud-gap-2);
   padding: 0;
-  color: var(--car-muted);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--hud-text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .car-views button[aria-pressed="true"] {
-  color: #16110d;
-  background-color: #e05528;
-  background-image: linear-gradient(180deg, #ea5f31 0%, #cf491e 100%);
-  border-color: #f2845a;
-  font-weight: 800;
-}
-.car-views button:not(:disabled):hover {
-  background-color: #332e28;
-  border-color: rgba(216, 202, 178, 0.48);
+  background: var(--hud-amber-soft);
+  border-color: var(--car-amber-line);
+  color: var(--hud-text);
 }
 .car-views button[aria-pressed="true"]:not(:disabled):hover {
-  background-color: #ec6436;
-  color: #16110d;
+  background: var(--hud-amber-soft);
+  border-color: var(--hud-amber);
 }
+
+/* Live readings */
 .car-readings {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 8px;
-  margin: 10px 0;
-  padding: 7px 9px;
-  background-color: #11100e;
-  border: 1px solid var(--car-line);
-  border-radius: 5px;
-  font-size: 11.5px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--hud-gap-4);
+  padding: 2px var(--hud-gap-3);
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-m);
+}
+.car-readings dt,
+.car-readings dd {
+  padding: var(--hud-gap-2) 0;
+}
+.car-readings > :nth-child(n + 3) {
+  border-top: 1px solid var(--hud-line);
 }
 .car-readings dt {
-  color: var(--car-muted);
+  color: var(--hud-text-2);
 }
 .car-readings dd {
-  margin: 0;
-  color: #ede4d3;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+  font-family: var(--hud-font-num);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
+
+/* Display and sensing options */
 .car-options {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-top: 7px;
-  border-top: 1px solid var(--car-line);
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
 }
 .car-option {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 29px;
+  gap: var(--hud-gap-3);
+  min-height: 34px;
   cursor: pointer;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .car-option input {
-  width: 15px;
-  height: 15px;
+  flex: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: #e05528;
-}
-.car-camera-select {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin: 7px 0;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.car-camera-select select {
-  min-height: 29px;
-  padding: 4px 24px 4px 8px;
-  color: var(--car-ink);
-  background-color: #282420;
-  border: 1px solid rgba(216, 202, 178, 0.28);
-  border-radius: 5px;
-  font: inherit;
-}
-.car-camera-select option {
-  color: var(--car-ink);
-  background-color: #282420;
-}
-.car-camera-select select:disabled {
-  color: #8c806d;
-  cursor: not-allowed;
-}
-.car-telemetry {
-  margin-top: 8px;
-  padding: 6px 8px;
-  background-color: #11100e;
-  border: 1px solid var(--car-line);
-  border-radius: 5px;
-  color: var(--car-muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.car-telemetry p {
-  margin: 2px 0;
+  accent-color: var(--hud-amber);
+  cursor: pointer;
 }
 .car-range-label {
-  margin: 8px 0 4px;
-  color: var(--car-muted);
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", sans-serif);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  margin-bottom: calc(-1 * var(--hud-gap-2));
+  color: var(--hud-text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .car-ranges {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--hud-gap-1);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -242,137 +293,201 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 2px;
-  background-color: #11100e;
-  border: 1px solid rgba(216, 202, 178, 0.20);
-  border-radius: 4px;
+  min-width: 0;
+  padding: 7px 2px;
+  background: var(--hud-raised);
+  border-radius: var(--hud-radius-s);
 }
 .car-ranges span {
-  color: var(--car-muted);
+  color: var(--hud-text-2);
   font-size: 10.5px;
+  line-height: 1.2;
 }
 .car-ranges strong {
-  color: #f5bf64;
+  color: var(--hud-text);
+  font-family: var(--hud-font-num);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* Raw telemetry is the only monospace block */
+.car-telemetry {
+  display: grid;
+  gap: var(--hud-gap-1);
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
+  color: var(--hud-text-2);
+  font-family: var(--hud-font-mono);
   font-size: 11.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
-.car-damage-status {
-  margin-top: 11px;
-  padding-top: 9px;
-  border-top: 1px solid var(--car-line);
+.car-surface-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--hud-gap-2);
+  color: var(--hud-text);
+  font-family: var(--hud-font);
+  font-size: 12px;
 }
-.car-damage-status h3 {
-  margin: 0 0 5px;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 12.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #f5bf64;
+.car-surface-status::before,
+.car-part-damage::before,
+.car-error::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--car-dot);
+  transform: translateY(-1px);
+}
+.car-surface-status[data-surface="sand"],
+.car-surface-status[data-surface="cobble"] {
+  --car-dot: var(--hud-amber);
+}
+.car-surface-status[data-surface="water"] {
+  --car-dot: var(--hud-blue);
+}
+
+/* Body and parts */
+.car-damage-status,
+.car-impact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap-2);
+  padding-top: var(--hud-gap-3);
+  border-top: 1px solid var(--hud-line);
 }
 .car-part-damage {
-  margin: 0;
-  padding: 6px 9px;
-  color: #eef2e9;
-  background-color: #1a2621;
-  border: 1px solid rgba(56, 178, 154, 0.46);
-  border-radius: 4px;
-  font-size: 11.5px;
+  --car-dot: var(--hud-teal);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  color: var(--hud-text);
+  background: var(--hud-teal-soft);
+  border: 1px solid var(--car-teal-line);
+  border-radius: var(--hud-radius-m);
+  font-size: 12.5px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 .car-part-damage[data-damaged="true"] {
-  color: #f7c99c;
-  background-color: #281a15;
-  border-color: rgba(224, 85, 40, 0.64);
+  --car-dot: var(--hud-red);
+  background: var(--hud-red-soft);
+  border-color: var(--car-red-line);
 }
-.car-impact {
-  margin-top: 11px;
-  padding-top: 10px;
-  border-top: 1px solid var(--car-line);
-}
-.car-impact h3 {
-  margin: 0 0 4px;
-  font-family: var(--font-display, "Bahnschrift SemiCondensed", "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", sans-serif);
-  font-size: 12.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #f5bf64;
-}
-.car-impact .car-panel-note {
-  margin: 0 0 8px;
-}
+
+/* Controlled impact bay */
 .car-contact-details {
-  margin: 4px 0 8px;
-  color: #f5bf64;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  color: var(--hud-amber);
+  font-family: var(--hud-font-num);
+  font-size: 12px;
+  font-weight: 600;
 }
 #carImpactBayBtn,
 #carReturnBtn {
   width: 100%;
 }
-#carImpactBayBtn {
-  margin-bottom: 5px;
-}
 .car-impact-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 5px;
-}
-#carHeavyImpactBtn:not(:disabled) {
-  color: #f7c99c;
-  background-color: #301d16;
-  background-image: none;
-  border-color: rgba(224, 85, 40, 0.60);
-}
-#carHeavyImpactBtn:not(:disabled):hover {
-  background-color: #40261d;
-  border-color: #eba438;
+  gap: var(--hud-gap-2);
 }
 #carResetBtn {
   grid-column: 1 / -1;
 }
-#carReturnBtn {
-  margin-top: 6px;
+#carHeavyImpactBtn:not(:disabled) {
+  background: var(--hud-red-soft);
+  border-color: var(--car-red-line);
+  color: var(--hud-text);
+}
+#carHeavyImpactBtn:not(:disabled):hover {
+  background: var(--hud-red-soft);
+  border-color: var(--hud-red);
 }
 .car-error {
-  margin: 10px 0 0;
-  padding: 7px 9px;
-  color: #ffd4cc;
-  background-color: #291311;
-  border: 1px solid rgba(217, 59, 46, 0.58);
-  border-radius: 4px;
-  font-size: 11px;
+  --car-dot: var(--hud-red);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px var(--hud-gap-3);
+  color: var(--hud-text);
+  background: var(--hud-red-soft);
+  border: 1px solid var(--car-red-line);
+  border-radius: var(--hud-radius-m);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
-.car-panel-help {
-  margin: 10px 0 0;
-  color: var(--car-muted);
-  font-size: 11px;
+
+/* The toolbar toggle keeps the shell's own active style; this only guarantees a restrained fallback. */
+:where(#carToggleBtn)[aria-expanded="true"] {
+  background: var(--hud-amber-soft);
+  border-color: var(--hud-amber);
+  color: var(--hud-text);
 }
-#carToggleBtn[aria-expanded="true"] {
-  background-color: #2c211a;
-  background-image: linear-gradient(180deg, #38281e 0%, #241b16 100%);
-  border-color: rgba(235, 164, 56, 0.56);
-  border-top: 3px solid #eba438;
-  color: #fff6e6;
-}
-@media (max-width: 1050px) {
-  .topbar:has(#carToggleBtn) #tripLabel {
-    display: none;
+
+@keyframes carPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
-@media (max-width: 850px) {
+
+@media (min-width: 641px) {
+  body[data-ui-context="studio"] .car-panel {
+    top: var(--hud-studio-top, 120px);
+    max-height: calc(100vh - var(--hud-studio-top, 120px) - var(--hud-edge));
+    max-height: calc(100dvh - var(--hud-studio-top, 120px) - var(--hud-edge));
+  }
+}
+
+/* Narrow screens: a bottom sheet that never covers the top bar. */
+@media (max-width: 640px) {
   .car-panel {
-    top: 70px;
-    right: 12px;
-    max-height: calc(100vh - 124px);
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: min(72vh, calc(100vh - var(--hud-studio-top, 120px)));
+    max-height: min(72dvh, calc(100dvh - var(--hud-studio-top, 120px)));
+    padding-bottom: calc(var(--hud-gap-4) + env(safe-area-inset-bottom, 0px));
+    border-bottom: 0;
+    border-radius: var(--hud-radius-l) var(--hud-radius-l) 0 0;
+  }
+  .car-panel button,
+  .car-panel select,
+  .car-option {
+    min-height: 40px;
   }
 }
+
+@media (max-height: 520px) and (min-width: 641px) {
+  .car-panel {
+    gap: var(--hud-gap-2);
+    padding-inline: var(--hud-gap-3);
+    padding-bottom: var(--hud-gap-3);
+  }
+  .car-panel-head {
+    margin-inline: calc(-1 * var(--hud-gap-3));
+    padding: var(--hud-gap-2) var(--hud-gap-3);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .car-panel {
+    animation: none;
     scroll-behavior: auto;
+  }
+  .car-panel button,
+  .car-panel select {
+    transition: none;
   }
 }
